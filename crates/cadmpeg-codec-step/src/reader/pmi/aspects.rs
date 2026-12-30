@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that shape aspects identify.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -274,11 +275,11 @@ impl<'a> Aspects<'a> {
         self.occurrences.get(&occurrence_id(usage)).cloned()
     }
 
-    fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
+    fn has_partial(&self, id: u64, matches: impl FnMut(&str) -> bool) -> bool {
         self.exchange
             .records()
             .get(id)
-            .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
+            .is_some_and(|record| record.any_partial(matches))
     }
 
     fn charge(&mut self, id: u64) {
@@ -332,12 +333,24 @@ impl<'a> Aspects<'a> {
             self.claims.insert(link.id);
             return self.collect(link.aspect, place, found, ctx);
         }
-        let stated = found.targets.len() + found.unresolved.len();
+        let stated = found
+            .targets
+            .len()
+            .checked_add(found.unresolved.len())
+            .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
         self.own_items(aspect, place, found);
         if place.is_some() {
-            let added = found.targets.len() + found.unresolved.len() - stated;
+            let after = found
+                .targets
+                .len()
+                .checked_add(found.unresolved.len())
+                .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
+            let added = after
+                .checked_sub(stated)
+                .and_then(|count| count.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("shape aspect charge count overflow"))?;
             ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(added + 1),
+                cadmpeg_core::decode::u64_from_index(added),
                 "STEP shape aspect of a component",
             )?;
         }
@@ -369,7 +382,7 @@ impl<'a> Aspects<'a> {
                 by_targets |= self.collect(link.aspect, place, found, ctx)?;
             }
         }
-        if !by_targets && found.targets.len() + found.unresolved.len() == stated {
+        if !by_targets && found.targets.len().checked_add(found.unresolved.len()) == Some(stated) {
             found.unresolved.push(aspect);
         } else {
             self.claims.insert(aspect);
@@ -604,12 +617,10 @@ fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget
 impl_from_source_entity!(named PmiTarget);
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
-    exchange.records().get(id).is_some_and(|record| {
-        record
-            .partials
-            .iter()
-            .any(|partial| is_shape_aspect_name(&partial.name))
-    })
+    exchange
+        .records()
+        .get(id)
+        .is_some_and(|record| record.any_partial(is_shape_aspect_name))
 }
 
 pub(super) fn unresolved(id: u64) -> PmiTarget {
@@ -629,11 +640,7 @@ fn item_usage(
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, Vec<u64>)>, CodecError> {
-    if record.partials.iter().any(|partial| {
-        partial
-            .name
-            .starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")
-    }) {
+    if record.any_partial(|name| name.starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")) {
         return Ok(None);
     }
     let Some(parameters) = [
@@ -655,10 +662,10 @@ fn item_usage(
 
 fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     let partial = record.partial("SHAPE_ASPECT_RELATIONSHIP")?;
-    let specific = record.partials.iter().any(|partial| {
-        is_dimension_name(&partial.name)
-            || partial.name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
-            || partial.name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
+    let specific = record.any_partial(|name| {
+        is_dimension_name(name)
+            || name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
+            || name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
     });
     if specific {
         return None;

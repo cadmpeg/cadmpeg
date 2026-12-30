@@ -19,6 +19,8 @@
 //! (§5.12): dimensionless, or of the quantity its literal's unit states, with
 //! the literal's value where the line is one literal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod line;
 mod stored;
 mod translate;
@@ -116,12 +118,14 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
 
 fn walk(payload: &[u8]) -> Option<Walk> {
     let at = find_from(payload, MANAGER, 0)?;
-    let count_at = at + MANAGER.len();
+    let count_at = at.checked_add(MANAGER.len())?;
     let Some(count) = View::u16_le_at(payload, count_at) else {
         return Some(Walk::Stopped);
     };
     let mut found = Vec::new();
-    let mut cursor = count_at + 2;
+    let Some(mut cursor) = count_at.checked_add(2) else {
+        return Some(Walk::Stopped);
+    };
     let mut token = None;
     for index in 0..count {
         let relation = if index == 0 {
@@ -167,47 +171,49 @@ struct Found {
 
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
     let at = find_from(payload, RELATION, from)?;
-    let (text, end) = text_at(payload, at + RELATION.len())?;
+    let (text, end) = text_at(payload, at.checked_add(RELATION.len())?)?;
     let (side, form) = after_text(payload, end)?;
-    (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
+    let side_end = side.checked_add(SIDE.len())?;
+    (payload.get(side..side_end) == Some(SIDE)).then_some(Found {
         text,
         start: at,
         form,
-        side: side + SIDE.len(),
+        side: side_end,
     })
 }
 
 fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Option<Found> {
     let mut at = find_from(payload, STRING, from)?;
     loop {
-        let candidate = at
-            .checked_sub(2)
+        let tag_at = at.checked_sub(2);
+        let candidate = tag_at
             .and_then(|tag| View::u16_le_at(payload, tag))
             .filter(|tag| tag & CLASS_TAG_BIT != 0 && token.is_none_or(|known| known == *tag));
-        if let Some(tag) = candidate {
+        if let (Some(start), Some(tag)) = (tag_at, candidate) {
             if let Some((text, end)) = text_at(payload, at) {
                 if let Some((side, form)) = after_text(payload, end) {
                     if View::u16_le_at(payload, side) == tag.checked_add(SIDE_AFTER_RELATION) {
                         *token = Some(tag);
                         return Some(Found {
                             text,
-                            start: at - 2,
+                            start,
                             form,
-                            side: side + 2,
+                            side: side.checked_add(2)?,
                         });
                     }
                 }
             }
         }
-        at = find_from(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at.checked_add(1)?)?;
     }
 }
 
 /// The offset after the six bytes that follow a relation's text, where bytes
 /// 3 to 5 are zero, and byte 1, which tells the layout of its sides.
 fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
-    let bytes = payload.get(end..end.checked_add(AFTER_TEXT)?)?;
-    (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
+    let next = end.checked_add(AFTER_TEXT)?;
+    let bytes = payload.get(end..next)?;
+    (bytes[3..] == [0, 0, 0]).then_some((next, bytes[1]))
 }
 
 pub(super) fn active_slot(

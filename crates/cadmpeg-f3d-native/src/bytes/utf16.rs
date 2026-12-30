@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validated UTF-16 text borrowed from a counted source field.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::utf16le_units;
 use std::fmt::Write;
@@ -29,10 +30,11 @@ impl<'a> Utf16View<'a> {
                 if rejects(char::from(chunk[0])) {
                     return None;
                 }
-                ascii_units += 1;
+                ascii_units = ascii_units.checked_add(1)?;
             } else {
                 let mut utf8_len = ascii_units;
-                for character in char::decode_utf16(utf16le_units(&raw[ascii_units * 2..])) {
+                let tail_start = ascii_units.checked_mul(2)?;
+                for character in char::decode_utf16(utf16le_units(raw.get(tail_start..)?)) {
                     let ch = character.ok()?;
                     if rejects(ch) {
                         return None;
@@ -50,7 +52,7 @@ impl<'a> Utf16View<'a> {
 
     pub fn to_owned_string(self) -> String {
         let mut out = String::with_capacity(self.utf8_len);
-        if self.utf8_len * 2 == self.raw.len() {
+        if self.utf8_len.checked_mul(2) == Some(self.raw.len()) {
             for chunk in self.raw.chunks_exact(2) {
                 out.push(char::from(chunk[0]));
             }

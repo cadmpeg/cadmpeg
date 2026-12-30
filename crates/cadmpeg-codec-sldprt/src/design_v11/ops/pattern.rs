@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of patterns and mirrors.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
@@ -362,7 +364,7 @@ impl Reader<'_> {
         };
         let held = lines.iter().map(PatternDirection::of_line).collect();
         let directions = match held {
-            Some(held) if lines.len() == 1 + usize::from(second) => held,
+            Some(held) if lines.len() == if second { 2 } else { 1 } => held,
             _ => operands.directions.clone(),
         };
         let first = self.linear_run(&directions, 0, count, pitch);

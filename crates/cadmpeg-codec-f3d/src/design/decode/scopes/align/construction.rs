@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the complete fixed Align constructor without assigning operand roles.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::align_constructor as layout;
 use crate::metastream::IndexedRecordOffsets;

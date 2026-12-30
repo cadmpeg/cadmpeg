@@ -266,10 +266,10 @@ fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "bad");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "bad");
     bulk.extend_from_slice(&41u32.to_le_bytes());
     let sibling_start = bulk.len();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&42u32.to_le_bytes());
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(

@@ -94,9 +94,13 @@ pub(crate) struct Walk {
     /// What each sketch record projected from outside its sketch names, in stream order.
     pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) sketches: Vec<reader::WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
+    /// Each profile feature that reuses the sketch of another one, with the name of that one.
+    pub(crate) reused_profiles: Vec<(String, String)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -105,6 +109,7 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
+    pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The motions of the moves and copies of bodies.
@@ -383,7 +388,10 @@ fn read<'b>(
     #[cfg(test)]
     let mut tops = 0;
     let status = loop {
-        if r.p + 1 >= resolved.len() {
+        if r.p
+            .checked_add(1_usize)
+            .is_none_or(|next| next >= resolved.len())
+        {
             break Status::End;
         }
         let at = r.p;
@@ -492,13 +500,16 @@ fn finish(
         entities: r.entity_reads,
         projections: r.projections,
         sketches,
+        slots: r.slots,
         shared_sketches: r.shared_sketches,
+        reused_profiles: r.reused_profiles,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        member_parts: r.member_parts,
         thread_values: r.thread_values,
         reference_lists,
         surfaces,
@@ -800,7 +811,9 @@ fn pin(
     if last >= PROBE_COUNTER {
         return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
     }
-    let first = i64::from(last) + crate::archive::DECLARATION_INDICES;
+    let Some(first) = i64::from(last).checked_add(crate::archive::DECLARATION_INDICES) else {
+        return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
+    };
     let (probe, rest) = read(ctx, map, resolved, Opening::probe(PROBE_COUNTER), ver, &[]);
     let probe = refusal_as_error(probe)?;
     if probe.status == Status::End {
@@ -812,7 +825,7 @@ fn pin(
     let index = u32::from(word & 0x7fff);
     if word == 0xffff
         || word & 0x8000 == 0
-        || probe.stop_at != at + 2
+        || Some(probe.stop_at) != at.checked_add(2_usize)
         || rest.known.contains_key(&index)
     {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
@@ -943,7 +956,9 @@ pub(crate) fn recover_base_body(
         }) else {
             continue;
         };
-        let marker = name_offset + relative;
+        let Some(marker) = name_offset.checked_add(relative) else {
+            continue;
+        };
         for (length, compact) in [(short::LEN, false), (compact::LEN, true)] {
             if !compact
                 && marker
@@ -1034,7 +1049,11 @@ fn read_base_body(
             return Ok(None);
         }
         if let Some(frame) = body_offset {
-            let bytes = r.copy_bytes(frame.tail, frame.head - frame.tail)?;
+            let len = frame
+                .head
+                .checked_sub(frame.tail)
+                .ok_or_else(|| reader::bad("base body frame tail past head"))?;
+            let bytes = r.copy_bytes(frame.tail, len)?;
             properties.insert("BaseBodyBlockTailData".into(), r.hex_bytes(&bytes)?);
         }
         let tail = expected_field_class(&mut r, "moPMarkRecord_c")

@@ -142,7 +142,7 @@ fn headers(archive: &[u8]) -> Vec<usize> {
 fn body_at(declared: Option<Declaration<'_>>, offset: usize) -> Option<usize> {
     declared
         .filter(|declared| declared.offset == offset)
-        .map(|declared| declared.body())
+        .and_then(|declared| declared.body())
 }
 
 struct Reader<'a> {
@@ -311,7 +311,7 @@ impl<'a> Reader<'a> {
     fn declared_reference(&self, header: usize) -> Option<&'a str> {
         let at = self
             .declarations
-            .binary_search_by_key(&header, Declaration::body)
+            .binary_search_by_key(&Some(header), Declaration::body)
             .ok()?;
         self.declarations
             .get(at)
@@ -338,7 +338,7 @@ impl<'a> Reader<'a> {
         let (class, body) = match self.u16_at(entry)? {
             u16::MAX => {
                 let declared = declaration_at(self.archive, entry)?;
-                (declared.name, declared.body())
+                (declared.name, declared.body()?)
             }
             tag if Self::is_tag(tag) => (*self.hop_classes.get(&tag)?, entry.checked_add(2)?),
             _ => return None,

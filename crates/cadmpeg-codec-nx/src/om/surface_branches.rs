@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface construction branch framing domains.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::{read_branch_frame, BranchItems};
 use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
@@ -49,6 +51,9 @@ impl<'de> Deserialize<'de> for SurfaceSuffix {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceBranch<B> {
     offset: u64,
+    member_start: u64,
+    terminal_offset: u64,
+    end_offset: u64,
     mode: SurfaceBranchMode,
     witnessed: bool,
     members: BranchItems<(PayloadIndexToken, B)>,
@@ -65,24 +70,42 @@ impl<B> SurfaceBranch<B> {
         terminal: (PayloadIndexToken, B),
         suffix: SurfaceSuffix,
     ) -> Result<Self, &'static str> {
-        let branch = Self {
+        let member_start = offset
+            .checked_add(3)
+            .ok_or("source_offset: surface branch frame overflows")?;
+        let token_bytes =
+            super::branch_items::byte_len_sum(members.as_slice(), |(t, _)| t.raw().len());
+        let state_bytes = if witnessed {
+            u64::from(members.declared_count())
+                .checked_add(5)
+                .ok_or("source_offset: surface branch frame overflows")?
+        } else {
+            5
+        };
+        let terminal_relative = 3_u64
+            .checked_add(token_bytes)
+            .and_then(|v| v.checked_add(state_bytes))
+            .and_then(|v| v.checked_add(3))
+            .ok_or("source_offset: surface branch frame overflows")?;
+        let terminal_offset = offset
+            .checked_add(terminal_relative)
+            .ok_or("source_offset: surface branch frame overflows")?;
+        let end_offset = terminal_offset
+            .checked_add(u64_from_index(terminal.0.raw().len()))
+            .and_then(|v| v.checked_add(1))
+            .and_then(|v| v.checked_add(u64_from_index(suffix.0.len())))
+            .ok_or("source_offset: surface branch frame overflows")?;
+        Ok(Self {
             offset,
+            member_start,
+            terminal_offset,
+            end_offset,
             mode,
             witnessed,
             members,
             terminal,
             suffix,
-        };
-        branch
-            .offset
-            .checked_add(
-                branch.terminal_relative_offset()
-                    + cadmpeg_core::decode::u64_from_index(branch.terminal.0.raw().len())
-                    + 1
-                    + cadmpeg_core::decode::u64_from_index(branch.suffix.0.len()),
-            )
-            .ok_or("source_offset: surface branch frame overflows")?;
-        Ok(branch)
+        })
     }
 
     pub(crate) fn offset(&self) -> u64 {
@@ -105,35 +128,17 @@ impl<B> SurfaceBranch<B> {
     }
 
     pub(crate) fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        token_offsets(self.members.as_slice(), self.offset + 3, |(token, _)| {
+        token_offsets(self.members.as_slice(), self.member_start, |(token, _)| {
             token.raw().len()
         })
     }
 
-    fn terminal_relative_offset(&self) -> u64 {
-        let token_bytes = self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
-        let state_bytes = if self.witnessed {
-            u64::from(self.members.declared_count()) + 5
-        } else {
-            5
-        };
-        3 + token_bytes + state_bytes + 3
-    }
-
     pub(crate) fn terminal_offset(&self) -> u64 {
-        self.offset + self.terminal_relative_offset()
+        self.terminal_offset
     }
 
     pub(crate) fn end_offset(&self) -> u64 {
-        self.terminal_offset()
-            + cadmpeg_core::decode::u64_from_index(self.terminal.0.raw().len())
-            + 1
-            + cadmpeg_core::decode::u64_from_index(self.suffix.0.len())
+        self.end_offset
     }
 }
 
@@ -143,13 +148,10 @@ impl SurfaceBranch<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<SurfaceBranch<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let members = self
-            .members
-            .map_indexed(|_, (token, ())| (token, target(token)));
+        let members = self.members.resolve_tokens(&mut target);
         let terminal = (self.terminal.0, target(self.terminal.0));
         SurfaceBranch::new(
-            offset,
+            self.offset.checked_add(file_base)?,
             self.mode,
             self.witnessed,
             members,
@@ -225,7 +227,9 @@ impl<'a> BranchPathSearch<'a> {
     }
 
     fn terminates_at(&self, at: usize) -> bool {
-        self.payload.get(at..at + self.terminator.len()) == Some(self.terminator)
+        at.checked_add(self.terminator.len())
+            .and_then(|stop| self.payload.get(at..stop))
+            == Some(self.terminator)
     }
 
     fn path_count(&mut self, at: usize, remaining: u8) -> u8 {
@@ -244,18 +248,23 @@ impl<'a> BranchPathSearch<'a> {
         let Some(end) = self.group_end(at) else {
             return 0;
         };
-        let mut count = 0;
-        for suffix_len in 1..=5 {
-            let next = end + suffix_len;
+        let mut count = 0_u8;
+        for suffix_len in 1..=5_usize {
+            let Some(next) = end.checked_add(suffix_len) else {
+                continue;
+            };
             if next > self.payload.len() {
                 continue;
             }
             let continuations = if remaining == 1 {
                 u8::from(self.terminates_at(next))
             } else {
-                self.path_count(next, remaining - 1)
+                let Some(next_rem) = remaining.checked_sub(1) else {
+                    continue;
+                };
+                self.path_count(next, next_rem)
             };
-            count = (count + continuations).min(2);
+            count = count.checked_add(continuations).map_or(2, |n| n.min(2));
             if count == 2 {
                 break;
             }
@@ -272,14 +281,16 @@ impl<'a> BranchPathSearch<'a> {
         let mut path = Vec::with_capacity(usize::from(remaining));
         while remaining > 0 {
             let frame = branch_group_frame(self.payload, at)?;
-            let next = (1..=5)
-                .map(|suffix_len| frame.end + suffix_len)
+            let next = (1..=5_usize)
+                .filter_map(|suffix_len| frame.end.checked_add(suffix_len))
                 .find(|&next| {
                     next <= self.payload.len()
                         && if remaining == 1 {
                             self.terminates_at(next)
                         } else {
-                            self.path_counts.get(&(next, remaining - 1)) == Some(&1)
+                            remaining
+                                .checked_sub(1)
+                                .is_some_and(|r| self.path_counts.get(&(next, r)) == Some(&1))
                         }
                 })?;
             let offset = u64_from_index(payload_offset).checked_add(u64_from_index(at))?;
@@ -296,7 +307,7 @@ impl<'a> BranchPathSearch<'a> {
                 .ok()?,
             );
             at = next;
-            remaining -= 1;
+            remaining = remaining.checked_sub(1)?;
         }
         Some(path)
     }
@@ -323,27 +334,41 @@ pub(crate) fn surface_feature_payload_branches(
             .into_iter()
             .flat_map(|last| 0..last)
             .filter_map(|start| {
-                if record.payload().get(start..start + 2) != Some(&[0xa0, 0x5a]) {
+                if start
+                    .checked_add(2)
+                    .and_then(|stop| record.payload().get(start..stop))
+                    != Some(&[0xa0, 0x5a])
+                {
                     return None;
                 }
-                let family = record
-                    .payload()
-                    .get(start + 2)
+                let family = start
+                    .checked_add(2)
+                    .and_then(|i| record.payload().get(i))
                     .copied()
                     .and_then(|byte| SurfaceFamily::try_from(byte).ok())?;
-                let header_code = record.payload().get(start + 3).copied()?;
-                if record.payload().get(start + 4) != Some(&0x01) {
+                let header_code = start
+                    .checked_add(3)
+                    .and_then(|i| record.payload().get(i))
+                    .copied()?;
+                if start.checked_add(4).and_then(|i| record.payload().get(i)) != Some(&0x01) {
                     return None;
                 }
-                let Some(declared_group_count @ 1..) = record.payload().get(start + 5).copied()
+                let Some(declared_group_count @ 1..) = start
+                    .checked_add(5)
+                    .and_then(|i| record.payload().get(i))
+                    .copied()
                 else {
                     return None;
                 };
-                if search.path_count(start + 6, declared_group_count) != 1 {
+                let body_start = start.checked_add(6)?;
+                if search.path_count(body_start, declared_group_count) != 1 {
                     return None;
                 }
-                let branches =
-                    search.unique_path(record.payload_offset(), start + 6, declared_group_count)?;
+                let branches = search.unique_path(
+                    record.payload_offset(),
+                    body_start,
+                    declared_group_count,
+                )?;
                 Some(SurfaceFeaturePayloadBranches {
                     family,
                     header_code,

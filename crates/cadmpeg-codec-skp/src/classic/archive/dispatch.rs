@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! MFC class instantiation, persistent-id assignment, and slot wiring for classic `CArchive`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::classic::objects::{
@@ -216,7 +218,7 @@ impl Archive<'_, '_> {
                 Ok(())
             }
             "CThumbnail" => {
-                self.skipped.component_thumbnails += 1;
+                self.add_skipped(|s| &mut s.component_thumbnails, 1)?;
                 self.replace_obj(slot, RawObject::Thumbnail);
                 if self.major < 4 {
                     self.skip(129)?;
@@ -287,7 +289,7 @@ impl Archive<'_, '_> {
                 Ok(())
             }
             "CRelationship" => {
-                self.skipped.relationships += 1;
+                self.add_skipped(|s| &mut s.relationships, 1)?;
                 self.replace_obj(slot, RawObject::Relationship);
                 self.push_preamble_then(slot, true, PreambleNext::Relationship)
             }
@@ -385,12 +387,12 @@ impl Archive<'_, '_> {
                 self.push_preamble_then(slot, true, PreambleNext::DimensionRadial)
             }
             "CPolyline3d" => {
-                self.skipped.polylines += 1;
+                self.add_skipped(|s| &mut s.polylines, 1)?;
                 self.replace_obj(slot, RawObject::Polyline3d);
                 self.push_preamble_then(slot, true, PreambleNext::Polyline3d)
             }
             "CBackgroundImage" => {
-                self.skipped.background_images += 1;
+                self.add_skipped(|s| &mut s.background_images, 1)?;
                 self.replace_obj(slot, RawObject::BackgroundImage);
                 self.push_preamble_then(slot, false, PreambleNext::BackgroundImage)
             }
@@ -469,7 +471,7 @@ impl Archive<'_, '_> {
                 self.push_preamble_then(slot, true, PreambleNext::ViewPage)
             }
             "CWatermark" => {
-                self.skipped.watermarks += 1;
+                self.add_skipped(|s| &mut s.watermarks, 1)?;
                 self.replace_obj(slot, RawObject::Watermark);
                 self.push_preamble_then(slot, false, PreambleNext::Watermark)
             }
@@ -479,7 +481,7 @@ impl Archive<'_, '_> {
                 let zlen = self.u32()?;
                 let len = self.check_count(zlen, 1, "CSchemaZipFile zip payload")?;
                 self.skip(len)?;
-                self.skipped.schema_payloads += 1;
+                self.add_skipped(|s| &mut s.schema_payloads, 1)?;
                 self.replace_obj(
                     slot,
                     RawObject::SchemaZipFile {

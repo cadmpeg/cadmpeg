@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact non-null compact indices and bounded counted-lane members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
     Direct(u8),
@@ -60,11 +62,12 @@ impl CompactIndexAtom {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("index raw token: invalid non-null compact encoding")?;
-        if atom.raw().len() != raw.len() || atom.value() != value {
-            return Err("index/raw token: value or width mismatch");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
+            "index raw token: invalid non-null compact encoding",
+            "index/raw token: value or width mismatch",
+        )
     }
 }
 
@@ -84,6 +87,63 @@ impl<T> CompactIndexTarget<T> {
             target: resolve(self.atom)?,
         })
     }
+
+    pub(crate) fn positioned<O>(&self, offset: O) -> PositionedIndex<'_, T, O> {
+        PositionedIndex {
+            atom: self.atom,
+            target: &self.target,
+            offset,
+        }
+    }
+}
+
+pub(crate) fn try_resolve_array<U, const N: usize>(
+    items: [CompactIndexTarget<()>; N],
+    mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
+) -> Option<[CompactIndexTarget<U>; N]> {
+    let mut out = Vec::with_capacity(N);
+    for item in items {
+        out.push(item.try_resolve(&mut resolve)?);
+    }
+    out.try_into().ok()
+}
+
+pub(crate) trait CheckedOffset: Copy {
+    fn checked_add_u16(self, n: u16) -> Option<Self>;
+}
+
+impl CheckedOffset for usize {
+    fn checked_add_u16(self, n: u16) -> Option<Self> {
+        self.checked_add(usize::from(n))
+    }
+}
+
+impl CheckedOffset for u64 {
+    fn checked_add_u16(self, n: u16) -> Option<Self> {
+        self.checked_add(u64::from(n))
+    }
+}
+
+pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset + 'a>(
+    items: &'a [Item],
+    offset: O,
+    width: fn(&Item) -> u8,
+    build: fn(&'a Item, O) -> Out,
+) -> impl Iterator<Item = Out> + Clone + 'a {
+    items.iter().scan(offset, move |cursor, item| {
+        let current = *cursor;
+        *cursor = cursor.checked_add_u16(u16::from(width(item)))?;
+        Some(build(item, current))
+    })
+}
+
+pub(crate) fn compact_targets_byte_len<'a, T: 'a>(
+    items: impl IntoIterator<Item = Option<&'a CompactIndexTarget<T>>>,
+) -> u16 {
+    items
+        .into_iter()
+        .map(|slot| slot.map_or(1, |t| u16::from(t.atom.byte_len())))
+        .sum()
 }
 
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {
@@ -111,7 +171,7 @@ impl ExtendedCompactIndex {
     }
 
     pub(crate) fn value(self) -> u32 {
-        u32::from(self.0[0] - 0x80) * 256 + u32::from(self.0[1])
+        (u32::from(self.0[0] & 0x7f) << 8) | u32::from(self.0[1])
     }
 
     pub(crate) fn raw(&self) -> &[u8; 2] {
@@ -119,11 +179,12 @@ impl ExtendedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: [u8; 2]) -> Result<Self, &'static str> {
-        let index = Self::read(&raw).ok_or("invalid two-byte compact index")?;
-        if index.value() != value {
-            return Err("index/raw token: value mismatch");
-        }
-        Ok(index)
+        super::check_wire(
+            Self::read(&raw),
+            |i| i.value() == value,
+            "invalid two-byte compact index",
+            "index/raw token: value mismatch",
+        )
     }
 }
 
@@ -146,11 +207,12 @@ impl WrappedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: u32) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("invalid wrapped compact index")?;
-        if atom.value() != value {
-            return Err("index/raw word: value mismatch");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::read(raw),
+            |a| a.value() == value,
+            "invalid wrapped compact index",
+            "index/raw word: value mismatch",
+        )
     }
 }
 
@@ -182,15 +244,11 @@ impl LocatedCompactIndex {
         })
     }
     pub(super) fn read_array<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[Self; N]> {
-        (0..N)
-            .map(|_| {
-                let token = Self::read(bytes, *at)?;
-                *at += token.atom.raw().len();
-                Some(token)
-            })
-            .collect::<Option<Vec<_>>>()?
-            .try_into()
-            .ok()
+        super::read_fixed_array(bytes, at, |bytes, offset| {
+            let token = Self::read(bytes, offset)?;
+            let width = token.atom.raw().len();
+            Some((token, width))
+        })
     }
 }
 
@@ -220,11 +278,17 @@ pub(crate) struct CountedIndexMembers<T, const RESERVED: u8 = 2>(Vec<T>, u8);
 
 impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
     pub(crate) fn new(members: Vec<T>) -> Result<Self, &'static str> {
-        if !(1..=usize::from(u8::MAX - RESERVED)).contains(&members.len()) {
+        let max_len = u8::MAX
+            .checked_sub(RESERVED)
+            .ok_or("members: must be nonempty and fit the declared byte count")?;
+        if !(1..=usize::from(max_len)).contains(&members.len()) {
             return Err("members: must be nonempty and fit the declared byte count");
         }
-        let count = u8::try_from(members.len() + usize::from(RESERVED))
-            .map_err(|_| "members: must be nonempty and fit the declared byte count")?;
+        let count = members
+            .len()
+            .checked_add(usize::from(RESERVED))
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or("members: must be nonempty and fit the declared byte count")?;
         Ok(Self(members, count))
     }
 
@@ -238,6 +302,20 @@ impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
 
     pub(crate) fn map<U>(self, f: impl FnMut(T) -> U) -> CountedIndexMembers<U, RESERVED> {
         CountedIndexMembers(self.0.into_iter().map(f).collect(), self.1)
+    }
+
+    pub(super) fn map_indexed<U>(
+        self,
+        mut f: impl FnMut(usize, T) -> U,
+    ) -> CountedIndexMembers<U, RESERVED> {
+        CountedIndexMembers(
+            self.0
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| f(i, item))
+                .collect(),
+            self.1,
+        )
     }
 
     pub(super) fn try_map<U>(

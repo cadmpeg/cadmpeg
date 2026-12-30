@@ -474,6 +474,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
         segments: Some(FeatureSegmentTable {
             offset: 20,
             ..crate::test_support::segment_table(vec![FeatureSegment {
+                construction: false,
                 kind: FeatureSegmentKind::Line([8, 9]),
                 directions: [None; 3],
                 center_id: None,
@@ -578,6 +579,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
 #[test]
 fn resolves_section_frame_from_two_generated_arc_cylinders() {
     let segment = |external_id, center_id| FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Arc([0; 2]),
         directions: [None; 3],
         center_id: Some(center_id),
@@ -738,6 +740,7 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
 #[test]
 fn resolves_section_frame_from_complete_generated_planar_prism() {
     let line = |external_id, point_ids| FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Line(point_ids),
         directions: [None; 3],
         center_id: None,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Palette indices and exact normalized color atoms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -131,16 +133,11 @@ impl ColorComponent {
 }
 
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {
-    (0..3)
-        .map(|_| {
-            let offset = *at;
-            let component = ColorComponent::read(bytes.get(offset..)?)?;
-            *at += component.raw().len();
-            Some((component, offset))
-        })
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()
+    super::read_fixed_array(bytes, at, |bytes, offset| {
+        let component = ColorComponent::read(bytes.get(offset..)?)?;
+        let width = component.raw().len();
+        Some(((component, offset), width))
+    })
 }
 
 fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
@@ -149,7 +146,9 @@ fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
         return None;
     }
     let end = offset.checked_add(byte_len)?;
-    let text = bytes.get(offset + 1..end)?.strip_suffix(&[0])?;
+    let text = bytes
+        .get(offset.checked_add(1_usize)?..end)?
+        .strip_suffix(&[0])?;
     if text.is_empty()
         || !text
             .iter()
@@ -167,14 +166,17 @@ impl<'a> ColorNameRosters<'a> {
         Self(
             memchr::memmem::find_iter(bytes, COLOR_NAME_ROSTER)
                 .map(|start| {
-                    let mut at = start + COLOR_NAME_ROSTER.len();
-                    let names = (0..COLOR_TABLE_ENTRY_COUNT)
-                        .map(|_| {
-                            let (name, width) = color_name_frame(bytes, at)?;
-                            at += width;
-                            Some(name)
-                        })
-                        .collect();
+                    let names = start
+                        .checked_add(COLOR_NAME_ROSTER.len())
+                        .and_then(|mut at| {
+                            (0..COLOR_TABLE_ENTRY_COUNT)
+                                .map(|_| {
+                                    let (name, width) = color_name_frame(bytes, at)?;
+                                    at = at.checked_add(width)?;
+                                    Some(name)
+                                })
+                                .collect()
+                        });
                     (start, names)
                 })
                 .collect(),
@@ -196,28 +198,29 @@ fn reversed_color_table_at<'a>(
     first: usize,
 ) -> Option<ColorTable<'a>> {
     let mut at = first;
-    let class = bytes.get(at..at + registry_token_at(bytes, at)?.width())?;
+    let class_end = at.checked_add(registry_token_at(bytes, at)?.width())?;
+    let class = bytes.get(at..class_end)?;
     let mut entry = |ordinal: usize| {
         let offset = at;
         if !bytes.get(at..)?.starts_with(class) {
             return None;
         }
-        at += class.len();
+        at = at.checked_add(class.len())?;
         let components = color_components(bytes, &mut at)?;
         if bytes.get(at)? != &0x05 {
             return None;
         }
-        let token = registry_token_at(bytes, at + 1)?;
+        let token = registry_token_at(bytes, at.checked_add(1_usize)?)?;
         let index = usize::try_from(token.value()).ok()?.checked_sub(1)?;
         if PALETTE_SIZE.checked_sub(ordinal) != Some(index) {
             return None;
         }
-        at += 1 + token.width();
+        at = at.checked_add(1_usize)?.checked_add(token.width())?;
         let name = rosters.name(first, index)?;
         if bytes.get(at) != Some(&0x01) {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1_usize)?;
         Some(ColorTableDefinition {
             name,
             components,
@@ -245,8 +248,9 @@ pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
     if anchors.peek().is_some() {
         let rosters = ColorNameRosters::read(bytes);
         for start in anchors {
-            if let Some(table) =
-                reversed_color_table_at(bytes, &rosters, start + COLOR_TABLE_ENTRIES.len())
+            if let Some(table) = start
+                .checked_add(COLOR_TABLE_ENTRIES.len())
+                .and_then(|first| reversed_color_table_at(bytes, &rosters, first))
             {
                 tables.push(table);
             }

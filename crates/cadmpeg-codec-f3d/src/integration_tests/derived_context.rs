@@ -19,9 +19,10 @@ use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
 use crate::test_support::assembly_fixture::{f3z_archive, redirections_json};
 use crate::test_support::record_archive::RecordArchive;
-use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+use crate::test_support::{lp_utf16, push_reference_u64};
 use crate::F3dCodec;
 use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
+use cadmpeg_test_support::bytes::push_lp;
 
 const RECORD: u32 = 470;
 const GUID: &str = "1111abcd-2222-4333-8444-555555555555";
@@ -47,7 +48,7 @@ fn record(name: &str, asset: &str, version: Option<&str>) -> Vec<u8> {
         body.extend_from_slice(&[1, 0, 0, 0, 0]);
         lp_utf16(&mut body, asset);
         body.push(0);
-        lp_ascii(&mut body, ROOT_TYPE);
+        push_lp(&mut body, ROOT_TYPE);
         lp_utf16(&mut body, GUID);
         body.push(1);
         lp_utf16(&mut body, GUID);

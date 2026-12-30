@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete assembly placement frames from the bounded part payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -260,7 +262,10 @@ pub(in crate::native) fn assembly_placements(
     let mut records = Vec::new();
     let mut refused = Vec::new();
     for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
-        let Some(candidate) = payload.child(start + relative, end) else {
+        let candidate_start = start
+            .checked_add(relative)
+            .ok_or_else(|| CodecError::malformed("NX placement frame offset overflow"))?;
+        let Some(candidate) = payload.child(candidate_start, end) else {
             continue;
         };
         let frame = match parse_frame_outcome(candidate) {

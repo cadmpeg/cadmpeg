@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft, pattern, split, thread, and legacy face resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::brep_source::{
     active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
@@ -8,6 +10,7 @@ use super::brep_source::{
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_SURFACE_RADIUS_E9};
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -350,6 +353,7 @@ pub(super) fn grouped_reference_face_candidate<S: BuildHasher>(
         || !crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(
             &operand.recipe_prefix_bytes,
         )
+        || precedes_closing_table(&operand.recipe_prefix_bytes)
     {
         return None;
     }
@@ -504,25 +508,25 @@ pub(super) fn cyclic_point_subsequence(
     };
     let matches_orientation = |reverse: bool| {
         let first = if reverse {
-            &candidate[candidate.len() - 1]
+            candidate.last()
         } else {
-            &candidate[0]
+            candidate.first()
+        };
+        let Some(first) = first else {
+            return false;
         };
         construction.iter().enumerate().any(|(start, point)| {
             if !coincident(first, point) {
                 return false;
             }
-            let mut cursor = start;
-            let limit = start + construction.len();
-            let mut step = |target: &cadmpeg_ir::math::Point3| {
-                while cursor < limit {
-                    cursor += 1;
-                    if coincident(target, &construction[cursor % construction.len()]) {
-                        return true;
-                    }
-                }
-                false
-            };
+            let mut next = construction
+                .iter()
+                .cycle()
+                .skip(start)
+                .skip(1)
+                .take(construction.len());
+            let mut step =
+                |target: &cadmpeg_ir::math::Point3| next.any(|point| coincident(target, point));
             if reverse {
                 candidate.iter().rev().skip(1).all(&mut step)
             } else {

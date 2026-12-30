@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
@@ -193,31 +195,14 @@ pub(crate) fn read(
             if parsed.prefix_word.is_some() {
                 omitted.push("the combine prefix word");
             }
-            let (mut member_facts, mut body_facts) = (false, false);
-            for reference in parsed.target.iter().chain(&parsed.tools) {
-                let group = match *reference {
-                    MeshReference::Local(group) => Some(group),
-                    MeshReference::TypedLocal {
-                        target,
-                        inline_type,
-                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
-                        Some(target)
-                    }
-                    _ => None,
-                };
-                if let Some(group) = group {
-                    let captured = records.group_body_references(ctx, group)?;
-                    member_facts |= captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0);
-                    body_facts |= captured.references.iter().any(|body| *body != 0);
-                }
-            }
-            if member_facts {
-                omitted.push("the combine group membership");
-            }
-            if body_facts {
-                omitted.push("the combine group body references");
-            }
+            push_omitted_group_facts(
+                ctx,
+                records,
+                parsed.target.iter().chain(&parsed.tools),
+                "the combine group membership",
+                "the combine group body references",
+                &mut omitted,
+            )?;
             out.omitted(scope, &omitted);
             continue;
         }
@@ -264,31 +249,14 @@ pub(crate) fn read(
             {
                 omitted.push("the plane-cut auxiliary controls");
             }
-            let (mut member_facts, mut body_facts) = (false, false);
-            for reference in parsed.references[..2].iter().flatten() {
-                let group = match *reference {
-                    MeshReference::Local(group) => Some(group),
-                    MeshReference::TypedLocal {
-                        target,
-                        inline_type,
-                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
-                        Some(target)
-                    }
-                    _ => None,
-                };
-                if let Some(group) = group {
-                    let captured = records.group_body_references(ctx, group)?;
-                    member_facts |= captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0);
-                    body_facts |= captured.references.iter().any(|body| *body != 0);
-                }
-            }
-            if member_facts {
-                omitted.push("the plane-cut group membership");
-            }
-            if body_facts {
-                omitted.push("the plane-cut group body references");
-            }
+            push_omitted_group_facts(
+                ctx,
+                records,
+                parsed.references[..2].iter().flatten(),
+                "the plane-cut group membership",
+                "the plane-cut group body references",
+                &mut omitted,
+            )?;
             out.omitted(scope, &omitted);
             continue;
         }
@@ -558,7 +526,10 @@ fn read_reference_slot<'a>(
     view: &mut View<'a>,
     field: &'static str,
 ) -> Result<MeshReference<'a>, MeshOperationFraming> {
-    let start = view.position() - view.start();
+    let start = view
+        .position()
+        .checked_sub(view.start())
+        .ok_or(MeshOperationFraming(field))?;
     let mut end = start;
     let reference = take_reference(view.window(), &mut end).ok_or(MeshOperationFraming(field))?;
     let at = view
@@ -566,7 +537,7 @@ fn read_reference_slot<'a>(
         .checked_add(end)
         .ok_or(MeshOperationFraming(field))?;
     view.seek(at).ok_or(MeshOperationFraming(field))?;
-    if end == start + 1 {
+    if Some(end) == start.checked_add(1) {
         return Ok(MeshReference::Null);
     }
     if let Some((target, inline_type)) = reference.into_local() {
@@ -745,11 +716,11 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     for _ in 0..2 {
         let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
             cursor.view.window(),
-            cursor.view.position(),
+            cursor.view.position().checked_sub(cursor.view.start())?,
             36..=36,
         )?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
-        cursor.view.seek(end)?;
+        cursor.view.seek(cursor.view.start().checked_add(end)?)?;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
 }
@@ -761,24 +732,19 @@ enum SourceRecord {
     Body,
 }
 
-struct ScopeCursor<'a>(View<'a>);
-
-impl ScopeCursor<'_> {
-    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        self.0.u32_le().ok_or(MeshOperationFraming(field))
-    }
-
-    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        self.0.u8().ok_or(MeshOperationFraming(field))
-    }
-}
-
 struct Cursor<'a> {
     view: View<'a>,
     deviations: Vec<(&'static str, u32)>,
 }
 
 impl<'a> Cursor<'a> {
+    fn new(view: View<'a>) -> Self {
+        Self {
+            view,
+            deviations: Vec::new(),
+        }
+    }
+
     fn at(
         bytes: &'a [u8],
         offset: usize,
@@ -786,10 +752,7 @@ impl<'a> Cursor<'a> {
     ) -> Result<Self, MeshOperationFraming> {
         let mut view = View::over_retained(bytes);
         view.seek(offset).ok_or(MeshOperationFraming(field))?;
-        Ok(Self {
-            view,
-            deviations: Vec::new(),
-        })
+        Ok(Self::new(view))
     }
 
     fn u8(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
@@ -804,17 +767,27 @@ impl<'a> Cursor<'a> {
         &mut self,
         field: &'static str,
     ) -> Result<Option<u32>, MeshOperationFraming> {
-        let start = self.view.position();
+        let start = self
+            .view
+            .position()
+            .checked_sub(self.view.start())
+            .ok_or(MeshOperationFraming(field))?;
         let mut at = start;
         let reference =
             take_reference(self.view.window(), &mut at).ok_or(MeshOperationFraming(field))?;
-        self.view.seek(at).ok_or(MeshOperationFraming(field))?;
-        if at == start + 1 {
+        let next = self
+            .view
+            .start()
+            .checked_add(at)
+            .ok_or(MeshOperationFraming(field))?;
+        self.view.seek(next).ok_or(MeshOperationFraming(field))?;
+        if Some(at) == start.checked_add(1) {
             return Ok(None);
         }
+        let expected_end = start.checked_add(header::LEN);
         reference
             .local()
-            .filter(|_| at == start + header::LEN)
+            .filter(|_| Some(at) == expected_end)
             .and_then(|(target, _)| u32::try_from(target).ok())
             .filter(|target| *target != 0)
             .map(Some)
@@ -826,20 +799,33 @@ impl<'a> Cursor<'a> {
             .ok_or(MeshOperationFraming(field))
     }
 
-    fn expect_u8(&mut self, field: &'static str, expected: u8) -> Result<(), MeshOperationFraming> {
-        let value = self.u8(field)?;
-        if value != expected {
-            self.deviations.push((field, u32::from(value)));
+    fn read_checked<T: CursorInt>(
+        &mut self,
+        field: &'static str,
+        valid: impl FnOnce(T) -> bool,
+    ) -> Result<T, MeshOperationFraming> {
+        let value = T::read(self, field)?;
+        if !valid(value) {
+            self.deviations.push((field, value.into()));
         }
+        Ok(value)
+    }
+
+    fn expect<T: CursorInt>(
+        &mut self,
+        field: &'static str,
+        expected: T,
+    ) -> Result<(), MeshOperationFraming> {
+        self.read_checked::<T>(field, |value| value == expected)?;
         Ok(())
     }
 
+    fn expect_u8(&mut self, field: &'static str, expected: u8) -> Result<(), MeshOperationFraming> {
+        self.expect(field, expected)
+    }
+
     fn boolean(&mut self, field: &'static str) -> Result<bool, MeshOperationFraming> {
-        let value = self.u8(field)?;
-        if value > 1 {
-            self.deviations.push((field, u32::from(value)));
-        }
-        Ok(value == 1)
+        Ok(self.read_checked(field, |value: u8| value <= 1)? == 1)
     }
 
     fn expect_u32(
@@ -847,12 +833,68 @@ impl<'a> Cursor<'a> {
         field: &'static str,
         expected: u32,
     ) -> Result<(), MeshOperationFraming> {
-        let value = self.u32(field)?;
-        if value != expected {
-            self.deviations.push((field, value));
-        }
-        Ok(())
+        self.expect(field, expected)
     }
+}
+
+trait CursorInt: Copy + PartialEq + Into<u32> {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming>;
+}
+
+impl CursorInt for u8 {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming> {
+        cursor.u8(field)
+    }
+}
+
+impl CursorInt for u32 {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming> {
+        cursor.u32(field)
+    }
+}
+
+struct RecordSpec {
+    label: &'static str,
+    type_guid: &'static str,
+    base_type_guid: &'static str,
+    module: &'static str,
+    version: Option<u32>,
+}
+
+fn push_omitted_group_facts<'a>(
+    ctx: &DecodeContext<'_>,
+    records: &MeshOperationRecords<'_>,
+    refs: impl IntoIterator<Item = &'a MeshReference<'a>>,
+    membership_label: &'static str,
+    body_label: &'static str,
+    omitted: &mut Vec<&'static str>,
+) -> Result<(), CodecError> {
+    let (mut member_facts, mut body_facts) = (false, false);
+    for reference in refs {
+        let group = match *reference {
+            MeshReference::Local(group) => Some(group),
+            MeshReference::TypedLocal {
+                target,
+                inline_type,
+            } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                Some(target)
+            }
+            _ => None,
+        };
+        if let Some(group) = group {
+            let captured = records.group_body_references(ctx, group)?;
+            member_facts |= captured.declared_count.is_some()
+                || captured.member_references.iter().any(|member| *member != 0);
+            body_facts |= captured.references.iter().any(|body| *body != 0);
+        }
+    }
+    if member_facts {
+        omitted.push(membership_label);
+    }
+    if body_facts {
+        omitted.push(body_label);
+    }
+    Ok(())
 }
 
 pub(crate) fn read_scope(
@@ -971,6 +1013,22 @@ pub(crate) struct MeshOperationRecords<'a> {
     registrations: cadmpeg_f3d_native::history_records::fast_map::FastMap<u64, Option<usize>>,
 }
 
+fn seek_source_list<'a>(
+    mut frame: View<'a>,
+    start_offset: usize,
+    field: &'static str,
+) -> Result<Cursor<'a>, MeshOperationFraming> {
+    if !zeros_in(frame.window(), member::ZERO_RUN_10..member::BODY_REFERENCE) {
+        return Err(MeshOperationFraming(field));
+    }
+    let at = frame
+        .start()
+        .checked_add(start_offset)
+        .ok_or(MeshOperationFraming(field))?;
+    frame.seek(at).ok_or(MeshOperationFraming(field))?;
+    Ok(Cursor::new(frame))
+}
+
 impl<'a> MeshOperationRecords<'a> {
     pub(crate) fn index(
         bytes: View<'a>,
@@ -1020,6 +1078,26 @@ impl<'a> MeshOperationRecords<'a> {
             "Fusion",
             Some(version),
         )
+    }
+
+    fn decode_record<T>(
+        &self,
+        index: u32,
+        spec: &RecordSpec,
+        parse: impl FnOnce(View<'a>) -> Result<Result<T, MeshOperationFraming>, CodecError>,
+    ) -> Result<Result<T, MeshOperationFraming>, CodecError> {
+        let record = match self.record(
+            index,
+            spec.label,
+            spec.type_guid,
+            spec.base_type_guid,
+            spec.module,
+            spec.version,
+        ) {
+            Ok(record) => record,
+            Err(error) => return Ok(Err(error)),
+        };
+        parse(record)
     }
 
     fn record(
@@ -1085,17 +1163,15 @@ impl<'a> MeshOperationRecords<'a> {
         self.record(record_index, field, guid, base, module, version)
     }
 
-    fn source_list_record(
+    fn source_list_cursor(
         &self,
         record_index: u32,
+        start_offset: usize,
         field: &'static str,
         source: SourceRecord,
-    ) -> Result<&'a [u8], MeshOperationFraming> {
-        let record = self.source_record(record_index, field, source)?.window();
-        if !zeros_in(record, member::ZERO_RUN_10..member::BODY_REFERENCE) {
-            return Err(MeshOperationFraming(field));
-        }
-        Ok(record)
+    ) -> Result<Cursor<'a>, MeshOperationFraming> {
+        let frame = self.source_record(record_index, field, source)?;
+        seek_source_list(frame, start_offset, field)
     }
 
     pub(crate) fn group_body_references(
@@ -1111,16 +1187,15 @@ impl<'a> MeshOperationRecords<'a> {
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            let record =
-                match self.source_list_record(group, "source group record", SourceRecord::Group) {
-                    Ok(record) => record,
-                    Err(error) => return Ok(Err(error)),
-                };
-            let mut cursor =
-                match Cursor::at(record, group::MEMBER_COUNT, "source group member count") {
-                    Ok(cursor) => cursor,
-                    Err(error) => return Ok(Err(error)),
-                };
+            let mut cursor = match self.source_list_cursor(
+                group,
+                group::MEMBER_COUNT,
+                "source group record",
+                SourceRecord::Group,
+            ) {
+                Ok(cursor) => cursor,
+                Err(error) => return Ok(Err(error)),
+            };
             let declared = match cursor.u32("source group member count") {
                 Ok(declared) => declared,
                 Err(error) => return Ok(Err(error)),
@@ -1158,15 +1233,11 @@ impl<'a> MeshOperationRecords<'a> {
                 };
                 *member = index;
                 let read = (|| -> Result<_, MeshOperationFraming> {
-                    let record = self.source_list_record(
+                    let mut cursor = self.source_list_cursor(
                         index,
+                        member::BODY_REFERENCE,
                         "source member record",
                         SourceRecord::Member,
-                    )?;
-                    let mut cursor = Cursor::at(
-                        record,
-                        member::BODY_REFERENCE,
-                        "source member body reference",
                     )?;
                     let body = cursor.reference("source member body reference")?;
                     Ok((body, selection_words(&mut cursor)))

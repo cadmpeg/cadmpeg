@@ -214,3 +214,288 @@ fn a_face_label_of_a_plane_selects_the_plane_feature() {
     assert_eq!(select("GSMPlane"), [plane]);
     assert_eq!(select("GSMPoint"), []);
 }
+
+#[test]
+fn rect_pattern_three_part_key_copies_owned_hole_wire_face() {
+    const HOLE: u8 = 70;
+    const OTHER_HOLE: u8 = 71;
+    const WIRE_CHILD: u8 = 72;
+    const OTHER_WIRE: u8 = 77;
+    const LINE_DIR: u8 = 73;
+    const PAT: u8 = 74;
+    const PAT_AMBIG: u8 = 75;
+    const PAT_PAD: u8 = 76;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(LINE_DIR, "GSMLine"),
+        NamedEntity::new(HOLE, "Hole"),
+        NamedEntity::new(OTHER_HOLE, "Hole"),
+        NamedEntity::new(WIRE_CHILD, "Skt2DWire").owned_by(HOLE),
+        NamedEntity::new(OTHER_WIRE, "Skt2DWire").owned_by(OTHER_HOLE),
+        NamedEntity::new(PAT, "RectPattern")
+            .one("Item", HOLE)
+            .one("Line1", LINE_DIR),
+        NamedEntity::new(PAT_AMBIG, "RectPattern")
+            .list("ListSpec", &[HOLE, OTHER_HOLE])
+            .one("Line1", LINE_DIR),
+        NamedEntity::new(PAT_PAD, "RectPattern")
+            .one("Item", PAD)
+            .one("Line1", LINE_DIR),
+    ]);
+    let stream = named_part(
+        &[
+            PAD, HOLE, OTHER_HOLE, PAT, PAT_AMBIG, PAT_PAD, DRAFT, FILLET, PATTERN,
+        ],
+        records,
+    );
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let mut st = stated();
+    for entity in [HOLE, OTHER_HOLE, PAT, PAT_AMBIG, PAT_PAD] {
+        st.features.insert(u32::from(entity), id(entity));
+    }
+    let hole = id(HOLE);
+    let pat = id(PAT);
+    let wire_cell = Rc::new(Cell::Element(None));
+    let key_0 = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "key:0").expect("key:0");
+    let expected = TopoName::Instance {
+        feature: pat,
+        instance: InstanceIndex(vec![1]),
+        of: Box::new(generated(
+            NameKind::Face,
+            &hole,
+            Some(GenerationRole::Other(key_0)),
+            None,
+        )),
+    };
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        // Positive: "0-1-0" with unique Hole seed owning the Skt2DWire child.
+        let cell = names
+            .cell(
+                u32::from(PAT),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("three-part hole wire pattern copy resolves");
+        let Cell::Entity(entity) = cell.as_ref() else {
+            panic!("expected entity");
+        };
+        assert!(!entity.assumed);
+        assert!(!entity.partial);
+        assert_eq!(entity.nodes, 2);
+        assert_eq!(entity.depth, 2);
+        assert_eq!(entity.name, expected);
+
+        // Negative: zero step "0-0-0" is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT),
+                "0-0-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: ambiguous seeds are rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT_AMBIG),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: non-Hole seed is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT_PAD),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: Skt2DWire owned by a different Hole is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(OTHER_WIRE))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+    });
+}
+
+#[test]
+fn gsmloft_with_multiple_sketch_elements_generates_partial_unassumed_face() {
+    const LOFT: u8 = 70;
+    const SK_A: u8 = 71;
+    const SK_B: u8 = 72;
+    const EDGE_SRC: u8 = 73;
+    const PRIOR: u8 = 74;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(LOFT, "GSMLoft"),
+        NamedEntity::new(SK_A, "PRTSketch"),
+        NamedEntity::new(SK_B, "PRTSketch"),
+        NamedEntity::new(EDGE_SRC, "FeatureWIREREDGE"),
+        NamedEntity::new(PRIOR, "Pad"),
+    ]);
+    let stream = named_part(
+        &[
+            PAD, LOFT, SK_A, SK_B, EDGE_SRC, PRIOR, DRAFT, FILLET, PATTERN,
+        ],
+        records,
+    );
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let loft = id(LOFT);
+    let prior = id(PRIOR);
+    let mut st = stated();
+    st.features.insert(u32::from(LOFT), loft.clone());
+    st.features.insert(u32::from(PRIOR), prior.clone());
+    let elem = |sk: u8, ent: u32| {
+        Rc::new(Cell::Element(Some(Element {
+            sketch: u32::from(sk),
+            entity: ent,
+            pick: SketchPick {
+                sketch: cadmpeg_ir::design::ids::SketchId::mint(format!("catia:outer:sketch#{sk}"))
+                    .expect("sketch id"),
+                target: PickTarget::SketchEntity(
+                    SketchEntityId::mint(format!("catia:outer:sketch-entity#{ent}"))
+                        .expect("entity id"),
+                ),
+            },
+        })))
+    };
+    let el_a = elem(SK_A, 100);
+    let el_b = elem(SK_B, 101);
+    let el_missing = Rc::new(Cell::Element(None));
+    let edge_ok = Rc::new(Cell::Entity(Entity {
+        name: generated(NameKind::Edge, &prior, None, None),
+        origin: generated(NameKind::Edge, &prior, None, None),
+        kind: Some(NameKind::Edge),
+        partial: false,
+        assumed: false,
+        nodes: 1,
+        depth: 1,
+    }));
+    let face_assumed = Rc::new(Cell::Entity(Entity {
+        name: generated(NameKind::Face, &prior, None, None),
+        origin: generated(NameKind::Face, &prior, None, None),
+        kind: Some(NameKind::Face),
+        partial: true,
+        assumed: true,
+        nodes: 1,
+        depth: 1,
+    }));
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        // Two decoded sketch elements -> partial, unassumed generated face.
+        let two = names
+            .cell(
+                u32::from(LOFT),
+                "",
+                &[&el_a, &el_b],
+                &[Some(u32::from(SK_A)), Some(u32::from(SK_B))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("two-section loft face");
+        assert!(matches!(
+            two.as_ref(),
+            Cell::Entity(Entity {
+                kind: Some(NameKind::Face),
+                partial: true,
+                assumed: false,
+                name,
+                ..
+            }) if *name == generated(NameKind::Face, &loft, None, None)
+        ));
+        // Sketch elements plus unassumed edge entity -> partial, unassumed generated face.
+        let mixed = names
+            .cell(
+                u32::from(LOFT),
+                "",
+                &[&el_a, &el_missing, &edge_ok],
+                &[
+                    Some(u32::from(SK_A)),
+                    Some(u32::from(SK_B)),
+                    Some(u32::from(EDGE_SRC)),
+                ],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("mixed loft face");
+        assert!(matches!(
+            mixed.as_ref(),
+            Cell::Entity(Entity {
+                kind: Some(NameKind::Face),
+                partial: true,
+                assumed: false,
+                ..
+            })
+        ));
+        // Negative: assumed source face falls back to partly (assumed).
+        let with_assumed = names
+            .cell(
+                u32::from(LOFT),
+                "",
+                &[&el_a, &face_assumed],
+                &[Some(u32::from(SK_A)), Some(u32::from(PRIOR))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("assumed-source loft fallback");
+        assert!(matches!(
+            with_assumed.as_ref(),
+            Cell::Entity(Entity { assumed: true, .. })
+        ));
+        // Negative: all unindexed elements fall back to partly (assumed).
+        let no_decoded = names
+            .cell(
+                u32::from(LOFT),
+                "",
+                &[&el_missing, &el_missing],
+                &[Some(u32::from(SK_A)), Some(u32::from(SK_B))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("unindexed loft fallback");
+        assert!(matches!(
+            no_decoded.as_ref(),
+            Cell::Entity(Entity { assumed: true, .. })
+        ));
+    });
+}

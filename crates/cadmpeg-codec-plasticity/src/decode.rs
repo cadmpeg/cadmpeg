@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plasticity `.plasticity` document decode.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,7 +142,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_core::nonblank_const!("plasticity.failed_items"),
                 body_outcome.failed_items.to_string(),
             );
-            apply_manifest_scene(manifest, &body_outcome.bodies_by_item, &mut ir, &mut losses);
+            apply_manifest_scene(manifest, &body_outcome.bodies_by_item, &mut ir, &mut losses)?;
         }
     }
 
@@ -360,22 +361,29 @@ fn record_manifest_attributes(
     }
 }
 
+fn inc_ref_count(count: &mut usize) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Plasticity scene reference count overflow"))?;
+    Ok(())
+}
+
 fn apply_manifest_scene(
     manifest: &Manifest,
     bodies_by_item: &BTreeMap<usize, Vec<BodyId>>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     let mut parent_by_node: BTreeMap<usize, usize> = BTreeMap::new();
     let mut invalid_refs = 0usize;
     for (group_idx, group) in manifest.groups.iter().enumerate() {
         for &child in &group.children {
             if child >= manifest.nodes.len() {
-                invalid_refs += 1;
+                inc_ref_count(&mut invalid_refs)?;
                 continue;
             }
             if parent_by_node.insert(child, group_idx).is_some() {
-                invalid_refs += 1;
+                inc_ref_count(&mut invalid_refs)?;
             }
         }
     }
@@ -384,14 +392,14 @@ fn apply_manifest_scene(
     for (node_idx, node) in manifest.nodes.iter().enumerate() {
         if let Some(group_idx) = node.group {
             if group_idx >= manifest.groups.len() {
-                invalid_refs += 1;
+                inc_ref_count(&mut invalid_refs)?;
                 continue;
             }
             group_node_by_group.entry(group_idx).or_insert(node_idx);
         }
         if let Some(item_idx) = node.item {
             if item_idx >= manifest.items.len() {
-                invalid_refs += 1;
+                inc_ref_count(&mut invalid_refs)?;
             }
         }
     }
@@ -473,7 +481,7 @@ fn apply_manifest_scene(
                         app_id.clone(),
                     ));
                 } else {
-                    invalid_refs += 1;
+                    inc_ref_count(&mut invalid_refs)?;
                 }
             }
         }
@@ -544,6 +552,7 @@ fn apply_manifest_scene(
         root_def.units = units;
         ir.model.product_definitions.push(root_def);
     }
+    Ok(())
 }
 
 fn has_group_cycle(
@@ -555,15 +564,16 @@ fn has_group_cycle(
     let mut visited = BTreeSet::new();
     visited.insert(start);
     let mut cur = Some(first_parent);
-    let mut depth = 0usize;
-    while let Some(g) = cur {
-        if !visited.insert(g) || depth >= MAX_GROUP_DEPTH {
+    for _ in 0..MAX_GROUP_DEPTH {
+        let Some(g) = cur else {
+            return false;
+        };
+        if !visited.insert(g) {
             return true;
         }
-        depth += 1;
         cur = group_node_by_group
             .get(&g)
             .and_then(|node_idx| parent_by_node.get(node_idx).copied());
     }
-    false
+    cur.is_some()
 }

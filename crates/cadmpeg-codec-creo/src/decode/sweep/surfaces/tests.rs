@@ -1105,6 +1105,7 @@ fn duplicate_and_ambiguous_saved_entities_do_not_emit_extrusion_surface_conflict
         if duplicate_segment_ext {
             definition.segments = Some(crate::test_support::segment_table(vec![
                 crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Line([10, 11]),
                     directions: [None; 3],
                     center_id: None,
@@ -1117,6 +1118,7 @@ fn duplicate_and_ambiguous_saved_entities_do_not_emit_extrusion_surface_conflict
                     offset: 1,
                 },
                 crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Line([12, 13]),
                     directions: [None; 3],
                     center_id: None,

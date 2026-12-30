@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of carrier intersection curves and NURBS boundary curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use std::collections::BTreeSet;
 
@@ -617,11 +619,10 @@ impl Isoline {
             [nurbs.u_degree(), nurbs.v_degree()],
             [nurbs.u_count(), nurbs.v_count()],
         );
-        for (fixed_axis, knots, fixed) in [
-            (SurfaceParameterAxis::U, nurbs.u_knots(), 0),
-            (SurfaceParameterAxis::V, nurbs.v_knots(), 1),
+        for (fixed_axis, knots, fixed, running) in [
+            (SurfaceParameterAxis::U, nurbs.u_knots(), 0_usize, 1_usize),
+            (SurfaceParameterAxis::V, nurbs.v_knots(), 1_usize, 0_usize),
         ] {
-            let running = 1 - fixed;
             let (Some([lower, upper]), Ok(count)) = (
                 nurbs_domain_knots(degrees[fixed], knots, counts[fixed]),
                 u32::try_from(samples.len()),
@@ -787,10 +788,10 @@ fn endpoint_nurbs_isoline_curve(
     let interior = |side: usize, along: usize| {
         let [start, end] = sides[side].map(|at| at[along]);
         (1..=INTERIOR_STEPS).map(move |step| {
-            start + f64::from(step) / f64::from(INTERIOR_STEPS + 1) * (end - start)
+            start + f64::from(step) / (f64::from(INTERIOR_STEPS) + 1.0) * (end - start)
         })
     };
-    let (isoline, side) = match [
+    let (isoline, other_side) = match [
         Isoline::followed_by(ctx, &ends, surfaces, 0)?,
         Isoline::followed_by(ctx, &ends, surfaces, 1)?,
     ] {
@@ -802,17 +803,20 @@ fn endpoint_nurbs_isoline_curve(
                 .agrees_with(ctx, &second, between)?
                 .then_some(first.curve));
         }
-        [Some(isoline), None] => (isoline, 0),
-        [None, Some(isoline)] => (isoline, 1),
+        [Some(isoline), None] => (isoline, 1_usize),
+        [None, Some(isoline)] => (isoline, 0_usize),
         [None, None] => return Ok(None),
     };
+    let side = 1_usize
+        .checked_sub(other_side)
+        .ok_or_else(|| CodecError::malformed("Creo isoline side index overflows"))?;
     let Some(SurfaceGeometry::Solved(
         other @ (SolvedSurfaceGeometry::Plane(_)
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Cone(_)
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_)),
-    )) = surfaces[1 - side]
+    )) = surfaces[other_side]
     else {
         return Ok(None);
     };
@@ -1042,13 +1046,19 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         if !matches!(kind, NurbsBoundaryKind::SampledIsoline) {
             result.endpoint_witnesses.insert(id);
         }
+        let increment = |count: &mut usize| -> Result<(), CodecError> {
+            *count = count.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Creo NURBS boundary curve count overflows")
+            })?;
+            Ok(())
+        };
         match kind {
-            NurbsBoundaryKind::ExtrusionPlane => result.extrusion_plane_count += 1,
+            NurbsBoundaryKind::ExtrusionPlane => increment(&mut result.extrusion_plane_count)?,
             NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
-                result.extrusion_plane_section_generator_count += 1;
+                increment(&mut result.extrusion_plane_section_generator_count)?;
             }
             NurbsBoundaryKind::SharedExtrusionGenerator => {
-                result.shared_extrusion_generator_count += 1;
+                increment(&mut result.shared_extrusion_generator_count)?;
             }
             NurbsBoundaryKind::SampledIsoline => {}
         }

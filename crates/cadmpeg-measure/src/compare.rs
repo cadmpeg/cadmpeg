@@ -36,6 +36,29 @@ use classes::{classes, Class};
 use fallback::{fallback_pairs, Unpaired};
 use rows::{body_rows, document_rows, Context};
 
+/// Combined error tolerance for comparing `actual` and `expected` with
+/// `relative_floor` times the largest of `|actual|`, `|expected|`, and `scale`.
+#[must_use]
+pub fn comparison_tolerance(
+    (actual, actual_error): (f64, f64),
+    (expected, expected_error): (f64, f64),
+    scale: f64,
+    relative_floor: f64,
+) -> f64 {
+    actual_error + expected_error + relative_floor * actual.abs().max(expected.abs()).max(scale)
+}
+
+/// Whether `actual` and `expected` agree within [`comparison_tolerance`].
+#[must_use]
+pub fn values_agree(
+    actual: (f64, f64),
+    expected: (f64, f64),
+    scale: f64,
+    relative_floor: f64,
+) -> bool {
+    (actual.0 - expected.0).abs() <= comparison_tolerance(actual, expected, scale, relative_floor)
+}
+
 /// Options of an ID-free comparison.
 #[derive(Debug, Clone, Copy)]
 pub struct CompareOptions {

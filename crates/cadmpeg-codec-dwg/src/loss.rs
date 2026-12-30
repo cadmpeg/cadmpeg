@@ -15,6 +15,43 @@ pub(crate) enum DwgLossCode {
     BodyScanCapped,
     ObjectsPending,
     AcisStoragePending,
+    AcisStorageMalformed,
+    AcisStorageOtherRecord,
+    AcisDecodeFailed,
+    AcisDecodePartial,
+    AcisScaleUnapplied,
+    SolidEmpty,
+    SolidHistoryNotTransferred,
+    AssocSurfaceNotTransferred,
+    HeaderUnreadable,
+    ClassesUnreadable,
+    HandleMapUnreadable,
+    HandleMapFallback,
+    ObjectRecordMalformed,
+    ObjectRecordUnconsumed,
+    ObjectTypeUnparsed,
+    HandleDangling,
+    OwnerCycle,
+    UnitsUnstated,
+    CurveOwnerUnmapped,
+    CurveEntityInvalid,
+    CurveRayUnbounded,
+    CurveXlineUnbounded,
+    CurveThicknessNotExtruded,
+    CurveWidthNotTransferred,
+    CurveSplineFitToleranceNotReplicated,
+    MlineFillNotTransferred,
+    WipeoutMaskNotTransferred,
+    MeshSubdFallbackToTessellation,
+    MeshSubentOverridesNotTransferred,
+    HatchFillNotTransferred,
+    XrefUnresolved,
+    BlockCycle,
+    ViewportLayerFreezeNotApplied,
+    DimensionMeasurementMismatch,
+    ProxyGraphicsMalformed,
+    ProxyGraphicsUnsupported,
+    PointCloudExternal,
 }
 }
 
@@ -41,6 +78,112 @@ impl DwgLossCode {
             Self::AcisStoragePending => (
                 "acis-storage.decode-pending",
                 LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::AcisStorageMalformed => (
+                "acis-storage.malformed",
+                LossTaxonomy::MissingGeometryStream,
+            ),
+            Self::AcisStorageOtherRecord => (
+                "acis-storage.other-record",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AcisDecodeFailed => ("acis.decode-failed", LossTaxonomy::GeometryNotTransferred),
+            Self::AcisDecodePartial => {
+                ("acis.decode-partial", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::AcisScaleUnapplied => {
+                ("acis.scale-unapplied", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::SolidEmpty => ("solid.empty", LossTaxonomy::GeometryNotTransferred),
+            Self::SolidHistoryNotTransferred => (
+                "solid-history.not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::AssocSurfaceNotTransferred => (
+                "assoc-surface.not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::HeaderUnreadable => ("header.unreadable", LossTaxonomy::MetadataNotTransferred),
+            Self::ClassesUnreadable => ("classes.unreadable", LossTaxonomy::MetadataNotTransferred),
+            Self::HandleMapUnreadable => {
+                ("handle-map.unreadable", LossTaxonomy::MissingGeometryStream)
+            }
+            Self::HandleMapFallback => ("handle-map.fallback", LossTaxonomy::DecodeDiagnostic),
+            Self::ObjectRecordMalformed => (
+                "object.record-malformed",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ObjectRecordUnconsumed => {
+                ("object.record-unconsumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::ObjectTypeUnparsed => (
+                "object.type-unparsed",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::HandleDangling => ("handle.dangling", LossTaxonomy::DecodeDiagnostic),
+            Self::OwnerCycle => ("owner.cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::UnitsUnstated => ("units.unstated", LossTaxonomy::MetadataNotTransferred),
+            Self::CurveOwnerUnmapped => (
+                "curves.owner-unmapped",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::CurveEntityInvalid => {
+                ("curves.entity-invalid", LossTaxonomy::SourceTopologyInvalid)
+            }
+            Self::CurveRayUnbounded => ("curves.ray-unbounded", LossTaxonomy::DecodeDiagnostic),
+            Self::CurveXlineUnbounded => ("curves.xline-unbounded", LossTaxonomy::DecodeDiagnostic),
+            Self::CurveThicknessNotExtruded => (
+                "curves.thickness-not-extruded",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::CurveWidthNotTransferred => (
+                "curves.width-not-transferred",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::CurveSplineFitToleranceNotReplicated => (
+                "curves.spline-fit-tol-not-replicated",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::MlineFillNotTransferred => (
+                "mline.fill-not-transferred",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::WipeoutMaskNotTransferred => (
+                "wipeout.mask-not-transferred",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::MeshSubdFallbackToTessellation => {
+                ("mesh.subd-fallback", LossTaxonomy::SubdOmitted)
+            }
+            Self::MeshSubentOverridesNotTransferred => (
+                "mesh.subent-overrides-not-transferred",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::HatchFillNotTransferred => (
+                "hatch.fill-not-transferred",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::XrefUnresolved => ("xref.unresolved", LossTaxonomy::AssemblyComponentsExternal),
+            Self::BlockCycle => ("block.cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::ViewportLayerFreezeNotApplied => (
+                "viewport.layer-freeze-not-applied",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::DimensionMeasurementMismatch => (
+                "dimension.measurement-mismatch",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ProxyGraphicsMalformed => (
+                "proxy-graphics.malformed",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::ProxyGraphicsUnsupported => (
+                "proxy-graphics.unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::PointCloudExternal => (
+                "point-cloud.external-unembedded",
+                LossTaxonomy::AssetNotTransferred,
             ),
         }
     }
@@ -78,6 +221,97 @@ mod tests {
             (
                 DwgLossCode::AcisStoragePending,
                 "acis-storage.decode-pending",
+            ),
+            (DwgLossCode::AcisStorageMalformed, "acis-storage.malformed"),
+            (
+                DwgLossCode::AcisStorageOtherRecord,
+                "acis-storage.other-record",
+            ),
+            (DwgLossCode::AcisDecodeFailed, "acis.decode-failed"),
+            (DwgLossCode::AcisDecodePartial, "acis.decode-partial"),
+            (DwgLossCode::AcisScaleUnapplied, "acis.scale-unapplied"),
+            (DwgLossCode::SolidEmpty, "solid.empty"),
+            (
+                DwgLossCode::SolidHistoryNotTransferred,
+                "solid-history.not-transferred",
+            ),
+            (
+                DwgLossCode::AssocSurfaceNotTransferred,
+                "assoc-surface.not-transferred",
+            ),
+            (DwgLossCode::HeaderUnreadable, "header.unreadable"),
+            (DwgLossCode::ClassesUnreadable, "classes.unreadable"),
+            (DwgLossCode::HandleMapUnreadable, "handle-map.unreadable"),
+            (DwgLossCode::HandleMapFallback, "handle-map.fallback"),
+            (
+                DwgLossCode::ObjectRecordMalformed,
+                "object.record-malformed",
+            ),
+            (
+                DwgLossCode::ObjectRecordUnconsumed,
+                "object.record-unconsumed",
+            ),
+            (DwgLossCode::ObjectTypeUnparsed, "object.type-unparsed"),
+            (DwgLossCode::HandleDangling, "handle.dangling"),
+            (DwgLossCode::OwnerCycle, "owner.cycle"),
+            (DwgLossCode::UnitsUnstated, "units.unstated"),
+            (DwgLossCode::CurveOwnerUnmapped, "curves.owner-unmapped"),
+            (DwgLossCode::CurveEntityInvalid, "curves.entity-invalid"),
+            (DwgLossCode::CurveRayUnbounded, "curves.ray-unbounded"),
+            (DwgLossCode::CurveXlineUnbounded, "curves.xline-unbounded"),
+            (
+                DwgLossCode::CurveThicknessNotExtruded,
+                "curves.thickness-not-extruded",
+            ),
+            (
+                DwgLossCode::CurveWidthNotTransferred,
+                "curves.width-not-transferred",
+            ),
+            (
+                DwgLossCode::CurveSplineFitToleranceNotReplicated,
+                "curves.spline-fit-tol-not-replicated",
+            ),
+            (
+                DwgLossCode::MlineFillNotTransferred,
+                "mline.fill-not-transferred",
+            ),
+            (
+                DwgLossCode::WipeoutMaskNotTransferred,
+                "wipeout.mask-not-transferred",
+            ),
+            (
+                DwgLossCode::MeshSubdFallbackToTessellation,
+                "mesh.subd-fallback",
+            ),
+            (
+                DwgLossCode::MeshSubentOverridesNotTransferred,
+                "mesh.subent-overrides-not-transferred",
+            ),
+            (
+                DwgLossCode::HatchFillNotTransferred,
+                "hatch.fill-not-transferred",
+            ),
+            (DwgLossCode::XrefUnresolved, "xref.unresolved"),
+            (DwgLossCode::BlockCycle, "block.cycle"),
+            (
+                DwgLossCode::ViewportLayerFreezeNotApplied,
+                "viewport.layer-freeze-not-applied",
+            ),
+            (
+                DwgLossCode::DimensionMeasurementMismatch,
+                "dimension.measurement-mismatch",
+            ),
+            (
+                DwgLossCode::ProxyGraphicsMalformed,
+                "proxy-graphics.malformed",
+            ),
+            (
+                DwgLossCode::ProxyGraphicsUnsupported,
+                "proxy-graphics.unsupported",
+            ),
+            (
+                DwgLossCode::PointCloudExternal,
+                "point-cloud.external-unembedded",
             ),
         ];
         assert_eq!(DwgLossCode::ALL.len(), expected.len());

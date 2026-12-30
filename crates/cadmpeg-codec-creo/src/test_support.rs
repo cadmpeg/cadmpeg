@@ -8,6 +8,7 @@ pub(crate) mod appearance;
 pub(crate) mod general_tolerance;
 pub(crate) mod legacy_assembly;
 pub(crate) mod revolved_rows;
+pub(crate) mod ruled_rows;
 pub(crate) mod spline_rows;
 pub(crate) mod test_design;
 
@@ -205,7 +206,6 @@ pub(crate) fn legacy_persistence(data: &[u8]) -> Persistence {
 pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTable {
     FeatureSegmentTable {
         declared_count: u32::try_from(segments.len()).expect("segment count"),
-        has_elided_prototype: false,
         entity_ref: None,
         rows: segments.into_iter().map(SegmentRow::Ordinary).collect(),
         offset: 0,
@@ -215,7 +215,6 @@ pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTabl
 pub(crate) fn order_table(rows: Vec<FeatureOrderRow>) -> FeatureOrderTable {
     FeatureOrderTable {
         declared_count: u32::try_from(rows.len()).expect("order row count"),
-        has_prototype: false,
         entity_ref: None,
         rows,
         offset: 0,
@@ -394,6 +393,7 @@ pub(crate) fn feature_segment(
     offset: usize,
 ) -> FeatureSegment {
     FeatureSegment {
+        construction: false,
         kind,
         directions: [None; 3],
         center_id: None,
@@ -526,7 +526,6 @@ pub(crate) fn trimmed_line_definition(
     FeatureDefinition {
         segments: Some(FeatureSegmentTable {
             declared_count: 2,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: std::iter::once(SegmentRow::Ordinary(segment.clone())).collect(),
             offset: 0,

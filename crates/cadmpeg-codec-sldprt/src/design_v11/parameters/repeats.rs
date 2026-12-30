@@ -7,6 +7,8 @@
 //! of that sketch. The scalar of such a dimension is the one the sketch or the
 //! plane holds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::Decoded;
@@ -68,7 +70,7 @@ impl<'a> Shown<'a> {
     pub(in crate::design_v11) fn reached(&self, record: &str) -> Vec<(&'a str, bool)> {
         let mut reached = Vec::<(&'a str, bool)>::new();
         for assumed in [false, true] {
-            let mut next = None;
+            let mut next: Option<usize> = None;
             loop {
                 let from = match next {
                     None => record,
@@ -77,7 +79,10 @@ impl<'a> Shown<'a> {
                         None => break,
                     },
                 };
-                next = Some(next.map_or(0, |place| place + 1));
+                let Some(step) = next.map_or(Some(0_usize), |place| place.checked_add(1)) else {
+                    break;
+                };
+                next = Some(step);
                 for &source in self.records.get(from).into_iter().flatten() {
                     let known = assumed || !self.assumed.contains(&(from, source));
                     let new = source != record && reached.iter().all(|(held, _)| *held != source);

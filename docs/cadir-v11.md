@@ -4614,6 +4614,7 @@ pub struct Joint {
     pub connectors: [JointConnector; 2],
     pub kind: JointKind,
     pub alignment: Option<Alignment>,
+    pub outside_articulation: Option<bool>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
@@ -4720,6 +4721,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
+- **Articulation.** `outside_articulation` states whether the joint is kept out of the tree of joints that an articulation (§8) solves together, as a USD joint states (`physics:excludeFromArticulation`). The joint still applies. `None` states nothing.
 - **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. On a native motion, a range of `[0, 0]` states a locked axis. `Distance` and `Angle` limits are SolidWorks limit mates.
 - **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`). Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first.
   - **`Linear`** states that the second joint's coordinate is `ratio` times the first's plus `offset`. `axes` names the coupled coordinate of each joint. The two may be of unlike kinds, so `ratio` is in radians or millimetres per radian or millimetre. It is the form of a link that the source gives no mechanism (a SolidCraft link without a `coupling`).
@@ -5995,6 +5997,7 @@ pub enum HardnessScale { Brinell, Vickers, RockwellB, RockwellC, ShoreA, ShoreD 
 pub enum MaterialBasis { Minimum, Typical, Nominal, Characteristic, ABasis, BBasis, Maximum }
 pub struct MaterialConditions {
     pub temperature: Option<PositiveReal>,
+    pub temperature_range: Option<[Option<PositiveReal>; 2]>,
     pub moisture: Option<NonNegativeReal>,
     pub strain_rate: Option<NonNegativeReal>,
     pub state: Option<String>,
@@ -6038,7 +6041,7 @@ pub enum ColliderShape {
     Sphere { center: FinitePoint3, radius: PositiveReal },
     Cuboid { placement: Transform, size: [PositiveReal; 3] },
 }
-pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget> }
+pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget>, pub joint: Option<FeatureId> }
 pub struct PhysicsScene {
     pub id: PhysicsSceneId,
     pub name: Option<String>,
@@ -6071,7 +6074,7 @@ pub enum SolverValue {
 
 - A material holds the bulk and contact properties of a substance: its density, its static and dynamic friction, and its restitution. Densities are kilograms per cubic millimetre (§2.3).
 - Mass properties describe one target: its mass, its density, its centre of mass in the target's coordinates, its principal moments of inertia with the frame of their axes, and its material. A stated mass takes precedence over a density, and a density over the material's. The base material of a definition or body (§5.11) is the `material` of the mass-properties record that targets it. A source's stored mass and centre of mass (a SolidWorks part's) are `MassProperties`; its stored volume is a declared measure (below).
-- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
+- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. Its `joint` is the joint that holds the root to the world as a part of the tree: the base of a robot that stands on the floor. Without it, the document does not state that a joint of the tree holds the root. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
 - Solver settings hold the properties that one solver schema (`physx`, with an instance name where the schema applies more than once, as in `PhysxLimitAPI:angular`) states for one target, by schema name: one engine's settings, with no neutral home by scope (Rule N case (c)). A `Real` or `Reals` value is in canonical units of its `dimension`, a `Quantity` (§5.12). A solver setting that targets a joint names the `FeatureId` of a `Joint` feature (`SolverTarget::Joint`); `JointId` and the `assembly_joints` arena do not exist (D30).
 
 **Assets and declared measures.**

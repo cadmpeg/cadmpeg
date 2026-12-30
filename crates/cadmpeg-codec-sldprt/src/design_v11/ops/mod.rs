@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod agreement;
 mod body;
 mod body_move;
@@ -21,6 +23,7 @@ pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;
@@ -56,6 +59,10 @@ pub(super) struct Foreign {
 pub(super) struct Out {
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
+    /// The sketches of the circular patterns whose center handle names no point at the center.
+    pattern_centers: Vec<FeatureId>,
+    /// The structural members.
+    members: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -668,12 +675,33 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.pattern_centers.is_empty() {
+            let features = self.pattern_centers.iter();
+            notes.push(
+                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
+                "{} circular patterns of sketches name no center point that stands where their \
+                 copies turn about; each is assumed to turn about the point of its sketch, or its \
+                 origin, that stands there: {}",
+                self.pattern_centers.len(),
+                NamedCount::of(features),
+            )),
+            );
+        }
         if !self.deformations.is_empty() {
             let features = self.deformations.iter();
             notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
                 "{} deforms and freeforms name the faces that they shape; the curves, points and \
                  control values that state the new shape stay in the native records: {}",
                 self.deformations.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.members.is_empty() {
+            let features = self.members.iter();
+            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
+                "{} structural members keep the placement of the profile, the words of the segments \
+                 and the trims as native options: {}",
+                self.members.len(),
                 NamedCount::of(features),
             )));
         }
@@ -898,7 +926,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
         body |= changes_body(feature, context.read)
             && (modeled_thread
-                || (!record.is_some_and(is_sheet_record)
+                || (record.is_none_or(|record| !is_sheet_record(record))
                     && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);

@@ -9,14 +9,17 @@
 //! Sketch take the regions, and the curves around the regions state the profile,
 //! each with the piece that bounds them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use super::{
-    bind_one_extrude_profile_selection_indexed, sole_member_curve, EntitySelectionPathResolution,
-    ExtrudeBindInputs, ExtrudeProfileResolution, SketchCurveSelectionResolution,
+    bind_one_extrude_profile_selection_indexed, sole_member_curve_indexed,
+    EntitySelectionPathResolution, ExtrudeBindInputs, ExtrudeProfileResolution,
+    SketchCurveSelectionResolution,
 };
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::placement_vector;
@@ -71,9 +74,9 @@ struct Bound {
 pub(super) fn bind(
     extrusions: &mut [Extrusion<'_>],
     inputs: &ExtrudeBindInputs<'_>,
+    index: &SketchCurveIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let identities = inputs.curve_resolution.paths.curve_identities;
     let tolerance = inputs.resolution.linear_tolerance;
     let mut held = HashMap::<(SpatialSketchId, u64), Option<InPlaneSketch<'_>>>::new();
     for extrusion in extrusions {
@@ -88,17 +91,21 @@ pub(super) fn bind(
             continue;
         }
         let id = sketch.clone();
-        let height = named_height(stream, operand, identities, tolerance).unwrap_or(0.0);
+        let height = named_height(stream, operand, index, tolerance).unwrap_or(0.0);
         let read = match held.entry((id.clone(), height.to_bits())) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                entry.insert(InPlaneSketch::read(stream, operand, (&id, height), inputs)?)
-            }
+            Entry::Vacant(entry) => entry.insert(InPlaneSketch::read_indexed(
+                stream,
+                operand,
+                (&id, height),
+                inputs,
+                index,
+            )?),
         };
         let Some(in_plane) = read else {
             continue;
         };
-        if !in_plane.holds_every_member(stream, operand, identities) {
+        if !in_plane.holds_every_member_indexed(stream, operand, index) {
             continue;
         }
         in_plane.state(&id, extrusion, inputs, losses)?;
@@ -107,15 +114,26 @@ pub(super) fn bind(
 }
 
 impl<'a> InPlaneSketch<'a> {
-    /// The curves at `height` along the normal of the Sketch plane.
+    #[cfg(test)]
     fn read(
+        stream: &str,
+        operand: &DesignSketchProfileOperand,
+        target: (&SpatialSketchId, f64),
+        inputs: &ExtrudeBindInputs<'a>,
+    ) -> Result<Option<Self>, CodecError> {
+        let index = SketchCurveIndex::with_owners(inputs.curve_resolution.paths.curve_identities);
+        Self::read_indexed(stream, operand, target, inputs, &index)
+    }
+
+    /// The curves at `height` along the normal of the Sketch plane.
+    fn read_indexed(
         stream: &str,
         operand: &DesignSketchProfileOperand,
         (spatial, height): (&SpatialSketchId, f64),
         inputs: &ExtrudeBindInputs<'a>,
+        index: &SketchCurveIndex<'a>,
     ) -> Result<Option<Self>, CodecError> {
         let tolerance = inputs.resolution.linear_tolerance;
-        let identities = inputs.curve_resolution.paths.curve_identities;
         let Some(placement) = DesignSketchPlacement::sole_of_sketch(
             inputs.curve_resolution.paths.placements,
             stream,
@@ -128,14 +146,10 @@ impl<'a> InPlaneSketch<'a> {
             return Ok(None);
         };
         let id = crate::record_ids::neutral_sketch_id(placement);
-        let index = SketchCurveIndex::new(identities);
         let mut entities = Vec::new();
         let mut curves = HashMap::new();
         let mut frame = None;
-        for curve in identities {
-            if native_stream(&curve.id).zip(curve.owner_reference) != Some(owner) {
-                continue;
-            }
+        for &curve in index.owner_curves(owner.0, owner.1) {
             let lowered = lowered(curve, height);
             let Some(geometry) = planar_curve(&lowered, tolerance)? else {
                 continue;
@@ -184,13 +198,24 @@ impl<'a> InPlaneSketch<'a> {
         }))
     }
 
-    /// Whether the operand stores rings and each of their members names an
-    /// in-plane curve.
+    #[cfg(test)]
     fn holds_every_member(
         &self,
         stream: &str,
         operand: &DesignSketchProfileOperand,
         identities: &[SketchCurveIdentity],
+    ) -> bool {
+        let index = SketchCurveIndex::with_owners(identities);
+        self.holds_every_member_indexed(stream, operand, &index)
+    }
+
+    /// Whether the operand stores rings and each of their members names an
+    /// in-plane curve.
+    fn holds_every_member_indexed(
+        &self,
+        stream: &str,
+        operand: &DesignSketchProfileOperand,
+        index: &SketchCurveIndex<'_>,
     ) -> bool {
         let Some(selection) = operand.planar_region_selection() else {
             return false;
@@ -209,12 +234,12 @@ impl<'a> InPlaneSketch<'a> {
             )
             .flat_map(|ring| &ring.members)
             .all(|member| {
-                sole_member_curve(
+                sole_member_curve_indexed(
                     stream,
                     owner,
                     member,
                     &self.sketch,
-                    identities,
+                    index,
                     &self.entities,
                 )
                 .is_some()
@@ -407,8 +432,9 @@ impl<'a> InPlaneSketch<'a> {
         let mut joint = |point: Point2| {
             let near = |held: &Point2| (held.u - point.u).hypot(held.v - point.v) <= reach;
             joints.iter().position(near).unwrap_or_else(|| {
+                let index = joints.len();
                 joints.push(point);
-                joints.len() - 1
+                index
             })
         };
         let (open, closed): (Vec<_>, Vec<_>) =
@@ -465,16 +491,16 @@ fn named_curves(operand: &DesignSketchProfileOperand) -> BTreeSet<u64> {
 fn named_height(
     stream: &str,
     operand: &DesignSketchProfileOperand,
-    identities: &[SketchCurveIdentity],
+    index: &SketchCurveIndex<'_>,
     tolerance: f64,
 ) -> Option<f64> {
     let named = named_curves(operand);
     let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
-    let curve = identities.iter().find(|curve| {
-        curve.owner_reference == Some(owner)
-            && named.contains(&curve.primary_id.get())
-            && native_stream(&curve.id) == Some(stream)
-    })?;
+    let curve = index
+        .owner_curves(stream, owner)
+        .iter()
+        .copied()
+        .find(|curve| named.contains(&curve.primary_id.get()))?;
     let height = anchor(curve.geometry.as_ref()?)?.z;
     (height.abs() > tolerance).then_some(height)
 }
@@ -574,14 +600,14 @@ fn interval(curve: &SketchCurveGeometry, [start, end]: [Point2; 2]) -> Option<[F
                 [end, start]
             }
             .map(angle);
-            let turn = (first - start_angle.get()).rem_euclid(TAU);
+            let turn = f64::rem_euclid(first - start_angle.get(), TAU);
             let turn = if TAU - turn <= EPS_ARC_START {
                 0.0
             } else {
                 turn
             };
             let low = start_angle.get() + turn;
-            [low, low + (last - first).rem_euclid(TAU)]
+            [low, low + f64::rem_euclid(last - first, TAU)]
         }
         _ => return None,
     };

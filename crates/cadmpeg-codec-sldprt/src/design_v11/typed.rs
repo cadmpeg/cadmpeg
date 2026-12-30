@@ -4,14 +4,14 @@
 //! parameters they bind.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
@@ -30,6 +30,7 @@ use super::sketch::points::AmbiguousText;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
+use crate::design_read::relations::RowRelations;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
 use crate::loss::SldprtLossCode;
@@ -72,6 +73,13 @@ impl Typed<'_> {
     }
 }
 
+/// The rows that no sketch of the design holds and that their sketch does not apply.
+fn unowned_unapplied(read: &RowRelations) -> BTreeSet<SketchConstraintId> {
+    let rows = read.unowned.values().flatten().filter(|row| !row.applied);
+    rows.filter_map(|row| SketchConstraintId::mint(row.id.clone()).ok())
+        .collect()
+}
+
 /// Whether the feature `id` of `features` does not take named regions of its sketch.
 fn takes_whole_sketch(id: &FeatureId, features: &[Feature]) -> bool {
     let mut features = features.iter();
@@ -94,8 +102,8 @@ pub(super) fn unmatched_contours(unmatched: &[(FeatureId, Option<String>)]) -> O
         unmatched,
         format_args!(
             "features take contours of their sketch that name curves which the sketch does not \
-             hold, that close no region of it, or that a sheet or a thin feature takes, and pick \
-             what a feature without contours picks"
+             hold, or that close no region of it, and pick what a feature without contours \
+             picks"
         ),
         |(feature, name)| named(feature, name.as_deref()),
     )
@@ -173,6 +181,9 @@ pub(super) fn project<'a>(
             linear: scope.linear,
         },
     )?;
+    sketches
+        .not_applied
+        .extend(unowned_unapplied(&stated.row_relations));
     let designed = sketches
         .entities
         .iter()
@@ -305,6 +316,13 @@ pub(super) fn project<'a>(
         &mut operations,
         &mut rows,
     );
+    let spatial_rows = ops::spatial_rows::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &sketches.spatial,
+        &mut operations,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -389,6 +407,7 @@ pub(super) fn project<'a>(
     }
     let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
     sketches.state_rows(rows);
+    sketches.unnamed_spatial = spatial_rows.apply(&mut sketches.spatial);
     sketches.constraints.extend(sized.added);
     sketches.unstated_dimensions = sized.unstated;
     sketches.unstated_dimensions.extend(unsized_offsets);
@@ -609,10 +628,13 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let spatial_not_applied = sketches.spatial_not_applied.iter();
+    let spatial_not_applied = spatial_not_applied.map(|constraint| constraint.as_str().to_owned());
     let not_applied = sketches
         .not_applied
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(spatial_not_applied)
         .collect::<Vec<_>>();
     let unstated_dimensions = sketches
         .unstated_dimensions
@@ -623,6 +645,12 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .unnamed_references
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(
+            sketches
+                .unnamed_spatial
+                .iter()
+                .map(|row| row.as_str().to_owned()),
+        )
         .collect::<Vec<_>>();
     let past_arcs = sketches
         .past_arcs
@@ -1118,6 +1146,26 @@ mod tests {
     use super::super::profile_check::Difference;
     use super::super::sketch::selection;
     use crate::loss::SldprtLossCode;
+
+    #[test]
+    fn a_row_of_no_sketch_is_reported_where_its_sketch_does_not_apply_it() {
+        use crate::design_read::relations::{RowRelations, UnownedRow};
+        let row = |place: u32, applied| UnownedRow {
+            stated: None,
+            id: format!("sldprt:model:sketch-constraint#relation-row:1:{place}"),
+            feature: None,
+            applied,
+        };
+        let mut read = RowRelations::default();
+        let rows = vec![row(20, false), row(10, false), row(30, true)];
+        read.unowned.insert("lane".to_owned(), rows);
+        let listed = super::unowned_unapplied(&read);
+        let listed = listed.iter().map(|id| id.as_str().to_owned());
+        assert_eq!(
+            listed.collect::<Vec<_>>(),
+            [row(10, false).id, row(20, false).id]
+        );
+    }
 
     #[test]
     fn a_suppressed_or_rolled_back_feature_is_idle() {

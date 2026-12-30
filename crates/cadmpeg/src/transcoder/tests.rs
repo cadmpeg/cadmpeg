@@ -91,6 +91,7 @@ fn prepared(
         selection: TargetSelection::new(format, None),
         assets: crate::loader::companions::Directory::beside(Path::new("input")),
         destination: ResolvedDestination::Stdout,
+        allow_binary_stdout: false,
         spool: None,
         write_strictness: flags.write(),
         missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
@@ -302,6 +303,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
         &super::ConversionPolicy {
             strictness: self::reject_errors(reject_errors),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            simulation: None,
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
@@ -509,7 +511,8 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
             encoder: target.encoder,
             selection: target.selection,
             assets: crate::loader::companions::Directory::beside(Path::new("input")),
-            destination: ResolvedDestination::Stdout,
+            destination: ResolvedDestination::File(PathBuf::from("out.fcstd")),
+            allow_binary_stdout: false,
             spool: None,
             write_strictness: reject_errors(true).write(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
@@ -692,6 +695,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
         &super::ConversionPolicy {
             strictness: StrictnessFlags::default(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            simulation: None,
             destination: DestinationPolicy::File(
                 crate::application::artifact_store::FileDestination {
                     path: output.clone(),

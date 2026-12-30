@@ -166,6 +166,10 @@ pub(super) fn restate(
     let mut minted = Minted::default();
     for constraint in &stated.constraints {
         let id = constraint.id.clone();
+        if context.records.unapplied(constraint.native_ref.as_deref()) {
+            out.spatial_not_applied.push(id);
+            continue;
+        }
         let kind = constraint.definition.kind();
         let dimension = dimension(kind, context.records);
         let binding = dimension.and_then(|dimension| {
@@ -193,6 +197,29 @@ pub(super) fn restate(
                     doubled: false,
                     signed: false,
                 },
+                Vec::new(),
+                NativeOptions::new(),
+            ),
+            Kind::PointPointDistance {
+                points: [first, second],
+                ..
+            } => (
+                "point_point_distance",
+                StatedRelation::Distance {
+                    between: [(first, None), (second, None)],
+                    along: DistanceAxis::Aligned,
+                    doubled: false,
+                    signed: false,
+                },
+                Vec::new(),
+                NativeOptions::new(),
+            ),
+            Kind::LineLineAngle {
+                lines: [first, second],
+                ..
+            } => (
+                "line_line_angle",
+                StatedRelation::Angle([(first, None), (second, None)]),
                 Vec::new(),
                 NativeOptions::new(),
             ),
@@ -271,7 +298,7 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let turn = if arc.start == arc.end {
         TAU
     } else {
-        angle.rem_euclid(TAU)
+        f64::rem_euclid(angle, TAU)
     };
     let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
     Some(SpatialCurve::Bounded(BoundedCurve {
@@ -282,7 +309,10 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
 
 fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k ParameterId, Quantity)> {
     match kind {
-        Kind::PointLineDistance { parameter, .. } => Some((parameter, Quantity::LENGTH)),
+        Kind::PointLineDistance { parameter, .. } | Kind::PointPointDistance { parameter, .. } => {
+            Some((parameter, Quantity::LENGTH))
+        }
+        Kind::LineLineAngle { parameter, .. } => Some((parameter, Quantity::ANGLE)),
         Kind::Native { parameter, .. } => {
             let parameter = parameter.as_ref()?;
             Some((parameter, records.parameter(parameter)?.quantity()?))

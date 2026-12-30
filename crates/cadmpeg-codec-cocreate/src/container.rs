@@ -3,6 +3,8 @@
 //! member classification, and container summary for PTC Creo Elements/Direct
 //! (`CoCreate` / `OneSpace Designer`) `.pkg`, `.bdl`, `.sdpc`, and `.sdac` files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{compression, ArchiveSnapshot, EntryRecord, ZipCompression};

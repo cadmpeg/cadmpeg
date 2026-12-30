@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed headers in a Hole Wizard catalogue record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -29,15 +30,19 @@ pub(super) const CLOSE_ABSENT_ASSUMED: &str =
 /// the handle block, four f64 and u32 `0`), then the second form's two identifiers, f64 `0` and
 /// u32 `1` (EV-150). Returns whether the form stood there.
 pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
+    const SECOND_DEPTH_SKIP: usize = second::DEPTH - second::FIRST_IDENTIFIER;
+    let Some(ref_at) = reader.p.checked_add(face_lead::LEN) else {
+        return Ok(false);
+    };
     if !matches!(reader.pu32(reader.p), Ok(0 | 1))
-        || !super::isclass(reader, reader.p + face_lead::LEN, &["moSingleFaceRef_w"])?
+        || !super::isclass(reader, ref_at, &["moSingleFaceRef_w"])?
     {
         return Ok(false);
     }
     reader.skip(face_lead::LEN);
     reader.ptr(Some(&["moSingleFaceRef_w"]))?;
     crate::carchive::rules::sketch::support(reader, 1)?;
-    reader.skip(second::DEPTH - second::FIRST_IDENTIFIER);
+    reader.skip(SECOND_DEPTH_SKIP);
     if reader.f64()? != second::DEPTH_VALUE || reader.u32()? != second::ONE_VALUE {
         return Err(bad(format!("hole face form tail at +{}", reader.p)));
     }
@@ -89,16 +94,25 @@ pub(super) fn read_designation(reader: &mut Reader<'_>) -> Res<()> {
 /// depth (or zero).
 pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     let start = reader.p;
-    if start + header::LEN > reader.len() {
+    if start
+        .checked_add(header::LEN)
+        .is_none_or(|end| end > reader.len())
+    {
         return Err(crate::carchive::reader::Stop::End(start));
     }
     if !data_header_valid(reader.slice(start, header::LEN)) {
         return Err(bad(format!("hole data header at +{start}")));
     }
-    let depth = reader.pf64(start + header::DEPTH)?;
+    let depth_at = start
+        .checked_add(header::DEPTH)
+        .ok_or(crate::carchive::reader::Stop::End(start))?;
+    let depth = reader.pf64(depth_at)?;
     let mut native = [0; header::DEPTH];
     for (index, byte) in native.iter_mut().enumerate() {
-        *byte = reader.byte(start + index)?;
+        let byte_at = start
+            .checked_add(index)
+            .ok_or(crate::carchive::reader::Stop::End(start))?;
+        *byte = reader.byte(byte_at)?;
     }
     reader.skip(header::LEN);
     Ok(Header { native, depth })
@@ -110,6 +124,7 @@ pub(super) const INSTANCE_TAIL_FLAG_ASSUMED: &str =
 /// Reads the bytes after the instance table: four zero bytes, a little-endian u32 flag, 40 zero
 /// bytes and a further little-endian u32 flag, each `0` or `1` (EV-150).
 pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
+    const INSTANCE_TAIL_ZEROS: usize = instance_tail::FLAG - instance_tail::ZEROS;
     reader.expect_zeros(instance_tail::FIRST_FLAG, "hole instance tail zero bytes")?;
     let first_at = reader.p;
     let first = reader.u32()?;
@@ -121,10 +136,7 @@ pub(super) fn read_instance_tail(reader: &mut Reader<'_>) -> Res<()> {
             .layout_assumptions
             .push(INSTANCE_TAIL_FLAG_ASSUMED.to_owned());
     }
-    reader.expect_zeros(
-        instance_tail::FLAG - instance_tail::ZEROS,
-        "hole instance tail zero bytes",
-    )?;
+    reader.expect_zeros(INSTANCE_TAIL_ZEROS, "hole instance tail zero bytes")?;
     let flag_at = reader.p;
     if reader.u32()? > 1 {
         return Err(bad(format!("hole instance tail flag at +{flag_at}")));
@@ -152,13 +164,22 @@ pub(super) fn read_catalog_words(reader: &mut Reader<'_>) -> Res<()> {
 pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
     let version = super::ver_or(reader, 0);
     let at = reader.p;
+    let (Some(first_one), Some(second_one), Some(sentinel), Some(short_end), Some(full_end)) = (
+        at.checked_add(short_tail::FIRST_ONE),
+        at.checked_add(short_tail::SECOND_ONE),
+        at.checked_add(short_tail::SENTINEL),
+        at.checked_add(short_tail::LEN),
+        at.checked_add(tail::LEN),
+    ) else {
+        return false;
+    };
     let ends = version != 0
         && version < SHORT_PREFIX_BELOW
-        && reader.pu32(at + short_tail::FIRST_ONE) == Ok(short_tail::FIRST_ONE_VALUE)
-        && reader.pu32(at + short_tail::SECOND_ONE) == Ok(short_tail::SECOND_ONE_VALUE)
-        && reader.pu32(at + short_tail::SENTINEL) == Ok(short_tail::SENTINEL_VALUE)
-        && (at + short_tail::LEN == reader.len() || super::objat(reader, at + short_tail::LEN))
-        && !reader.eq(at + tail::LEN, &STRING_MARKER);
+        && reader.pu32(first_one) == Ok(short_tail::FIRST_ONE_VALUE)
+        && reader.pu32(second_one) == Ok(short_tail::SECOND_ONE_VALUE)
+        && reader.pu32(sentinel) == Ok(short_tail::SENTINEL_VALUE)
+        && (short_end == reader.len() || super::objat(reader, short_end))
+        && !reader.eq(full_end, &STRING_MARKER);
     if ends {
         reader
             .layout_assumptions
@@ -170,17 +191,30 @@ pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
 
 pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CELL_LEN]> {
     let start = reader.p;
-    let first = reader.pu32(start + tail::FIRST_ONE)?;
-    let second = reader.pu32(start + tail::SECOND_ONE)?;
+    let first_at = start
+        .checked_add(tail::FIRST_ONE)
+        .ok_or(crate::carchive::reader::Stop::End(start))?;
+    let second_at = start
+        .checked_add(tail::SECOND_ONE)
+        .ok_or(crate::carchive::reader::Stop::End(start))?;
+    let sentinel_at = start
+        .checked_add(tail::SENTINEL)
+        .ok_or(crate::carchive::reader::Stop::End(start))?;
+    let first = reader.pu32(first_at)?;
+    let second = reader.pu32(second_at)?;
     if !(first == 0 || first == tail::FIRST_ONE_VALUE)
         || !(second == 0 || second == tail::SECOND_ONE_VALUE)
-        || reader.pu32(start + tail::SENTINEL)? != tail::SENTINEL_VALUE
+        || reader.pu32(sentinel_at)? != tail::SENTINEL_VALUE
     {
         return Err(bad(format!("hole catalogue tail at +{start}")));
     }
     let mut native = [0; CATALOG_CELL_LEN];
     for (index, byte) in native.iter_mut().enumerate() {
-        *byte = reader.byte(start + CATALOG_CELL_OFFSET + index)?;
+        let byte_at = CATALOG_CELL_OFFSET
+            .checked_add(index)
+            .and_then(|offset| start.checked_add(offset))
+            .ok_or(crate::carchive::reader::Stop::End(start))?;
+        *byte = reader.byte(byte_at)?;
     }
     reader.skip(tail::LEN);
     Ok(native)
@@ -208,11 +242,16 @@ const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// another class tag; the tag one byte later is the object where the bytes after the first tag
 /// start no nested object.
 fn object_starts(reader: &Reader<'_>, at: usize) -> bool {
+    let (Some(at1), Some(at2), Some(at3)) =
+        (at.checked_add(1), at.checked_add(2), at.checked_add(3))
+    else {
+        return super::objat(reader, at);
+    };
     super::objat(reader, at)
         && !(reader.eq(at, &[0])
-            && super::objat(reader, at + 1)
-            && super::objat(reader, at + 3)
-            && !super::objat(reader, at + 2))
+            && super::objat(reader, at1)
+            && super::objat(reader, at3)
+            && !super::objat(reader, at2))
 }
 
 pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
@@ -228,12 +267,15 @@ pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
 const RECORD_END_LEAD: usize = 64;
 
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
+    let start = reader.p.checked_add(1)?;
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
-    (reader.p + 1..end)
+    (start..end)
         .find(|&at| object_starts(reader, at) && record_end_lead(reader, at))
         .or_else(|| {
-            (reader.len() > reader.p
-                && reader.len() - reader.p <= RECORD_END_LEAD
+            (reader
+                .len()
+                .checked_sub(reader.p)
+                .is_some_and(|rem| rem > 0 && rem <= RECORD_END_LEAD)
                 && record_end_lead(reader, reader.len()))
             .then_some(reader.len())
         })
@@ -241,16 +283,22 @@ fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
 
 fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     let flags = |from: usize, to: usize| {
-        from <= to && reader.slice(from, to - from).iter().all(|&byte| byte <= 1)
+        to.checked_sub(from)
+            .is_some_and(|len| reader.slice(from, len).iter().all(|&byte| byte <= 1))
     };
     if flags(reader.p, at) {
         return true;
     }
-    (0..=PITCH_LEAD).step_by(4).any(|lead| {
-        let pitch = reader.p + lead;
-        pitch + 8 <= at
+    (0_usize..=PITCH_LEAD).step_by(4).any(|lead| {
+        let Some(pitch) = reader.p.checked_add(lead) else {
+            return false;
+        };
+        let Some(after_pitch) = pitch.checked_add(8) else {
+            return false;
+        };
+        after_pitch <= at
             && flags(reader.p, pitch)
-            && flags(pitch + 8, at)
+            && flags(after_pitch, at)
             && reader
                 .pf64(pitch)
                 .is_ok_and(|value| (PITCH_MIN_M..PITCH_MAX_M).contains(&value))
@@ -290,7 +338,10 @@ pub(super) const CLOSE_TRUNCATED_ASSUMED: &str =
 /// end of the stream, those zero bytes to that end.
 pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
     reader.expect_zeros(4, "hole u32 0")?;
-    let left = reader.len() - reader.p;
+    let left = reader
+        .len()
+        .checked_sub(reader.p)
+        .ok_or_else(|| bad(format!("hole close at +{}", reader.p)))?;
     if left < CLOSE_LEN && reader.zeros(reader.p, left) {
         reader
             .layout_assumptions
@@ -336,13 +387,18 @@ pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
 /// zero bytes, the pitch in metres and a u32 `0` or `1`, which is absent where the next object
 /// follows the pitch.
 pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
-    if let Some(lead) = (0..=PITCH_LEAD).step_by(4).find(|&lead| {
+    if let Some(lead) = (0_usize..=PITCH_LEAD).step_by(4).find(|&lead| {
+        let Some(pitch_at) = reader.p.checked_add(lead) else {
+            return false;
+        };
+        let Some(after_at) = pitch_at.checked_add(8) else {
+            return false;
+        };
         reader.zeros(reader.p, lead)
             && reader
-                .pf64(reader.p + lead)
+                .pf64(pitch_at)
                 .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
-            && (reader.pu32(reader.p + lead + 8).is_ok_and(|word| word <= 1)
-                || super::objat(reader, reader.p + lead + 8))
+            && (reader.pu32(after_at).is_ok_and(|word| word <= 1) || super::objat(reader, after_at))
     }) {
         reader.skip(lead);
         reader.f64()?;
@@ -357,10 +413,17 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};
 
     let word = reader.pu16(reader.p)?;
-    let bodies = if 0 < word && word < 64 && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
-    {
-        let count = reader.u16()?;
-        Some(ptrs(reader, usize::from(count))?)
+    let bodies = if 0 < word && word < 64 {
+        if let Some(at) = reader.p.checked_add(2) {
+            if isclass(reader, at, &["moCompSolidBody_c"])? {
+                let count = reader.u16()?;
+                Some(ptrs(reader, usize::from(count))?)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     } else {
         None
     };

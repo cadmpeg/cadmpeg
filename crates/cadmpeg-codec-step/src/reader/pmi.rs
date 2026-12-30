@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP semantic product-manufacturing information.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -238,7 +239,11 @@ pub(super) fn decode(
         let mut datum_references = Vec::new();
         let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
-            let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
+            let Some(precedence) = index
+                .checked_add(1)
+                .and_then(|value| u32::try_from(value).ok())
+                .and_then(NonZeroU32::new)
+            else {
                 continue;
             };
             match datum_references_for_compartment(
@@ -1346,9 +1351,7 @@ fn tolerance_targets(
         })]);
     }
     let named = aspects.exchange.records().get(target);
-    let is = |matches: fn(&str) -> bool| {
-        named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
-    };
+    let is = |matches: fn(&str) -> bool| named.is_some_and(|record| record.any_partial(matches));
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
             if annotations.get(target).is_some() {
@@ -1691,7 +1694,7 @@ fn introduced<'a>(
     index: usize,
 ) -> Option<&'a Value> {
     if record.simple_name() == Some(entity) {
-        record.parameter(inherited + index)
+        record.parameter(inherited.checked_add(index)?)
     } else {
         named_parameter(record, entity, index)
     }
@@ -1883,10 +1886,10 @@ fn shape_aspect_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
 }
 
 fn is_measure_record(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        partial.name == "MEASURE_REPRESENTATION_ITEM"
-            || partial.name == "MEASURE_WITH_UNIT"
-            || partial.name.ends_with("_MEASURE_WITH_UNIT")
+    record.any_partial(|name| {
+        name == "MEASURE_REPRESENTATION_ITEM"
+            || name == "MEASURE_WITH_UNIT"
+            || name.ends_with("_MEASURE_WITH_UNIT")
     })
 }
 
@@ -2033,23 +2036,14 @@ fn characteristic_values(
             continue;
         };
         let representation = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(id).is_some_and(|record| {
-                record
-                    .partials
-                    .iter()
-                    .any(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-            })
+            exchange
+                .records()
+                .get(id)
+                .is_some_and(|record| record.partial("SHAPE_DIMENSION_REPRESENTATION").is_some())
         })?;
         let representation_items = representation
             .and_then(|id| exchange.records().get(id))
-            .and_then(|record| {
-                record
-                    .partials
-                    .iter()
-                    .find(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-                    .and_then(|partial| partial.parameters.get(1))
-                    .and_then(ValueExt::list)
-            });
+            .and_then(super::representation::item_values);
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
         let mut modifiers = BTreeSet::new();
@@ -2257,21 +2251,14 @@ fn collect_measure_ids(
                     .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
                 {
                     let simple = record.simple_name().is_some();
-                    let name = if simple {
-                        partial.parameters.first()
-                    } else {
-                        named_parameter(record, "REPRESENTATION_ITEM", 0)
-                    };
-                    let name = name.and_then(|value| {
-                        decode_text(
-                            walk.exchange,
-                            value,
-                            walk.losses,
-                            *id,
-                            "dimension modifier role",
-                            StepLossCode::MetadataStringInvalid,
-                        )
-                    });
+                    let name = super::decode_metadata_name(
+                        walk.exchange,
+                        record,
+                        *id,
+                        &[],
+                        "dimension modifier role",
+                        walk.losses,
+                    );
                     if name
                         .as_deref()
                         .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
@@ -2350,29 +2337,14 @@ fn measure_item_name(
     exchange: &Exchange,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "REPRESENTATION_ITEM")
-        .and_then(|partial| partial.parameters.first())
-        .or_else(|| {
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "MEASURE_REPRESENTATION_ITEM")
-                .and_then(|partial| partial.parameters.first())
-        })
-        .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "measure item name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        })
-        .filter(|name| !name.is_empty())
+    super::decode_metadata_name(
+        exchange,
+        record,
+        id,
+        &["MEASURE_REPRESENTATION_ITEM"],
+        "measure item name",
+        losses,
+    )
 }
 
 fn measure_context<'a>(

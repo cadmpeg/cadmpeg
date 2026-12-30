@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a planar face, and the way that the walls at its edges run.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -60,9 +62,7 @@ pub(crate) fn within(point: Point2, loops: &[Vec<PlanarSegment>]) -> bool {
     loops
         .iter()
         .filter(|ring| loop_winding(point, ring.iter().copied()) != 0)
-        .count()
-        % 2
-        == 1
+        .fold(false, |inside, _| !inside)
 }
 
 /// The other face at `edge` of `face`.
@@ -145,7 +145,7 @@ pub(crate) fn wall_runs_along(
         return None;
     };
     let across = Across::of(index, wall, direction, middle)?;
-    let (mut ahead, mut behind) = (0_usize, 0_usize);
+    let (mut ahead, mut behind) = (false, false);
     for &(at, points) in &traced {
         if at == edge {
             continue;
@@ -156,17 +156,17 @@ pub(crate) fn wall_runs_along(
         });
         for height in across.crossings(points, placed, tolerance) {
             if height > tolerance {
-                ahead += 1;
+                ahead = !ahead;
             } else if height < -tolerance {
-                behind += 1;
+                behind = !behind;
             } else {
                 return None;
             }
         }
     }
-    match (ahead % 2, behind % 2) {
-        (1, 0) => Some(true),
-        (0, 1) => Some(false),
+    match (ahead, behind) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
         _ => None,
     }
 }
@@ -267,7 +267,7 @@ impl Across {
 
 /// `angle` in the half-open turn that starts at minus one half turn.
 fn turn(angle: f64) -> f64 {
-    (angle + PI).rem_euclid(TAU) - PI
+    f64::rem_euclid(angle + PI, TAU) - PI
 }
 
 #[cfg(test)]

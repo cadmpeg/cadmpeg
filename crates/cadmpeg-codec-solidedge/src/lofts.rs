@@ -7,6 +7,8 @@
 //! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
@@ -105,7 +107,9 @@ pub(crate) fn operands(
                     object.id
                 )));
             }
-            proxy_sections += 1;
+            proxy_sections = proxy_sections
+                .checked_add(1)
+                .ok_or_else(|| "the loft section count overflowed".to_owned())?;
             selection
         } else {
             select(profile, "section")?

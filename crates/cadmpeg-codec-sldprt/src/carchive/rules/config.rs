@@ -2,6 +2,8 @@
 //! The rules of a configuration object stream (`Contents/Config-N`): the
 //! `moPart_c` object and the objects it holds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
 use crate::declaration::{declaration_at, Declaration};
@@ -124,7 +126,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
         }
         if !isclass(r, r.p, &["moVisualProperties_c"])? {
             if let Some(at) = (0..FOLDER_TAIL_REACH)
-                .map(|k| r.p + k)
+                .filter_map(|k| r.p.checked_add(k))
                 .find(|&at| isclass(r, at, &["moVisualProperties_c"]).unwrap_or(false))
             {
                 r.jump(at)?;
@@ -159,7 +161,10 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
                 r.p
             )));
         };
-        block = r.slice(r.p, at - r.p).to_vec();
+        let len = at
+            .checked_sub(r.p)
+            .ok_or_else(|| bad("config assembly: relation manager length"))?;
+        block = r.slice(r.p, len).to_vec();
         r.p = at;
         r.mark();
     } else {
@@ -191,7 +196,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     if !isclass(r, r.p, MANAGERS)? {
         let fixed = THREAD_DATA
             .into_iter()
-            .map(|len| r.p + len)
+            .filter_map(|len| r.p.checked_add(len))
             .find(|&at| isclass(r, at, MANAGERS).unwrap_or(false));
         let declared = manager_declaration(r, r.p);
         if let Some(at) = fixed.or(declared) {
@@ -242,11 +247,17 @@ fn assembly_tail(
 ) -> Res<V> {
     let mut parts = Vec::new();
     let manager = loop {
-        let Some(next) = (r.p..r.p + ASSEMBLY_TAIL_REACH).find(|&q| objat(r, q)) else {
+        let reach =
+            r.p.checked_add(ASSEMBLY_TAIL_REACH)
+                .ok_or_else(|| bad("config assembly: reach overflow"))?;
+        let Some(next) = (r.p..reach).find(|&q| objat(r, q)) else {
             return Err(bad(format!("config assembly: no object after +{}", r.p)));
         };
         if next > r.p {
-            parts.push(V::Bytes(r.slice(r.p, next - r.p).to_vec()));
+            let len = next
+                .checked_sub(r.p)
+                .ok_or_else(|| bad("config assembly: part slice length"))?;
+            parts.push(V::Bytes(r.slice(r.p, len).to_vec()));
             r.jump(next)?;
         }
         if isclass(r, r.p, &["moExplViewManager_c"])? {
@@ -268,7 +279,11 @@ fn assembly_tail(
         V::None
     };
     r.mark();
-    let tail = r.slice(r.p, r.len() - r.p).to_vec();
+    let tail_len = r
+        .len()
+        .checked_sub(r.p)
+        .ok_or_else(|| bad("config assembly: tail length"))?;
+    let tail = r.slice(r.p, tail_len).to_vec();
     r.p = r.len();
     r.mark();
     Ok(V::map([
@@ -295,18 +310,23 @@ fn part_bodies(r: &mut Reader<'_>) -> Res<()> {
         r.ptr(None)?;
         if let Some(z) = (4..=BODY_RECORD_LEAD).step_by(4).find(|&z| {
             r.zeros(r.p, z)
-                && r.pu32(r.p + z)
-                    .is_ok_and(|n| (1..=BODY_RECORD_IDS).contains(&n))
-                && r.pu32(r.p + z)
-                    .ok()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .is_some_and(|n| r.ffs(r.p + z + 4 + 4 * n, 4))
+                && r.p.checked_add(z).is_some_and(|at| {
+                    r.pu32(at)
+                        .ok()
+                        .filter(|n| (1..=BODY_RECORD_IDS).contains(n))
+                        .and_then(|n| usize::try_from(n).ok())
+                        .and_then(|n| n.checked_mul(4)?.checked_add(4)?.checked_add(at))
+                        .is_some_and(|end| r.ffs(end, 4))
+                })
         }) {
             // Zero bytes before the body's identifiers.
             r.skip(z);
         }
         let ids = count(r, "body identifier")?;
-        r.skip(4 * entries(ids)?);
+        let skip = entries(ids)?
+            .checked_mul(4)
+            .ok_or_else(|| bad("body identifier skip overflow"))?;
+        r.skip(skip);
         r.expect_bytes(&[0xff; 4], "body record -1")?;
         r.expect_zeros(8, "body record two u32 0")?;
         r.u32()?;
@@ -353,7 +373,11 @@ fn marker_block(r: &mut Reader<'_>) -> Res<()> {
     r.u32()?;
     if v >= MARKER_ENTRIES_SINCE {
         let entries = count(r, "marker entry")?;
-        r.skip(8 * usize::try_from(entries).map_err(|_| bad("marker entries"))?);
+        let skip = usize::try_from(entries)
+            .ok()
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| bad("marker entries"))?;
+        r.skip(skip);
         r.u32()?;
     }
     r.expect_zeros(2, "marker u16 0")?;
@@ -370,9 +394,14 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
         let Some(end) = r.cstring_end(q) else {
             return false;
         };
-        q = end + 4 * words;
+        let Some(next) = words.checked_mul(4).and_then(|n| end.checked_add(n)) else {
+            return false;
+        };
+        q = next;
     }
-    v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES)
+    v < VISUAL_TAIL_SINCE
+        || q.checked_add(VISUAL_TAIL_BYTES)
+            .is_some_and(|end| super::feature::objat(r, end))
 }
 
 fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
@@ -380,10 +409,11 @@ fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     for _ in 0..5 {
         q = r.cstring_end(q)?;
     }
-    if super::feature::objat(r, q + 4) {
-        return Some(q + 4);
+    let end = q.checked_add(4)?;
+    if super::feature::objat(r, end) {
+        return Some(end);
     }
-    fold_identities_after(r, q + 4)
+    fold_identities_after(r, end)
 }
 
 const FOLD_IDENTITIES_LEAD: usize = 32;
@@ -402,13 +432,20 @@ fn fold_identities_after(r: &Reader<'_>, at: usize) -> Option<usize> {
     }
     (0..=FOLD_IDENTITIES_LEAD)
         .find(|&z| {
+            let Some(list_at) = at.checked_add(z) else {
+                return false;
+            };
             r.zeros(at, z)
-                && r.pu16(at + z).is_ok_and(|n| {
+                && r.pu16(list_at).is_ok_and(|n| {
                     (1..=FOLD_IDENTITIES).contains(&n)
-                        && super::feature::objat(r, at + z + 2 + 2 * usize::from(n))
+                        && usize::from(n)
+                            .checked_mul(2)
+                            .and_then(|bytes| bytes.checked_add(2))
+                            .and_then(|off| list_at.checked_add(off))
+                            .is_some_and(|next| super::feature::objat(r, next))
                 })
         })
-        .map(|z| at + z)
+        .and_then(|z| at.checked_add(z))
 }
 
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values
@@ -429,11 +466,21 @@ fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
 
 pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
-    let colour = r.u32()?;
-    r.u32()?;
-    r.u32()?;
-    r.cstring()?;
-    let material = r.cstring()?;
+    let (colour, material_range, end) =
+        crate::framed_string::visual_head(r.b, r.p).ok_or_else(|| {
+            let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
+            if lead_at.is_none_or(|lead_at| {
+                r.eq(lead_at, &STRING_MARKER)
+                    || crate::framed_string::text_range(r.b, lead_at)
+                        .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
+            }) {
+                Stop::End(r.p)
+            } else {
+                bad(format!("visual properties head at +{}", r.p))
+            }
+        })?;
+    let material = r.retained_utf16(material_range, "retain SLDPRT visual material")?;
+    r.p = end;
     f64s(r, 6)?;
     if r.u32()? != 0 {
         f64s(r, 2)?;
@@ -441,7 +488,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
         r.cstring()?;
         r.skip(6);
         f64s(r, 2)?;
-        r.skip(4 * if v >= VISUAL_SIX_WORDS_SINCE { 6 } else { 5 });
+        r.skip(if v >= VISUAL_SIX_WORDS_SINCE { 24 } else { 20 });
     } else {
         r.skip(4 * 5);
     }
@@ -524,9 +571,10 @@ pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
 }
 
 pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
+    use crate::layout::units_length_unit_block as block;
     let class = r.last_class().ok_or_else(|| bad("unit without a class"))?;
     let kind = r.u32()?;
-    r.skip(58);
+    r.skip(const { block::UNIT_CODE - std::mem::size_of::<u32>() });
     match &*class {
         "moAngleUserUnits_c" | "moUnitSysUnits_c" | "moForceUnits_c" | "moPowerUnits_c"
         | "moEnergyUnits_c" | "moTimeUnits_c" => {
@@ -689,7 +737,10 @@ fn version_records(r: &mut Reader<'_>) -> Res<()> {
                 }
             }
             words @ 1..=VERSION_RECORD_WORDS => {
-                r.skip(4 * entries(words)?);
+                let skip = entries(words)?
+                    .checked_mul(4)
+                    .ok_or_else(|| bad("version record skip overflow"))?;
+                r.skip(skip);
                 r.skip(VERSION_RECORD_TAIL);
             }
             _ => return Err(bad(format!("version record flag at +{}", r.p))),
@@ -724,7 +775,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("relation manager: no environment folder"));
     };
     let mut objects = 0_u32;
-    while r.p + 1 < end {
+    while r.p.checked_add(1).is_some_and(|next| next < end) {
         let at = r.p;
         let held = r.tagged_class_at(at).cloned();
         let declared = declaration_at(r.b, at)
@@ -735,8 +786,10 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         let unit = held.as_deref().is_some_and(|class| {
             (class.ends_with("Units_c")
                 && (1..UNIT_KIND_LIMIT).contains(&kind)
-                && r.pf64(body + UNIT_VALUE_AT).is_ok_and(|v| {
-                    v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
+                && body.checked_add(UNIT_VALUE_AT).is_some_and(|val_at| {
+                    r.pf64(val_at).is_ok_and(|v| {
+                        v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
+                    })
                 }))
                 || (class.ends_with("Parameter_c") && parameter_header_at(r, body))
         });
@@ -751,11 +804,15 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 Ok(())
             })?;
             if read.is_ok() {
-                objects += 1;
+                objects = objects
+                    .checked_add(1)
+                    .ok_or_else(|| bad("relation manager object count overflow"))?;
                 continue;
             }
         }
-        r.p = at + 1;
+        r.p = at
+            .checked_add(1)
+            .ok_or_else(|| bad("relation manager cursor overflow"))?;
     }
     r.p = end;
     if declared_end.is_none() {
@@ -769,11 +826,16 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
 /// A `moNodeName_c` object written in place can come before the header; if
 /// not, zero or two zero bytes come before it.
 fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
-    let header_at =
-        |at: usize| r.zeros(at, 6) && r.eq(at + 6, &[0, 0x40]) && r.eq(at + 8, &[0xff; 4]);
+    let header_at = |at: usize| {
+        r.zeros(at, 6)
+            && at.checked_add(6).is_some_and(|p| r.eq(p, &[0, 0x40]))
+            && at.checked_add(8).is_some_and(|p| r.eq(p, &[0xff; 4]))
+    };
     match in_place_name_end(r, body) {
         Some(end) => header_at(end),
-        None => [0, 2].into_iter().any(|lead| header_at(body + lead)),
+        None => [0_usize, 2]
+            .into_iter()
+            .any(|lead| body.checked_add(lead).is_some_and(header_at)),
     }
 }
 
@@ -804,7 +866,12 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
     r.ptr(Some(&["moFeatColorTab_c"]))?;
     r.ptr(Some(&["moSketchBlockMgr_c"]))?;
     let run = (0..STORED_PART_MANAGER_REACH)
-        .find(|&z| r.zeros(r.p, z) && isclass(r, r.p + z, MANAGERS).unwrap_or(false))
+        .find(|&z| {
+            r.zeros(r.p, z)
+                && r.p
+                    .checked_add(z)
+                    .is_some_and(|at| isclass(r, at, MANAGERS).unwrap_or(false))
+        })
         .ok_or_else(|| bad(format!("stored part: no manager after +{}", r.p)))?;
     r.skip(run);
     if isclass(r, r.p, &["moCThreadRefMgr_c"])? {
@@ -820,9 +887,12 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
     // The form-tool instance's fields after its definition: zero bytes, the
     // configuration name, a little-endian u32, the external object of the definition's
     // file and values up to the next object.
+    let name_reach =
+        r.p.checked_add(STORED_PART_NAME_REACH)
+            .ok_or_else(|| bad("stored part name reach overflow"))?;
     let name = r
-        .find(&STRING_MARKER, r.p, r.p + STORED_PART_NAME_REACH)
-        .filter(|&at| r.zeros(r.p, at - r.p))
+        .find(&STRING_MARKER, r.p, name_reach)
+        .filter(|&at| at.checked_sub(r.p).is_some_and(|len| r.zeros(r.p, len)))
         .ok_or_else(|| bad(format!("stored part: no configuration name after +{}", r.p)))?;
     r.p = name;
     r.cstring()?;
@@ -836,15 +906,26 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
             return Err(bad(format!("stored part: faces at +{}", r.p)));
         }
         r.ptr(None)?;
-        faces += 1;
+        faces = faces
+            .checked_add(1)
+            .ok_or_else(|| bad("stored part face count overflow"))?;
         skip_to_object(r)?;
     }
     r.ptr(Some(&["moCompFeature_c"]))?;
     // Its bodies: u32 `1` and a compressed body, after u16 `0` from the second.
     loop {
-        let lead = if r.eq(r.p, &[1, 0, 0, 0]) && isblob(r, r.p + 4)? {
+        let lead = if r.eq(r.p, &[1, 0, 0, 0])
+            && r.p
+                .checked_add(4)
+                .is_some_and(|at| isblob(r, at).unwrap_or(false))
+        {
             4
-        } else if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0, 0, 0]) && isblob(r, r.p + 6)? {
+        } else if r.zeros(r.p, 2)
+            && r.p.checked_add(2).is_some_and(|at| r.eq(at, &[1, 0, 0, 0]))
+            && r.p
+                .checked_add(6)
+                .is_some_and(|at| isblob(r, at).unwrap_or(false))
+        {
             6
         } else {
             break;
@@ -856,7 +937,10 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
 }
 
 fn skip_to_object(r: &mut Reader<'_>) -> Res<()> {
-    let next = (r.p..r.p + STORED_PART_VALUES_REACH)
+    let reach =
+        r.p.checked_add(STORED_PART_VALUES_REACH)
+            .ok_or_else(|| bad("stored part values reach overflow"))?;
+    let next = (r.p..reach)
         .find(|&q| objat(r, q))
         .ok_or_else(|| bad(format!("stored part: no object after +{}", r.p)))?;
     r.jump(next)?;
@@ -926,7 +1010,7 @@ fn manager_declaration(r: &Reader<'_>, from: usize) -> Option<usize> {
         {
             return Some(at);
         }
-        at += DECLARATION.len();
+        at = at.checked_add(DECLARATION.len())?;
     }
 }
 
@@ -969,21 +1053,34 @@ pub(crate) fn sketchblockmgr(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
     let k = count(r, "sketch block identifier")?;
-    r.skip(4 * entries(k)?);
+    let skip = entries(k)?
+        .checked_mul(4)
+        .ok_or_else(|| bad("sketch block identifier skip overflow"))?;
+    r.skip(skip);
     if version(r)? < SKETCH_BLOCK_LONG_GAP_SINCE {
         r.skip(SKETCH_BLOCK_SHORT_GAP);
-    } else if mark_record_at(r, r.p + SKETCH_BLOCK_GAP) {
+    } else if r
+        .p
+        .checked_add(SKETCH_BLOCK_GAP)
+        .is_some_and(|at| mark_record_at(r, at))
+    {
         r.skip(SKETCH_BLOCK_GAP);
     } else {
         r.u16()?;
         r.u32()?;
         let words = count(r, "sketch block word")?;
-        r.skip(4 * entries(words)?);
+        let skip = entries(words)?
+            .checked_mul(4)
+            .ok_or_else(|| bad("sketch block word skip overflow"))?;
+        r.skip(skip);
         r.skip(SKETCH_BLOCK_GAP_TAIL);
     }
-    if let Some(z) = (2..=SKETCH_BLOCK_NULL_MARK)
-        .find(|&z| r.zeros(r.p, z) && isclass(r, r.p + z, &["suObList"]).unwrap_or(false))
-    {
+    if let Some(z) = (2..=SKETCH_BLOCK_NULL_MARK).find(|&z| {
+        r.zeros(r.p, z)
+            && r.p
+                .checked_add(z)
+                .is_some_and(|at| isclass(r, at, &["suObList"]).unwrap_or(false))
+    }) {
         // No mark record: zero bytes up to the list.
         r.skip(z);
     } else if r.zeros(r.p, 2) {
@@ -1004,27 +1101,39 @@ const SKETCH_BLOCK_NULL_MARK: usize = 64;
 /// Whether a `moPMarkRecord_c` starts at `at`: a null pointer and the record
 /// in place (its kind from 1), or an object.
 fn mark_record_at(r: &Reader<'_>, at: usize) -> bool {
-    (r.zeros(at, 2) && r.pu32(at + 2).is_ok_and(|x| (1..=MARK_KIND).contains(&x))) || objat(r, at)
+    (r.zeros(at, 2)
+        && at
+            .checked_add(2)
+            .is_some_and(|p| r.pu32(p).is_ok_and(|x| (1..=MARK_KIND).contains(&x))))
+        || objat(r, at)
 }
 
 /// `moPMarkRecord_c`: u32 X, a further u32 when X is 2 or more, a counted
 /// list of six-byte entries, u32 f, a feature in place when f is 1, a u16
 /// and 30 bytes.
 pub(crate) fn pmarkrecord(r: &mut Reader<'_>) -> Res<V> {
+    let x_at = r.p;
     let x = r.u32()?;
     if x == 0 || x > MARK_KIND {
         return Err(bad(format!("mark record kind {x}")));
     }
-    let zero_form =
-        r.zeros(r.p, 4) && r.pu32(r.p + 4).is_ok_and(|w| w > MARK_ENTRIES) && r.zeros(r.p + 8, 8);
+    let zero_form = r.zeros(r.p, 4)
+        && r.p
+            .checked_add(4)
+            .is_some_and(|at| r.pu32(at).is_ok_and(|w| w > MARK_ENTRIES))
+        && r.p.checked_add(8).is_some_and(|at| r.zeros(at, 8));
     let range_form = r.pu32(r.p).is_ok_and(|f| f > 1)
-        && r.pu32(r.p + 4).is_ok_and(|one| one <= 1)
-        && r.pu32(r.p + 8).ok() == r.pu32(r.p).ok()
-        && r.zeros(r.p + 12, 16);
+        && r.p
+            .checked_add(4)
+            .is_some_and(|at| r.pu32(at).is_ok_and(|one| one <= 1))
+        && r.p
+            .checked_add(8)
+            .is_some_and(|at| r.pu32(at).ok() == r.pu32(r.p).ok())
+        && r.p.checked_add(12).is_some_and(|at| r.zeros(at, 16));
     if x >= 2 && (zero_form || range_form) {
         // The feature stream's mark record forms: flag `0` and twelve bytes that open with a word,
         // or a range (a flag, u32 `0` or `1`, the flag again and sixteen zero bytes).
-        r.p -= 4;
+        r.p = x_at;
         return super::feature::pmark(r);
     }
     if x >= 2 {
@@ -1062,7 +1171,10 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
     } else {
         (r.u32()?, r.u32()?)
     };
-    if isclass(r, r.p + 4, &["moDervPartCTRefEntHolder_c"])? {
+    if r.p
+        .checked_add(4)
+        .is_some_and(|at| isclass(r, at, &["moDervPartCTRefEntHolder_c"]).unwrap_or(false))
+    {
         // A derived part's holders of its source threads' entities: a u32 count and the holders.
         let holders = r.u32()?;
         for _ in 0..holders {
@@ -1119,12 +1231,15 @@ pub(crate) fn relation(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
     r.skip(6);
     r.ptr(Some(&["moRelEquationSide_c"]))?;
-    let Some(unit) = r.find(&STRING_MARKER, r.p, r.p + RELATION_UNIT_GAP) else {
+    let unit_reach =
+        r.p.checked_add(RELATION_UNIT_GAP)
+            .ok_or_else(|| bad("relation unit reach overflow"))?;
+    let Some(unit) = r.find(&STRING_MARKER, r.p, unit_reach) else {
         return Err(bad("relation: no unit name"));
     };
     r.p = unit;
     r.cstring()?;
-    while r.p + 1 < r.len() && r.zeros(r.p, 2) {
+    while r.p.checked_add(1).is_some_and(|next| next < r.len()) && r.zeros(r.p, 2) {
         r.skip(2);
     }
     Ok(V::Str(text))
@@ -1161,15 +1276,25 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
-    r.skip(16);
+    r.skip(crate::layout::equation_token_words::LEN);
     Ok(())
 }
 
 /// `moRelOperator_c`, `moRelValue_c` and `moRelComment_c`: a counted string
 /// and four u32.
 pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
-    let text = r.cstring()?;
-    r.skip(16);
+    let (range, _, end) = crate::equation::token_body_at(r.b, r.p).ok_or_else(|| {
+        if r.p >= r.len()
+            || r.eq(r.p, &STRING_MARKER)
+            || crate::framed_string::text_range(r.b, r.p).is_some()
+        {
+            Stop::End(r.p)
+        } else {
+            bad(format!("relation word token at +{}", r.p))
+        }
+    })?;
+    let text = r.retained_utf16(range, "retain SLDPRT relation token")?;
+    r.p = end;
     Ok(V::Str(text))
 }
 
@@ -1229,7 +1354,10 @@ pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     let component = r.ptr(Some(&["moUnitComponent_c"]))?;
-    let Some(name) = r.find(&STRING_MARKER, r.p, r.p + GLOBAL_VAR_GAP) else {
+    let reach =
+        r.p.checked_add(GLOBAL_VAR_GAP)
+            .ok_or_else(|| bad("global variable reach overflow"))?;
+    let Some(name) = r.find(&STRING_MARKER, r.p, reach) else {
         return Err(bad("global variable: no name"));
     };
     r.p = name;
@@ -1237,16 +1365,17 @@ pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
 }
 
 fn quoted_name(r: &Reader<'_>, from: usize) -> Option<usize> {
+    let reach = from.checked_add(NAME_TOKEN_REACH)?;
     let mut at = from;
     loop {
-        at = r.find(&STRING_MARKER, at, from + NAME_TOKEN_REACH)?;
+        at = r.find(&STRING_MARKER, at, reach)?;
         let text = text_range(r.b, at);
         if text.is_some_and(|text| {
             !text.is_empty() && r.eq(text.start, &[b'"', 0]) && r.eq(text.end, &[1, 0, 0, 0])
         }) {
             return Some(at);
         }
-        at += 3;
+        at = at.checked_add(3)?;
     }
 }
 
@@ -1331,7 +1460,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     if objat(r, r.p) {
         return Ok(n);
     }
-    if r.eq(r.p, &[1, 0, 0, 0]) && objat(r, r.p + 4) {
+    if r.eq(r.p, &[1, 0, 0, 0]) && r.p.checked_add(4).is_some_and(|at| objat(r, at)) {
         r.skip(4);
         return Ok(n);
     }
@@ -1339,7 +1468,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let fewest = u16::from(
         super::feature::ver_or(r, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION,
     );
-    if (fewest..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    if (fewest..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many item objects, as in a history folder.
         r.skip(2);
         for _ in 0..k {
@@ -1376,7 +1505,7 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moSelectionSetFolder_c")?;
     let k = r.pu16(r.p)?;
-    if (1..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    if (1..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many selection sets.
         r.skip(2);
         for _ in 0..k {
@@ -1387,4 +1516,75 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.expect_bytes(&[1, 0, 0, 0], "")?;
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{visual_body, wordtoken};
+    use crate::carchive::reader::Stop;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn visual_body_decodes_unpaired_surrogate_lossily() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0x1122_3344_u32.to_le_bytes()); // colour
+        bytes.extend_from_slice(&[0; 8]); // two u32 words
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]); // leading CString
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x02, b'A', 0x00, 0x00, 0xd8]);
+        bytes.extend_from_slice(&[0; 48]); // six f64
+        bytes.extend_from_slice(&[0; 24]); // flag 0 + 20 bytes
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 12]); // u32 0, u32 0, v < 12000 u32 0
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 8]); // two u32
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 20]);
+        read_with(&bytes, Some(10_000), |r| {
+            let value = visual_body(r).expect("lossy visual material");
+            assert_eq!(value.get("material").as_str(), Some("A\u{fffd}"));
+        });
+    }
+
+    #[test]
+    fn visual_body_returns_end_on_cut_or_missing_string() {
+        for bytes in [
+            &[][..],
+            &[0; 12][..],
+            &[
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x02, b'A', 0x00,
+            ][..],
+            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x00][..],
+            &[
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x02,
+                b'A', 0x00,
+            ][..],
+        ] {
+            read_with(bytes, Some(10_000), |r| {
+                assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn wordtoken_decodes_unpaired_surrogate_lossily() {
+        let mut bytes = vec![0xff, 0xfe, 0xff, 0x02, b'A', 0x00, 0x00, 0xd8];
+        bytes.extend_from_slice(&[0; 16]);
+        read_with(&bytes, None, |r| {
+            let value = wordtoken(r).expect("lossy relation token");
+            assert_eq!(value.as_str(), Some("A\u{fffd}"));
+        });
+    }
+
+    #[test]
+    fn wordtoken_returns_end_on_cut_or_missing_string() {
+        for bytes in [
+            &[][..],
+            &[0xff, 0xfe, 0xff, 0x02, b'A', 0x00][..],
+            &[0xff, 0xfe, 0xff, 0x01, b'A', 0x00, 0x00, 0x00][..],
+        ] {
+            read_with(bytes, None, |r| {
+                assert_eq!(wordtoken(r), Err(Stop::End(0)), "{bytes:?}");
+            });
+        }
+    }
 }

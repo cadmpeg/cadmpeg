@@ -72,7 +72,7 @@ These targets exercise format detection, container inspection, and full decoding
 | ACIS / ASM | `sat_container` |
 | Creo View | `pvz_container` |
 | OpenUSD | `usd_container`, `usd_crate`, `usd_package` |
-| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec`, `dwg_codec`, `zw3d_codec`, `plasticity_codec`, `onshape_codec`, `vwx_codec` |
+| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec`, `dwg_codec`, `rvt_codec`, `zw3d_codec`, `plasticity_codec`, `onshape_codec`, `vwx_codec` |
 
 ### Native writing and round-trip
 
@@ -174,3 +174,11 @@ Hand-authored seeds—including focused STEP, IGES, SAT, Creo View, eDrawings, `
 3. Place reusable structural inputs in `crates/cadmpeg-fuzz/seeds/<target>/` so libFuzzer can mutate them into malformed cases.
 
 Because generator utilities are also declared as `[[bin]]` targets, `cargo fuzz list --fuzz-dir crates/cadmpeg-fuzz` prints them alongside fuzz targets. The nightly smoke job skips binaries without a matching `fuzz_targets/<name>.rs` file, continues past failing targets, passes matching dictionaries, and caches `corpus/` across runs up to 1 GiB.
+
+The Solid Edge submodule generator writes a valid PSM predecessor chain,
+reverse object storage, a self-reference and a parent cycle to
+`seeds/solidedge_codec`. The existing seed reproduction gate checks their
+bytes. The container reachability gate checks that both valid orders reach
+history. The codec tests compare every seed with independently built synthetic
+records. Run `solidedge_codec` with `-dict=dictionaries/solidedge.dict` to use
+the PSM and topology-proxy tokens.

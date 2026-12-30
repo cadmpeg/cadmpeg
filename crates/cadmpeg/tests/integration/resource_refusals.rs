@@ -217,6 +217,93 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     assert_eq!(value["refusal"]["stage"], "plan");
 }
 
+#[cfg(feature = "usd")]
+#[test]
+fn binary_usd_dialects_are_refused_on_stdout_and_usda_is_written() {
+    let directory = tempdir().unwrap();
+    let input = directory.path().join("input.cadir.json");
+    fs::write(&input, CadIr::empty().to_canonical_json().unwrap()).unwrap();
+    for target in ["usd:usdz", "usd:usdc-0.8.0", "usd:usdc"] {
+        let report = directory
+            .path()
+            .join(format!("{}.report.json", target.replace(':', "-")));
+        let output = cadmpeg()
+            .args([
+                "convert",
+                input.to_str().unwrap(),
+                "--to",
+                target,
+                "--report",
+                report.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{target}");
+        assert!(output.stdout.is_empty(), "{target}");
+        let value: Value = read_json(report);
+        assert_eq!(value["status"], "failed", "{target}");
+        assert_eq!(
+            value["refusal"]["code"], "binary_stdout_rejected",
+            "{target}"
+        );
+        assert_eq!(value["refusal"]["stage"], "plan", "{target}");
+    }
+
+    let usda = cadmpeg()
+        .args(["convert", input.to_str().unwrap(), "--to", "usd:usda"])
+        .output()
+        .unwrap();
+    assert!(
+        usda.status.success(),
+        "{}",
+        String::from_utf8_lossy(&usda.stderr)
+    );
+    assert!(usda.stdout.starts_with(b"#usda 1.0"));
+
+    for (target, ext) in [("usd:usdz", "usdz"), ("usd:usdc-0.8.0", "usdc")] {
+        let binary_input = directory.path().join(format!("inherited.{ext}"));
+        let written = cadmpeg()
+            .args([
+                "convert",
+                input.to_str().unwrap(),
+                "--to",
+                target,
+                "-o",
+                binary_input.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            written.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&written.stderr)
+        );
+        let report = directory
+            .path()
+            .join(format!("inherited-{ext}.report.json"));
+        let output = cadmpeg()
+            .args([
+                "convert",
+                binary_input.to_str().unwrap(),
+                "--to",
+                "usd",
+                "--report",
+                report.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "inherited {ext}");
+        assert!(output.stdout.is_empty(), "inherited {ext}");
+        let value: Value = read_json(report);
+        assert_eq!(value["status"], "failed", "inherited {ext}");
+        assert_eq!(
+            value["refusal"]["code"], "binary_stdout_rejected",
+            "inherited {ext}"
+        );
+        assert_eq!(value["refusal"]["stage"], "plan", "inherited {ext}");
+    }
+}
+
 #[test]
 fn an_unopenable_report_directory_is_refused_before_the_decode() {
     let directory = tempdir().unwrap();

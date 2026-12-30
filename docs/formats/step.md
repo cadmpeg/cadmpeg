@@ -4013,17 +4013,37 @@ scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
-Its description names the quantity: `material name` or `density of part`. A
-`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+Its description names the quantity: `material name`, `density of part`,
+`mass of part` (`mass`), `centre of mass` (`center of mass`),
+`moments of inertia` (`principal moments of inertia`), or `thermal expansion`
+(`coefficient of thermal expansion`, with optional `;source=<key>;basis=<basis>`). A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation.
+For `material name` the representation holds one `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
-of the part's material. For `density of part` the item is a
-`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. Either item may be a complex instance. The name is the last attribute
+of the part's material. For `density of part` and `mass of part` it holds one
+`MEASURE_REPRESENTATION_ITEM` whose value is the quantity in its unit
+(mass over length cubed, or mass). Either item may be a complex instance. The name is the last attribute
 of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
 unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
 where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
-partial. The property name
+partial. For `centre of mass` the representation holds a single
+`CARTESIAN_POINT` scaled by the representation's length unit; multiple points
+stay unread. For `moments of inertia` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in a `mass * length^2` derived unit (normalized
+to `kg.mm2`) and an optional `AXIS2_PLACEMENT_3D` naming the principal axes
+frame. For `thermal expansion` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in reciprocal kelvin (`K^-1`) and a linked
+`REPRESENTATION_RELATIONSHIP` named `applicability interval` carrying kelvin
+(or Celsius) temperature bounds. Missing units, missing environment conditions,
+or incomplete tensors stay unread with `material.property-unread`; absent
+components are never substituted with zero. Distinct material designations
+sharing the same label on separate product definitions keep separate
+`PhysicalMaterial` identities and owners. AP242 editions 1–3 write and read
+all six quantities; AP203 edition 2 and AP214 write `material name` and
+`density of part` and report missing mass, centre-of-mass, inertia/frame, and
+thermal-expansion/condition records with `material.property-not-written`;
+AP203 edition 1 reports missing material property, unit, frame, condition, and
+owner records. The property name
 `material property` and the quantity descriptions are case-insensitive;
 material names compare exactly.
 
@@ -4566,3 +4586,278 @@ representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
 
 The draughting model and the camera stay opaque where no other rule reads them,
 as the camera of a view on a sheet does.
+
+### Locally refined splines (AP242 E2–E4)
+
+The STEP codec decodes `LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_CURVE`,
+`LOCALLY_REFINED_SPLINE_SURFACE`, `LOCALLY_REFINED_SPLINE_VOLUME`, and their
+`RATIONAL_LOCALLY_REFINED_SPLINE_*` subtypes (both long names and Part 21 short
+names `LCBSP`, `LRSC`, `LRSS`, `LRSV`, `RLRSC`, `RLRSS`, `RLRSV`, in simple or
+complex instances) into the `step` native `locally_refined_splines` arena.
+
+- Basis scaling factors (`constraints_scaling`: finite, `0 < s <= 1`) and
+  rational weights (`weights_positive`: finite, `w > 0`) are stored, validated,
+  and exported independently alongside 1-based local knot indices,
+  multiplicities (`sum == degree + 2`), parameter domains, spline type,
+  linearity/closed flags, and face/PMI associations.
+- Valid curves and surfaces register neutral carrier identities in
+  `geometry.curves` and `geometry.surfaces` (using an exact tensor-product
+  `NurbsCurve` or `NurbsSurface` when equivalent with uniform basis scaling, or
+  `Unknown` otherwise so non-tensor-product patches keep their true basis
+  structure). Volumes retain all three parameter axes `(u, v, w)` in the native
+  record.
+- Invalid entities or entries (such as a missing scaling factor, a scaling
+  factor outside `(0, 1]`, a non-positive rational weight, or a broken knot
+  reference) are isolated with their entity identifier and field/item position
+  via `geometry.locally-refined-spline-invalid`, leaving valid siblings intact.
+- AP242 Edition 2 and Edition 3 exports regenerate local spline entities from
+  `native.step.locally_refined_splines` with fresh entity numbers. AP242
+  Edition 1, AP203, and AP214 lack these entities: exports emit
+  `geometry.locally-refined-spline-editability-lost` separately from
+  `geometry.locally-refined-spline-shape-deviation`, report
+  `geometry.locally-refined-spline-volume-omitted` for volumes, and refuse
+  export when `StepWriteOptions::refuse_lossy_local_splines` is set.
+- Standalone AP242 validation (`locally_refined_spline_constraints`) checks
+  received Part 21 bytes directly against the declared edition (rejecting local
+  spline entities on Edition 1 and validating constraints independently on
+  Editions 2, 3, and 4 without requiring a source sidecar).
+
+### Manufacturing operation links and task-method graphs
+
+The reader decodes executed/directed manufacturing actions (`ACTION`,
+`EXECUTED_ACTION`, `DIRECTED_ACTION`, `ACTION_ACTUAL`, `ACTION_HAPPENING`),
+explicitly-roled `ACTION_RELATIONSHIP` links, work-instruction documents and
+revisions (`DOCUMENT`, `DOCUMENT_FILE`, `APPLIED_IDENTIFICATION_ASSIGNMENT`
+with role `version`, `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS`,
+`ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS_CONSTRAINED`,
+`APPLIED_DOCUMENT_REFERENCE`), target and responsibility assignments
+(`APPLIED_ACTION_ASSIGNMENT`, `APPLIED_ORGANIZATION_ASSIGNMENT`,
+`APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT`), and inspection observations
+(`ACTION_PROPERTY`, `ACTION_PROPERTY_REPRESENTATION`) into the `step` native
+`manufacturing_operations` arena.
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 physical record order. Only relationships with explicit precedence or
+  sequence roles participate in precedence cycle detection; rework, inspection,
+  reference, trace, and generic roles do not imply ordering.
+- Observation identities are scoped by part scope, operation key, and local
+  observation key so identical operation labels or local identifiers in two
+  parts remain distinct.
+- Missing or dangling document references are retained as unresolved stubs and
+  reported via `manufacturing.operation-document-unresolved` identifying the
+  affected operation(s). Cycles in declared precedence edges are reported via
+  `manufacturing.operation-precedence-cycle`.
+- Per-operation document overrides allow updating the document revision for one
+  operation without mutating the shared `ACTION_METHOD` or sibling operations;
+  export emits distinct `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS` records when
+  effective document sets diverge so reopening without source preserves each
+  binding independently.
+- AP242 Edition 4 task-method graphs (`TASK_METHOD`, `TASK_METHOD_VERSION`,
+  `TASK_INVOCATION`, `TASK_ELEMENT`, `TASK_ELEMENT_SEQUENCE`, `DECISION_POINT`,
+  `LOOPING_ELEMENT`, `EXIT_LOOP`, `CONCURRENT_TASK_ELEMENT`,
+  `SIMULTANEOUS_TASK_ELEMENT`, and explicit element/version relationships) are
+  stored separately in the `step` native `task_method_graphs` arena. Legal
+  loops never create precedence cycles or extra invocations, concurrent element
+  members acquire no precedence edges, and incomplete links (missing
+  `EXIT_LOOP` or missing/unresolved `TASK_METHOD_VERSION`) are reported via
+  `manufacturing.task-method-link-incomplete`.
+- On target bindings lacking these associations or Edition 4 task-method
+  entities, the exporter distinguishes a retained opaque method from a usable
+  graph, reports `manufacturing.operation-association-unavailable`,
+  `manufacturing.task-method-graph-unavailable`, and
+  `manufacturing.task-method-flattened`, and refuses export when
+  `StepWriteOptions::manufacturing_links_policy` is set to
+  `ManufacturingLinksExportPolicy::RefuseLossy`.
+- Standalone AP242 validation registers `manufacturing_operation_links` and
+  `task_method_graph_constraints` to validate received Part 21 bytes directly
+  against the declared edition without a source sidecar.
+
+### Design recipes separate from evaluated shapes
+
+The reader decodes authored AP242 design recipes (`PROCEDURAL_SHAPE_REPRESENTATION`,
+`PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE`, `VARIATIONAL_REPRESENTATION`,
+`VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP`,
+`EXPLICIT_PROCEDURAL_SHAPE_REPRESENTATION_RELATIONSHIP`, `EXPLICIT_CONSTRAINT`
+and its geometric subtypes, `MEASURE_REPRESENTATION_ITEM` parameters with units,
+`DESCRIPTIVE_REPRESENTATION_ITEM` recipe metadata and expressions, and linked
+PMI targets) into the `step` native `design_recipes` arena.
+
+- Authored recipe steps, parameters, expressions, and constraint roles
+  (`constrained_elements` versus `reference_elements`) remain separate from
+  evaluated or baked shape representations.
+- Logical operation sequence order comes from
+  `PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE.elements` rather than Part 21
+  physical record order. Collections sort canonically by logical identity.
+- Expressions use a pure unit-aware arithmetic subset. Unsupported expressions
+  stay inert with their verbatim source text and report
+  `design-recipe.unsupported-expression-inert`. Dependency cycles report
+  `design-recipe.expression-cycle` and missing parameter or element
+  dependencies report `design-recipe.missing-dependency`.
+- Editing a driving parameter bumps the recipe revision, re-evaluates
+  dependent safe expressions independently, and marks any mismatched current
+  evaluated shape as stale (`design-recipe.stale-evaluated-shape`) until a
+  matching caller-supplied replacement shape is paired.
+- Missing or removed operation references report
+  `design-recipe.missing-operation-ref`, and any PMI tolerance attached to a
+  removed operation reports `design-recipe.broken-pmi-attachment`. Retained
+  evaluated shapes do not suppress these losses.
+- Retained opaque records remain separate from editable recipe data and report
+  `design-recipe.opaque-recovery`. Alternate results, linked feature
+  definitions, suppression states, occurrence scopes, and cross-part scopes are
+  preserved across round trip.
+- On target schemas that lack these AP242 entities (`AP203` and `AP214`), the
+  writer omits illegal entities and reports `design-recipe.schema-unavailable`.
+  Decoding design-recipe entities declared under a schema that lacks them
+  reports `design-recipe.schema-mismatch`.
+  `StepWriteOptions::design_recipe_policy` set to
+  `DesignRecipeExportPolicy::RefuseLossy` refuses export when any design-recipe
+  loss would occur.
+- Standalone AP242 validation registers `design_recipe_separation` to validate
+  received Part 21 bytes directly against the declared edition without a source
+  sidecar.
+
+### Configuration control, effectivity, and governance links
+
+The reader decodes AP242 product revisions, configuration items/designs,
+serial-numbered effectivities, occurrence transforms, revision-scoped bore
+tolerances, document and executed-inspection bindings, scoped security
+classifications, delivery manifests and `SIGNATURE;` byte ranges, interface
+connector version graphs, person qualification assignments, scoped approvals,
+and risk consequences into the `step` native `configuration_control` arena.
+
+- Product, version, view, configuration, occurrence, and physical item
+  identities remain strictly distinct. Supplied release statuses are carried
+  verbatim without fabricating approvals.
+- Explicit serial-number resolution picks a single revision when exactly one
+  effectivity interval matches, preserves every definition when no selection is
+  made, and reports `configuration.effectivity-ambiguous` or
+  `configuration.missing-target` on overlapping intervals, removed effectivity
+  references, or unknown revision targets without silently choosing the latest
+  revision.
+- Occurrence-scoped edits update only the target occurrence transform without
+  moving siblings or reassigning revision-bound documents, inspections, or
+  approvals.
+- Security classifications preserve occurrence-specific versus product-wide
+  scopes and keep omitted responsible roles visible via
+  `configuration.missing-responsible-role` (and scope narrowing via
+  `configuration.scope-lost`).
+- Delivery package verification checks only caller-supplied member bytes,
+  retains expected digests when files change or go missing
+  (`configuration.delivery-unverified`), preserves source `SIGNATURE;` byte
+  ranges, and keeps caller trust verdicts `indeterminate` rather than marking
+  edited derivatives verified.
+- Interface connector `design`, `planned`, and `realized` versions validate
+  directed links and the same-product constraint even under identical port
+  labels and positions (`configuration.interface-product-mismatch`).
+- E4 qualification assignments stay separate from signers and report exchanged
+  or dangling person links (`configuration.qualification-changed`,
+  `configuration.missing-target`) without matching by display label.
+- Approval assignments preserve role, decision, actor, date, and exact target
+  action, flagging `ACTION_METHOD` substituted for `EXECUTED_ACTION` via
+  `configuration.approval-wrong-target-type`.
+- Risk consequences preserve formation-specific versus product-wide scopes,
+  keep derived dispositions `pending`, and never widen scope when an owner is
+  dropped (`configuration.risk-scope-violation`,
+  `configuration.missing-responsible-role`).
+- Exporting earlier targets that lack applied configuration assignments or E4
+  governance links emits `configuration.schema-unavailable`, decoding them
+  under an earlier declared schema emits `configuration.schema-mismatch`, and
+  `StepWriteOptions::configuration_control_policy` set to
+  `ConfigurationControlExportPolicy::RefuseLossy` refuses lossy export.
+- Standalone AP242 validation registers
+  `configuration_control_and_effectivity` to validate received Part 21 bytes
+  directly against the declared edition without a source sidecar.
+
+### Assembly constraints, kinematic joint frames, and motion
+
+The reader decodes AP242 assembly mating constraints
+(`ASSEMBLY_GEOMETRIC_CONSTRAINT`,
+`SURFACE_DISTANCE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`PARALLEL_ASSEMBLY_CONSTRAINT`, `PERPENDICULAR_ASSEMBLY_CONSTRAINT`,
+`COAXIAL_ASSEMBLY_CONSTRAINT`, `INCIDENCE_ASSEMBLY_CONSTRAINT`,
+`ANGLE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`FIXED_CONSTITUENT_ASSEMBLY_CONSTRAINT`), kinematic structures and links
+(`KINEMATIC_LINK`, `KINEMATIC_JOINT`, `REVOLUTE_PAIR*`, `PRISMATIC_PAIR*`,
+`CYLINDRICAL_PAIR*`, `SPHERICAL_PAIR*`, `PLANAR_PAIR*`, `UNIVERSAL_PAIR*`,
+`SCREW_PAIR*`, `GEAR_PAIR*`, `RACK_AND_PINION_PAIR*`,
+`LOW_ORDER_KINEMATIC_PAIR_WITH_MOTION_COUPLING`, `HIGH_ORDER_KINEMATIC_PAIR`,
+`FULLY_CONSTRAINED_PAIR`, `KINEMATIC_LOOP`), named/sampled poses
+(`MECHANISM_STATE_REPRESENTATION`), and time-indexed motion trajectories
+(`LINK_MOTION_RELATIONSHIP`, `INTERPOLATED_CONFIGURATION_SEQUENCE`) into the
+`step` native `kinematics` arena (populated only when material kinematic,
+constraint, pose, motion, or actuation entities are present).
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 or XML physical record order. No general constraint solver is required.
+- Joint attachment frames (`pair_placement_in_first_link`,
+  `pair_placement_in_second_link`), positive sense, explicit units (degrees,
+  radians, mm, m, inches), travel limits, couplings, contact geometry, and
+  closed loops are preserved alongside reference configuration values kept
+  strictly separate from sampled/named poses.
+- Editing an occurrence placement preserves joint definitions and sampled poses
+  separately. Missing joint endpoints (`kinematics.missing-endpoint`), unknown
+  or incompatible units (`kinematics.unknown-unit`), and unsupported couplings
+  (`kinematics.unsupported-coupling`) report the exact affected path and
+  restriction while keeping unambiguous static occurrence placements usable.
+- ISO 10303-4442 Domain Model XML actuation validation distinguishes
+  `Dm1To2` (`Name` optional on `ActuatedPair`), `Dm3To4` (`Name` required
+  before axis elements), and `Dm5` (`ActuatedDirection` with
+  `ActuationAlongOrAroundAxis`, `Direction`, `Name`), rejects invalid axes such
+  as `Ux` in all families, keeps `Absent` distinct from explicit `unactuated`,
+  never infers axes from record order, and flags rotation/translation swaps via
+  `kinematics.actuation-semantic-mismatch` even when XML schema validation
+  passes.
+- Additional loss codes cover `kinematics.unsupported-actuation`,
+  `kinematics.motion-unrepresentable`, `kinematics.loop-unresolved`,
+  `kinematics.constraint-incomplete`, `kinematics.schema-unavailable`, and
+  `kinematics.schema-mismatch`.
+- Exporting kinematics to older targets lacking AP242 kinematics (`AP203`,
+  `AP214`) emits `kinematics.schema-unavailable` naming every unrepresentable
+  link; `StepWriteOptions::kinematics_policy` set to
+  `KinematicsExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `kinematic_and_assembly_constraints` to
+  validate received Part 21 bytes directly against declared AP242 editions
+  without a source sidecar.
+
+### Electrical wire harness exchange
+
+The reader decodes AP242 electrical wire harness structures (reused connector
+definitions and placed occurrences with local frames and occurrence paths,
+per-occurrence contact/pin instances, physical route nodes and segments such as
+shared trunks and straight branches, ordered wire route sequences, separately
+stored supplied cut lengths, and groupings for bundles, harness assemblies,
+sleeves, protections, clamps, and clips) into the `step` native `harness` arena
+(populated only when explicit harness entities or `cadmpeg.harness.v1:`
+metadata items are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  each wire's ordered `route_segment_ids` traversal sequence and duplicate
+  contact local IDs so ambiguity can be diagnosed explicitly.
+- Reordering connector occurrences leaves all wire endpoint associations and
+  canonical decode results intact.
+- Moving a wire branch endpoint along its last straight segment updates the
+  segment geometry and computed geometric route length while preserving the
+  separately stored supplied cut length (`supplied_cut_length_mm`) without
+  overwriting or conflating the two values. Valid positive slack is preserved;
+  a supplied cut length shorter than the computed route length emits
+  `harness.route-cut-length-diverged`.
+- Missing contact/pin endpoints emit `harness.unresolved-pin` and duplicate
+  contact local IDs emit `harness.duplicate-pin-id`, naming the exact affected
+  wire and endpoint while leaving unaffected wires resolved and usable.
+- Additional loss codes cover `harness.segment-missing`,
+  `harness.grouping-unrepresentable`, `harness.mapping-unsupported`,
+  `harness.schema-unavailable`, and `harness.schema-mismatch`.
+- Physical geometry, wire list, connectivity, and grouping are compared
+  independently so changes in one dimension do not mask equality or edits in
+  another.
+- A standalone AP242 Domain Model XML harness profile (`harness_xml.rs`)
+  explicitly declares and validates the ISO/TS 10303-4442 schema version
+  independently of the Part 21 profile.
+- Exporting harness records to older targets lacking AP242 harness support
+  (`AP203`, `AP214`) emits `harness.schema-unavailable` and
+  `harness.mapping-unsupported` notes naming every affected wire and route
+  segment; `StepWriteOptions::harness_policy` set to
+  `HarnessExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `electrical_wire_harness` to validate
+  received Part 21 bytes directly against declared AP242 editions without a
+  source sidecar.

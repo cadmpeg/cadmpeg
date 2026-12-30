@@ -407,6 +407,12 @@ pub(crate) enum SldprtLossCode {
     AssemblyComponentBomUnread,
     AssemblyConfigurationsNotTransferred,
     AssemblyFlexiblePlacementsNotTransferred,
+    /// The assembly gives a flexible part a shape of its own, which is not
+    /// transferred; the occurrence keeps the shape of the part document.
+    AssemblyFlexiblePartShapeNotTransferred,
+    /// The assembly hides or shows a component inside a sub-assembly, and the
+    /// record of that choice is not resolved.
+    AssemblyNestedVisibilityNotTransferred,
     AssemblyEmbeddedDocumentsNotTransferred,
     AssemblyMirrorNotTyped,
     AssemblyDocumentLinkNative,
@@ -516,6 +522,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternLayoutNative,
     /// A deform or a freeform states its faces, and its new shape stays native.
     DesignDeformationNative,
+    /// A structural member keeps its profile placement, segment words and trims as native options.
+    DesignMemberLayoutNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -578,6 +586,7 @@ pub(crate) enum SldprtLossCode {
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
+    DesignSketchPatternCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
@@ -997,6 +1006,12 @@ impl SldprtLossCode {
             Self::AssemblyFlexiblePlacementsNotTransferred => {
                 "assembly.flexible-placements-not-transferred"
             }
+            Self::AssemblyFlexiblePartShapeNotTransferred => {
+                "assembly.flexible-part-shape-not-transferred"
+            }
+            Self::AssemblyNestedVisibilityNotTransferred => {
+                "assembly.nested-visibility-not-transferred"
+            }
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
@@ -1074,6 +1089,7 @@ impl SldprtLossCode {
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
             Self::DesignDeformationNative => "design.deformation-native",
+            Self::DesignMemberLayoutNative => "design.member-layout-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -1112,6 +1128,7 @@ impl SldprtLossCode {
             Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
+            Self::DesignSketchPatternCenterAssumed => "design.sketch-pattern-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1503,6 +1520,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
+            | Self::DesignMemberLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1540,6 +1558,7 @@ impl SldprtLossCode {
             | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
+            | Self::DesignSketchPatternCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1580,11 +1599,12 @@ impl SldprtLossCode {
             | Self::AssemblyComponentBomUnread
             | Self::DrawingViewsNotTransferred
             | Self::DrawingSheetSizeUnread
+            | Self::AssemblyNestedVisibilityNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
-            Self::AssemblyPlacementUnresolved | Self::AssemblyComponentDocumentUnread => {
-                Severity::Error
-            }
+            Self::AssemblyPlacementUnresolved
+            | Self::AssemblyComponentDocumentUnread
+            | Self::AssemblyFlexiblePartShapeNotTransferred => Severity::Error,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
@@ -1714,7 +1734,9 @@ impl SldprtLossCode {
             | Self::AssemblyComponentDocumentUnread
             | Self::AssemblyComponentBomUnread
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyFlexiblePlacementsNotTransferred => {
+            | Self::AssemblyFlexiblePlacementsNotTransferred
+            | Self::AssemblyNestedVisibilityNotTransferred
+            | Self::AssemblyFlexiblePartShapeNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyMirrorNotTyped
@@ -1787,6 +1809,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
+            | Self::DesignMemberLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1824,6 +1847,7 @@ impl SldprtLossCode {
             | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
+            | Self::DesignSketchPatternCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -2445,6 +2469,8 @@ mod tests {
                 "assembly.component-bom-unread",
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
+                "assembly.flexible-part-shape-not-transferred",
+                "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
                 "assembly.document-link-native",
@@ -2518,6 +2544,7 @@ mod tests {
                 "design.pattern-spacing-native",
                 "design.pattern-layout-native",
                 "design.deformation-native",
+                "design.member-layout-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
@@ -2555,6 +2582,7 @@ mod tests {
                 "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
+                "design.sketch-pattern-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

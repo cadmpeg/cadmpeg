@@ -2,6 +2,8 @@
 //! C3D Labs geometric modeling kernel (`.c3d`) header detection, framing
 //! parsing, ZIP-wrapper inspection, and strict foreign-format disambiguation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
@@ -926,13 +928,30 @@ fn extract_terminated_line(bytes: &[u8]) -> Option<(&[u8], usize)> {
 fn trim_nul_and_space(bytes: &[u8]) -> &[u8] {
     let mut start = 0usize;
     let mut end = bytes.len();
-    while start < end && (bytes[start] == 0 || bytes[start].is_ascii_whitespace()) {
-        start += 1;
+    while start < end
+        && bytes
+            .get(start)
+            .is_some_and(|&b| b == 0 || b.is_ascii_whitespace())
+    {
+        let Some(next) = start.checked_add(1) else {
+            break;
+        };
+        start = next;
     }
-    while end > start && (bytes[end - 1] == 0 || bytes[end - 1].is_ascii_whitespace()) {
-        end -= 1;
+    while end > start {
+        let Some(prev) = end.checked_sub(1) else {
+            break;
+        };
+        if bytes
+            .get(prev)
+            .is_some_and(|&b| b == 0 || b.is_ascii_whitespace())
+        {
+            end = prev;
+        } else {
+            break;
+        }
     }
-    &bytes[start..end]
+    bytes.get(start..end).unwrap_or(&[])
 }
 
 fn sanitize_ascii(bytes: &[u8]) -> String {

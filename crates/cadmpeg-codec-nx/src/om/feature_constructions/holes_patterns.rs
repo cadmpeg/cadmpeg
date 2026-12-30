@@ -2,6 +2,7 @@
 //! Cross-section OM decoders for `HOLE` (`SIMPLE HOLE`, `HOLE PACKAGE`,
 //! `CBORE_HOLE`, `CSUNK_HOLE`) and `Pattern Feature` / `Pattern Geometry`
 //! operations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::AxisValue;
@@ -94,30 +95,29 @@ pub(crate) enum ResolvedPattern {
 
 fn skip_hole_depth_tag(bytes: &[u8], at: &mut usize) -> Option<()> {
     let token = crate::om::reference_index::ReferenceIndexToken::read_feature(bytes.get(*at..)?)?;
-    *at += token.raw().len();
+    *at = at.checked_add(token.raw().len())?;
     Some(())
 }
 
 /// Locates `ff (01|02) 02 <ext_code: 01..=06> 01 00 00 01 00` inside a hole
 /// payload and returns `(anchor_start, ext_code, payload_after_anchor)`.
 fn find_hole_anchor(payload: &[u8]) -> Option<(usize, u8, usize)> {
-    let mut scan = 0;
-    while scan + 9 <= payload.len() {
+    let mut scan = 0_usize;
+    while scan.checked_add(9).is_some_and(|end| end <= payload.len()) {
         let rel = find(&payload[scan..], &HOLE_ANCHOR_TAIL)?;
-        let tail_at = scan + rel;
-        if tail_at >= 4
-            && payload[tail_at - 4] == 0xff
-            && matches!(payload[tail_at - 3], 0x01 | 0x02)
-            && payload[tail_at - 2] == 0x02
-            && (1..=6).contains(&payload[tail_at - 1])
-        {
-            return Some((
-                tail_at - 4,
-                payload[tail_at - 1],
-                tail_at + HOLE_ANCHOR_TAIL.len(),
-            ));
+        let tail_at = scan.checked_add(rel)?;
+        if let Some(anchor_start) = tail_at.checked_sub(4) {
+            if let Some(&[0xff, 0x01 | 0x02, 0x02, ext @ 1..=6]) =
+                payload.get(anchor_start..tail_at)
+            {
+                return Some((
+                    anchor_start,
+                    ext,
+                    tail_at.checked_add(HOLE_ANCHOR_TAIL.len())?,
+                ));
+            }
         }
-        scan = tail_at + 1;
+        scan = tail_at.checked_add(1)?;
     }
     None
 }
@@ -195,20 +195,20 @@ pub(crate) fn parse_hole_construction(
     };
 
     let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += dia_tok.raw().len();
+    at = at.checked_add(dia_tok.raw().len())?;
     let diameter_expression = resolve_exp(dia_tok)?;
 
     let shape = if ext_code == 1 {
         // Blind hole: either 3 refs (`dia, depth, tip_angle`) or 5 refs
         // (`dia, head_dia, depth, head_second, tip_angle`).
         let r2 = PayloadIndexToken::read(payload.get(at..)?)?;
-        at += r2.raw().len();
+        at = at.checked_add(r2.raw().len())?;
         let e2 = resolve_exp(r2)?;
         let r3 = PayloadIndexToken::read(payload.get(at..)?)?;
-        at += r3.raw().len();
+        at = at.checked_add(r3.raw().len())?;
         let e3 = resolve_exp(r3)?;
         if let Some(r4) = PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])) {
-            let at4 = at + r4.raw().len();
+            let at4 = at.checked_add(r4.raw().len())?;
             let e4 = resolve_exp(r4)?;
             let e5 =
                 PayloadIndexToken::read(payload.get(at4..).unwrap_or(&[])).and_then(resolve_exp);
@@ -230,11 +230,11 @@ pub(crate) fn parse_hole_construction(
         let through = ext_code != 2;
         if let Some(r2) = PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])) {
             // Headed non-blind: `dia, head_dia, <tag>, head_second, tip_angle`.
-            at += r2.raw().len();
+            at = at.checked_add(r2.raw().len())?;
             let head_diameter_expression = resolve_exp(r2)?;
             skip_hole_depth_tag(payload, &mut at)?;
             let r3 = PayloadIndexToken::read(payload.get(at..)?)?;
-            at += r3.raw().len();
+            at = at.checked_add(r3.raw().len())?;
             let head_second_expression = resolve_exp(r3)?;
             let tip_angle_expression =
                 PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])).and_then(resolve_exp);
@@ -272,11 +272,9 @@ fn resolve_named_count(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<u32> {
-    let link = ext_links.get(ref_index)?;
-    let val = crate::om::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
+    let val = super::resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
         table.named_expression_scalar(idx)
-    }))?;
+    })?;
     if !val.is_finite() || val < 1.0 || val > f64::from(u32::MAX) {
         return None;
     }
@@ -298,22 +296,23 @@ fn read_linear_run_block(
     // Skip `<cls>`.
     *at = at.checked_add(1)?;
     let count_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at += count_tok.raw().len();
-    if payload.get(*at..*at + 2) != Some(&[0xff, 0x00]) {
+    *at = at.checked_add(count_tok.raw().len())?;
+    let sep_end = at.checked_add(2)?;
+    if payload.get(*at..sep_end) != Some(&[0xff, 0x00]) {
         return None;
     }
-    *at += 2;
+    *at = sep_end;
     if payload.get(*at) == Some(&0xff) {
-        *at += 1;
+        *at = at.checked_add(1)?;
     }
     if !matches!(payload.get(*at), Some(0x01 | 0x02)) {
         return None;
     }
-    *at += 1;
+    *at = at.checked_add(1)?;
     let pitch_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at += pitch_tok.raw().len();
+    *at = at.checked_add(pitch_tok.raw().len())?;
     let span_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at += span_tok.raw().len();
+    *at = at.checked_add(span_tok.raw().len())?;
 
     let count = resolve_named_count(count_tok.value(), ext_links, exp_tables)?;
     let pitch = resolve_expression_name(pitch_tok.value(), ext_links, exp_tables)?.to_owned();
@@ -360,19 +359,31 @@ fn parse_linear_pattern(
             continue;
         }
         // Skip `ff <dir_cls> <angle_ref> <ref_dir_ref> ff 00 00 01 <dir1_ref> (<dir2_ref>|ff)`.
-        at += 2;
+        let Some(next) = at.checked_add(2) else {
+            continue;
+        };
+        at = next;
         let Some(angle_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += angle_tok.raw().len();
+        let Some(next) = at.checked_add(angle_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
         let Some(ref_dir_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += ref_dir_tok.raw().len();
-        if window.get(at..at + LINEAR_DIR_ANCHOR.len()) != Some(&LINEAR_DIR_ANCHOR) {
+        let Some(next) = at.checked_add(ref_dir_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
+        let Some(anchor_end) = at.checked_add(LINEAR_DIR_ANCHOR.len()) else {
+            continue;
+        };
+        if window.get(at..anchor_end) != Some(&LINEAR_DIR_ANCHOR) {
             continue;
         }
-        at += LINEAR_DIR_ANCHOR.len();
+        at = anchor_end;
         let dir1_ref = read_nullable_payload_ref(window, &mut at)?;
         let dir2_ref = read_nullable_payload_ref(window, &mut at)?;
 
@@ -417,38 +428,64 @@ fn parse_circular_pattern(
 ) -> Option<ResolvedPattern> {
     let end = window.len().checked_sub(24)?;
     for start in 12..end {
-        let mut at = start + 1;
+        let Some(mut at) = start.checked_add(1) else {
+            continue;
+        };
         let Some(count_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += count_tok.raw().len();
-        if window.get(at..at + 2) != Some(&[0xff, 0x00]) {
+        let Some(next) = at.checked_add(count_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
+        let Some(sep_end) = at.checked_add(2) else {
+            continue;
+        };
+        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at += 2;
+        at = sep_end;
         if window.get(at) == Some(&0xff) {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                continue;
+            };
+            at = next;
         }
         if !matches!(window.get(at), Some(0x01 | 0x02)) {
             continue;
         }
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            continue;
+        };
+        at = next;
         let Some(pitch_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += pitch_tok.raw().len();
+        let Some(next) = at.checked_add(pitch_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
         let Some(rad_aux_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += rad_aux_tok.raw().len();
+        let Some(next) = at.checked_add(rad_aux_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
         let Some(span_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += span_tok.raw().len();
+        let Some(next) = at.checked_add(span_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
         if window.get(at) != Some(&0x01) {
             continue;
         }
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            continue;
+        };
+        at = next;
         let Some((rad_count, rad_pitch)) =
             read_linear_run_block(window, &mut at, ext_links, exp_tables)
         else {
@@ -458,21 +495,36 @@ fn parse_circular_pattern(
             continue;
         }
         // Skip `ff <axis_cls> <offset_angle_ref> <ref_dir_ref> ff 00 00 <axis_ref>`.
-        at += 2;
+        let Some(next) = at.checked_add(2) else {
+            continue;
+        };
+        at = next;
         let Some(off_ang_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += off_ang_tok.raw().len();
+        let Some(next) = at.checked_add(off_ang_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
         let Some(ref_dir_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
-        at += ref_dir_tok.raw().len();
-        if window.get(at..at + 2) != Some(&[0xff, 0x00]) {
+        let Some(next) = at.checked_add(ref_dir_tok.raw().len()) else {
+            continue;
+        };
+        at = next;
+        let Some(sep_end) = at.checked_add(2) else {
+            continue;
+        };
+        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at += 2;
+        at = sep_end;
         if window.get(at) == Some(&0x00) {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                continue;
+            };
+            at = next;
         }
         let Some(axis_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;

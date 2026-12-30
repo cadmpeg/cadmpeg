@@ -2,6 +2,8 @@
 //! Decode sketch derivation source selection groups and resolve their recipe
 //! members against the sketch's entering ASM history state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod projection;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -903,7 +905,11 @@ pub(super) fn finish_sketch_derivation_sources(
         }
         job.keep_component(&mut read);
         let read = read.into_iter().map(|(_, finding)| finding).collect();
-        let states = job.states_known.then_some(1 + job.siblings.len());
+        let states = if job.states_known {
+            job.siblings.len().checked_add(1)
+        } else {
+            None
+        };
         let findings = state_findings(read, states);
         let source = |hit: SourceHit, projected: bool| SketchDerivationResolvedSource {
             member_record_index: job.member_index,
@@ -1871,14 +1877,17 @@ fn is_compact_derivation_locator(
         3,
     )?;
     if end.checked_sub(start) != Some(62)
-        || bytes.get(start + 11..start + 21) != Some(&[0; 10])
-        || bytes.get(start + 21) != Some(&1)
-        || !matches!(bytes.get(start + 30..start + 34), Some([0, 0, 0 | 1, 0]))
+        || bytes.get(start.checked_add(11)?..start.checked_add(21)?) != Some(&[0; 10])
+        || bytes.get(start.checked_add(21)?) != Some(&1)
+        || !matches!(
+            bytes.get(start.checked_add(30)?..start.checked_add(34)?),
+            Some([0, 0, 0 | 1, 0])
+        )
     {
         return None;
     }
-    let entity_ref = u32::try_from(View::u64_le_at(bytes, start + 22)?).ok()?;
-    let mut cursor = start + 34;
+    let entity_ref = u32::try_from(View::u64_le_at(bytes, start.checked_add(22)?)?).ok()?;
+    let mut cursor = start.checked_add(34)?;
     let scope_ref = take_reference(bytes, &mut cursor)
         .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     if scope_ref.0 != u64::from(expected_scope_record_index) {
@@ -2649,7 +2658,8 @@ mod tests {
         locators: [Option<u32>; 2],
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
     ) -> Vec<u8> {
-        use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+        use crate::test_support::{lp_utf16, push_reference_u64};
+        use cadmpeg_test_support::bytes::push_lp;
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
         let words = |out: &mut Vec<u8>, words: &[u32]| {
             for word in words {
@@ -2689,14 +2699,14 @@ mod tests {
         words(&mut recipe, &[1, 3, u32::try_from(names.len()).unwrap()]);
         for (token, design_reference) in names {
             words(&mut recipe, &[1]);
-            lp_ascii(&mut recipe, token);
+            push_lp(&mut recipe, token);
             words(
                 &mut recipe,
                 &[token.parse().unwrap(), 1, *design_reference, 0],
             );
         }
         words(&mut recipe, &[0]);
-        lp_ascii(&mut recipe, "edge_recipe_data");
+        push_lp(&mut recipe, "edge_recipe_data");
         words(&mut recipe, &[u32::MAX; 2]);
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);

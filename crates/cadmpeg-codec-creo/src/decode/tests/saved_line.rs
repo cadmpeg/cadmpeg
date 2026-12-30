@@ -90,6 +90,7 @@ fn placed_extrusion_line_defines_plane() {
     )
     .expect("valid section frame");
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
         directions: [None; 3],
         center_id: None,

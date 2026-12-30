@@ -3,6 +3,8 @@
 //! §3.4): the current mark of the active configuration's partition against
 //! the mark each feature's `moPMarkRecord_c` names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -398,14 +400,23 @@ fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> O
         }
         if let Some(mark) = record_mark(stream, body) {
             let named = named.entry(index).or_default();
-            named.heads += 1;
+            if let Some(next) = named.heads.checked_add(1) {
+                named.heads = next;
+            }
             if marks.contains(&mark) {
-                named.heads_on_main += 1;
+                if let Some(next) = named.heads_on_main.checked_add(1) {
+                    named.heads_on_main = next;
+                }
                 named.marks.insert(mark);
             }
         }
     }
-    named.retain(|_, named| 2 * named.heads_on_main > named.heads);
+    named.retain(|_, named| {
+        named
+            .heads_on_main
+            .checked_mul(2)
+            .is_none_or(|doubled| doubled > named.heads)
+    });
     let most = named.values().map(|named| named.marks.len()).max()?;
     sole(
         named
@@ -450,11 +461,21 @@ fn mark_records(stream: &[u8], index: u32) -> Vec<MarkRecord> {
     };
     let finder = memchr::memmem::Finder::new(tag.as_slice());
     let mut out = Vec::new();
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&body[cursor..]) {
-        let offset = cursor + rel;
-        cursor = offset + 1;
-        let at = RESOLVED_FEATURES_HEAD + offset + tag.len();
+    let mut cursor = 0_usize;
+    while let Some(rel) = body.get(cursor..).and_then(|rest| finder.find(rest)) {
+        let Some(offset) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = offset.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(at) = RESOLVED_FEATURES_HEAD
+            .checked_add(offset)
+            .and_then(|start| start.checked_add(tag.len()))
+        else {
+            continue;
+        };
         if let Some(mark) = at
             .checked_add(head::MARK)
             .and_then(|start| View::u32_le_at(stream, start))
@@ -501,8 +522,20 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
             Unread::NoFeatureMark { current }
         });
     };
-    let later = &records[index + 1..];
-    if later.iter().any(|record| main.contains(&record.mark)) {
+    let later = index
+        .checked_add(1)
+        .and_then(|start| records.get(start..))
+        .unwrap_or(&[]);
+    // A mark on the main line precedes the current mark, so its feature is built.
+    let built = later.iter().filter(|record| main.contains(&record.mark));
+    let built = built.count();
+    if built == later.len() {
+        return match holder(&records[index]) {
+            Some(last) => Reading::End { last, recorded },
+            None => Reading::Unread(Unread::HolderUnresolved { current }),
+        };
+    }
+    if built > 0 {
         return Reading::Unread(Unread::LaterMarkOnMainLine { current });
     }
     if let Some(error) = chain.broken {

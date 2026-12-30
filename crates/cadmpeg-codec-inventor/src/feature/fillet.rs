@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constant-radius fillet operands and refusal causes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod variable;
 
@@ -222,7 +223,7 @@ pub(crate) fn operands<'a>(
 pub(crate) fn edge_set_summary<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> (usize, Vec<bool>) {
+) -> (usize, Vec<bool>, bool) {
     let Some(PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::FilletEdgeSets,
         items,
@@ -233,26 +234,35 @@ pub(crate) fn edge_set_summary<'a>(
         .and_then(|slot| property(*slot))
         .map(|p| &p.kind)
     else {
-        return (0, Vec::new());
+        return (0, Vec::new(), false);
     };
-    let (mut empty, mut listed) = (0_usize, Vec::new());
-    for reference in items.references() {
-        let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
-            property(*reference).map(|p| &p.kind)
-        else {
-            continue;
-        };
-        if let Some(counts) = property(*edges)
-            .and_then(|collection| super::edge_selection::count_items(collection, &property))
-        {
-            if counts.listed == 0 {
-                empty += 1;
-            } else {
-                listed.push(counts.empty > 0);
+    let (mut listed, mut any_empty) = (Vec::new(), false);
+    let empty = items
+        .references()
+        .iter()
+        .filter(|reference| {
+            let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
+                property(**reference).map(|p| &p.kind)
+            else {
+                return false;
+            };
+            let Some(collection) = property(*edges) else {
+                return false;
+            };
+            let (counts, has_empty) =
+                super::edge_selection::item_counts_and_empty(collection, &property);
+            any_empty |= has_empty;
+            match counts {
+                Some(counts) if counts.listed == 0 => true,
+                Some(counts) => {
+                    listed.push(counts.empty > 0);
+                    false
+                }
+                None => false,
             }
-        }
-    }
-    (empty, listed)
+        })
+        .count();
+    (empty, listed, any_empty)
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

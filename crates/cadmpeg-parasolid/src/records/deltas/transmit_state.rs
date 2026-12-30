@@ -37,10 +37,13 @@ impl TransmitState {
         {
             return Err("schema: require a plain or embedded SCH_ token");
         }
+        if maximum_node_type < 4 {
+            return Err("maximum_node_type: must be at least 4");
+        }
         let maximum_node_type =
-            NonZeroU16::new(maximum_node_type).ok_or("maximum_node_type: must be nonzero")?;
-        if user_field_size > 16 {
-            return Err("user_field_size: require zero through sixteen integer words");
+            NonZeroU16::new(maximum_node_type).ok_or("maximum_node_type: must be at least 4")?;
+        if user_field_size != 0 {
+            return Err("user_field_size: require zero integer words");
         }
         Ok(Self {
             description,

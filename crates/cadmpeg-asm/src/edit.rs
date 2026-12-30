@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Apply fixed-width edits to a framed ASM SAB stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::mem::discriminant;
 
 use crate::kernel_header::{BinaryHeader, RefWidth};
@@ -320,7 +322,10 @@ impl AsmEditSet {
         value: i64,
     ) -> Result<(), CodecError> {
         let offset = self.required_payload_field(bytes, record, index, tag)?;
-        Self::patch_layout_integer(bytes, offset + 1, self.ref_width, value)
+        let at = offset
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM field offset overflows".into()))?;
+        Self::patch_layout_integer(bytes, at, self.ref_width, value)
     }
 
     fn patch_boolean_payload(
@@ -392,9 +397,18 @@ impl AsmEditSet {
         value: &str,
     ) -> Result<(), CodecError> {
         let offset = self.required_payload_field(bytes, record, index, 0x07)?;
-        let encoded_length = usize::from(bytes.get(offset + 1).copied().ok_or_else(|| {
-            CodecError::malformed(format_args!("{} record string is truncated", record.head()))
-        })?);
+        let encoded_length = usize::from(
+            offset
+                .checked_add(1)
+                .and_then(|at| bytes.get(at))
+                .copied()
+                .ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "{} record string is truncated",
+                        record.head()
+                    ))
+                })?,
+        );
         if value.len() != encoded_length || !value.is_ascii() {
             return Err(CodecError::NotImplemented(format!(
                 "{} record {} string edit must retain its encoded ASCII length",
@@ -487,7 +501,10 @@ impl AsmEditSet {
             )));
         }
         let encoded = format!("{packed:0width$}");
-        Self::patch_bytes_at(bytes, offset, 1 + length_width, encoded.as_bytes())
+        let skip = 1_usize
+            .checked_add(length_width)
+            .ok_or_else(|| CodecError::Malformed("ASM length prefix overflows".into()))?;
+        Self::patch_bytes_at(bytes, offset, skip, encoded.as_bytes())
     }
 
     fn patch_bytes_at(
@@ -536,7 +553,10 @@ impl AsmEditSet {
                 "ASM tagged integer carrier is missing".into(),
             ));
         }
-        Self::patch_layout_integer(bytes, tag_offset + 1, width, value)
+        let at = tag_offset
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM tagged integer offset overflows".into()))?;
+        Self::patch_layout_integer(bytes, at, width, value)
     }
 
     /// Replace one 8-byte integer field in a fixed-stride tagged record.
@@ -565,8 +585,11 @@ impl AsmEditSet {
         let end = tag
             .checked_add(9)
             .ok_or_else(|| CodecError::Malformed("ASM tagged integer offset overflows".into()))?;
+        let start = tag
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM tagged integer offset overflows".into()))?;
         bytes
-            .get_mut(tag + 1..end)
+            .get_mut(start..end)
             .ok_or_else(|| CodecError::Malformed("ASM tagged integer is truncated".into()))?
             .copy_from_slice(&value.to_le_bytes());
         Ok(())
@@ -631,26 +654,21 @@ impl AsmEditSet {
         knots: &[f64],
         int_width: RefWidth,
     ) -> Result<(), CodecError> {
-        let mut runs: Vec<(f64, usize)> = Vec::new();
-        for knot in knots {
-            if let Some((value, count)) = runs.last_mut() {
-                if *value == *knot {
-                    *count += 1;
-                    continue;
-                }
-            }
-            runs.push((*knot, 1));
-        }
-        if runs.len() != layout.value_offsets.len() {
+        let run_count = knots.chunk_by(|a, b| a == b).count();
+        if run_count != layout.value_offsets.len() {
             return Err(CodecError::NotImplemented(
                 "NURBS edit changes the distinct-knot count".into(),
             ));
         }
-        for (ordinal, ((value, expanded_count), value_offset)) in
-            runs.into_iter().zip(&layout.value_offsets).enumerate()
+        for (ordinal, (run, value_offset)) in knots
+            .chunk_by(|a, b| a == b)
+            .zip(&layout.value_offsets)
+            .enumerate()
         {
-            let endpoint_extra =
-                usize::from(ordinal == 0 || ordinal + 1 == layout.value_offsets.len());
+            let (value, expanded_count) = (run[0], run.len());
+            let endpoint_extra = usize::from(
+                ordinal == 0 || ordinal.checked_add(1) == Some(layout.value_offsets.len()),
+            );
             let stored = expanded_count
                 .checked_sub(endpoint_extra)
                 .filter(|count| *count > 0)
@@ -875,7 +893,12 @@ impl AsmEditSet {
             }
             end
         };
-        Self::patch_f64_payload(bytes, record.offset + end + 1, tolerance / LEN_TO_MM)
+        let at = record
+            .offset
+            .checked_add(end)
+            .and_then(|offset| offset.checked_add(1))
+            .ok_or_else(|| CodecError::Malformed("ASM tolerance offset overflows".into()))?;
+        Self::patch_f64_payload(bytes, at, tolerance / LEN_TO_MM)
     }
 
     /// Apply a homogeneous transform to one ASM transform record.
@@ -928,10 +951,16 @@ impl AsmEditSet {
         ];
         for (index, vector) in vectors.into_iter().enumerate() {
             let offset = self.required_payload_field(bytes, record, index, 0x14)?;
-            Self::patch_vector_payload(bytes, offset + 1, vector)?;
+            let at = offset.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("ASM transform vector offset overflows".into())
+            })?;
+            Self::patch_vector_payload(bytes, at, vector)?;
         }
         let scale = self.required_payload_field(bytes, record, 4, 0x06)?;
-        Self::patch_f64_payload(bytes, scale + 1, transform.rows()[3][3])
+        let scale_at = scale
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM transform scale offset overflows".into()))?;
+        Self::patch_f64_payload(bytes, scale_at, transform.rows()[3][3])
     }
 
     /// Apply one solved NURBS surface cache edit.
@@ -1021,14 +1050,20 @@ impl<'a> FieldWriter<'a> {
     ) -> Result<(), CodecError> {
         for (position, value) in values {
             let tag = self.tag(position)?;
-            AsmEditSet::patch_f64_payload(self.bytes, tag + 1, value)?;
+            let at = tag
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("ASM double offset overflows".into()))?;
+            AsmEditSet::patch_f64_payload(self.bytes, at, value)?;
         }
         Ok(())
     }
 
     fn vector(&mut self, position: usize, value: [f64; 3]) -> Result<(), CodecError> {
         let tag = self.tag(position)?;
-        AsmEditSet::patch_vector_payload(self.bytes, tag + 1, value)
+        let at = tag
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM vector offset overflows".into()))?;
+        AsmEditSet::patch_vector_payload(self.bytes, at, value)
     }
 
     fn boolean(&mut self, position: usize, value: bool) -> Result<(), CodecError> {
@@ -1043,7 +1078,11 @@ impl<'a> FieldWriter<'a> {
 
     fn text(&mut self, position: usize, value: &str) -> Result<(), CodecError> {
         let start = self
-            .tag(position + 1)?
+            .tag(
+                position
+                    .checked_add(1)
+                    .ok_or_else(|| self.missing("field offset"))?,
+            )?
             .checked_sub(value.len())
             .ok_or_else(|| CodecError::Malformed("ASM field is outside its record".into()))?;
         AsmEditSet::patch_bytes_at(self.bytes, start, 0, value.as_bytes())
@@ -1524,7 +1563,11 @@ fn patch_nurbs_surface_record(
         .into_iter()
         .zip([surface.u_degree(), surface.v_degree()])
     {
-        AsmEditSet::patch_degree(bytes, record.offset + offset, stream_width, degree)?;
+        let at = record
+            .offset
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::Malformed("ASM degree offset overflows".into()))?;
+        AsmEditSet::patch_degree(bytes, at, stream_width, degree)?;
     }
     AsmEditSet::patch_knot_structure(
         bytes,
@@ -1542,7 +1585,10 @@ fn patch_nurbs_surface_record(
     )?;
     if let Some(periodic) = edit.periodic {
         for (offset, periodic) in layout.periodic_value_offsets.into_iter().zip(periodic) {
-            let at = record.offset + offset;
+            let at = record
+                .offset
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::Malformed("ASM closure offset overflows".into()))?;
             let value = closure_to_store(bytes, at, stream_width, periodic)?;
             AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
         }
@@ -1560,7 +1606,11 @@ fn patch_nurbs_surface_record(
                 })
             });
             for (offset, value) in layout.control_value_offsets().zip(values) {
-                AsmEditSet::patch_f64_payload(bytes, record.offset + offset, value)?;
+                let at = record
+                    .offset
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::Malformed("ASM control offset overflows".into()))?;
+                AsmEditSet::patch_f64_payload(bytes, at, value)?;
             }
         }
         cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { rows } => {
@@ -1576,7 +1626,11 @@ fn patch_nurbs_surface_record(
                 })
             });
             for (offset, value) in layout.control_value_offsets().zip(values) {
-                AsmEditSet::patch_f64_payload(bytes, record.offset + offset, value)?;
+                let at = record
+                    .offset
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::Malformed("ASM control offset overflows".into()))?;
+                AsmEditSet::patch_f64_payload(bytes, at, value)?;
             }
         }
     }
@@ -1616,7 +1670,10 @@ fn patch_nurbs_curve_record(
         "rational form",
         discriminant(layout.curve.pole_rows()) != discriminant(curve.pole_rows()),
     )?;
-    let degree_at = record.offset + layout.degree_value_offset;
+    let degree_at = record
+        .offset
+        .checked_add(layout.degree_value_offset)
+        .ok_or_else(|| CodecError::Malformed("ASM degree offset overflows".into()))?;
     AsmEditSet::patch_degree(bytes, degree_at, stream_width, curve.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
@@ -1626,7 +1683,10 @@ fn patch_nurbs_curve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic {
-        let periodic_at = record.offset + layout.periodic_value_offset;
+        let periodic_at = record
+            .offset
+            .checked_add(layout.periodic_value_offset)
+            .ok_or_else(|| CodecError::Malformed("ASM closure offset overflows".into()))?;
         let value = closure_to_store(bytes, periodic_at, stream_width, periodic)?;
         AsmEditSet::patch_layout_integer(bytes, periodic_at, stream_width, value)?;
     }
@@ -1651,7 +1711,11 @@ fn patch_nurbs_curve_record(
             .take(components)
         });
     for (offset, value) in layout.control_value_offsets().zip(values) {
-        AsmEditSet::patch_f64_payload(bytes, record.offset + offset, value)?;
+        let at = record
+            .offset
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::Malformed("ASM control offset overflows".into()))?;
+        AsmEditSet::patch_f64_payload(bytes, at, value)?;
     }
     Ok(())
 }
@@ -1778,7 +1842,10 @@ fn patch_nurbs_pcurve_record(
         "rational form",
         layout.rational() != nurbs.weights().is_some(),
     )?;
-    let at = scope.start + layout.degree_value_offset;
+    let at = scope
+        .start
+        .checked_add(layout.degree_value_offset)
+        .ok_or_else(|| CodecError::Malformed("ASM degree offset overflows".into()))?;
     AsmEditSet::patch_degree(bytes, at, stream_width, nurbs.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
@@ -1788,7 +1855,10 @@ fn patch_nurbs_pcurve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic() {
-        let at = scope.start + layout.periodic_value_offset;
+        let at = scope
+            .start
+            .checked_add(layout.periodic_value_offset)
+            .ok_or_else(|| CodecError::Malformed("ASM closure offset overflows".into()))?;
         let value = closure_to_store(bytes, at, stream_width, periodic)?;
         AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
     }
@@ -1872,18 +1942,27 @@ fn patch_nurbs_pcurve_record(
                         record.index
                     )));
                 }
-                AsmEditSet::patch_f64_payload(bytes, *offset + 1, value)?;
+                let at = offset
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("ASM UV offset overflows".into()))?;
+                AsmEditSet::patch_f64_payload(bytes, at, value)?;
             }
         }
     }
     if let Some(tolerance) = edit.fit_tolerance() {
-        if bytes.get(scope.start + layout.control_end()) != Some(&0x06) {
+        let tolerance_tag = scope
+            .start
+            .checked_add(layout.control_end())
+            .ok_or_else(|| CodecError::Malformed("ASM fit-tolerance offset overflows".into()))?;
+        if bytes.get(tolerance_tag) != Some(&0x06) {
             return Err(CodecError::NotImplemented(format!(
                 "pcurve record {} has no writable fit-tolerance carrier",
                 record.index
             )));
         }
-        let at = scope.start + layout.control_end() + 1;
+        let at = tolerance_tag
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM fit-tolerance offset overflows".into()))?;
         AsmEditSet::patch_f64_payload(bytes, at, tolerance)?;
     }
     for (point, offsets) in nurbs
@@ -1892,13 +1971,19 @@ fn patch_nurbs_pcurve_record(
         .zip(layout.control_value_offsets())
     {
         for (value, offset) in [point.u, point.v].into_iter().zip(offsets) {
-            let at = scope.start + offset;
+            let at = scope
+                .start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::Malformed("ASM control offset overflows".into()))?;
             AsmEditSet::patch_f64_payload(bytes, at, value)?;
         }
     }
     if let Some(weights) = nurbs.weights() {
         for (weight, offset) in weights.iter().zip(layout.weight_value_offsets()) {
-            let at = scope.start + offset;
+            let at = scope
+                .start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::Malformed("ASM weight offset overflows".into()))?;
             AsmEditSet::patch_f64_payload(bytes, at, weight.get())?;
         }
     }
@@ -1932,7 +2017,10 @@ fn patch_ref_pcurve_contract(
                 record.index
             )));
         }
-        AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+        let at = offset
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("ASM UV offset overflows".into()))?;
+        AsmEditSet::patch_f64_payload(bytes, at, value)?;
     }
     Ok(())
 }

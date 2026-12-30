@@ -33,6 +33,7 @@ mod face_references;
 mod loop_ring;
 mod planar_face_transfer;
 mod polar_paths;
+mod ruled_faces;
 mod ruling_slits;
 mod semicircle;
 mod split_shells;

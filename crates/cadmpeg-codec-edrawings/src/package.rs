@@ -3,6 +3,8 @@
 //! archive prefix), member roles, repeated central names, and bare HSF model
 //! streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
@@ -34,11 +36,13 @@ pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
 /// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
 /// eDrawings archive prefix.
 pub(crate) fn has_archive_prefix(bytes: &[u8]) -> bool {
+    let Some(label_end) = archive_prefix::LABEL.checked_add(archive_prefix::LABEL_VALUE.len())
+    else {
+        return false;
+    };
     bytes.len() >= archive_prefix::LEN
         && bytes.starts_with(&archive_prefix::MAGIC_VALUE)
-        && bytes
-            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
-            == Some(&archive_prefix::LABEL_VALUE)
+        && bytes.get(archive_prefix::LABEL..label_end) == Some(&archive_prefix::LABEL_VALUE)
         && View::u32_le_at(bytes, archive_prefix::SENTINEL) == Some(archive_prefix::SENTINEL_VALUE)
 }
 
@@ -181,6 +185,18 @@ impl<'a> Package<'a> {
                     return Ok(None);
                 }
                 archive.open(ctx, MATERIALS_MEMBER).map(Some)
+            }
+            Self::RawModel { .. } => Ok(None),
+        }
+    }
+
+    pub(crate) fn ole(&self, ctx: &DecodeContext<'a>) -> Result<Option<View<'a>>, CodecError> {
+        match self {
+            Self::Zip { archive, .. } => {
+                if archive.entry(OLE_MEMBER).is_none() {
+                    return Ok(None);
+                }
+                archive.open(ctx, OLE_MEMBER).map(Some)
             }
             Self::RawModel { .. } => Ok(None),
         }

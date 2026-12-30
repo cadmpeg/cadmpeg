@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-identity operands, edge operands and the resolved axis they carry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -41,7 +42,8 @@ impl DesignEdgeIdentityLayout {
     }
 
     pub fn local_id_offset(self) -> u64 {
-        self.marker_offset() + 1
+        let marker = self.marker_offset();
+        marker.checked_add(1).unwrap_or(marker)
     }
 
     pub fn is_compact(self) -> bool {
@@ -131,7 +133,11 @@ impl DesignEdgeIdentityOperand {
             draft.record_index,
             draft.byte_offset,
             0,
-            draft.layout.local_id_offset() + 94,
+            draft
+                .layout
+                .local_id_offset()
+                .checked_add(94)
+                .ok_or("local_id_offset overflows")?,
         )?;
         let value = Self {
             frame,
@@ -199,10 +205,12 @@ impl DesignEdgeIdentityOperand {
         (self.asset_id.as_str(), self.context_id.as_str())
     }
     fn asset_id_offset(&self) -> u64 {
-        self.local_id_offset() + 18
+        let base = self.local_id_offset();
+        base.checked_add(18).unwrap_or(base)
     }
     fn context_id_offset(&self) -> u64 {
-        self.local_id_offset() + 94
+        let base = self.local_id_offset();
+        base.checked_add(94).unwrap_or(base)
     }
 }
 
@@ -231,7 +239,9 @@ pub struct DesignEdgeIdentityOperandDraft {
 
 impl DesignEdgeIdentityOperand {
     pub(super) fn local_id_offset(&self) -> u64 {
-        self.byte_offset() + self.layout.local_id_offset()
+        let base = self.byte_offset();
+        base.checked_add(self.layout.local_id_offset())
+            .unwrap_or(base)
     }
 }
 

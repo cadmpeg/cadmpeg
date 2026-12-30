@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Siemens JT Int32 Compressed Data Packet Mk. 2 and vertex-attribute decoders.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -68,8 +69,11 @@ impl<'a> MsbBitReader<'a> {
         let mut value = 0u32;
         for _ in 0..count {
             let byte = *self.bytes.get(self.bit / 8)?;
-            value = (value << 1) | u32::from((byte >> (7 - self.bit % 8)) & 1);
-            self.bit += 1;
+            let bit_in_byte = u32::try_from(self.bit % 8).ok()?;
+            let shift = 7_u32.checked_sub(bit_in_byte)?;
+            let bit = byte.checked_shr(shift)? & 1;
+            value = (value << 1) | u32::from(bit);
+            self.bit = self.bit.checked_add(1)?;
         }
         Some(value)
     }
@@ -77,9 +81,11 @@ impl<'a> MsbBitReader<'a> {
     fn finish_zero_padding(self) -> Option<usize> {
         let byte_len = self.bit.div_ceil(8);
         if !self.bit.is_multiple_of(8) {
-            let used = self.bit % 8;
-            let last = *self.bytes.get(byte_len - 1)?;
-            if last & ((1 << (8 - used)) - 1) != 0 {
+            let used = u32::try_from(self.bit % 8).ok()?;
+            let last = *self.bytes.get(byte_len.checked_sub(1)?)?;
+            let unused = 8_u32.checked_sub(used)?;
+            let mask = 1_u8.checked_shl(unused)?.checked_sub(1)?;
+            if last & mask != 0 {
                 return None;
             }
         }
@@ -119,12 +125,15 @@ pub fn unpack_predictor(residuals: &[i32], predictor: Predictor) -> Vec<i32> {
     }
     let mut values = Vec::new();
     for (index, &residual) in residuals.iter().enumerate() {
-        if index < 4 {
-            values.push(residual);
-            continue;
-        }
+        let previous = match values.last().copied() {
+            Some(value) if index >= 4 => value,
+            _ => {
+                values.push(residual);
+                continue;
+            }
+        };
         // wrapping-exception: JT Int32 predictor and packet integer addition is modulo 2^32
-        values.push(residual.wrapping_add(values[index - 1]));
+        values.push(residual.wrapping_add(previous));
     }
     values
 }
@@ -221,12 +230,14 @@ impl NormalCode {
             .filter(|value| *value < (1_u32 << bits.0))?;
         Some(Self {
             value,
-            shift: 13 - bits.0,
+            shift: 13_u8.checked_sub(bits.0)?,
         })
     }
 
-    fn index(self, parity: u32) -> u32 {
-        (self.value + parity) << self.shift
+    fn index(self, parity: u32) -> Option<u32> {
+        self.value
+            .checked_add(parity)?
+            .checked_shl(u32::from(self.shift))
     }
 }
 
@@ -236,8 +247,8 @@ fn deering_normal(
     theta: NormalCode,
     psi: NormalCode,
 ) -> Option<[FiniteBinary32; 3]> {
-    let theta_index = theta.index(u32::from(sextant.is_odd()));
-    let psi_index = psi.index(0);
+    let theta_index = theta.index(u32::from(sextant.is_odd()))?;
+    let psi_index = psi.index(0)?;
     let table_size = f64::from(1_u32 << 13);
     let maximum_psi = 0.615_479_709_f64;
     let theta_angle = (maximum_psi * (table_size - f64::from(theta_index)) / table_size)
@@ -407,9 +418,10 @@ pub fn decode_vertex_texture_coordinates(
         } else {
             let mut ranges = Vec::new();
             for _ in 0..component_count {
-                let minimum = View::f32_le_at(bytes, cursor)?;
-                let maximum = View::f32_le_at(bytes, cursor + 4)?;
-                let bits = *bytes.get(cursor + 8)?;
+                let mut header = View::over_retained(bytes.get(cursor..)?);
+                let minimum = header.f32_le()?;
+                let maximum = header.f32_le()?;
+                let bits = header.u8()?;
                 if bits != expected_bits {
                     return None;
                 }
@@ -520,9 +532,10 @@ pub fn decode_vertex_colors(
                 }
             } else {
                 for _ in 0..4 {
-                    let minimum = View::f32_le_at(bytes, cursor)?;
-                    let maximum = View::f32_le_at(bytes, cursor + 4)?;
-                    let bits = *bytes.get(cursor + 8)?;
+                    let mut header = View::over_retained(bytes.get(cursor..)?);
+                    let minimum = header.f32_le()?;
+                    let maximum = header.f32_le()?;
+                    let bits = header.u8()?;
                     if bits == 0 || bits > 8 {
                         return None;
                     }
@@ -636,7 +649,7 @@ fn dequantize_uniform(code: u32, range: QuantizedRange, bits: u8) -> Option<Fini
     let maximum_code = if bits == 32 {
         u32::MAX
     } else {
-        (1_u32 << bits) - 1
+        1_u32.checked_shl(u32::from(bits))?.checked_sub(1)?
     };
     if code > maximum_code {
         return None;
@@ -739,7 +752,8 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         .len()
         .checked_mul(8)?
         .checked_sub(bits.bit)?;
-    (entry_bits > 0 && entry_count <= available_bits / entry_bits).then_some(())?;
+    let max_entries = available_bits.checked_div(entry_bits)?;
+    (entry_count <= max_entries).then_some(())?;
     let mut entries = Vec::new();
     for _ in 0..entry_count {
         let symbol = i32::try_from(i64::from(bits.read(symbol_bits)?).checked_sub(2)?).ok()?;
@@ -753,7 +767,7 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         });
     }
     let bit_bytes = bits.finish_zero_padding()?;
-    Some((entries, 2 + bit_bytes))
+    Some((entries, 2_usize.checked_add(bit_bytes)?))
 }
 
 struct CodeBits<'a> {
@@ -764,6 +778,9 @@ struct CodeBits<'a> {
 
 impl CodeBits<'_> {
     fn read(&mut self, count: u8) -> Option<u32> {
+        if count > 32 {
+            return None;
+        }
         let end = self.bit.checked_add(usize::from(count))?;
         if end > self.bit_len {
             return None;
@@ -780,7 +797,10 @@ impl CodeBits<'_> {
         Some(match count {
             0 => 0,
             32 => raw.cast_signed(),
-            _ => (raw << (32 - count)).cast_signed() >> (32 - count),
+            _ => {
+                let shift = 32_u32.checked_sub(u32::from(count))?;
+                raw.checked_shl(shift)?.cast_signed().checked_shr(shift)?
+            }
         })
     }
 
@@ -789,11 +809,12 @@ impl CodeBits<'_> {
             return None;
         }
         let word_index = self.bit / 32;
-        let bit_index = self.bit % 32;
-        let offset = word_index * 4;
+        let bit_index = u32::try_from(self.bit % 32).ok()?;
+        let offset = word_index.checked_mul(4)?;
         let word = View::u32_le_at(self.words, offset)?;
-        self.bit += 1;
-        u16::try_from((word >> (31 - bit_index)) & 1).ok()
+        self.bit = self.bit.checked_add(1)?;
+        let shift = 31_u32.checked_sub(bit_index)?;
+        u16::try_from(word.checked_shr(shift)? & 1).ok()
     }
 }
 
@@ -849,14 +870,12 @@ fn decode_arithmetic(
     if total == 0 || total > u32::from(u16::MAX) {
         return None;
     }
-    let mut sum = 0;
-    let ends: Vec<_> = entries
-        .iter()
-        .map(|entry| {
-            sum += entry.occurrence_count;
-            sum
-        })
-        .collect();
+    let mut sum = 0u32;
+    let mut ends = Vec::with_capacity(entries.len());
+    for entry in entries {
+        sum = sum.checked_add(entry.occurrence_count)?;
+        ends.push(sum);
+    }
     let mut bits = CodeBits {
         words: code_words,
         bit_len: code_bit_len,
@@ -870,14 +889,23 @@ fn decode_arithmetic(
     let mut high = u16::MAX;
     let mut values = Vec::new();
     for _ in 0..value_count {
-        let range = u32::from(high.checked_sub(low)?) + 1;
-        let scaled = ((u32::from(code.checked_sub(low)?) + 1) * total - 1) / range;
+        let range = u32::from(high.checked_sub(low)?).checked_add(1)?;
+        let scaled = u32::from(code.checked_sub(low)?)
+            .checked_add(1)?
+            .checked_mul(total)?
+            .checked_sub(1)?
+            .checked_div(range)?;
         let index = ends.partition_point(|&end| end <= scaled);
         let entry = entries.get(index)?;
-        let entry_high = ends[index];
-        let cumulative = entry_high - entry.occurrence_count;
-        high = low.checked_add(u16::try_from((range * entry_high) / total - 1).ok()?)?;
-        low = low.checked_add(u16::try_from((range * cumulative) / total).ok()?)?;
+        let entry_high = *ends.get(index)?;
+        let cumulative = entry_high.checked_sub(entry.occurrence_count)?;
+        let high_offset = range
+            .checked_mul(entry_high)?
+            .checked_div(total)?
+            .checked_sub(1)?;
+        let low_offset = range.checked_mul(cumulative)?.checked_div(total)?;
+        high = low.checked_add(u16::try_from(high_offset).ok()?)?;
+        low = low.checked_add(u16::try_from(low_offset).ok()?)?;
         loop {
             if ((high ^ low) & 0x8000) == 0 {
             } else if low & 0x4000 != 0 && high & 0x4000 == 0 {
@@ -930,15 +958,15 @@ fn decode_bitlength(
         if maximum < minimum {
             return None;
         }
-        let span = u32::try_from(i64::from(maximum) - i64::from(minimum)).ok()?;
+        let span = u32::try_from(i64::from(maximum).checked_sub(i64::from(minimum))?).ok()?;
         let width = if span == 0 {
             0
         } else {
-            u8::try_from(u32::BITS - span.leading_zeros()).ok()?
+            u8::try_from(u32::BITS.checked_sub(span.leading_zeros())?).ok()?
         };
         for _ in 0..value_count {
             let code = bits.read(width)?;
-            let value = i64::from(minimum) + i64::from(code);
+            let value = i64::from(minimum).checked_add(i64::from(code))?;
             if value > i64::from(maximum) {
                 return None;
             }
@@ -951,8 +979,10 @@ fn decode_bitlength(
         if delta_bits == 0 || run_bits == 0 {
             return None;
         }
-        let minimum_delta = -(1_i32 << (delta_bits - 1));
-        let maximum_delta = (1_i32 << (delta_bits - 1)) - 1;
+        let delta_shift = u32::from(delta_bits.checked_sub(1)?);
+        let half_delta = 1_i32.checked_shl(delta_shift)?;
+        let minimum_delta = half_delta.checked_neg()?;
+        let maximum_delta = half_delta.checked_sub(1)?;
         let mut width = 0i32;
         while values.len() < value_count {
             loop {
@@ -1026,7 +1056,7 @@ fn int32_cdp2(
                     raw_count,
                     codec,
                     values,
-                    6 + nested_len,
+                    6_usize.checked_add(nested_len)?,
                 )));
             }
             let bias = read_u32(bytes, 6)?.cast_signed();
@@ -1036,23 +1066,25 @@ fn int32_cdp2(
             }
             let (msb_count, _, msb, msb_len) =
                 propagate_resource!(int32_cdp2(ctx, work_bound, bytes.get(11..)?, decode_values,))?;
+            let lsb_start = 11_usize.checked_add(msb_len)?;
             let (lsb_count, _, lsb, lsb_len) = propagate_resource!(int32_cdp2(
                 ctx,
                 work_bound,
-                bytes.get(11 + msb_len..)?,
+                bytes.get(lsb_start..)?,
                 decode_values,
             ))?;
             if msb_count != raw_count || lsb_count != raw_count {
                 return None;
             }
+            let packet_len = lsb_start.checked_add(lsb_len)?;
             if !decode_values {
-                return Some(Ok((raw_count, codec, Vec::new(), 11 + msb_len + lsb_len)));
+                return Some(Ok((raw_count, codec, Vec::new(), packet_len)));
             }
-            let shift = span_bits - chop_bits;
+            let shift = span_bits.checked_sub(chop_bits)?;
             let low_mask = if shift == 32 {
                 u32::MAX
             } else {
-                (1_u32 << shift) - 1
+                1_u32.checked_shl(u32::from(shift))?.checked_sub(1)?
             };
             if lsb.iter().any(|value| {
                 u32::try_from(*value)
@@ -1067,7 +1099,7 @@ fn int32_cdp2(
                 // wrapping-exception: JT chopped Int32 symbols add bias modulo 2^32
                 values.push((low | high).wrapping_add(bias));
             }
-            return Some(Ok((raw_count, codec, values, 11 + msb_len + lsb_len)));
+            return Some(Ok((raw_count, codec, values, packet_len)));
         }
         if !matches!(codec, 1 | 3) {
             return None;

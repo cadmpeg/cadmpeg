@@ -2,7 +2,11 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::cap_regions::distance;
 use super::own_rings::{self, Coincident};
+use super::region_outline::outline_uses;
 use super::stored_rings::{member_selections, Ring};
 use super::{
     native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
@@ -10,8 +14,8 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
-    profile_nesting, sketch_geometry_parameter_range,
+    analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
+    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -69,6 +73,8 @@ struct Stored {
     named: FastSet<SketchEntityId>,
     holes: FastSet<SketchEntityId>,
     exteriors: Vec<FastSet<SketchEntityId>>,
+    /// The exterior rings of the first regions.
+    first_exteriors: Vec<FastSet<SketchEntityId>>,
     picked_holes: Vec<FastSet<SketchEntityId>>,
     hole_lost: Vec<FastSet<SketchEntityId>>,
     sides: FastMap<SketchEntityId, [bool; 2]>,
@@ -186,6 +192,9 @@ impl Stored {
             self.named.extend(curves);
         }
         if outer {
+            if region.is_some() {
+                self.first_exteriors.push(ring.held.clone());
+            }
             self.exteriors.push(ring.held.clone());
         }
         if let Some(region) = region {
@@ -749,7 +758,9 @@ fn shown_regions(
                 });
             regions.extend(picked);
         }
-        position += 1;
+        position = position
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("shown profile region cursor overflows usize"))?;
     }
     let bounded: &[SketchProfileRegion] = if by_index { &[] } else { &given };
     own_regions(regions, bounded, stored, sketch, resolution).map(Some)
@@ -993,17 +1004,7 @@ pub(super) fn is_inside(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
-    let carrier = |use_: &SketchProfileBoundaryUse| {
-        boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
-    };
-    let around = boundary_rings(region, sketch, resolution).and_then(|rings| {
-        rings
-            .iter()
-            .flatten()
-            .map(carrier)
-            .collect::<Option<Vec<_>>>()
-    });
-    let Some(around) = around else {
+    let Some(around) = boundary_segments(region, sketch, resolution) else {
         return Ok(None);
     };
     if around
@@ -1013,6 +1014,54 @@ pub(super) fn is_inside(
         return Ok(Some(false));
     }
     contains(region, point, sketch, resolution)
+}
+
+/// Whether `piece` lies inside `region` and meets its boundary at the ends of
+/// the piece alone.
+pub(super) fn joins_boundary_inside(
+    piece: &PlanarSegment,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
+    let Some(around) = boundary_segments(region, sketch, resolution) else {
+        return Ok(None);
+    };
+    let tolerance = resolution.linear_tolerance;
+    let (from, to) = piece.ends();
+    let is_between = |point: &Point2| {
+        [from, to]
+            .iter()
+            .all(|end| (point.u - end.u).hypot(point.v - end.v) > tolerance)
+    };
+    let meets_between = |segment: &PlanarSegment| {
+        let (start, end) = segment.ends();
+        analytic_segment_intersections(piece, segment)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|point| is_between(&point))
+            || [start, end]
+                .iter()
+                .any(|point| is_between(point) && piece.distance(*point) <= tolerance)
+    };
+    if around.iter().any(meets_between) {
+        return Ok(Some(false));
+    }
+    is_inside(piece.middle(), region, sketch, resolution)
+}
+
+/// The lines and arcs of the boundary of `region`.
+fn boundary_segments(
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<Vec<PlanarSegment>> {
+    boundary_rings(region, sketch, resolution)?
+        .iter()
+        .flatten()
+        .map(|use_| boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work)))
+        .collect()
 }
 
 fn holds_outline(
@@ -1071,6 +1120,10 @@ fn left_by_edits(
     let (Some(curves), Some(outer)) = (curves, outer) else {
         return false;
     };
+    let is_divided = stored.first_exteriors.len() < stored.exteriors.len() && regions.len() > 1;
+    let joined = is_divided
+        .then(|| joined_outlines(regions, resolution))
+        .flatten();
     let held = curves.into_iter().flatten().collect::<FastSet<_>>();
     stored
         .outline
@@ -1081,20 +1134,63 @@ fn left_by_edits(
                 stored.closed.iter().chain(&stored.assumed).any(|region| {
                     region_curves(region, sketch).is_none_or(|own| own.contains(curve))
                 });
-            let mut rings = stored
-                .exteriors
-                .iter()
-                .filter(|ring| ring.contains(curve))
-                .peekable();
+            let left = |rings: &[FastSet<SketchEntityId>], outlines: &[Vec<SketchEntityId>]| {
+                let mut rings = rings.iter().filter(|ring| ring.contains(curve)).peekable();
+                rings.peek().is_some()
+                    && rings.all(|ring| {
+                        outlines
+                            .iter()
+                            .any(|outline| closes_without(curve, ring, outline, stored, resolution))
+                    })
+            };
             !closes
                 && !stored.holes.contains(curve)
-                && rings.peek().is_some()
-                && rings.all(|ring| {
-                    outer
-                        .iter()
-                        .any(|outline| closes_without(curve, ring, outline, stored, resolution))
-                })
+                && (left(&stored.exteriors, &outer)
+                    || joined
+                        .as_ref()
+                        .is_some_and(|joined| left(&stored.first_exteriors, joined)))
         })
+}
+
+/// The curves around the area of all `regions` together, along each ring of its
+/// outline. `None` when more than two pieces of the outline meet at a point.
+fn joined_outlines(
+    regions: &[SketchProfileRegion],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<Vec<Vec<SketchEntityId>>> {
+    let work = resolution.profile_work;
+    let mut left = outline_uses(regions)?
+        .into_iter()
+        .map(|use_| {
+            let piece = boundary_use_carrier(use_, resolution.entities, Some(work))?;
+            Some((&use_.entity, piece.ends()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !work.charge_walks(left.len().checked_mul(left.len())) {
+        return None;
+    }
+    let meet = |a: Point2, b: Point2| distance(a, b) <= resolution.linear_tolerance;
+    let mut rings = Vec::new();
+    while let Some((curve, (start, mut end))) = left.pop() {
+        let mut ring = vec![curve.clone()];
+        while !meet(end, start) {
+            let mut next = left.iter().enumerate().filter_map(|(index, (_, (a, b)))| {
+                if meet(end, *a) {
+                    Some((index, *b))
+                } else {
+                    meet(end, *b).then_some((index, *a))
+                }
+            });
+            let (Some((index, far)), None) = (next.next(), next.next()) else {
+                return None;
+            };
+            let (curve, _) = left.swap_remove(index);
+            ring.push(curve.clone());
+            end = far;
+        }
+        rings.push(ring);
+    }
+    Some(rings)
 }
 
 /// Whether every other curve of `ring` is on `outline`, which shows at one joint
@@ -1122,7 +1218,13 @@ fn closes_without(
     let mut before = &outline[first];
     // Whether all curves since `before` have no name, if there are any.
     let mut run = None::<bool>;
-    for other in outline[first + 1..].iter().chain(&outline[..=first]) {
+    for other in outline
+        .iter()
+        .cycle()
+        .skip(first)
+        .skip(1)
+        .take(outline.len())
+    {
         if !ring.contains(other) {
             run = Some(run.unwrap_or(true) && !stored.named.contains(other));
             continue;
@@ -1190,8 +1292,14 @@ fn rejoins_rings(
             };
             let mut before = curves[first];
             let mut joins = false;
-            let after_first = curves[first + 1..].iter().chain(&curves[..=first]);
-            for &curve in after_first {
+            let after_first = curves
+                .iter()
+                .copied()
+                .cycle()
+                .skip(first)
+                .skip(1)
+                .take(curves.len());
+            for curve in after_first {
                 if unnamed.contains(curve) {
                     open.remove(curve);
                     joins = true;
@@ -1410,14 +1518,14 @@ fn contains(
         if let Some(carriers) = carriers {
             let tolerance = resolution.linear_tolerance;
             return Ok(Some(
-                carriers
+                (carriers
                     .iter()
                     .filter(|ring| {
                         super::cap_regions::carrier_pieces_contain(ring, point, tolerance)
                     })
                     .count()
-                    % 2
-                    == 1,
+                    & 1_usize)
+                    == 1_usize,
             ));
         }
     }
@@ -1550,12 +1658,12 @@ fn area_and_length(
 }
 
 fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
-    rings
+    (rings
         .iter()
         .filter(|ring| encloses(ring.iter().copied(), point))
         .count()
-        % 2
-        == 1
+        & 1_usize)
+        == 1_usize
 }
 
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {

@@ -125,11 +125,10 @@ impl<'ir, 'idx> Arenas<'ir, 'idx> {
 }
 
 fn missing(findings: &mut Vec<Finding>, owner: &str, (kind, target): (&'static str, String)) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
         cadmpeg_ir::rule!(
             "physics.references-missing",
             "references missing {kind} `{target}`"
@@ -166,7 +165,13 @@ fn material_data_defect(data: &MaterialData) -> Option<String> {
         }
         match property.conditions.thickness {
             [Some(least), Some(greatest)] if least.get() > greatest.get() => {
-                Some("states a property over a reversed thickness range".to_owned())
+                return Some("states a property over a reversed thickness range".to_owned());
+            }
+            _ => {}
+        }
+        match property.conditions.temperature_range {
+            Some([Some(least), Some(greatest)]) if least.get() > greatest.get() => {
+                Some("states a property over a reversed temperature range".to_owned())
             }
             _ => None,
         }
@@ -244,7 +249,11 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
         }
     }
     for record in &model.articulations {
-        if let Some(gap) = arenas.missing(&record.root.entity) {
+        let joint = record
+            .joint
+            .clone()
+            .and_then(|joint| arenas.missing_solver_target(&SolverTarget::Joint { joint }));
+        for gap in arenas.missing(&record.root.entity).into_iter().chain(joint) {
             missing(findings, record.id.as_str(), gap);
         }
     }

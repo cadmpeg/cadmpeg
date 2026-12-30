@@ -2,6 +2,8 @@
 //! The scalar lane of a stored section: `dimtab_ptr` and `var_arr` values and
 //! saved-section slots.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use crate::scalar;
@@ -22,25 +24,30 @@ pub(super) fn section_scalar(
     let Some(&head) = window.first() else {
         return (None, offset);
     };
+    let advance_one = || match offset.checked_add(1) {
+        Some(next) => (None, next),
+        None => (None, end),
+    };
     if let Some(width) = token_width(head) {
-        return match window.get(..width) {
-            Some(token) => (token_value(token), offset + width),
-            None => (None, offset + 1),
+        return match window.get(..width).zip(offset.checked_add(width)) {
+            Some((token, next)) => (token_value(token), next),
+            None => advance_one(),
         };
     }
-    scalar::decode_in_lane(payload, offset, cache)
-        .filter(|&(_, next)| next <= end)
-        .map_or((None, offset + 1), |(value, next)| (Some(value), next))
+    match scalar::decode_in_lane(payload, offset, cache).filter(|&(_, next)| next <= end) {
+        Some((value, next)) => (Some(value), next),
+        None => advance_one(),
+    }
 }
 
 /// The byte count of the token that `head` opens, the head included.
 fn token_width(head: u8) -> Option<usize> {
     match head {
-        0x00..=0x02 => Some(usize::from(head) + 3),
+        0x00..=0x02 => usize::from(head).checked_add(3),
         0x04 | 0x0d..=0x18 => Some(1),
         0x19..=0x4a => {
             let base = if head < 0x32 { 0x19 } else { 0x32 };
-            Some(match (head - base) % 5 {
+            Some(match head.checked_sub(base)?.checked_rem(5)? {
                 0 => 8,
                 1 | 2 => 3,
                 3 => 4,
@@ -59,11 +66,9 @@ fn token_value(token: &[u8]) -> Option<f64> {
     match token {
         [selector] => constant(*selector),
         [0x00..=0x02, selector, low @ ..] => {
-            let mut raw = constant(*selector)?.to_be_bytes();
-            let kept = raw.len().checked_sub(low.len())?;
-            raw.get_mut(kept..)?.copy_from_slice(low);
-            // endian-exception: reconstructed-scalar
-            Some(f64::from_be_bytes(raw)).filter(|value| value.is_finite())
+            let mut low_bytes = View::over_retained(low);
+            scalar::replace_constant_tail(constant(*selector)?, &mut low_bytes, low.len())
+                .filter(|value| value.is_finite())
         }
         // No section states the value of these two forms.
         [0xa4, ..] => None,
@@ -76,25 +81,12 @@ fn token_value(token: &[u8]) -> Option<f64> {
     }
 }
 
-/// The value of a one-byte constant. `11` to `17` are angles in radians.
+/// The value of a constant that is a one-byte token of this lane.
 fn constant(selector: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    match selector {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        0x11 => Some(PI),
-        0x12 => Some(FRAC_PI_2),
-        0x13 => Some(TAU),
-        0x14 => Some(3.0 * FRAC_PI_2),
-        0x15 => Some(-PI),
-        0x16 => Some(-FRAC_PI_2),
-        0x17 => Some(-TAU),
-        0x18 => Some(0.0),
-        _ => None,
+    if token_width(selector) != Some(1) {
+        return None;
     }
+    scalar::named_constant(selector)
 }
 
 #[cfg(test)]

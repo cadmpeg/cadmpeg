@@ -492,3 +492,49 @@ fn forward_find_answers_each_query_as_find_from_does() {
         );
     }
 }
+
+#[test]
+fn compact_cone_body_end_skips_ambiguous_early_close() {
+    let cache = crate::scalar::ScalarCache::default();
+    let angle = -0.5_f64;
+    let raw = angle.to_be_bytes();
+    assert_eq!(&raw[..2], &[0xbf, 0xe0]);
+    // 0xb3 maps via dict_head to 0xbfe0.
+    let mut angle_bytes = vec![0xb3];
+    angle_bytes.extend_from_slice(&raw[2..]);
+
+    let mut unique = vec![
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18,
+    ];
+    unique.extend_from_slice(&angle_bytes);
+    assert!(
+        crate::surface::decode_compact_matrix_cone_frame(&unique, &cache).is_some(),
+        "baseline unique cone frame must decode"
+    );
+
+    // slot_start=0 reads b[0..8] as one 0x19 sub-unit scalar (~2e-19) and
+    // b[8..15] as seven 1-byte scalars -> col0=(eps,-1,0), col1=(1,0,0), col2=(0,0,1).
+    // slot_start=1 reads b[1..7] as seven scalars (0x18 0xe5 = three zeros) and
+    // b[7..15] as one 0x19 sub-unit scalar -> col0=(1,0,0), col1=(0,1,eps), col2=(0,0,1).
+    let mut ambiguous = vec![
+        0x19, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0x18, 0x19, 0x0f, 0x18, 0x10, 0x18, 0x18, 0x18, 0x18,
+        0x0f, 0x18, 0x18, 0x18,
+    ];
+    ambiguous.extend_from_slice(&angle_bytes);
+    let first_close = ambiguous.len();
+    assert!(
+        crate::surface::decode_compact_matrix_cone_frame(&ambiguous, &cache).is_none(),
+        "constructed early prefix must be ambiguous for decode_compact_matrix_cone_frame"
+    );
+
+    let mut full = ambiguous;
+    full.push(crate::psb::token::COMPOUND_CLOSE);
+    full.extend_from_slice(&unique);
+    full.push(crate::psb::token::COMPOUND_CLOSE);
+    let expected_close = full.len() - 1;
+    assert_eq!(
+        crate::surface::compact_cone_body_end(&full, &cache),
+        Some(expected_close),
+        "must skip ambiguous early close at {first_close}"
+    );
+}

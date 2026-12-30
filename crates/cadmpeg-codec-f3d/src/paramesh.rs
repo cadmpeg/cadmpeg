@@ -12,6 +12,7 @@
 //! channels store one value per vertex. Indexed channels store one default value
 //! per vertex followed by corner overrides selected by a delta-coded position
 //! stream.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
@@ -74,6 +75,7 @@ const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
 const ROLE_QUADS: u32 = 3;
 const PACKED_DIRECTION_BYTES: u32 = 8;
 
+#[derive(Clone)]
 pub(crate) struct MeshContainer {
     pub(crate) split_streams: Vec<cadmpeg_f3d_native::records::mesh::DesignMeshSplitStream>,
     pub(crate) face_group_metadata: Option<cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroups>,
@@ -97,6 +99,7 @@ pub(crate) enum MeshAttributeDomain {
     Triangle,
 }
 
+#[derive(Clone)]
 pub(crate) struct MeshAttribute {
     pub(crate) role: u32,
     pub(crate) resource_guid: Option<String>,
@@ -106,6 +109,7 @@ pub(crate) struct MeshAttribute {
     pub(crate) addressing: MeshAttributeAddressing,
 }
 
+#[derive(Clone)]
 pub(crate) enum MeshAttributeAddressing {
     Vertex,
     Corner(Vec<u32>),
@@ -129,6 +133,7 @@ pub(crate) enum FloatWidth {
     Quad,
 }
 
+#[derive(Clone)]
 pub(crate) struct TriangleDeltaStream {
     values: Vec<u8>,
     decoded: Vec<u32>,
@@ -149,6 +154,7 @@ impl TriangleDeltaStream {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum MeshElements {
     Float { width: FloatWidth, values: Vec<u8> },
     PackedDirection { values: Vec<u8> },
@@ -201,6 +207,7 @@ impl MeshElements {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct MeshTriangleGroup {
     pub(crate) source_id: String,
     pub(crate) triangles: Vec<u32>,
@@ -304,7 +311,9 @@ fn take_varint(message: &[u8], at: &mut usize) -> Result<u64, CodecError> {
             CodecError::malformed("paramesh protobuf varint exceeds u64")
         }
     })?;
-    *at += view.position();
+    *at = at
+        .checked_add(view.position())
+        .ok_or_else(|| CodecError::malformed("paramesh protobuf offset overflows"))?;
     Ok(value)
 }
 
@@ -344,13 +353,13 @@ fn protobuf_fields(message: &[u8]) -> Result<Vec<(u64, ProtobufValue<'_>)>, Code
                 let count = usize::try_from(take_varint(message, &mut at)?).map_err(|_| {
                     CodecError::malformed("paramesh protobuf byte count is out of range")
                 })?;
-                let bytes = at
-                    .checked_add(count)
-                    .and_then(|end| message.get(at..end))
-                    .ok_or_else(|| {
-                        CodecError::malformed("paramesh protobuf byte field is truncated")
-                    })?;
-                at += count;
+                let end = at.checked_add(count).ok_or_else(|| {
+                    CodecError::malformed("paramesh protobuf byte field is truncated")
+                })?;
+                let bytes = message.get(at..end).ok_or_else(|| {
+                    CodecError::malformed("paramesh protobuf byte field is truncated")
+                })?;
+                at = end;
                 fields.push((key >> 3, ProtobufValue::Bytes(bytes)));
             }
             5 => {
@@ -386,7 +395,7 @@ struct RegisteredChannel<'a> {
     groups: UniqueFaceGroups,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct UniqueFaceGroups(Vec<(u32, String)>);
 
 impl UniqueFaceGroups {
@@ -821,7 +830,9 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
         let tag = *bytes
             .get(*at)
             .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at += 1;
+        *at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
         let (width, value) = match tag {
             0x00..=0x7f => return Ok(u64::from(tag)),
             0xcc => (1, 0),
@@ -834,10 +845,13 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
                 ))
             }
         };
-        let raw = bytes
-            .get(*at..*at + width)
+        let end = at
+            .checked_add(width)
             .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at += width;
+        let raw = bytes
+            .get(*at..end)
+            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
+        *at = end;
         // MessagePack integers are big-endian.
         Ok(raw
             .iter()
@@ -848,7 +862,9 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
         let tag = *bytes
             .get(*at)
             .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at += 1;
+        *at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
         let count = match tag {
             0xa0..=0xbf => usize::from(tag & 0x1f),
             0xd9 => {
@@ -856,7 +872,9 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
                     usize::from(*bytes.get(*at).ok_or_else(|| {
                         CodecError::malformed("paramesh name table is truncated")
                     })?);
-                *at += 1;
+                *at = at
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
                 count
             }
             _ => {
@@ -865,20 +883,25 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
                 ))
             }
         };
-        let raw = bytes
-            .get(*at..*at + count)
+        let end = at
+            .checked_add(count)
             .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at += count;
+        let raw = bytes
+            .get(*at..end)
+            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
+        *at = end;
         let value = std::str::from_utf8(raw)
             .map_err(|_| CodecError::malformed("paramesh stream name is not UTF-8"))?;
         Ok(value.to_owned())
     }
 
-    let mut at = 0usize;
+    let mut at = 0_usize;
     let tag = *bytes
         .get(at)
         .ok_or_else(|| CodecError::malformed("paramesh name table is empty"))?;
-    at += 1;
+    at = at
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
     let count = match tag {
         0x80..=0x8f => usize::from(tag & 0x0f),
         0xde => {
@@ -886,7 +909,9 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
                 View::u16_be_at(bytes, at)
                     .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?,
             );
-            at += 2;
+            at = at
+                .checked_add(2)
+                .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
             count
         }
         _ => {
@@ -939,14 +964,19 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
         let tag = *bytes
             .get(*at)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        *at += 1;
+        *at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
         let width = match tag {
             0x00..=0x7f => return Ok(StreamDescriptorValue::Integer(u64::from(tag))),
             0xc2 => return Ok(StreamDescriptorValue::Boolean(false)),
             0xc3 => return Ok(StreamDescriptorValue::Boolean(true)),
             0x92..=0x94 if allow_array => {
                 let mut values = [0; 4];
-                let count = usize::from(tag - 0x90);
+                let count =
+                    usize::from(tag.checked_sub(0x90).ok_or_else(|| {
+                        CodecError::malformed("paramesh split stream size invalid")
+                    })?);
                 for slot in &mut values[..count] {
                     let StreamDescriptorValue::Integer(number) = value(bytes, at, false)? else {
                         return Err(CodecError::malformed(
@@ -971,21 +1001,26 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
                 ))
             }
         };
-        let raw = bytes
-            .get(*at..*at + width)
+        let end = at
+            .checked_add(width)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        *at += width;
+        let raw = bytes
+            .get(*at..end)
+            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
+        *at = end;
         Ok(StreamDescriptorValue::Integer(
             raw.iter()
                 .fold(0, |value, byte| (value << 8) | u64::from(*byte)),
         ))
     }
 
-    let mut at = 0usize;
+    let mut at = 0_usize;
     let tag = *bytes
         .get(at)
         .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is empty"))?;
-    at += 1;
+    at = at
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
     let count = match tag {
         0x80..=0x8f => usize::from(tag & 0x0f),
         _ => {
@@ -999,7 +1034,9 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
         let tag = *bytes
             .get(at)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        at += 1;
+        at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
         let key_count = match tag {
             0xa0..=0xbf => usize::from(tag & 0x1f),
             _ => {
@@ -1008,10 +1045,13 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
                 ))
             }
         };
-        let raw = bytes
-            .get(at..at + key_count)
+        let end = at
+            .checked_add(key_count)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        at += key_count;
+        let raw = bytes
+            .get(at..end)
+            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
+        at = end;
         let key = std::str::from_utf8(raw)
             .map_err(|_| CodecError::malformed("paramesh stream descriptor key is not UTF-8"))?
             .to_owned();
@@ -1036,7 +1076,7 @@ fn inflate_stream(ctx: &DecodeContext<'_>, body: &[u8]) -> Result<MeshStream, Co
     if stream.split_descriptor.is_none() {
         if let Some(unflagged) = unflagged_packed_descriptor(&stream.descriptor) {
             let raw = View::u16_le_at(body, 0)
-                .and_then(|count| body.get(2..2 + usize::from(count)))
+                .and_then(|count| body.get(2..2_usize.checked_add(usize::from(count))?))
                 .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
             stream.descriptor = unflagged;
             stream.split_descriptor = Some(raw.to_vec());
@@ -1160,8 +1200,17 @@ fn inflate_stream_inner(
         let mut bytes = ctx.alloc_filled(length, 0u8, "interleave paramesh components")?;
         for (ordinal, component) in components.iter().enumerate() {
             for (index, value) in component.chunks_exact(4).enumerate() {
-                let start = index * sizes.len() * 4 + ordinal * 4;
-                bytes[start..start + 4].copy_from_slice(value);
+                let start = index
+                    .checked_mul(sizes.len())
+                    .and_then(|base| base.checked_mul(4))
+                    .and_then(|base| ordinal.checked_mul(4).and_then(|off| base.checked_add(off)))
+                    .ok_or_else(|| {
+                        CodecError::malformed("paramesh split stream offset overflows")
+                    })?;
+                let end = start.checked_add(4).ok_or_else(|| {
+                    CodecError::malformed("paramesh split stream offset overflows")
+                })?;
+                bytes[start..end].copy_from_slice(value);
             }
         }
         let mut descriptor = vec![
@@ -1185,11 +1234,17 @@ fn inflate_stream_inner(
             "paramesh stream declares {declared} bytes; streams above {MAX_STREAM_BYTES} bytes are not decoded"
         )));
     }
+    let properties_start = at
+        .checked_add(4)
+        .ok_or_else(|| CodecError::malformed("paramesh stream chunk is truncated"))?;
+    let payload_start = at
+        .checked_add(6)
+        .ok_or_else(|| CodecError::malformed("paramesh stream chunk is truncated"))?;
     let properties = body
-        .get(at + 4..at + 6)
+        .get(properties_start..payload_start)
         .ok_or_else(|| CodecError::malformed("paramesh stream chunk is truncated"))?;
     let payload = body
-        .get(at + 6..)
+        .get(payload_start..)
         .ok_or_else(|| CodecError::malformed("paramesh stream chunk is truncated"))?;
     let declared_len = usize::try_from(declared).map_err(|_| {
         CodecError::malformed("paramesh stream byte count exceeds the address space")
@@ -1563,7 +1618,9 @@ fn decode_triangles(stream: &[u8], vertices: usize) -> Result<Vec<[u32; 3]>, Cod
             .map_err(|_| CodecError::malformed("paramesh corner index is out of range"))?,
     );
     for delta in deltas {
-        current += *delta;
+        current = current
+            .checked_add(*delta)
+            .ok_or_else(|| CodecError::malformed("paramesh corner index overflows"))?;
         let index = u32::try_from(current)
             .map_err(|_| CodecError::malformed("paramesh corner index is out of range"))?;
         if index_from_u32(index) >= vertices {
@@ -1868,8 +1925,10 @@ impl ParamMeshHeader {
                 "paramesh container declares an unknown version".into(),
             ));
         }
-        let reserved = bytes
-            .get(MAGIC.len() + 4..PROTOBUF_COUNT_AT)
+        let reserved = MAGIC
+            .len()
+            .checked_add(4)
+            .and_then(|start| bytes.get(start..PROTOBUF_COUNT_AT))
             .ok_or_else(|| CodecError::malformed("paramesh container is truncated"))?;
         if reserved.iter().any(|byte| *byte != 0) {
             return Err(CodecError::malformed(
@@ -1921,7 +1980,10 @@ pub(crate) fn decode_mesh_container(
                 .ok_or_else(|| CodecError::malformed("paramesh chunk header is truncated"))?,
         )
         .map_err(|_| CodecError::malformed("paramesh chunk is out of range"))?;
-        let kind = View::u32_le_at(bytes, at + 8)
+        let kind_at = at
+            .checked_add(8)
+            .ok_or_else(|| CodecError::malformed("paramesh chunk is out of range"))?;
+        let kind = View::u32_le_at(bytes, kind_at)
             .ok_or_else(|| CodecError::malformed("paramesh chunk header is truncated"))?;
         let body_at = at
             .checked_add(12)

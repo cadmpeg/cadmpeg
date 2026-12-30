@@ -29,14 +29,15 @@ use crate::loss::SldprtLossCode;
 /// state them, and every name then stays.
 type Depended<'a> = Option<Rc<HashSet<&'a str>>>;
 
-pub(in crate::design_v11) fn entry_count(design: &Design) -> usize {
+pub(in crate::design_v11) fn entry_count(design: &Design) -> Option<usize> {
     let deltas = design
         .evaluations
         .iter()
         .filter_map(|evaluation| evaluation.content.as_ref())
-        .map(|content| content.delta.names.len())
-        .sum::<usize>();
-    design.names.entries().len() + deltas
+        .try_fold(0_usize, |acc, content| {
+            acc.checked_add(content.delta.names.len())
+        })?;
+    design.names.entries().len().checked_add(deltas)
 }
 
 /// Keeps in each name table of `design` the structured names that mention only
@@ -47,7 +48,7 @@ pub(in crate::design_v11) fn settle(
     design: &mut Design,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
-    if entry_count(design) == 0 {
+    if entry_count(design) == Some(0) {
         return Ok(losses);
     }
     let mut table = std::mem::take(&mut design.names).into_entries();

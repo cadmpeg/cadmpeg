@@ -2,22 +2,21 @@
 //! The regions of a sketch that a profile feature names by their curves, their bounding boxes and
 //! the chains of the sketch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
-use cadmpeg_ir::design::selection::{PickTarget, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
 use cadmpeg_ir::math::Point2;
 
 use super::super::ops::agreement::Track;
 use super::{arrange_all, face_region, faces, rings, taken, Curves};
 use crate::carchive::reader::ContourBox;
 use crate::frame::Frame;
-
-#[cfg(test)]
-mod tests;
 
 /// A curve of a region, with the curves that meet it at its ends, each where the region names it.
 pub(in crate::design_v11) type RegionCurve = (SketchEntityId, [Option<SketchEntityId>; 2]);
@@ -286,8 +285,8 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         let track = Track::of_planar(curve)?.whole();
         let [start, end] = ends?.map(|end| track.nearest([end.u, end.v, 0.0]));
         let (start, end) = (start?, end?);
-        let start = first + (start - first).rem_euclid(TAU);
-        let sweep = (end - start).rem_euclid(TAU);
+        let start = first + f64::rem_euclid(start - first, TAU);
+        let sweep = f64::rem_euclid(end - start, TAU);
         Some([start, start + if sweep == 0.0 { TAU } else { sweep }])
     };
     match curve {
@@ -306,7 +305,7 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         PlanarCurve::Arc { start, end, .. } => {
             let whole = [
                 start.get(),
-                start.get() + (end.get() - start.get()).rem_euclid(TAU),
+                start.get() + f64::rem_euclid(end.get() - start.get(), TAU),
             ];
             ends.map_or(Some(whole), |_| turned(start.get()))
         }
@@ -316,7 +315,9 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         PlanarCurve::Nurbs(curve) => {
             let knots = curve.knots().as_slice();
             let degree = usize::try_from(curve.degree()).ok()?;
-            let last = knots.len().checked_sub(degree + 1)?;
+            let last = degree
+                .checked_add(1)
+                .and_then(|n| knots.len().checked_sub(n))?;
             Some([*knots.get(degree)?, *knots.get(last)?])
         }
         PlanarCurve::Ellipse { range, .. } if ends.is_some() => {
@@ -324,7 +325,7 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         }
         PlanarCurve::Ellipse { range, .. } => Some(match range {
             Some([start, end]) => {
-                let sweep = (end.get() - start.get()).rem_euclid(TAU);
+                let sweep = f64::rem_euclid(end.get() - start.get(), TAU);
                 [
                     start.get(),
                     start.get() + if sweep == 0.0 { TAU } else { sweep },
@@ -335,3 +336,53 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         _ => None,
     }
 }
+
+/// The curves that a sheet or a thin wall takes of a sketch.
+pub(in crate::design_v11) struct ChosenCurves {
+    /// Each curve once: those of the chains, then those around the contours.
+    pub(in crate::design_v11) curves: Vec<SketchEntityId>,
+    /// Whether they are all curves of the sketch.
+    pub(in crate::design_v11) whole: bool,
+    /// Whether a contour names a curve that the sketch does not hold, and no region.
+    pub(in crate::design_v11) passed_over: bool,
+}
+
+/// The curves of `sketch` that `named` and `chains` name. A contour that takes a piece of a curve
+/// names no whole curve.
+pub(in crate::design_v11) fn chosen_curves(
+    sketch: &SketchId,
+    named: &[NamedRegion],
+    chains: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> Option<ChosenCurves> {
+    let mut taken = chains.concat();
+    let mut passed_over = false;
+    if !named.is_empty() {
+        let chosen = chosen_regions(sketch, named, &[], curves)?;
+        passed_over = chosen.passed_over;
+        taken.extend(whole_curves(&chosen.regions)?);
+    }
+    let mut held = HashSet::new();
+    taken.retain(|curve| held.insert(curve.clone()));
+    let whole = curves.keys().all(|curve| held.contains(*curve));
+    (!taken.is_empty()).then_some(ChosenCurves {
+        curves: taken,
+        whole,
+        passed_over,
+    })
+}
+
+/// The curves around `regions`, where no region takes a piece of one.
+fn whole_curves(regions: &[SketchRegion]) -> Option<Vec<SketchEntityId>> {
+    let rings = regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.outer).chain(&region.holes));
+    let whole = |usage: &BoundaryUse| {
+        let whole = usage.fragment.is_none();
+        whole.then(|| usage.entity.clone())
+    };
+    rings.flatten().map(whole).collect()
+}
+
+#[cfg(test)]
+mod tests;

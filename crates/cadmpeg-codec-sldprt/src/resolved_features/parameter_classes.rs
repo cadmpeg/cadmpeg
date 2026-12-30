@@ -4,6 +4,7 @@
 //! name record as a class declaration or a class token, and its value read in
 //! that class's cell; and the relation class a sketch dimension's relation
 //! object names with a class token.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter;
@@ -542,7 +543,10 @@ pub(super) fn has_assignment(
         else {
             return false;
         };
-        next = declaration + 1;
+        let Some(after) = declaration.checked_add(1) else {
+            return false;
+        };
+        next = after;
     }
     true
 }

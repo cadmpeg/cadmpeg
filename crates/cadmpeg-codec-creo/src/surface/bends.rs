@@ -2,6 +2,8 @@
 //! Cylinder rows whose angular range ends at a right angle: the quarter turn,
 //! which starts at zero, and the bend, which starts above it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
 use crate::vecmath::{cross, local_system_lanes};
 use crate::{psb, scalar};
@@ -35,7 +37,9 @@ impl Envelope {
         (axial_lower != axial_upper).then_some(())?;
         view.seek(cursor)?;
         if view.u8() == Some(psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
+            cursor = psb::reference_id(body, cursor.checked_add(1_usize)?)
+                .ok()?
+                .1;
         }
         Some(Self {
             angular: [lower, upper],
@@ -95,14 +99,7 @@ impl Envelope {
             .fold(1.0, f64::max);
         let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && frame
-                .patch_box_intervals([self.angular, self.axial], self.corners)
-                .is_some_and(|axes| {
-                    axes.into_iter().all(|[stored, computed]| {
-                        (stored[0] - computed[0]).abs() <= tol
-                            && (stored[1] - computed[1]).abs() <= tol
-                    })
-                })
+            && frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tol)
     }
 
     fn inline_frame(

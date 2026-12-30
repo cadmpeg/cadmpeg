@@ -375,6 +375,16 @@ fn uncharted_intersection_requires_exact_topology_bounds() {
         .expect("edge record");
     stream[edge + 10..edge + 18].copy_from_slice(&f64::NAN.to_be_bytes());
     assert!(scan_partition(&stream).uncharted.is_empty());
+
+    stream[edge + 10..edge + 18].copy_from_slice(&crate::records::fields::NULL_REAL.to_be_bytes());
+    let null_tol_scan = scan_partition(&stream);
+    let [null_tol_uncharted] = null_tol_scan.uncharted.as_slice() else {
+        panic!("null-sentinel edge tolerance falls back to linear resolution");
+    };
+    assert_eq!(
+        null_tol_uncharted.tolerance.get(),
+        crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+    );
 }
 
 #[test]
@@ -420,8 +430,8 @@ fn chart_record(
     chart[24..28].copy_from_slice(&chart_count.to_be_bytes());
     put_f64(&mut chart, 28, chordal_error);
     put_f64(&mut chart, 36, angular_error);
-    put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-    put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+    put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
     for (index, point) in points.iter().enumerate() {
         put_vec3(&mut chart, 60 + index * 24, *point);
     }
@@ -451,6 +461,42 @@ fn intersection_chart_reads_its_chart_count_rows_of_a_longer_hvec_array() {
         .is_empty(),
         "a chart_count above the row count states no chart"
     );
+}
+
+#[test]
+fn xyz3_chart_with_null_base_scale_defaults_to_unit_and_marks_assumed() {
+    let mut bytes = three_row_chart(3, 0.000_01);
+    put_f64(&mut bytes, 16, crate::records::fields::NULL_REAL);
+
+    // Public scan stays strict so callers that do not report assumed parameters
+    // never silently default base_scale to 1.0.
+    assert!(
+        super::chart_source_records(&FIXTURE_LAYOUT, &bytes, super::ChartPointLayout::Xyz3)
+            .is_empty()
+    );
+
+    // XT's internal xyz3 path defaults null base_scale to 1.0 and marks it assumed.
+    let [chart] = super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Xyz3,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .try_into()
+    .expect("xyz3 chart with null base_scale");
+    assert_eq!(chart.preamble.base_scale(), 1.0);
+    assert!(chart.preamble.base_scale_assumed());
+
+    // Ext11 charts continue to reject null base_scale even when opted in.
+    assert!(super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Ext11,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .is_empty());
 }
 
 #[test]
@@ -673,8 +719,8 @@ fn auxiliary_source_parsers_reject_reserved_record_identities() {
         put_f64(&mut chart, 16, 1.0);
         chart[24..28].copy_from_slice(&2_u32.to_be_bytes());
         put_f64(&mut chart, 28, 0.01);
-        put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-        put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+        put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+        put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
         put_vec3(&mut chart, 84, [1.0, 0.0, 0.0]);
         let mut term = record(41, 58);
         term[2..6].copy_from_slice(&2_u32.to_be_bytes());

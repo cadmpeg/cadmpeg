@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded cylinders with complete rotation frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod complete_rows;
 
 use super::{
@@ -60,21 +62,18 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
             };
             parameter_literal |= decoded.is_some();
             let (value, count, end) = decoded.or_else(|| {
-                if rotation_lane {
-                    revolution_frames::run_rotation(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
+                let kind = if rotation_lane {
+                    scalar::StatefulScalarKind::CylinderRotation
                 } else {
-                    revolution_frames::run(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
-                }
+                    scalar::StatefulScalarKind::Plane
+                };
+                revolution_frames::run(
+                    body,
+                    cursor,
+                    slot.checked_sub(1).map(|i| values[i]),
+                    cache,
+                    kind,
+                )
             })?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
@@ -105,14 +104,9 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
-    let span = bounds[1] - bounds[0];
-    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::ScalarCache) -> bool {
     envelope(body, cache).is_some_and(|envelope| {
-        envelope.parameter_literal && !angular_interval_valid(envelope.bounds[0])
+        envelope.parameter_literal && !super::angular_interval_valid(envelope.bounds[0])
     })
 }
 
@@ -121,7 +115,7 @@ fn bounded_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    angular_interval_valid(envelope.bounds[0]).then_some(())?;
+    super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
     let m = slots.get();
     let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
@@ -172,7 +166,7 @@ pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option
 fn inline_matrix<'a>(body: &'a [u8], cache: &scalar::ScalarCache) -> Option<&'a [u8]> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    body.get(envelope.end + 1..)
+    body.get(envelope.end.checked_add(1_usize)?..)
 }
 
 pub(super) fn has_inline_rotation_prefix(body: &[u8], cache: &scalar::ScalarCache) -> bool {
@@ -194,9 +188,9 @@ fn cylinder_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     let (value, end) = match *body.get(offset)? {
-        0x0e => (0.5, offset + 1),
-        0x0f => (1.0, offset + 1),
-        0x18 => (0.0, offset + 1),
+        0x0e => (0.5, offset.checked_add(1_usize)?),
+        0x0f => (1.0, offset.checked_add(1_usize)?),
+        0x18 => (0.0, offset.checked_add(1_usize)?),
         0x2d => scalar::ieee8(body, offset, 0x40)?,
         _ => {
             if let Some(decoded) = scalar::decode_inline_surface_suffix_scalar(body, offset, cache)
@@ -217,7 +211,7 @@ fn cylinder_radius(
 pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<InlineSurfaceBody> {
     let envelope = envelope(body, cache)?;
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let start = envelope.end + 1;
+    let start = envelope.end.checked_add(1_usize)?;
     let matrix = body.get(start..)?;
     let floating_prefix = revolution_frames::cylinder_rotation_prefix(matrix, cache);
     let floating = floating_prefix.is_some();
@@ -232,7 +226,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
             (*frames.first()?, end, Some(frames))
         }
     };
-    let (radius, mut close) = cylinder_radius(body, start + end, cache)?;
+    let (radius, mut close) = cylinder_radius(body, start.checked_add(end)?, cache)?;
     if !matches!(body.get(close), Some(&psb::token::COMPOUND_CLOSE | &0xe1)) {
         let (repeated_radius, end) = cylinder_radius(body, close, cache)?;
         (radius == repeated_radius).then_some(())?;
@@ -281,6 +275,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         withheld_cone_origin_start: None,
         rotation_frame: true,
         matrix_frame: false,
+        ruled: None,
         carrier: frame.map(|frame| InlineSurfaceCarrier::Cylinder {
             frame,
             split_bounds: None,

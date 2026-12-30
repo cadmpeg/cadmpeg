@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source of a projection from its solved result curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -292,14 +294,14 @@ impl SolvedResults {
         let mut matched = FastSet::default();
         // Each of these edges can give one more result at most: those of
         // `ended` one of `reached`, and the others any result.
-        let mut unread = 0;
-        let mut ended = 0;
+        let mut unread = 0_usize;
+        let mut ended = 0_usize;
         let mut reached = FastSet::default();
         let mut settled = true;
         for edge in edges {
             spend(budget)?;
             let Some(edge) = self.project(traces, *edge) else {
-                unread += 1;
+                unread = unread.checked_add(1).ok_or(BudgetExhausted)?;
                 continue;
             };
             let [start, end] = edge.ends;
@@ -308,9 +310,9 @@ impl SolvedResults {
                 .filter(|(middle, _)| near(start, *middle) && near(*middle, end))
             {
                 // An edge that turns back in the plane of view can give a line.
-                unread += usize::from(
-                    tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION),
-                );
+                if tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION) {
+                    unread = unread.checked_add(1).ok_or(BudgetExhausted)?;
+                }
                 continue;
             }
             let fits = self.fits(&edge, budget)?;
@@ -325,12 +327,19 @@ impl SolvedResults {
             if edge.middle.is_some() {
                 matched.extend(fits);
             } else {
-                ended += usize::from(fits.len() > 0);
+                if fits.len() > 0 {
+                    ended = ended.checked_add(1).ok_or(BudgetExhausted)?;
+                }
                 reached.extend(fits);
             }
         }
         let more = reached.difference(&matched).count().min(ended);
-        Ok(if matched.len() + more + unread < self.curves.len() {
+        let enough = matched
+            .len()
+            .checked_add(more)
+            .and_then(|count| count.checked_add(unread))
+            .is_none_or(|count| count >= self.curves.len());
+        Ok(if !enough {
             Fit::No
         } else if unread == 0 && settled {
             Fit::Yes

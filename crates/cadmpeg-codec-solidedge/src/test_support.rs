@@ -16,6 +16,7 @@ use cadmpeg_test_support::design::bare_feature;
 use crate::SolidEdgeCodec;
 
 pub(crate) mod body_records;
+pub(crate) mod hole_positions;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
@@ -1408,6 +1409,7 @@ pub(crate) struct HoleProps {
     /// The thread block at object offset 1053: minor and major diameter in
     /// millimetres and the designation. `None` leaves the object 80 bytes.
     pub(crate) thread: Option<(f64, f64, &'static str)>,
+    pub(crate) tap_drill: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1434,6 +1436,11 @@ pub(crate) enum Dress {
     },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    ModifiedProps(HoleProps, fn(&mut Vec<u8>)),
+    Plane {
+        point: [f64; 3],
+        normal: [f64; 3],
+    },
     /// The object that the bytes hold, from its 8-byte frame.
     Proxied(fn() -> Vec<u8>),
 }
@@ -1556,7 +1563,18 @@ fn slotted_document(
                 flags: 0,
                 body: bytes().split_off(8),
             }),
-            Dress::Props(props) => {
+            Dress::Plane { point, normal } => {
+                let mut bytes = vec![0; 61 - 8];
+                put_reals(&mut bytes, 13, point);
+                put_reals(&mut bytes, 37, normal);
+                Some(Object {
+                    id,
+                    form: 0,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Props(props) | Dress::ModifiedProps(props, _) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
                 put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
@@ -1575,6 +1593,22 @@ fn slotted_document(
                         let at = 1073 - 8 + index * 2;
                         bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
                     }
+                    if let Some((nominal, drill)) = props.tap_drill {
+                        put_reals(&mut bytes, 1045, &[nominal]);
+                        bytes.resize(bytes.len() + 98, 0);
+                        for name in ["ISO Metric", "Standard Thread", designation] {
+                            let units: Vec<u16> = name.encode_utf16().collect();
+                            bytes.extend_from_slice(
+                                &u32::try_from(units.len()).unwrap().to_le_bytes(),
+                            );
+                            bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+                        }
+                        bytes.resize(bytes.len() + 64, 0);
+                        bytes.extend_from_slice(&drill.to_le_bytes());
+                    }
+                }
+                if let Dress::ModifiedProps(_, modify) = dress {
+                    modify(&mut bytes);
                 }
                 Some(Object {
                     id,
@@ -1628,6 +1662,9 @@ pub(crate) use patterns::{
     mirror_of_mirror_document, older_pattern_document, pattern_document, MirrorSpec, PatternSpec,
     FIRST_COPY, SECOND_MIRROR,
 };
+
+mod assembly_picks;
+pub(crate) use assembly_picks::{line_proxy_body, ref_plane_body};
 
 mod assembly;
 pub(crate) use assembly::{
@@ -1787,7 +1824,9 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
     }
 }
 
+pub(crate) mod documents;
 pub(crate) mod scale;
+pub(crate) mod second_extents;
 
 /// The name and links of an assembly copy definition (§9.16).
 pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {

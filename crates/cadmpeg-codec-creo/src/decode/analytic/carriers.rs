@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placed carriers, topology-bound plane transfer, and face orientations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::SectionRole;
 use crate::feature::schema::SchemaClass;
 
@@ -123,7 +125,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             visible_surfaces.entry(face_id).or_default().push(index);
         }
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for row in unique_rows
         .into_iter()
         .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)
@@ -229,7 +231,9 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
-        transferred += 1;
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
     Ok((transferred, (!changed).then_some(solved_vertices)))
 }
@@ -301,7 +305,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
             .get(&face_id)
@@ -370,6 +374,14 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 geometry,
                 "topology_bound_cylinder",
             )?;
+            annotate(
+                annotations,
+                &id,
+                "VisibGeom",
+                0,
+                "cylinder_topology_boundary",
+                Exactness::Derived,
+            )?;
             row.reversed
         } else {
             let Some(reversed) = topology_bound_cylinder_reversed(
@@ -383,28 +395,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             ) else {
                 continue;
             };
-            source_carriers.admit_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(crate::identity::source_object(format_args!(
-                        "VisibGeom:{face_id}"
-                    ))?),
-                    ..Surface::new(id.clone(), geometry)
+                annotations,
+                id.clone(),
+                geometry,
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: 0,
+                    tag: "cylinder_topology_boundary",
+                    object: format_args!("VisibGeom:{face_id}"),
                 },
-            )?;
+            )? {
+                continue;
+            }
             reversed
         };
-        source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            0,
-            "cylinder_topology_boundary",
-            Exactness::Derived,
-        )?;
-        transferred += 1;
+        source_carriers.mark_topology_bound_cylinder(id, reversed);
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
     Ok(transferred)
 }
@@ -651,9 +662,10 @@ fn topology_bound_cylinder_reversed(
             return None;
         }
         let mut twice_area: f64 = 0.0;
-        for index in 0..polygon.len() {
-            let [first_u, first_v] = polygon[index];
-            let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
+        for (&[first_u, first_v], &[second_u, second_v]) in polygon
+            .iter()
+            .zip(polygon.iter().skip(1).chain(polygon.first()))
+        {
             twice_area += first_u * second_v - second_u * first_v;
         }
         for value in polygon.iter().flatten() {
@@ -1122,9 +1134,10 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
     let point = Point2::new(point[0], point[1]);
     let finite_point = FinitePoint2::new(point);
     let mut inside = false;
-    for index in 0..polygon.len() {
-        let first = polygon[index];
-        let second = polygon[(index + 1) % polygon.len()];
+    for (&first, &second) in polygon
+        .iter()
+        .zip(polygon.iter().skip(1).chain(polygon.first()))
+    {
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
@@ -1149,13 +1162,14 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
 fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
     use cadmpeg_ir::math::Point2;
     let points = [first[0], first[1], second[0], second[1]];
-    let scale = (0..points.len())
-        .flat_map(|first| {
-            (first + 1..points.len()).map(move |second| {
-                (points[first][0] - points[second][0]).hypot(points[first][1] - points[second][1])
-            })
-        })
-        .fold(0.0_f64, f64::max);
+    let mut scale = 0.0_f64;
+    let mut rest = points.as_slice();
+    while let Some((first, tail)) = rest.split_first() {
+        for second in tail {
+            scale = scale.max((first[0] - second[0]).hypot(first[1] - second[1]));
+        }
+        rest = tail;
+    }
     let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
     cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
 }
@@ -1174,11 +1188,15 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
             // No outer edge near the inner polygon leaves all its points on one side.
             .take(if near.is_empty() { 1 } else { usize::MAX })
             .all(|point| polygon_strictly_contains(outer, point))
-        && (0..inner.len()).all(|index| {
-            let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
-            near.iter()
-                .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
-        })
+        && inner
+            .iter()
+            .copied()
+            .zip(inner.iter().copied().skip(1).chain(inner.first().copied()))
+            .all(|(inner_start, inner_end)| {
+                let inner_edge = [inner_start, inner_end];
+                near.iter()
+                    .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
+            })
 }
 
 /// The edges of `outer` whose box comes within the contact tolerances of the
@@ -1201,8 +1219,11 @@ fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]
         .map(|[lower, upper]| upper - lower)
         .sum();
     let margin = 2.0 * EPS_AGREE * reach;
-    (0..outer.len())
-        .map(|index| [outer[index], outer[(index + 1) % outer.len()]])
+    outer
+        .iter()
+        .copied()
+        .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
+        .map(|(start, end)| [start, end])
         .filter(|edge| {
             !finite
                 || (0..2).all(|axis| {
@@ -1244,16 +1265,9 @@ pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    let holds_all = |outer: usize| (0..count).all(|inner| inner == outer || contains(outer, inner));
-    let outer = exactly_one((0..count).filter(|outer| holds_all(*outer)))?;
-    let hole = |index: &usize| *index != outer;
-    (0..count)
-        .filter(hole)
-        .all(|first| {
-            (0..count)
-                .filter(hole)
-                .all(|second| first == second || !contains(first, second))
-        })
+    let nesting = cadmpeg_ir::design::regions::nesting::Nesting::new(count, contains);
+    let outer = nesting.outermost()?;
+    (nesting.deepest() <= 1 && nesting.inside(outer).len().checked_add(1_usize) == Some(count))
         .then_some(outer)
 }
 
@@ -1264,7 +1278,8 @@ pub(in crate::decode) fn place_on_containing_turn(
     polygons: &mut [Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
 ) {
-    use cadmpeg_ir::numeric::planar::bounds;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{bounds, find_periodic_lift};
     if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
         return;
     }
@@ -1274,23 +1289,31 @@ pub(in crate::decode) fn place_on_containing_turn(
     };
     let mut order: Vec<_> = (0..polygons.len()).collect();
     order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    let mut scratch = Vec::new();
     for (rank, &index) in order.iter().enumerate().skip(1) {
-        let [lower, _] = bounds(&polygons[index]);
-        let moved = order[..rank].iter().find_map(|&outer| {
-            let [outer_lower, _] = bounds(&polygons[outer]);
-            let shift: [f64; 2] = std::array::from_fn(|axis| {
-                periods[axis].map_or(0.0, |period| {
-                    ((outer_lower[axis] - lower[axis]) / period).ceil() * period
-                })
-            });
-            let moved: Vec<_> = polygons[index]
-                .iter()
-                .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-                .collect();
-            polygon_strictly_contains_polygon(&polygons[outer], &moved).then_some(moved)
-        });
-        if let Some(moved) = moved {
-            polygons[index] = moved;
+        let first = polygons[index][0];
+        let mut accepted = false;
+        for &outer in &order[..rank] {
+            let [low, high] = bounds(&polygons[outer]);
+            let span = [Point2::from(low), Point2::from(high)];
+            let candidate = &polygons[index];
+            let target = &polygons[outer];
+            match find_periodic_lift(span, Point2::from(first), periods, |lifted| {
+                let shift = [lifted.u - first[0], lifted.v - first[1]];
+                scratch.clear();
+                scratch.extend(candidate.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]));
+                polygon_strictly_contains_polygon(target, &scratch)
+            }) {
+                Ok(Some(_)) => {
+                    accepted = true;
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        if accepted {
+            std::mem::swap(&mut polygons[index], &mut scratch);
         }
     }
 }

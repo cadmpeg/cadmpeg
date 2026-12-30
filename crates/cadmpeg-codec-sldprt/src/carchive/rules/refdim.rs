@@ -1,14 +1,18 @@
 //! The reference dimension (`moRefDim2E_c`): its kind, identifier, type and body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
 use super::frame::frame_end;
+
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 
 const REF_DIM_LABEL_LEAD: usize = 20;
 
 const REF_DIM_LABEL_REACH: usize = 512;
 
-const REF_DIM_FRAME_FLAG: usize = 16;
+const REF_DIM_FRAME_FLAG: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
 
 const REF_DIM_TAIL: usize = 11;
 
@@ -19,8 +23,12 @@ const UNIT_TOLERANCE: f64 = 1e-9;
 
 /// Whether three f64 at `at` form a unit vector.
 fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(values) = (0..3)
-        .map(|i| r.pf64(at + 8 * i))
+    let Ok(values) = (0_usize..3)
+        .map(|i| {
+            i.checked_mul(8)
+                .and_then(|off| at.checked_add(off))
+                .map_or_else(|| Err(bad("unit vector offset")), |off| r.pf64(off))
+        })
         .collect::<Result<Vec<f64>, _>>()
     else {
         return false;
@@ -37,7 +45,10 @@ fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
 /// place of the first of those bytes.
 pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
-    let (id, tolerance) = if isclass(r, r.p + 2, &["moDimTolerance_c"])? {
+    let tol_at =
+        r.p.checked_add(2)
+            .ok_or_else(|| bad("reference dimension tolerance offset"))?;
+    let (id, tolerance) = if isclass(r, tol_at, &["moDimTolerance_c"])? {
         // A u16 identifier and the dimension's tolerance object in place of u16 `0`.
         let id = u32::from(r.u16()?);
         (id, V::from(r.ptr(None)?))
@@ -47,8 +58,12 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
     let ty = r.u32()?;
     if ty == 0
         && r.zeros(r.p, REF_DIM_LABEL_LEAD)
-        && r.eq(r.p + REF_DIM_LABEL_LEAD, &[1])
-        && r.pf64(r.p + REF_DIM_LABEL_LEAD + 1).is_ok_and(|v| v == 1.0)
+        && r.p
+            .checked_add(REF_DIM_LABEL_LEAD)
+            .is_some_and(|p| r.eq(p, &[1]))
+        && r.p
+            .checked_add(REF_DIM_LABEL_LEAD + 1)
+            .is_some_and(|p| r.pf64(p).is_ok_and(|v| v == 1.0))
     {
         // Two labelled blocks (a flag byte, three f64 and empty names), an identifier and values
         // up to the next object.
@@ -64,10 +79,16 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         }
         r.expect_zeros(4, "reference dimension label u32 0")?;
         let label = r.u32()?;
-        let Some(end) = (r.p..r.p + REF_DIM_LABEL_REACH).find(|&q| objat(r, q)) else {
+        let reach_end =
+            r.p.checked_add(REF_DIM_LABEL_REACH)
+                .ok_or_else(|| bad("reference dimension label reach"))?;
+        let Some(end) = (r.p..reach_end).find(|&q| objat(r, q)) else {
             return Err(bad(format!("reference dimension label values at +{}", r.p)));
         };
-        let values = r.slice(r.p, end - r.p).to_vec();
+        let len = end
+            .checked_sub(r.p)
+            .ok_or_else(|| bad("reference dimension label length"))?;
+        let values = r.slice(r.p, len).to_vec();
         r.jump(end)?;
         return Ok(V::map([
             ("kind", V::from(kind)),
@@ -79,29 +100,45 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
             ("values", V::Bytes(values)),
         ]));
     }
-    let body_len = |flag_at: usize| {
-        let direction_flag = frame_end(r, r.p + flag_at)? - r.p + 1;
-        let direction = if r.eq(r.p + direction_flag, &[1]) {
-            3
+    let body_len = |flag_at: usize| -> Option<usize> {
+        let frame_start = r.p.checked_add(flag_at)?;
+        let frame_stop = frame_end(r, frame_start)?;
+        let direction_flag = frame_stop.checked_sub(r.p)?.checked_add(1)?;
+        let dir_flag_at = r.p.checked_add(direction_flag)?;
+        let direction = if r.eq(dir_flag_at, &[1]) {
+            3_usize
         } else {
-            0
+            0_usize
         };
-        let tail_at = direction_flag + 1 + 8 * direction;
+        let tail_at = direction_flag
+            .checked_add(1)?
+            .checked_add(8_usize.checked_mul(direction)?)?;
+        let tail_abs = r.p.checked_add(tail_at)?;
         let second = if direction == 3
-            && r.eq(r.p + tail_at, &[1])
-            && r.eq(r.p + tail_at + 1 + REF_DIM_DIRECTION, &[1])
-            && unit_vector_at(r, r.p + tail_at + 1)
+            && r.eq(tail_abs, &[1])
+            && tail_abs
+                .checked_add(1 + REF_DIM_DIRECTION)
+                .is_some_and(|p| r.eq(p, &[1]))
+            && tail_abs
+                .checked_add(1)
+                .is_some_and(|p| unit_vector_at(r, p))
         {
             REF_DIM_DIRECTION
         } else {
             0
         };
-        Some(tail_at + second + REF_DIM_TAIL)
+        tail_at.checked_add(second)?.checked_add(REF_DIM_TAIL)
     };
-    let ends_at_object = |len: &usize| objat(r, r.p + len);
+    let ends_at_object = |len: &usize| {
+        r.p.checked_add(*len)
+            .is_some_and(|end| end == r.len() || objat(r, end))
+    };
     // The frame flag stands after sixteen or seventeen bytes.
     let near = body_len(REF_DIM_FRAME_FLAG);
-    let len = if near.as_ref().is_some_and(ends_at_object) || !r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
+    let len = if near.as_ref().is_some_and(ends_at_object)
+        || r.p
+            .checked_add(REF_DIM_FRAME_FLAG)
+            .is_none_or(|p| !r.zeros(p, 1))
     {
         near
     } else {
@@ -121,4 +158,33 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ty)),
         ("body", V::Bytes(body)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refdim;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn refdim_reads_16_and_17_zero_prefix_at_end_of_stream() {
+        for (zeros, ver) in [(16_usize, 17_000_u32), (17_usize, 19_000_u32)] {
+            let mut bytes = Vec::new();
+            for word in [2_u32, 10, 20] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend(vec![0_u8; zeros]);
+            bytes.push(0); // frame_flag = 0 -> 3 f64 + scale 1.0
+            for value in [1.0_f64, 2.0, 3.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]); // direction flag = 1
+            for value in [0.0_f64, 0.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]);
+            bytes.extend_from_slice(&[0; 9]); // 11-byte tail
+            let end = read_with(&bytes, Some(ver), |r| refdim(r).map(|_| r.p));
+            assert_eq!(end, Ok(bytes.len()), "zeros={zeros} ver={ver}");
+        }
+    }
 }

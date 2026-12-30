@@ -4,6 +4,8 @@
 //! directly from [`AsmStepOutput`] with zero dense `AsmBrep` or full-`Topology`
 //! materialization on the incremental hot path.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -299,10 +301,14 @@ impl WitnessReachState {
     fn ensure_node_slot(&mut self, node: NodeId) {
         let idx = node.index();
         if idx >= self.node_to_rows.len() {
-            let new_len = self.graph.node_count().max(idx + 1);
-            self.node_to_rows
-                .resize_with(new_len, SmallRowList::default);
-            self.node_meta.resize(new_len, NodeCountMeta::default());
+            let next_idx = idx.checked_add(1_usize);
+            assert!(next_idx.is_some(), "retention node slot index overflow");
+            if let Some(next_idx) = next_idx {
+                let new_len = self.graph.node_count().max(next_idx);
+                self.node_to_rows
+                    .resize_with(new_len, SmallRowList::default);
+                self.node_meta.resize(new_len, NodeCountMeta::default());
+            }
         }
     }
 
@@ -318,10 +324,15 @@ impl WitnessReachState {
     fn inc_keyed_body(&mut self, node: NodeId) {
         self.ensure_node_slot(node);
         let meta = &mut self.node_meta[node.index()];
-        if let Some(next) = meta.keyed_body_count.checked_add(1) {
+        if let Some(next) = meta.keyed_body_count.checked_add(1_u16) {
             meta.keyed_body_count = next;
         } else {
-            *self.overflow_keyed_body_counts.entry(node).or_default() += 1;
+            let count = self.overflow_keyed_body_counts.entry(node).or_default();
+            let next = count.checked_add(1_u32);
+            assert!(next.is_some(), "keyed body overflow counter overflow");
+            if let Some(next) = next {
+                *count = next;
+            }
         }
     }
 
@@ -329,15 +340,27 @@ impl WitnessReachState {
         if let Some(ov) = self.overflow_keyed_body_counts.get_mut(&node) {
             if *ov <= 1 {
                 self.overflow_keyed_body_counts.remove(&node);
-            } else {
-                *ov -= 1;
+            } else if let Some(next) = ov.checked_sub(1_u32) {
+                *ov = next;
             }
             return;
         }
         if let Some(meta) = self.node_meta.get_mut(node.index()) {
-            if let Some(next) = meta.keyed_body_count.checked_sub(1) {
+            if let Some(next) = meta.keyed_body_count.checked_sub(1_u16) {
                 meta.keyed_body_count = next;
             }
+        }
+    }
+
+    fn bump_duplicate_entity_keys(&mut self, add: bool) {
+        let next = if add {
+            self.duplicate_entity_keys.checked_add(1_usize)
+        } else {
+            self.duplicate_entity_keys.checked_sub(1_usize)
+        };
+        assert!(next.is_some(), "duplicate entity key counter overflow");
+        if let Some(next) = next {
+            self.duplicate_entity_keys = next;
         }
     }
 
@@ -345,9 +368,13 @@ impl WitnessReachState {
         self.ensure_node_slot(node);
         if !self.overflow_entity_counts.is_empty() {
             if let Some(count) = self.overflow_entity_counts.get_mut(&(kind, node)) {
-                *count += 1;
-                if *count == 2 {
-                    self.duplicate_entity_keys += 1;
+                let next = count.checked_add(1_u32);
+                assert!(next.is_some(), "entity key overflow counter overflow");
+                if let Some(next) = next {
+                    *count = next;
+                    if next == 2 {
+                        self.bump_duplicate_entity_keys(true);
+                    }
                 }
                 return;
             }
@@ -355,41 +382,58 @@ impl WitnessReachState {
         let meta = &mut self.node_meta[node.index()];
         if meta.entity_kind == NONE_ENTITY_KIND || meta.entity_kind == code {
             meta.entity_kind = code;
-            meta.entity_count += 1;
-            if meta.entity_count == 2 {
-                self.duplicate_entity_keys += 1;
+            let next = meta.entity_count.checked_add(1_u32);
+            assert!(next.is_some(), "entity key counter overflow");
+            if let Some(next) = next {
+                meta.entity_count = next;
+                if next == 2 {
+                    self.bump_duplicate_entity_keys(true);
+                }
             }
         } else {
             let count = self.overflow_entity_counts.entry((kind, node)).or_default();
-            *count += 1;
-            if *count == 2 {
-                self.duplicate_entity_keys += 1;
+            let next = count.checked_add(1_u32);
+            assert!(next.is_some(), "entity key overflow counter overflow");
+            if let Some(next) = next {
+                *count = next;
+                if next == 2 {
+                    self.bump_duplicate_entity_keys(true);
+                }
             }
         }
     }
 
     fn dec_entity_key(&mut self, kind: ArenaKind, code: u8, node: NodeId) {
+        let mut matched_meta = false;
+        let mut dropped_dup = false;
         if let Some(meta) = self.node_meta.get_mut(node.index()) {
             if meta.entity_kind == code && meta.entity_count > 0 {
-                if meta.entity_count == 2 {
-                    self.duplicate_entity_keys -= 1;
+                matched_meta = true;
+                dropped_dup = meta.entity_count == 2;
+                if let Some(next) = meta.entity_count.checked_sub(1_u32) {
+                    meta.entity_count = next;
+                    if next == 0 {
+                        meta.entity_kind = NONE_ENTITY_KIND;
+                    }
                 }
-                meta.entity_count -= 1;
-                if meta.entity_count == 0 {
-                    meta.entity_kind = NONE_ENTITY_KIND;
-                }
-                return;
             }
         }
-        if let Some(count) = self.overflow_entity_counts.get_mut(&(kind, node)) {
-            if *count == 2 {
-                self.duplicate_entity_keys -= 1;
+        if matched_meta {
+            if dropped_dup {
+                self.bump_duplicate_entity_keys(false);
             }
+            return;
+        }
+        if let Some(count) = self.overflow_entity_counts.get_mut(&(kind, node)) {
+            dropped_dup = *count == 2;
             if *count <= 1 {
                 self.overflow_entity_counts.remove(&(kind, node));
-            } else {
-                *count -= 1;
+            } else if let Some(next) = count.checked_sub(1_u32) {
+                *count = next;
             }
+        }
+        if dropped_dup {
+            self.bump_duplicate_entity_keys(false);
         }
     }
 
@@ -410,26 +454,34 @@ impl WitnessReachState {
         if full_seed {
             self.clear();
             let arenas = out.arenas();
-            let total_rows = arenas.bodies().len()
-                + arenas.regions().len()
-                + arenas.shells().len()
-                + arenas.faces().len()
-                + arenas.loops().len()
-                + arenas.coedges().len()
-                + arenas.edges().len()
-                + arenas.vertices().len()
-                + arenas.points().len()
-                + arenas.surfaces().len()
-                + arenas.curves().len()
-                + arenas.pcurves().len()
-                + arenas.procedural_surfaces().len()
-                + arenas.procedural_curves().len()
-                + arenas.body_native_keys().len()
-                + arenas.unknowns().len();
+            let total_rows = [
+                arenas.bodies().len(),
+                arenas.regions().len(),
+                arenas.shells().len(),
+                arenas.faces().len(),
+                arenas.loops().len(),
+                arenas.coedges().len(),
+                arenas.edges().len(),
+                arenas.vertices().len(),
+                arenas.points().len(),
+                arenas.surfaces().len(),
+                arenas.curves().len(),
+                arenas.pcurves().len(),
+                arenas.procedural_surfaces().len(),
+                arenas.procedural_curves().len(),
+                arenas.body_native_keys().len(),
+                arenas.unknowns().len(),
+            ]
+            .into_iter()
+            .try_fold(0_usize, usize::checked_add)
+            .ok_or_else(|| CodecError::malformed("F3D retention row count overflow"))?;
+            let node_cap = total_rows
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("F3D retention node capacity overflow"))?;
             self.graph.reserve_nodes(total_rows);
             self.row_bindings.reserve(total_rows);
-            self.node_to_rows.reserve(total_rows + 1);
-            self.node_meta.reserve(total_rows + 1);
+            self.node_to_rows.reserve(node_cap);
+            self.node_meta.reserve(node_cap);
             upserted_rows.reserve(total_rows);
             for kind in RETENTION_ARENAS {
                 self.seed_arena(ctx, out, kind, &mut upserted_rows)?;
@@ -462,7 +514,11 @@ impl WitnessReachState {
         }
 
         // Build seed set: selected_bodies ∪ { b ∈ live_bodies | b ∉ body_native_keys }.
-        let mut seeds = Vec::with_capacity(selected_bodies.len() + self.live_bodies.len());
+        let seed_cap = selected_bodies
+            .len()
+            .checked_add(self.live_bodies.len())
+            .ok_or_else(|| CodecError::malformed("F3D retention seed capacity overflow"))?;
+        let mut seeds = Vec::with_capacity(seed_cap);
         for body in selected_bodies {
             seeds.push(self.graph.intern(body.as_str())?);
         }
@@ -702,7 +758,11 @@ impl WitnessReachState {
                     }
                 }
                 self.edges_scratch.clear();
-                let regular_len = self.targets_scratch.len() - usize::from(extra_node.is_some());
+                let regular_len = self
+                    .targets_scratch
+                    .len()
+                    .checked_sub(usize::from(extra_node.is_some()))
+                    .ok_or_else(|| CodecError::malformed("F3D retention target list underflow"))?;
                 for &dst in &self.targets_scratch[..regular_len] {
                     self.edges_scratch
                         .push((self.graph.add_edge(node, dst)?, dst));
@@ -1188,6 +1248,21 @@ fn collect_dep_edges(
     })
 }
 
+#[derive(Default)]
+struct RetentionScratch {
+    dirty_prefix: FastSet<(ArenaKind, OrderKey)>,
+    removed_prefix: Vec<(ArenaKind, OrderKey)>,
+    removed_rows: Vec<(ArenaKind, OrderKey)>,
+    gained_set: FastSet<NodeId>,
+    to_upsert: Vec<(ArenaKind, OrderKey)>,
+}
+
+impl Clone for RetentionScratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// Complete persistent F3D retention + admission state held inside
 /// [`super::engine::F3dEngineSnapshot`].
 ///
@@ -1212,6 +1287,7 @@ pub(super) struct F3dRetentionState {
     /// `CurveId` (`row.0`), not `row.1.id`, so keep a separate map for them.
     proc_curve_keys: FastMap<ProceduralCurveId, OrderKey>,
     synced: bool,
+    scratch: RetentionScratch,
 }
 
 impl F3dRetentionState {
@@ -1227,11 +1303,14 @@ impl F3dRetentionState {
             unknowns_dirty: false,
             proc_curve_keys: FastMap::default(),
             synced: false,
+            scratch: RetentionScratch::default(),
         }
     }
 
     pub(super) fn reset(&mut self, tolerances: Tolerances) {
+        let scratch = std::mem::take(&mut self.scratch);
         *self = Self::new(tolerances);
+        self.scratch = scratch;
     }
 
     /// Runs the incremental `WitnessReachGraph` + `RetentionAdmissionState` +
@@ -1256,6 +1335,34 @@ impl F3dRetentionState {
         // Mark unsynced while mutating; restored to `true` only on clean Ok.
         self.synced = false;
 
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.dirty_prefix.clear();
+        scratch.removed_prefix.clear();
+        scratch.removed_rows.clear();
+        scratch.gained_set.clear();
+        scratch.to_upsert.clear();
+
+        let result = self.retain_and_admit_inner(
+            ctx,
+            out,
+            selected_bodies,
+            prefix,
+            skip_manifest,
+            &mut scratch,
+        );
+        self.scratch = scratch;
+        result
+    }
+
+    fn retain_and_admit_inner(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+        selected_bodies: &[BodyId],
+        prefix: &str,
+        skip_manifest: bool,
+        scratch: &mut RetentionScratch,
+    ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
         let sync = self
             .reach
             .sync_and_reach(ctx, out, selected_bodies, skip_manifest)?;
@@ -1264,39 +1371,39 @@ impl F3dRetentionState {
         }
 
         let needs_prefix = !prefix.is_empty();
-        let mut dirty_prefix: FastSet<(ArenaKind, OrderKey)> = FastSet::default();
-        let mut removed_prefix: Vec<(ArenaKind, OrderKey)> = Vec::new();
 
         // 1. Remove rows belonging to lost nodes or removed while reached.
-        let mut removed_rows: Vec<(ArenaKind, OrderKey)> = sync.removed_while_reached;
+        scratch.removed_rows.extend(sync.removed_while_reached);
         for &lost_node in &sync.lost_nodes {
-            removed_rows.extend_from_slice(self.reach.rows_for_node(lost_node));
+            scratch
+                .removed_rows
+                .extend_from_slice(self.reach.rows_for_node(lost_node));
         }
-        for (kind, key) in removed_rows {
+        for &(kind, key) in &scratch.removed_rows {
             self.remove_retained_row(kind, key);
             if needs_prefix {
-                removed_prefix.push((kind, key));
+                scratch.removed_prefix.push((kind, key));
             }
         }
 
         // 2. Insert/update rows belonging to gained nodes and reached upserted rows.
-        let mut gained_set: FastSet<NodeId> = FastSet::default();
         for &node in &sync.gained_nodes {
-            gained_set.insert(node);
+            scratch.gained_set.insert(node);
         }
-        let mut to_upsert: Vec<(ArenaKind, OrderKey)> = Vec::new();
         for &gained_node in &sync.gained_nodes {
-            to_upsert.extend_from_slice(self.reach.rows_for_node(gained_node));
+            scratch
+                .to_upsert
+                .extend_from_slice(self.reach.rows_for_node(gained_node));
         }
         for (kind, key, node) in sync.upserted_rows {
-            if self.reach.is_node_reached(node) && !gained_set.contains(&node) {
-                to_upsert.push((kind, key));
+            if self.reach.is_node_reached(node) && !scratch.gained_set.contains(&node) {
+                scratch.to_upsert.push((kind, key));
             }
         }
-        for (kind, key) in to_upsert {
+        for &(kind, key) in &scratch.to_upsert {
             self.upsert_retained_row(out, kind, key);
             if needs_prefix {
-                dirty_prefix.insert((kind, key));
+                scratch.dirty_prefix.insert((kind, key));
             }
         }
 
@@ -1327,7 +1434,7 @@ impl F3dRetentionState {
                     .surfaces
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Surfaces, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Surfaces, key));
                 }
             }
         }
@@ -1341,7 +1448,7 @@ impl F3dRetentionState {
                     .curves
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Curves, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Curves, key));
                 }
             }
         }
@@ -1355,7 +1462,7 @@ impl F3dRetentionState {
                     .edges
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Edges, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Edges, key));
                 }
             }
         }
@@ -1369,7 +1476,7 @@ impl F3dRetentionState {
                     .coedges
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Coedges, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Coedges, key));
                 }
             }
         }
@@ -1382,7 +1489,9 @@ impl F3dRetentionState {
                     .procedural_curves
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::ProceduralCurves, key));
+                    scratch
+                        .dirty_prefix
+                        .insert((ArenaKind::ProceduralCurves, key));
                 }
             }
         }
@@ -1390,7 +1499,12 @@ impl F3dRetentionState {
         // 8. Member prefixing ONLY AFTER admission succeeds (`O(Δ)` incremental mirror
         //    when `!prefix.is_empty()`, zero work when `prefix.is_empty()`!).
         let final_arenas = if needs_prefix {
-            self.update_prefixed_mirror(ctx, prefix, &removed_prefix, &dirty_prefix)?;
+            self.update_prefixed_mirror(
+                ctx,
+                prefix,
+                &scratch.removed_prefix,
+                &scratch.dirty_prefix,
+            )?;
             for note in &mut outcome.notes {
                 super::prefix_note(prefix, note);
             }

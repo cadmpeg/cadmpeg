@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
@@ -32,18 +34,17 @@ impl MeshOperationRecords<'_> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<MeshConversionScope, MeshOperationFraming>, CodecError> {
-        let record = match self.record(
+        self.decode_record(
             index,
-            "conversion scope record",
-            "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
-            "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
-            "Fusion",
-            Some(4),
-        ) {
-            Ok(record) => record,
-            Err(error) => return Ok(Err(error)),
-        };
-        read_scope(ctx, record.window())
+            &super::RecordSpec {
+                label: "conversion scope record",
+                type_guid: "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
+                base_type_guid: "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+                module: "Fusion",
+                version: Some(4),
+            },
+            |record| read_scope(ctx, record.window()),
+        )
     }
 
     pub(crate) fn conversion_input_group(&self, index: u32) -> Result<u32, MeshOperationFraming> {

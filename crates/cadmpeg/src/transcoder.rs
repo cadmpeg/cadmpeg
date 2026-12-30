@@ -81,6 +81,21 @@ impl ExportTarget {
             .into()),
         }
     }
+
+    /// Refuses a target that holds no rigid bodies: a write of the added
+    /// records there drops them, and the unedited source with them.
+    pub(crate) fn admit_simulation(&self) -> Result<(), ApplicationError> {
+        if self.encoder.holds_physics() {
+            return Ok(());
+        }
+        Err(ConversionRefusal::UnsupportedOutputFormat {
+            message: format!(
+                "--simulation: {} holds no rigid bodies; write usd or cadir",
+                self.selection.format.name()
+            ),
+        }
+        .into())
+    }
 }
 
 const EDIT_WRITE_CODES: [&str; 3] = [
@@ -349,21 +364,27 @@ impl DestinationPolicy {
         }
     }
 
-    fn admit_format(&self, format: Format) -> Result<(), ApplicationError> {
-        match self {
+    fn admit_target(&self, target: &ExportTarget) -> Result<(), ApplicationError> {
+        if !matches!(
+            self,
             Self::Stdout {
-                allow_binary: false,
-            } if format.is_binary() => Err(ConversionRefusal::BinaryStdoutRejected {
-                message: format!(
-                    "refusing to write binary {name} to standard output; pass -o FILE.{name}, or \
-                     --input-format {name} (alias --from) if you meant to force how the INPUT is \
-                     read; pass --binary-stdout to stream the bytes anyway",
-                    name = format.name()
-                ),
+                allow_binary: false
             }
-            .into()),
-            Self::Stdout { .. } | Self::File(..) => Ok(()),
+        ) {
+            return Ok(());
         }
+        let format = target.selection.format;
+        let (binary, dialect) = match target.selection.request() {
+            TargetRequest::Explicit(name) => target.encoder.targets().find(name).map_or_else(
+                || (format.is_binary(), None),
+                |(_, entry)| (format.is_binary_dialect(&entry.id), Some(&entry.id)),
+            ),
+            TargetRequest::Unnamed | TargetRequest::Inherit => (format.is_binary(), None),
+        };
+        if binary {
+            return Err(binary_stdout_refusal(format, dialect));
+        }
+        Ok(())
     }
 
     pub(crate) fn resolve(&self, source: &Path) -> AnyResult<ResolvedDestination> {
@@ -377,10 +398,18 @@ impl DestinationPolicy {
     }
 }
 
+/// The request to add the physical records that a simulation needs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Simulation {
+    /// The density of a body that states none.
+    pub(crate) density: Option<cadmpeg_measure::Density>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ConversionPolicy {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: MissingStateForm,
+    pub(crate) simulation: Option<Simulation>,
     pub(crate) destination: DestinationPolicy,
     pub(crate) dry_run: bool,
 }
@@ -407,6 +436,7 @@ pub(crate) struct PreparedConversion {
     selection: TargetSelection,
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
+    allow_binary_stdout: bool,
     spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
@@ -481,7 +511,7 @@ pub(crate) fn open_conversion(
     policy: &ConversionPolicy,
 ) -> Result<OpenedConversion, ApplicationError> {
     let format = target.selection.format;
-    policy.destination.admit_format(format)?;
+    policy.destination.admit_target(target)?;
     let destination = policy
         .destination
         .resolve(source.path)
@@ -531,7 +561,7 @@ pub(crate) fn prepare_opened(
     policy: &ConversionPolicy,
 ) -> Result<PreparedConversion, ApplicationError> {
     let OpenedConversion {
-        document,
+        mut document,
         spool,
         destination,
         assets,
@@ -543,6 +573,20 @@ pub(crate) fn prepare_opened(
         target
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
+    }
+    let mut write_strictness = policy.strictness.write();
+    if let Some(simulation) = policy.simulation {
+        add_simulation(&mut document, simulation, &source.options.policy)
+            .map_err(|error| error.with_load(&document))?;
+        let losses = document.load_reports().simulation.unwrap_or_default();
+        if let Some(entry) = write_strictness.first_refused(losses, false) {
+            let refusal = ConversionRefusal::StrictMeasureRejected {
+                decode_report: document.reported_decode().cloned(),
+                operation: "simulation",
+                loss: Box::new(losses[entry].clone()),
+            };
+            return Err(ApplicationError::from(refusal).with_load(&document));
+        }
     }
     let validation = match validate_loaded_with_demand(
         inputs,
@@ -558,7 +602,6 @@ pub(crate) fn prepare_opened(
         }
         Err(error) => return Err(error.with_load(&document)),
     };
-    let mut write_strictness = policy.strictness.write();
     if edit.is_some() {
         for code in EDIT_WRITE_CODES {
             write_strictness = write_strictness.with_code(code);
@@ -571,11 +614,55 @@ pub(crate) fn prepare_opened(
         selection: target.selection,
         assets,
         destination,
+        allow_binary_stdout: matches!(
+            policy.destination,
+            DestinationPolicy::Stdout { allow_binary: true }
+        ),
         spool,
         write_strictness,
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
+}
+
+fn add_simulation(
+    document: &mut LoadedDocument,
+    simulation: Simulation,
+    policy: &cadmpeg_core::decode::DecodePolicy,
+) -> Result<(), ApplicationError> {
+    let measure = |error| ApplicationError::from(error).at_stage(RefusalStage::Measure);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)
+            .map_err(measure)?;
+    let added = document.add_simulation(&ctx, simulation.density);
+    let finished = ctx.finish_session();
+    added.map_err(|error| match error {
+        cadmpeg_mechanism::MechanismError::Measure(cadmpeg_measure::MeasureError::Codec(error)) => {
+            measure(error)
+        }
+        error => ApplicationError::from(anyhow::Error::new(error)),
+    })?;
+    finished.map_err(measure)
+}
+
+fn binary_stdout_refusal(
+    format: Format,
+    dialect: Option<&cadmpeg_core::dialect::DialectId>,
+) -> ApplicationError {
+    let name = format.name();
+    let label = match dialect {
+        Some(dialect) => dialect.as_str(),
+        None => name.as_str(),
+    };
+    ConversionRefusal::BinaryStdoutRejected {
+        message: format!(
+            "refusing to write binary {label} to standard output; pass -o FILE.{name}, or \
+             --input-format {name} (alias --from) if you meant to force how the INPUT is \
+             read; pass --binary-stdout to stream the bytes anyway"
+        ),
+    }
+    .into()
 }
 
 fn is_resource_limit(error: &ApplicationError) -> bool {
@@ -616,6 +703,15 @@ impl PreparedConversion {
                 .with_load(&self.document));
             }
         };
+        if matches!(self.destination, ResolvedDestination::Stdout) && !self.allow_binary_stdout {
+            if let Some(dialect) = plan
+                .report()
+                .target()
+                .filter(|dialect| self.selection.format.is_binary_dialect(dialect))
+            {
+                return Err(binary_stdout_refusal(self.selection.format, Some(dialect)));
+            }
+        }
         let carried = self.validation.report().map_or(0, |report| {
             plan.carried_errors(&self.document.ir, report).len()
         });

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Form cage references and bind committed neutral cages.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod construction;
 
@@ -180,7 +181,8 @@ fn group_record_id(
     let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
     let capacity = stream
         .len()
-        .checked_add(":design-record#".len() + 20)
+        .checked_add(":design-record#".len())
+        .and_then(|len| len.checked_add(20_usize))
         .ok_or_else(|| group_allocation_error::<u8>(ctx, usize::MAX))?;
     let mut text = String::new();
     text.try_reserve_exact(capacity)
@@ -2656,7 +2658,10 @@ fn collect_membership(
                     losses,
                 )?;
                 if let Some((owner, _)) = joined {
-                    let mut branch = path[..path.len() - 1].to_vec();
+                    let Some((_, prefix)) = path.split_last() else {
+                        return Err(CodecError::malformed("Form cage surface path is empty"));
+                    };
+                    let mut branch = prefix.to_vec();
                     branch.push(owner);
                     let owner_path = input_path(scope, &branch)?;
                     for index in &alternatives {
@@ -2816,7 +2821,7 @@ fn body_membership(
                                     inline,
                                 )
                         });
-                    if !surface.is_some_and(|(surface, _)| foreign_surfaces.insert(surface)) {
+                    if surface.is_none_or(|(surface, _)| !foreign_surfaces.insert(surface)) {
                         foreign_proven = false;
                     }
                 } else {
@@ -3142,7 +3147,7 @@ fn serializers_have_one_frame(
             [_] => true,
             [primary, paired] => {
                 primary
-                    .checked_add(1)
+                    .checked_add(1_usize)
                     .and_then(|at| records.next_offset(at))
                     == Some(*paired)
             }
@@ -3279,7 +3284,9 @@ fn form_tracking_members(
         let mut fixed = ctx.alloc_filled(count_usize, None, "Form fixed tracking members")?;
         at = start;
         for member in &mut fixed {
-            let end = at + 11;
+            let end = at.checked_add(11_usize).ok_or_else(|| {
+                CodecError::Malformed("Form fixed tracking slot offset overflow".into())
+            })?;
             let mut cursor = at;
             *member = take_form_reference(ctx, &frame[..end], &mut cursor)?.filter(|reference| {
                 cursor == end
@@ -3516,6 +3523,32 @@ fn form_body_references(
     Ok(runs)
 }
 
+fn record_class(bytes: &[u8], offset: usize) -> Option<&[u8]> {
+    let start = offset.checked_add(4_usize)?;
+    let end = offset.checked_add(7_usize)?;
+    bytes.get(start..end)
+}
+
+fn slice_offset(bytes: &[u8], base: usize, start: usize, end: usize) -> Option<&[u8]> {
+    bytes.get(base.checked_add(start)?..base.checked_add(end)?)
+}
+
+fn byte_offset(bytes: &[u8], base: usize, offset: usize) -> Option<&u8> {
+    bytes.get(base.checked_add(offset)?)
+}
+
+fn u32_le_offset(bytes: &[u8], base: usize, offset: usize) -> Option<u32> {
+    View::u32_le_at(bytes, base.checked_add(offset)?)
+}
+
+fn u64_le_offset(bytes: &[u8], base: usize, offset: usize) -> Option<u64> {
+    View::u64_le_at(bytes, base.checked_add(offset)?)
+}
+
+fn f64_le_offset(bytes: &[u8], base: usize, offset: usize) -> Option<f64> {
+    View::f64_le_at(bytes, base.checked_add(offset)?)
+}
+
 fn form_class_328_envelope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -3525,8 +3558,8 @@ fn form_class_328_envelope(
         return false;
     };
     if scope_paired.checked_sub(scope_start) != Some(form_class_328_scope::LEN)
-        || bytes.get(scope_start + 4..scope_start + 7) != Some(b"328")
-        || bytes.get(scope_paired + 4..scope_paired + 7) != Some(b"267")
+        || record_class(bytes, scope_start) != Some(b"328")
+        || record_class(bytes, scope_paired) != Some(b"267")
     {
         return false;
     }
@@ -3539,8 +3572,8 @@ fn form_class_328_envelope(
         .copied()
         .find(|record_index| {
             records.frames(*record_index).any(|(start, paired)| {
-                bytes.get(start + 4..start + 7) == Some(b"417")
-                    && bytes.get(paired + 4..paired + 7) == Some(b"267")
+                record_class(bytes, start) == Some(b"417")
+                    && record_class(bytes, paired) == Some(b"267")
             })
         })
     else {
@@ -3553,73 +3586,95 @@ fn form_class_328_envelope(
         .find(|record_index| {
             *record_index != group_record
                 && records.frames(*record_index).any(|(start, paired)| {
-                    bytes.get(start + 4..start + 7) == Some(b"341")
-                        && bytes.get(paired + 4..paired + 7) == Some(b"267")
+                    record_class(bytes, start) == Some(b"341")
+                        && record_class(bytes, paired) == Some(b"267")
                 })
         })
     else {
         return false;
     };
     let Some((group_start, group_paired)) = records.frames(group_record).find(|(start, paired)| {
-        bytes.get(*start + 4..*start + 7) == Some(b"417")
-            && bytes.get(*paired + 4..*paired + 7) == Some(b"267")
+        record_class(bytes, *start) == Some(b"417") && record_class(bytes, *paired) == Some(b"267")
     }) else {
         return false;
     };
     if group_paired.checked_sub(group_start) != Some(form_class_328_cage_group::LEN)
-        || bytes.get(
-            group_start + form_class_328_cage_group::ZERO_RUN_14
-                ..group_start + form_class_328_cage_group::OWNER_MARKER,
+        || slice_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::ZERO_RUN_14,
+            form_class_328_cage_group::OWNER_MARKER,
         ) != Some(&[0; 14])
-        || bytes.get(group_start + form_class_328_cage_group::OWNER_MARKER)
+        || byte_offset(bytes, group_start, form_class_328_cage_group::OWNER_MARKER)
             != Some(&form_class_328_cage_group::OWNER_MARKER_VALUE)
-        || View::u64_le_at(
+        || u64_le_offset(
             bytes,
-            group_start + form_class_328_cage_group::OWNER_SCOPE_RECORD_INDEX,
+            group_start,
+            form_class_328_cage_group::OWNER_SCOPE_RECORD_INDEX,
         ) != Some(u64::from(scope.record_index))
-        || bytes.get(
-            group_start + form_class_328_cage_group::ZERO_RUN_14_AFTER_OWNER
-                ..group_start + form_class_328_cage_group::MEMBER_COUNT,
+        || slice_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::ZERO_RUN_14_AFTER_OWNER,
+            form_class_328_cage_group::MEMBER_COUNT,
         ) != Some(&[0; 14])
-        || View::u32_le_at(bytes, group_start + form_class_328_cage_group::MEMBER_COUNT)
+        || u32_le_offset(bytes, group_start, form_class_328_cage_group::MEMBER_COUNT)
             != Some(form_class_328_cage_group::MEMBER_COUNT_VALUE)
-        || View::u32_le_at(bytes, group_start + form_class_328_cage_group::TERMINAL_U32)
+        || u32_le_offset(bytes, group_start, form_class_328_cage_group::TERMINAL_U32)
             != Some(form_class_328_cage_group::TERMINAL_U32_VALUE)
-        || bytes.get(group_start + form_class_328_cage_group::FIRST_TAIL_MARKER)
-            != Some(&form_class_328_cage_group::FIRST_TAIL_MARKER_VALUE)
-        || bytes.get(
-            group_start + form_class_328_cage_group::FIRST_TAIL_ZERO_RUN
-                ..group_start + form_class_328_cage_group::SECOND_TAIL_MARKER,
-        ) != Some(&[0; 4])
-        || bytes.get(group_start + form_class_328_cage_group::SECOND_TAIL_MARKER)
-            != Some(&form_class_328_cage_group::SECOND_TAIL_MARKER_VALUE)
-        || bytes.get(
-            group_start + form_class_328_cage_group::SECOND_TAIL_ZERO_RUN
-                ..group_start + form_class_328_cage_group::FINAL_SCOPE_MARKER,
-        ) != Some(&[0; 3])
-        || bytes.get(group_start + form_class_328_cage_group::FINAL_SCOPE_MARKER)
-            != Some(&form_class_328_cage_group::FINAL_SCOPE_MARKER_VALUE)
-        || View::u64_le_at(
+        || byte_offset(
             bytes,
-            group_start + form_class_328_cage_group::FINAL_SCOPE_RECORD_INDEX,
+            group_start,
+            form_class_328_cage_group::FIRST_TAIL_MARKER,
+        ) != Some(&form_class_328_cage_group::FIRST_TAIL_MARKER_VALUE)
+        || slice_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::FIRST_TAIL_ZERO_RUN,
+            form_class_328_cage_group::SECOND_TAIL_MARKER,
+        ) != Some(&[0; 4])
+        || byte_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::SECOND_TAIL_MARKER,
+        ) != Some(&form_class_328_cage_group::SECOND_TAIL_MARKER_VALUE)
+        || slice_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::SECOND_TAIL_ZERO_RUN,
+            form_class_328_cage_group::FINAL_SCOPE_MARKER,
+        ) != Some(&[0; 3])
+        || byte_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::FINAL_SCOPE_MARKER,
+        ) != Some(&form_class_328_cage_group::FINAL_SCOPE_MARKER_VALUE)
+        || u64_le_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::FINAL_SCOPE_RECORD_INDEX,
         ) != Some(u64::from(scope.record_index))
-        || bytes.get(
-            group_start + form_class_328_cage_group::PAIRED_ZERO_TAIL
-                ..group_start + form_class_328_cage_group::LEN,
+        || slice_offset(
+            bytes,
+            group_start,
+            form_class_328_cage_group::PAIRED_ZERO_TAIL,
+            form_class_328_cage_group::LEN,
         ) != Some(&[0; 2])
     {
         return false;
     }
-    let Some(group_class_272) = View::u64_le_at(
+    let Some(group_class_272) = u64_le_offset(
         bytes,
-        group_start + form_class_328_cage_group::FIRST_TAIL_RECORD_INDEX,
+        group_start,
+        form_class_328_cage_group::FIRST_TAIL_RECORD_INDEX,
     )
     .and_then(|value| u32::try_from(value).ok()) else {
         return false;
     };
-    let Some(group_class_404) = View::u64_le_at(
+    let Some(group_class_404) = u64_le_offset(
         bytes,
-        group_start + form_class_328_cage_group::SECOND_TAIL_RECORD_INDEX,
+        group_start,
+        form_class_328_cage_group::SECOND_TAIL_RECORD_INDEX,
     )
     .and_then(|value| u32::try_from(value).ok()) else {
         return false;
@@ -3630,11 +3685,10 @@ fn form_class_328_envelope(
         return false;
     }
     let mut members = [None; 4];
-    let Some((stored, _)) = located_references_at(
-        bytes,
-        group_start + form_class_328_cage_group::MEMBER_COUNT,
-        false,
-    ) else {
+    let Some((stored, _)) = group_start
+        .checked_add(form_class_328_cage_group::MEMBER_COUNT)
+        .and_then(|count_at| located_references_at(bytes, count_at, false))
+    else {
         return false;
     };
     for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
@@ -3645,27 +3699,34 @@ fn form_class_328_envelope(
         let Some((member_start, member_paired)) = one_indexed_frame(records, member) else {
             return false;
         };
-        if bytes.get(member_start + 4..member_start + 7) != Some(b"350")
-            || bytes.get(member_paired + 4..member_paired + 7) != Some(b"351")
-            || member_paired < member_start + form_class_350_member_owner_tail::LEN
-            || bytes.get(
-                member_paired - form_class_350_member_owner_tail::LEN
-                    + form_class_350_member_owner_tail::OWNER_MARKER,
-            ) != Some(&form_class_350_member_owner_tail::OWNER_MARKER_VALUE)
-            || View::u64_le_at(
+        let Some(owner_tail) = member_paired
+            .checked_sub(form_class_350_member_owner_tail::LEN)
+            .filter(|&tail| tail >= member_start)
+        else {
+            return false;
+        };
+        if record_class(bytes, member_start) != Some(b"350")
+            || record_class(bytes, member_paired) != Some(b"351")
+            || byte_offset(
                 bytes,
-                member_paired - form_class_350_member_owner_tail::LEN
-                    + form_class_350_member_owner_tail::OWNER_GROUP_RECORD_INDEX,
+                owner_tail,
+                form_class_350_member_owner_tail::OWNER_MARKER,
+            ) != Some(&form_class_350_member_owner_tail::OWNER_MARKER_VALUE)
+            || u64_le_offset(
+                bytes,
+                owner_tail,
+                form_class_350_member_owner_tail::OWNER_GROUP_RECORD_INDEX,
             ) != Some(u64::from(group_record))
-            || bytes.get(
-                member_paired - form_class_350_member_owner_tail::LEN
-                    + form_class_350_member_owner_tail::ZERO_RUN_3
-                    ..member_paired - form_class_350_member_owner_tail::LEN
-                        + form_class_350_member_owner_tail::PAIRED_MARKER,
+            || slice_offset(
+                bytes,
+                owner_tail,
+                form_class_350_member_owner_tail::ZERO_RUN_3,
+                form_class_350_member_owner_tail::PAIRED_MARKER,
             ) != Some(&[0; 3])
-            || bytes.get(
-                member_paired - form_class_350_member_owner_tail::LEN
-                    + form_class_350_member_owner_tail::PAIRED_MARKER,
+            || byte_offset(
+                bytes,
+                owner_tail,
+                form_class_350_member_owner_tail::PAIRED_MARKER,
             ) != Some(&form_class_350_member_owner_tail::PAIRED_MARKER_VALUE)
         {
             return false;
@@ -3673,75 +3734,104 @@ fn form_class_328_envelope(
     }
     let Some((metadata_start, metadata_paired)) =
         records.frames(metadata_record).find(|(start, paired)| {
-            bytes.get(*start + 4..*start + 7) == Some(b"341")
-                && bytes.get(*paired + 4..*paired + 7) == Some(b"267")
+            record_class(bytes, *start) == Some(b"341")
+                && record_class(bytes, *paired) == Some(b"267")
         })
     else {
         return false;
     };
     if metadata_paired.checked_sub(metadata_start) != Some(form_class_328_metadata_group::LEN)
-        || bytes.get(
-            metadata_start + form_class_328_metadata_group::ZERO_RUN_10
-                ..metadata_start + form_class_328_metadata_group::OWNER_MARKER,
+        || slice_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::ZERO_RUN_10,
+            form_class_328_metadata_group::OWNER_MARKER,
         ) != Some(&[0; 10])
-        || bytes.get(metadata_start + form_class_328_metadata_group::OWNER_MARKER)
-            != Some(&form_class_328_metadata_group::OWNER_MARKER_VALUE)
-        || View::u64_le_at(
+        || byte_offset(
             bytes,
-            metadata_start + form_class_328_metadata_group::OWNER_SCOPE_RECORD_INDEX,
+            metadata_start,
+            form_class_328_metadata_group::OWNER_MARKER,
+        ) != Some(&form_class_328_metadata_group::OWNER_MARKER_VALUE)
+        || u64_le_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::OWNER_SCOPE_RECORD_INDEX,
         ) != Some(u64::from(scope.record_index))
-        || bytes.get(
-            metadata_start + form_class_328_metadata_group::ZERO_RUN_2
-                ..metadata_start + form_class_328_metadata_group::MEMBER_COUNT,
+        || slice_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::ZERO_RUN_2,
+            form_class_328_metadata_group::MEMBER_COUNT,
         ) != Some(&[0; 2])
-        || View::u32_le_at(
+        || u32_le_offset(
             bytes,
-            metadata_start + form_class_328_metadata_group::MEMBER_COUNT,
+            metadata_start,
+            form_class_328_metadata_group::MEMBER_COUNT,
         ) != Some(form_class_328_metadata_group::MEMBER_COUNT_VALUE)
-        || View::u32_le_at(
+        || u32_le_offset(
             bytes,
-            metadata_start + form_class_328_metadata_group::TAIL_U32,
+            metadata_start,
+            form_class_328_metadata_group::TAIL_U32,
         ) != Some(form_class_328_metadata_group::TAIL_U32_VALUE)
-        || View::f64_le_at(
+        || f64_le_offset(
             bytes,
-            metadata_start + form_class_328_metadata_group::TAIL_SCALAR,
+            metadata_start,
+            form_class_328_metadata_group::TAIL_SCALAR,
         )
         .is_none_or(|value| !value.is_finite())
-        || bytes.get(metadata_start + form_class_328_metadata_group::FIRST_TAIL_MARKER)
-            != Some(&form_class_328_metadata_group::FIRST_TAIL_MARKER_VALUE)
-        || bytes.get(
-            metadata_start + form_class_328_metadata_group::FIRST_TAIL_ZERO_RUN
-                ..metadata_start + form_class_328_metadata_group::SECOND_TAIL_MARKER,
-        ) != Some(&[0; 4])
-        || bytes.get(metadata_start + form_class_328_metadata_group::SECOND_TAIL_MARKER)
-            != Some(&form_class_328_metadata_group::SECOND_TAIL_MARKER_VALUE)
-        || bytes.get(
-            metadata_start + form_class_328_metadata_group::SECOND_TAIL_ZERO_RUN
-                ..metadata_start + form_class_328_metadata_group::FINAL_SCOPE_MARKER,
-        ) != Some(&[0; 3])
-        || bytes.get(metadata_start + form_class_328_metadata_group::FINAL_SCOPE_MARKER)
-            != Some(&form_class_328_metadata_group::FINAL_SCOPE_MARKER_VALUE)
-        || View::u64_le_at(
+        || byte_offset(
             bytes,
-            metadata_start + form_class_328_metadata_group::FINAL_SCOPE_RECORD_INDEX,
+            metadata_start,
+            form_class_328_metadata_group::FIRST_TAIL_MARKER,
+        ) != Some(&form_class_328_metadata_group::FIRST_TAIL_MARKER_VALUE)
+        || slice_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::FIRST_TAIL_ZERO_RUN,
+            form_class_328_metadata_group::SECOND_TAIL_MARKER,
+        ) != Some(&[0; 4])
+        || byte_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::SECOND_TAIL_MARKER,
+        ) != Some(&form_class_328_metadata_group::SECOND_TAIL_MARKER_VALUE)
+        || slice_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::SECOND_TAIL_ZERO_RUN,
+            form_class_328_metadata_group::FINAL_SCOPE_MARKER,
+        ) != Some(&[0; 3])
+        || byte_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::FINAL_SCOPE_MARKER,
+        ) != Some(&form_class_328_metadata_group::FINAL_SCOPE_MARKER_VALUE)
+        || u64_le_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::FINAL_SCOPE_RECORD_INDEX,
         ) != Some(u64::from(scope.record_index))
-        || bytes.get(
-            metadata_start + form_class_328_metadata_group::PAIRED_ZERO_TAIL
-                ..metadata_start + form_class_328_metadata_group::LEN,
+        || slice_offset(
+            bytes,
+            metadata_start,
+            form_class_328_metadata_group::PAIRED_ZERO_TAIL,
+            form_class_328_metadata_group::LEN,
         ) != Some(&[0; 2])
     {
         return false;
     }
-    let Some(metadata_class_259) = View::u64_le_at(
+    let Some(metadata_class_259) = u64_le_offset(
         bytes,
-        metadata_start + form_class_328_metadata_group::FIRST_TAIL_RECORD_INDEX,
+        metadata_start,
+        form_class_328_metadata_group::FIRST_TAIL_RECORD_INDEX,
     )
     .and_then(|value| u32::try_from(value).ok()) else {
         return false;
     };
-    let Some(metadata_class_404) = View::u64_le_at(
+    let Some(metadata_class_404) = u64_le_offset(
         bytes,
-        metadata_start + form_class_328_metadata_group::SECOND_TAIL_RECORD_INDEX,
+        metadata_start,
+        form_class_328_metadata_group::SECOND_TAIL_RECORD_INDEX,
     )
     .and_then(|value| u32::try_from(value).ok()) else {
         return false;
@@ -3752,11 +3842,10 @@ fn form_class_328_envelope(
         return false;
     }
     let mut metadata_members = [None; 19];
-    let Some((stored, _)) = located_references_at(
-        bytes,
-        metadata_start + form_class_328_metadata_group::MEMBER_COUNT,
-        false,
-    ) else {
+    let Some((stored, _)) = metadata_start
+        .checked_add(form_class_328_metadata_group::MEMBER_COUNT)
+        .and_then(|count_at| located_references_at(bytes, count_at, false))
+    else {
         return false;
     };
     for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
@@ -3765,7 +3854,7 @@ fn form_class_328_envelope(
             || records
                 .offsets(member)
                 .first()
-                .and_then(|offset| bytes.get(*offset + 4..*offset + 7))
+                .and_then(|offset| record_class(bytes, *offset))
                 != Some(b"320")
         {
             return false;
@@ -3784,7 +3873,7 @@ fn unique_record_has_class(
     let [offset] = records.offsets(record_index) else {
         return false;
     };
-    bytes.get(*offset + 4..*offset + 7) == Some(class)
+    record_class(bytes, *offset) == Some(class)
 }
 
 fn one_indexed_frame(records: &IndexedRecordOffsets, record_index: u32) -> Option<(usize, usize)> {
@@ -3814,46 +3903,54 @@ fn form_class_325_cage_objects(
         if frames.next().is_some() {
             return None;
         }
-        if bytes.get(start + 4..start + 7) != Some(b"325")
-            || bytes.get(paired + 4..paired + 7) != Some(b"258")
+        if record_class(bytes, start) != Some(b"325")
+            || record_class(bytes, paired) != Some(b"258")
             || paired.checked_sub(start)? != form_class_325_cage_table::LEN
-            || bytes.get(
-                start + form_class_325_cage_table::ZERO_RUN_9
-                    ..start + form_class_325_cage_table::LIST_MARKER,
+            || slice_offset(
+                bytes,
+                start,
+                form_class_325_cage_table::ZERO_RUN_9,
+                form_class_325_cage_table::LIST_MARKER,
             )? != [0; 9]
-            || bytes.get(start + form_class_325_cage_table::LIST_MARKER) != Some(&1)
-            || bytes.get(
-                start + form_class_325_cage_table::ZERO_RUN_5
-                    ..start + form_class_325_cage_table::OWNER_MARKER,
+            || byte_offset(bytes, start, form_class_325_cage_table::LIST_MARKER) != Some(&1)
+            || slice_offset(
+                bytes,
+                start,
+                form_class_325_cage_table::ZERO_RUN_5,
+                form_class_325_cage_table::OWNER_MARKER,
             )? != [0; 5]
-            || bytes.get(start + form_class_325_cage_table::OWNER_MARKER) != Some(&1)
-            || bytes.get(
-                start + form_class_325_cage_table::ZERO_RUN_2
-                    ..start + form_class_325_cage_table::CAGE_COUNT,
+            || byte_offset(bytes, start, form_class_325_cage_table::OWNER_MARKER) != Some(&1)
+            || slice_offset(
+                bytes,
+                start,
+                form_class_325_cage_table::ZERO_RUN_2,
+                form_class_325_cage_table::CAGE_COUNT,
             )? != [0; 2]
         {
             return None;
         }
-        let owner_record = u32::try_from(View::u64_le_at(
+        let owner_record = u32::try_from(u64_le_offset(
             bytes,
-            start + form_class_325_cage_table::OWNER_RESULT_RECORD_INDEX,
+            start,
+            form_class_325_cage_table::OWNER_RESULT_RECORD_INDEX,
         )?)
         .ok()?;
         let [owner_at, ..] = records.offsets(owner_record) else {
             return None;
         };
         if !owner_record_indices.any(|index| index == owner_record)
-            || bytes.get(*owner_at + 4..*owner_at + 7) != Some(b"407")
+            || record_class(bytes, *owner_at) != Some(b"407")
         {
             return None;
         }
         let count = bounded_len(
-            u64::from(View::u32_le_at(
+            u64::from(u32_le_offset(
                 bytes,
-                start + form_class_325_cage_table::CAGE_COUNT,
+                start,
+                form_class_325_cage_table::CAGE_COUNT,
             )?),
             form_class_325_cage_entry::LEN,
-            paired.checked_sub(start + form_class_325_cage_table::CAGE_ENTRIES)?,
+            paired.checked_sub(start.checked_add(form_class_325_cage_table::CAGE_ENTRIES)?)?,
         )?;
         if count != CAGE_COUNT {
             return None;
@@ -3864,34 +3961,41 @@ fn form_class_325_cage_objects(
             let entry = start
                 .checked_add(form_class_325_cage_table::CAGE_ENTRIES)?
                 .checked_add(form_class_325_cage_entry::LEN.checked_mul(ordinal)?)?;
-            let object = (bytes.get(entry + form_class_325_cage_entry::CAGE_OBJECT_MARKER)
+            let object = (byte_offset(bytes, entry, form_class_325_cage_entry::CAGE_OBJECT_MARKER)
                 == Some(&1)
-                && bytes.get(
-                    entry + form_class_325_cage_entry::CAGE_OBJECT_ZERO
-                        ..entry + form_class_325_cage_entry::TYPE_DISCRIMINATOR,
+                && slice_offset(
+                    bytes,
+                    entry,
+                    form_class_325_cage_entry::CAGE_OBJECT_ZERO,
+                    form_class_325_cage_entry::TYPE_DISCRIMINATOR,
                 ) == Some(&[0, 0]))
             .then(|| {
-                View::u64_le_at(
+                u64_le_offset(
                     bytes,
-                    entry + form_class_325_cage_entry::CAGE_OBJECT_RECORD_INDEX,
+                    entry,
+                    form_class_325_cage_entry::CAGE_OBJECT_RECORD_INDEX,
                 )
             })
             .flatten();
-            let companion = (bytes.get(entry + form_class_325_cage_entry::COMPANION_MARKER)
-                == Some(&1)
-                && bytes.get(
-                    entry + form_class_325_cage_entry::COMPANION_ZERO
-                        ..entry + form_class_325_cage_entry::LEN,
-                ) == Some(&[0, 0]))
-            .then(|| {
-                View::u64_le_at(
-                    bytes,
-                    entry + form_class_325_cage_entry::COMPANION_RECORD_INDEX,
-                )
-            })
-            .flatten();
+            let companion =
+                (byte_offset(bytes, entry, form_class_325_cage_entry::COMPANION_MARKER)
+                    == Some(&1)
+                    && slice_offset(
+                        bytes,
+                        entry,
+                        form_class_325_cage_entry::COMPANION_ZERO,
+                        form_class_325_cage_entry::LEN,
+                    ) == Some(&[0, 0]))
+                .then(|| {
+                    u64_le_offset(
+                        bytes,
+                        entry,
+                        form_class_325_cage_entry::COMPANION_RECORD_INDEX,
+                    )
+                })
+                .flatten();
             let type_slot =
-                View::u64_le_at(bytes, entry + form_class_325_cage_entry::TYPE_DISCRIMINATOR)
+                u64_le_offset(bytes, entry, form_class_325_cage_entry::TYPE_DISCRIMINATOR)
                     .and_then(|value| u32::try_from(value).ok())
                     .and_then(|value| value.checked_sub(TYPE_DISCRIMINATOR_FIRST))
                     .and_then(|value| usize::try_from(value).ok())
@@ -3911,10 +4015,10 @@ fn form_class_325_cage_objects(
                 .is_some_and(|object| {
                     let mut frames = records
                         .frames(object)
-                        .filter(|(_, paired)| bytes.get(paired + 4..paired + 7) == Some(b"258"));
+                        .filter(|(_, paired)| record_class(bytes, *paired) == Some(b"258"));
                     frames
                         .next()
-                        .is_some_and(|(at, _)| bytes.get(at + 4..at + 7) == Some(b"289"))
+                        .is_some_and(|(at, _)| record_class(bytes, at) == Some(b"289"))
                         && frames.next().is_none()
                 });
             let companion_valid = companion
@@ -3923,7 +4027,7 @@ fn form_class_325_cage_objects(
                     records
                         .offsets(companion)
                         .first()
-                        .is_some_and(|at| bytes.get(*at + 4..*at + 7) == Some(b"273"))
+                        .is_some_and(|at| record_class(bytes, *at) == Some(b"273"))
                 });
             objects.push(FormLegacySlot {
                 object,
@@ -3943,28 +4047,31 @@ fn form_class_325_cage_surface(
 ) -> Vec<u32> {
     let mut frames = records
         .frames(object_record)
-        .filter(|(_, paired)| bytes.get(paired + 4..paired + 7) == Some(b"258"));
+        .filter(|(_, paired)| record_class(bytes, *paired) == Some(b"258"));
     let Some((start, paired)) = frames.next() else {
         return Vec::new();
     };
     if frames.next().is_some() {
         return Vec::new();
     }
-    if bytes.get(start + 4..start + 7) != Some(b"289") {
+    if record_class(bytes, start) != Some(b"289") {
         return Vec::new();
     }
+    let Some(scan_start) = start.checked_add(11_usize) else {
+        return Vec::new();
+    };
     let mut surfaces = Vec::new();
-    for at in start + 11..paired {
+    for at in scan_start..paired {
         if bytes.get(at) != Some(&1) {
             continue;
         }
-        let Some(target) = View::u32_le_at(bytes, at + 1) else {
+        let Some(target) = u32_le_offset(bytes, at, 1_usize) else {
             continue;
         };
         let [target_at] = records.offsets(target) else {
             continue;
         };
-        if bytes.get(target_at + 4..target_at + 7) == Some(b"310") && !surfaces.contains(&target) {
+        if record_class(bytes, *target_at) == Some(b"310") && !surfaces.contains(&target) {
             surfaces.push(target);
         }
     }
@@ -3979,22 +4086,22 @@ fn form_cage_objects(
     scope_record_index: u32,
 ) -> Result<Option<Vec<Option<u64>>>, CodecError> {
     let parsed = (|| -> Option<(usize, usize)> {
-        let mut frames = records.frames(record_index).filter(|(_, paired)| {
-            matches!(bytes.get(paired + 4..paired + 7), Some(b"258" | b"264"))
-        });
+        let mut frames = records
+            .frames(record_index)
+            .filter(|(_, paired)| matches!(record_class(bytes, *paired), Some(b"258" | b"264")));
         let (offset, paired) = frames.next()?;
         if frames.next().is_some() {
             return None;
         }
-        if View::u64_le_at(bytes, offset + 7)? != u64::from(record_index)
-            || bytes.get(offset + 15..offset + 21)? != [0; 6]
-            || bytes.get(offset + 21) != Some(&1)
-            || View::u64_le_at(bytes, offset + 22)? != u64::from(scope_record_index)
-            || bytes.get(offset + 30..offset + 32)? != [0, 0]
+        if u64_le_offset(bytes, offset, 7_usize)? != u64::from(record_index)
+            || slice_offset(bytes, offset, 15_usize, 21_usize)? != [0; 6]
+            || byte_offset(bytes, offset, 21_usize) != Some(&1)
+            || u64_le_offset(bytes, offset, 22_usize)? != u64::from(scope_record_index)
+            || slice_offset(bytes, offset, 30_usize, 32_usize)? != [0, 0]
         {
             return None;
         }
-        let count = usize::try_from(View::u32_le_at(bytes, offset + 32)?).ok()?;
+        let count = usize::try_from(u32_le_offset(bytes, offset, 32_usize)?).ok()?;
         if paired.checked_sub(offset)? != 88usize.checked_add(11usize.checked_mul(count)?)? {
             return None;
         }
@@ -4005,10 +4112,14 @@ fn form_cage_objects(
     };
     let mut objects = ctx.alloc_filled(count, None, "Form cage-list slots")?;
     for object in &mut objects {
-        if bytes.get(cursor) == Some(&1) && bytes.get(cursor + 9..cursor + 11) == Some(&[0, 0]) {
-            *object = View::u64_le_at(bytes, cursor + 1);
+        if bytes.get(cursor) == Some(&1)
+            && slice_offset(bytes, cursor, 9_usize, 11_usize) == Some(&[0, 0])
+        {
+            *object = u64_le_offset(bytes, cursor, 1_usize);
         }
-        cursor += 11;
+        cursor = cursor
+            .checked_add(11_usize)
+            .ok_or_else(|| CodecError::Malformed("Form cage-list slot offset overflow".into()))?;
     }
     Ok(Some(objects))
 }
@@ -4047,37 +4158,40 @@ fn form_cage_surface(
     let [object_at] = records.offsets(object_record) else {
         return None;
     };
-    if bytes.get(object_at + 4..object_at + 7) != Some(b"301")
-        || next_indexed_record_offset(bytes, object_at + 1)? != object_at + 200
-        || bytes.get(object_at + 189) != Some(&1)
+    if record_class(bytes, *object_at) != Some(b"301")
+        || next_indexed_record_offset(bytes, object_at.checked_add(1_usize)?)
+            != object_at.checked_add(200_usize)
+        || byte_offset(bytes, *object_at, 189_usize) != Some(&1)
     {
         return None;
     }
-    let first_wrapper = View::u64_le_at(bytes, object_at + 190)?;
+    let first_wrapper = u64_le_offset(bytes, *object_at, 190_usize)?;
     path.push(first_wrapper);
     let [first_at] = records.offsets(u32::try_from(first_wrapper).ok()?) else {
         return None;
     };
-    if bytes.get(first_at + 4..first_at + 7) != Some(b"373")
-        || next_indexed_record_offset(bytes, first_at + 1)? != first_at + 33
-        || bytes.get(first_at + 11..first_at + 21)? != [0; 10]
-        || bytes.get(first_at + 21) != Some(&1)
-        || bytes.get(first_at + 30..first_at + 33)? != [0; 3]
+    if record_class(bytes, *first_at) != Some(b"373")
+        || next_indexed_record_offset(bytes, first_at.checked_add(1_usize)?)
+            != first_at.checked_add(33_usize)
+        || slice_offset(bytes, *first_at, 11_usize, 21_usize)? != [0; 10]
+        || byte_offset(bytes, *first_at, 21_usize) != Some(&1)
+        || slice_offset(bytes, *first_at, 30_usize, 33_usize)? != [0; 3]
     {
         return None;
     }
-    let second_wrapper = View::u64_le_at(bytes, first_at + 22)?;
+    let second_wrapper = u64_le_offset(bytes, *first_at, 22_usize)?;
     path.push(second_wrapper);
     let [second_at] = records.offsets(u32::try_from(second_wrapper).ok()?) else {
         return None;
     };
-    if bytes.get(second_at + 4..second_at + 7) != Some(b"362")
-        || next_indexed_record_offset(bytes, second_at + 1)? != second_at + 29
-        || bytes.get(second_at + 11..second_at + 21)? != [0; 10]
+    if record_class(bytes, *second_at) != Some(b"362")
+        || next_indexed_record_offset(bytes, second_at.checked_add(1_usize)?)
+            != second_at.checked_add(29_usize)
+        || slice_offset(bytes, *second_at, 11_usize, 21_usize)? != [0; 10]
     {
         return None;
     }
-    let carrier = View::u64_le_at(bytes, second_at + 21)?;
+    let carrier = u64_le_offset(bytes, *second_at, 21_usize)?;
     path.push(carrier);
     let mut carrier_frames = records.frames(u32::try_from(carrier).ok()?);
     let (carrier_at, carrier_paired) = carrier_frames.next()?;
@@ -4085,16 +4199,16 @@ fn form_cage_surface(
         return None;
     }
     if carrier_paired.checked_sub(carrier_at)? != 665
-        || bytes.get(carrier_at + 4..carrier_at + 7) != Some(b"457")
-        || bytes.get(carrier_paired + 4..carrier_paired + 7) != Some(b"264")
-        || bytes.get(carrier_at + 317) != Some(&1)
-        || bytes.get(carrier_at + 339) != Some(&1)
+        || record_class(bytes, carrier_at) != Some(b"457")
+        || record_class(bytes, carrier_paired) != Some(b"264")
+        || byte_offset(bytes, carrier_at, 317_usize) != Some(&1)
+        || byte_offset(bytes, carrier_at, 339_usize) != Some(&1)
     {
         return None;
     }
-    let surface = View::u64_le_at(bytes, carrier_at + 340)?;
+    let surface = u64_le_offset(bytes, carrier_at, 340_usize)?;
     path.push(surface);
-    Some((View::u64_le_at(bytes, carrier_at + 318)?, surface))
+    Some((u64_le_offset(bytes, carrier_at, 318_usize)?, surface))
 }
 
 struct FormSerializer {
@@ -4340,7 +4454,7 @@ fn form_cage_serializers(
     offsets.sort_unstable_by(Ord::cmp);
     let mut frames = Vec::new();
     for offset in offsets {
-        let frame = match bytes.get(offset + 4..offset + 7) {
+        let frame = match record_class(bytes, offset) {
             Some(b"335") => FormSerializerFrame::PairedClass331,
             Some(b"315" | b"349" | b"360" | b"431" | b"446") => FormSerializerFrame::Ordinary,
             _ => continue,
@@ -4349,7 +4463,7 @@ fn form_cage_serializers(
     }
     let mut primary_offsets = FastMap::<u32, FastSet<usize>>::default();
     for (offset, _) in &frames {
-        if let Some(record) = View::u32_le_at(bytes, offset + 7) {
+        if let Some(record) = u32_le_offset(bytes, *offset, 7_usize) {
             primary_offsets.entry(record).or_default().insert(*offset);
         }
     }
@@ -4379,13 +4493,12 @@ fn form_typed_serializers(
     offsets.sort_unstable();
     let mut primary_offsets = FastMap::<u32, FastSet<usize>>::default();
     for &offset in &offsets {
-        let primary_type = bytes
-            .get(offset + 4..offset + 7)
+        let primary_type = record_class(bytes, offset)
             .and_then(|tag| std::str::from_utf8(tag).ok())
             .and_then(cadmpeg_f3d_native::records::references::tagged_row)
             .and_then(|index| types.type_guids.get(index));
         if primary_type.is_some_and(|guid| guid.eq_ignore_ascii_case(FORM_SERIALIZER_TYPE_GUID)) {
-            if let Some(record) = View::u32_le_at(bytes, offset + 7) {
+            if let Some(record) = u32_le_offset(bytes, offset, 7_usize) {
                 primary_offsets.entry(record).or_default().insert(offset);
             }
         }
@@ -4445,7 +4558,7 @@ fn collect_form_cage_serializers(
         else {
             continue;
         };
-        let Some(record) = View::u32_le_at(bytes, offset + 7) else {
+        let Some(record) = u32_le_offset(bytes, offset, 7_usize) else {
             continue;
         };
         let local = reference.as_ref().and_then(FormReference::local);
@@ -4505,40 +4618,49 @@ fn form_serializer_entry(
     frame: FormSerializerFrame,
 ) -> Result<Option<(Option<FormReference>, String, bool)>, CodecError> {
     let is_class_335 = frame == FormSerializerFrame::PairedClass331;
-    if bytes.get(
-        offset + form_serializer_frame_132::ZERO_RUN_10
-            ..offset + form_serializer_frame_132::ENTRY_NAME_LENGTH,
+    if slice_offset(
+        bytes,
+        offset,
+        form_serializer_frame_132::ZERO_RUN_10,
+        form_serializer_frame_132::ENTRY_NAME_LENGTH,
     ) != Some(&[0; 10])
     {
         return Ok(None);
     }
-    let Some(next) = next_indexed_record_offset(bytes, offset + 1) else {
+    let Some(next) = offset
+        .checked_add(1_usize)
+        .and_then(|start| next_indexed_record_offset(bytes, start))
+    else {
         return Ok(None);
     };
     if is_class_335
-        && (next != offset + form_serializer_frame_132::LEN
-            || bytes.get(next + 4..next + 7) != Some(b"331"))
+        && (Some(next) != offset.checked_add(form_serializer_frame_132::LEN)
+            || record_class(bytes, next) != Some(b"331"))
     {
         return Ok(None);
     }
-    let name_at = offset + form_serializer_frame_132::ENTRY_NAME_LENGTH;
+    let Some(name_at) = offset.checked_add(form_serializer_frame_132::ENTRY_NAME_LENGTH) else {
+        return Ok(None);
+    };
     let Some(name_units) = View::u32_le_at(bytes, name_at)
         .filter(|count| (1..=256).contains(count))
         .and_then(|count| usize::try_from(count).ok())
     else {
         return Ok(None);
     };
-    let Some(after_name) = name_at.checked_add(4).and_then(|start| {
-        name_units
-            .checked_mul(2)
-            .and_then(|length| start.checked_add(length))
-    }) else {
+    let Some(name_start) = name_at.checked_add(4_usize) else {
+        return Ok(None);
+    };
+    let Some(after_name) = name_units
+        .checked_mul(2_usize)
+        .and_then(|length| name_start.checked_add(length))
+    else {
         return Ok(None);
     };
     if after_name > next {
         return Ok(None);
     }
-    let Some(raw_name) = bytes.get(name_at + 4..after_name) else {
+    let Some(raw_name) = bytes.get(name_start..after_name) else {
         return Ok(None);
     };
     let entry_name = match cadmpeg_core::decode::utf16le_text(raw_name, name_units, false) {
@@ -4566,7 +4688,7 @@ fn form_serializer_entry(
                     .and_then(|(surface, _)| u32::try_from(surface).ok())
                     .is_some_and(|surface| {
                         records.offsets(surface).iter().any(|surface_offset| {
-                            bytes.get(*surface_offset + 4..*surface_offset + 7) == Some(b"358")
+                            record_class(bytes, *surface_offset) == Some(b"358")
                         })
                     })
         } else {

@@ -2,6 +2,8 @@
 //! Evaluation of native surfaces, edge curves, and pcurves in the
 //! parameterisations of §8.4 to §8.16.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
@@ -46,7 +48,7 @@ pub(crate) fn bspline_curve_point<const N: usize>(
     let basis = basis(&curve.knots, curve.order, t)?;
     let weighted = basis.blend(|index| curve.weighted.get(index).copied())?;
     let [weight] = basis.blend(|index| Some([*curve.weights.get(index)?]))?;
-    (weight != 0.0).then(|| scale(weighted, weight.recip()))
+    (weight != 0.0 && weight.is_finite()).then(|| scale(weighted, weight.recip()))
 }
 
 fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
@@ -56,7 +58,7 @@ fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
     let [low, high] = knot_domain(knots, order)?;
     let period = high - low;
     Some(if period > 0.0 {
-        low + (t - low).rem_euclid(period)
+        low + f64::rem_euclid(t - low, period)
     } else {
         t
     })
@@ -72,7 +74,7 @@ pub(crate) fn bspline_surface_point(surface: &BsplineSurface, uv: Vec2) -> Optio
         let row = u.checked_mul(surface.v_count)?;
         v_basis.blend(|v| surface.poles.get(row.checked_add(v)?).copied())
     })?;
-    (weight != 0.0).then(|| scale(weighted, weight.recip()))
+    (weight != 0.0 && weight.is_finite()).then(|| scale(weighted, weight.recip()))
 }
 
 pub(crate) fn surface_point(surface: &SurfaceGeometry, uv: Vec2) -> Option<Vec3> {
@@ -146,6 +148,9 @@ pub(crate) fn curve_interval<const N: usize>(curve: &CurveGeometry<N>) -> Option
 }
 
 pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> Option<[f64; N]> {
+    if !t.is_finite() {
+        return None;
+    }
     match curve {
         CurveGeometry::Circle(conic) | CurveGeometry::Ellipse(conic) => Some(add(
             conic.center,
@@ -158,7 +163,11 @@ pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> O
             let last = points.len().checked_sub(1)?;
             let clamped = t.clamp(0.0, cadmpeg_core::convert::f64_from_index(last)?);
             let index = cadmpeg_core::convert::truncate_f64_to_usize(clamped.floor())?.min(last);
-            let next = (index + 1).min(last);
+            let next = if index < last {
+                index.checked_add(1)?
+            } else {
+                last
+            };
             let fraction = clamped - cadmpeg_core::convert::f64_from_index(index)?;
             let start = *points.get(index)?;
             Some(add(start, scale(sub(*points.get(next)?, start), fraction)))
@@ -169,7 +178,11 @@ pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> O
 
 pub(crate) fn curve_ends<const N: usize>(curve: &CurveGeometry<N>) -> Option<[[f64; N]; 2]> {
     let [start, end] = curve_interval(curve)?;
-    Some([curve_point(curve, start)?, curve_point(curve, end)?])
+    let ends = [curve_point(curve, start)?, curve_point(curve, end)?];
+    ends.iter()
+        .flatten()
+        .all(|value| value.is_finite())
+        .then_some(ends)
 }
 
 /// Most curve evaluations of one [`nearest_distance`] search over `interval`,

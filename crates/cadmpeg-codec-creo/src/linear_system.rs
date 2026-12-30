@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unique solutions of linear equations that may be too many or too few.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 const EPS_COEFFICIENT: f64 = 1.0e-12;
@@ -114,7 +116,11 @@ pub(crate) fn uniquely_solved_variables(
                 continue;
             }
             if let Some(reduction) = reduction.as_deref_mut() {
-                let target_row = if index < pivot_row { index } else { index + 1 };
+                let target_row = if index < pivot_row {
+                    index
+                } else {
+                    index.checked_add(1)?
+                };
                 reduction.push(RowOperation::Subtract(target_row, pivot_row, factor));
             }
             for (&index, &pivot_value) in &pivot.coefficients {
@@ -130,7 +136,7 @@ pub(crate) fn uniquely_solved_variables(
             target.rhs -= factor * pivot_rhs;
         }
         pivot_rows.insert(column, pivot_row);
-        pivot_row += 1;
+        pivot_row = pivot_row.checked_add(1)?;
     }
     if let Some(reduction) = reduction.as_deref_mut() {
         for (index, row) in matrix.iter().enumerate() {

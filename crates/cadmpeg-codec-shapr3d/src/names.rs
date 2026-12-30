@@ -4,6 +4,7 @@
 //!
 //! This module contains no item, folder, or material logic so history and item
 //! decoding can share the same name graph and call replay.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

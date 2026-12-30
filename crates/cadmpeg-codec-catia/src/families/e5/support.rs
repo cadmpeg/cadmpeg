@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete E5 boundary and equivalent-parameter support programs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonZeroReal};
 use serde::{Deserialize, Serialize};
@@ -259,9 +261,11 @@ fn ulp(value: f64) -> f64 {
     }
     let bits = absolute.to_bits();
     if bits == f64::MAX.to_bits() {
-        absolute - f64::from_bits(bits - 1)
+        bits.checked_sub(1_u64)
+            .map_or(f64::INFINITY, |prev| absolute - f64::from_bits(prev))
     } else {
-        f64::from_bits(bits + 1) - absolute
+        bits.checked_add(1_u64)
+            .map_or(f64::INFINITY, |next| f64::from_bits(next) - absolute)
     }
 }
 
@@ -288,7 +292,8 @@ fn mode5_sample_count(view: &mut View<'_>) -> Option<usize> {
     let remaining = view.remaining();
     if let Some(lead) = view.u8() {
         if let Some(count) = lead.checked_sub(0x80).map(usize::from) {
-            if (2..=127).contains(&count) && remaining == 1 + 16 * count + 28 {
+            let expected = count.checked_mul(16_usize)?.checked_add(1 + 28)?;
+            if (2..=127).contains(&count) && remaining == expected {
                 return Some(count);
             }
         }
@@ -329,13 +334,12 @@ fn admitted_wide_sample_count(class: u8, payload: &[u8]) -> Option<bool> {
     if mode != 5 {
         return Some(false);
     }
-    let count_at = position + 16 + 24;
+    let count_at = position.checked_add(16 + 24)?;
     let tail = payload.len().checked_sub(count_at)?;
     let encoded = u32::try_from(count).ok()?.to_le_bytes();
-    Some(
-        tail == 4 + 16 * count + 28
-            && payload.get(count_at..count_at + 4) == Some(encoded.as_slice()),
-    )
+    let expected = count.checked_mul(16_usize)?.checked_add(4 + 28)?;
+    let count_end = count_at.checked_add(4_usize)?;
+    Some(tail == expected && payload.get(count_at..count_end) == Some(encoded.as_slice()))
 }
 
 fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
@@ -347,13 +351,14 @@ fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
 fn support_header(payload: &[u8], position: &mut usize) -> Option<(u32, u8)> {
     let bytes = payload.get(*position..)?;
     let (programs, count_len) = match *bytes.first()? {
-        lead @ 0x81..=0xff => (u32::from(lead - 0x80), 1),
-        _ => (View::u32_le_at(bytes, 0)?, 4),
+        lead @ 0x81..=0xff => (u32::from(lead.checked_sub(0x80_u8)?), 1_usize),
+        _ => (View::u32_le_at(bytes, 0)?, 4_usize),
     };
-    let &[mode, 0] = bytes.get(count_len..count_len + 2)? else {
+    let header_len = count_len.checked_add(2_usize)?;
+    let &[mode, 0] = bytes.get(count_len..header_len)? else {
         return None;
     };
-    *position += count_len + 2;
+    *position = position.checked_add(header_len)?;
     Some((programs, mode))
 }
 

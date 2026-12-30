@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tag folders, tags (layers), effective visibility, and layer color bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};

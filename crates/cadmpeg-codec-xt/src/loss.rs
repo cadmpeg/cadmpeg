@@ -46,8 +46,10 @@ pub(crate) enum XtLossCode {
     SourceKernelDialectUnverified,
     SourceTextStreamStopped,
     SourceBareStreamUnframed,
+    SourceNonTransmitGuise,
     KernelTextReadingAssumed,
     MetadataAttributeUnresolved,
+    MetadataAttributeTextNonUtf8,
     AssemblyInstanceUnplaced,
     AssemblyPlacementAssumed,
     AssemblyRootPartAssumed,
@@ -110,8 +112,10 @@ impl XtLossCode {
         Self::SourceKernelDialectUnverified,
         Self::SourceTextStreamStopped,
         Self::SourceBareStreamUnframed,
+        Self::SourceNonTransmitGuise,
         Self::KernelTextReadingAssumed,
         Self::MetadataAttributeUnresolved,
+        Self::MetadataAttributeTextNonUtf8,
         Self::AssemblyInstanceUnplaced,
         Self::AssemblyPlacementAssumed,
         Self::AssemblyRootPartAssumed,
@@ -173,8 +177,10 @@ impl XtLossCode {
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceTextStreamStopped => "source.text-stream-stopped",
             Self::SourceBareStreamUnframed => "source.bare-stream-unframed",
+            Self::SourceNonTransmitGuise => "source.non-transmit-guise",
             Self::KernelTextReadingAssumed => "kernel.text-reading-assumed",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
+            Self::MetadataAttributeTextNonUtf8 => "metadata.attribute-text-non-utf8",
             Self::AssemblyInstanceUnplaced => "assembly.instance-unplaced",
             Self::AssemblyPlacementAssumed => "assembly.placement-assumed",
             Self::AssemblyRootPartAssumed => "assembly.root-part-assumed",
@@ -237,8 +243,10 @@ impl XtLossCode {
             | Self::SourceKernelDialectUnverified
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceNonTransmitGuise
             | Self::KernelTextReadingAssumed
             | Self::MetadataAttributeUnresolved
+            | Self::MetadataAttributeTextNonUtf8
             | Self::AssemblyInstanceUnplaced
             | Self::AssemblyPlacementAssumed
             | Self::AssemblyRootPartAssumed
@@ -276,9 +284,9 @@ impl XtLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
-            Self::HeaderFormatUndeclared | Self::HeaderMetadataNoncanonical => {
-                LossTaxonomy::NoncanonicalSourceSyntax
-            }
+            Self::HeaderFormatUndeclared
+            | Self::HeaderMetadataNoncanonical
+            | Self::MetadataAttributeTextNonUtf8 => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceKernelDialectUnverified
             | Self::KernelSchemaFieldsAssumed
             | Self::KernelTextReadingAssumed => LossTaxonomy::SourceDialectUnverified,
@@ -303,6 +311,7 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceNonTransmitGuise
             | Self::MetadataAttributeUnresolved
             | Self::WriterUnreferencedCarrierOmitted
             | Self::WriterPcurveOmitted
@@ -375,6 +384,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. }
         | XtLoss::CarrierMeshNotTransferred { .. }
+        | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,

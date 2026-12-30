@@ -5,6 +5,7 @@
 //! candidate. It emits a [`Loop`] only when traversal closes on its starting
 //! half-edge.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
@@ -338,7 +339,9 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
                 std::mem::swap(&mut left, &mut right);
             }
             parents[right] = left;
-            sizes[left] += sizes[right];
+            if let Some(next_size) = sizes[left].checked_add(sizes[right]) {
+                sizes[left] = next_size;
+            }
         }
     }
     let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
@@ -675,13 +678,14 @@ fn parameter_face_endpoints(
     if tokens.len() < 8 || !tokens.len().is_multiple_of(4) {
         return None;
     }
-    let last = (tokens.len() / 4 - 1) * 4;
+    let last = (tokens.len() / 4).checked_sub(1)?.checked_mul(4)?;
+    let pair_off = side.checked_mul(2)?;
+    let pair_hi = pair_off.checked_add(1)?;
+    let last_lo = last.checked_add(pair_off)?;
+    let last_hi = last.checked_add(pair_hi)?;
     Some([
-        [tokens[2 * side].value, tokens[2 * side + 1].value],
-        [
-            tokens[last + 2 * side].value,
-            tokens[last + 2 * side + 1].value,
-        ],
+        [tokens.get(pair_off)?.value, tokens.get(pair_hi)?.value],
+        [tokens.get(last_lo)?.value, tokens.get(last_hi)?.value],
     ])
 }
 
@@ -742,8 +746,12 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<Loop>) {
                     target.faces[Side::Zero.index()] == face_id,
                     target.faces[Side::One.index()] == face_id,
                 ) {
-                    (true, false) => Some(next_row * 2 + Side::Zero.index()),
-                    (false, true) => Some(next_row * 2 + Side::One.index()),
+                    (true, false) => next_row
+                        .checked_mul(2)
+                        .and_then(|base| base.checked_add(Side::Zero.index())),
+                    (false, true) => next_row
+                        .checked_mul(2)
+                        .and_then(|base| base.checked_add(Side::One.index())),
                     _ => None,
                 }
             });

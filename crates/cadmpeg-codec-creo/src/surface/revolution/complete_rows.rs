@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete cone, torus, and sphere rows: limits, corners, frame, and suffix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::{
     ApexConeHalfAngle, InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius,
     PositionalConeFrame, PositionalTorusFrame, SurfaceKind, SurfaceParameterRecord,
@@ -34,25 +36,9 @@ struct Frame {
 }
 
 fn constant(selector: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    Some(match selector {
-        0x04 => 1.0_f64.next_down(),
-        0x05 => -1.0_f64.next_down(),
-        0x0b => 0.06,
-        0x0c => 0.1,
-        0x0d => 0.25,
-        0x0e => 0.5,
-        0x0f => 1.0,
-        0x10 => -1.0,
-        0x11 => PI,
-        0x12 => FRAC_PI_2,
-        0x13 => TAU,
-        0x14 => 3.0 * FRAC_PI_2,
-        0x15 => -PI,
-        0x16 => -FRAC_PI_2,
-        0x17 => -TAU,
-        _ => return None,
-    })
+    matches!(selector, 0x04..=0x05 | 0x0b..=0x17)
+        .then(|| scalar::named_constant(selector))
+        .flatten()
 }
 
 fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
@@ -63,14 +49,11 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
             return Some((previous?, count));
         }
-        0x00..=0x02 => {
-            let mut raw = constant(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head) + 1;
-            raw.get_mut(8_usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(raw)
-        }
+        0x00..=0x02 => scalar::replace_constant_tail(
+            constant(view.u8()?)?,
+            view,
+            usize::from(head).checked_add(1_usize)?,
+        )?,
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
@@ -217,9 +200,9 @@ fn extent_scale(envelope: &Envelope, frame: &Frame) -> f64 {
 fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Option<bool> {
     let [u0, v0] = envelope.lower;
     let [u1, v1] = envelope.upper;
-    (super::angular_interval_valid([u0, u1]) && v1 > v0).then_some(())?;
+    (super::super::angular_interval_valid([u0, u1]) && v1 > v0).then_some(())?;
     if matches!(suffix, Suffix::Torus { .. }) {
-        super::angular_interval_valid([v0, v1]).then_some(())?;
+        super::super::angular_interval_valid([v0, v1]).then_some(())?;
     }
     let [first, second] = envelope.corners;
     let tolerance = EPS_INLINE_WITNESS * extent_scale(envelope, frame);
@@ -304,6 +287,7 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
         rotation_cylinder: false,
         type26_minor_radius,
         withheld_cone_origin_start: None,
+        ruled: None,
     })
 }
 

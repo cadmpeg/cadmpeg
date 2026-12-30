@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction order from serialized feature objects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::report::loss::LossNote;
@@ -106,7 +108,7 @@ pub(crate) fn assign(
             .iter()
             .enumerate()
             .filter(|(index, offset)| {
-                !metadata[*index] && !offset.is_some_and(|offset| claimed_once.contains(&offset))
+                !metadata[*index] && offset.is_none_or(|offset| !claimed_once.contains(&offset))
             })
             .count();
         if unresolved > 0 {
@@ -177,12 +179,12 @@ pub(crate) fn assign(
                 history.features[index].ordinal = ordinal;
             }
             history.features.sort_by_key(|feature| feature.ordinal);
-        } else {
+        } else if let Some(unreached) = history.features.len().checked_sub(order.len()) {
             losses.push(
                 SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
                     "{} keeps the order of siblings: the feature tree does not reach {} of {} features",
                     history.id,
-                    history.features.len() - order.len(),
+                    unreached,
                     history.features.len()
                 )),
             );

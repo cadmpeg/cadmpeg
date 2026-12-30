@@ -6,11 +6,12 @@ use super::inline_mesh_fixture::{mesh_record, mesh_scope, EDGES, POSITIONS, TRIA
 use super::streams_fixture::design_metastream_with_records;
 use super::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries as f3d_with_entries;
-use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference, write_marked_reference};
+use super::{indexed_header, lp_utf16, push_marked_reference, write_marked_reference};
 use crate::layout::{
     paramesh_collection_owner_backlink_prefix as collection_owner,
     paramesh_mesh_body_join_prefix as mesh_body, paramesh_scene_state as scene_state,
 };
+use cadmpeg_test_support::bytes::push_lp;
 
 const COLLECTION: u32 = 100;
 const TEXTURES: u32 = 101;
@@ -357,7 +358,7 @@ fn push_state(stream: &mut Stream, guid: u32) {
     lp_utf16(&mut payload, &entry_name(guid));
     stream.push(ENTRY, entry, &payload);
     let mut payload = vec![0; 21];
-    lp_ascii(&mut payload, &state_guid(guid));
+    push_lp(&mut payload, state_guid(guid));
     push_marked_reference(&mut payload, entry);
     payload.extend_from_slice(&[0; 4]);
     stream.push(GUID, guid, &payload);
@@ -523,12 +524,12 @@ fn archive(
     let textures = u32::from(texture.is_some()).to_le_bytes();
     payload.extend_from_slice(&textures);
     if texture.is_some() {
-        lp_ascii(&mut payload, &state_guid(0));
+        push_lp(&mut payload, state_guid(0));
         payload.extend_from_slice(&[0; 4]);
     }
     payload.extend_from_slice(&textures);
     if let Some((filename, _)) = texture {
-        lp_ascii(&mut payload, &state_guid(0));
+        push_lp(&mut payload, state_guid(0));
         push_marked_reference(&mut payload, TEXTURE_FILENAME_RECORD);
         let mut name = vec![0; 10];
         lp_utf16(&mut name, filename);
@@ -591,6 +592,7 @@ fn archive(
                 &POSITIONS,
                 &TRIANGLES,
                 &EDGES,
+                None,
             ),
         );
     }
