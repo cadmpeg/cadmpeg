@@ -801,7 +801,8 @@ whose label is `label` when exactly one object has that label. A path `name.prop
 object named `name`, or else the object whose label is `name` when exactly one object has that label.
 Where that object has no property `property` and the owning object has a property `name`, the path is
 one of that property: `Length.Value` in a formula of a box is the box's own length although an object
-`Length` exists.
+`Length` exists. A member or alias name after `.` may spell an alphabetic unit symbol or constant
+word (such as `H`, `m`, `e`, or `pi`).
 
 CADIR decision: a native CAM property bag states `geometry: None` when its full property list
 has no shape, geometry, object-link, unknown-type, or unreadable property. A shape-list property

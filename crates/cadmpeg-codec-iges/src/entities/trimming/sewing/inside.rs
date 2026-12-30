@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A point inside a face whose boundary has no parameter curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -24,6 +26,9 @@ const STEP_GROWTH: f64 = 1.5;
 const LONGEST_WALK: usize = 28;
 const RING_REACH: f64 = 0.75;
 const EDGE_GAP: f64 = 1.0 / 16.0;
+const MIDDLE_SAMPLE: usize = EDGE_SAMPLES / 2;
+const BEFORE_MIDDLE_SAMPLE: usize = MIDDLE_SAMPLE - 1;
+const AFTER_MIDDLE_SAMPLE: usize = MIDDLE_SAMPLE + 1;
 
 pub(super) struct RingedFace<'a> {
     pub(super) surface: &'a SolvedSurfaceGeometry,
@@ -93,10 +98,11 @@ impl RingedFace<'_> {
         extent: f64,
         ctx: &DecodeContext<'_>,
     ) -> Result<Option<Start>, CodecError> {
-        let middle = EDGE_SAMPLES / 2;
-        let (Some(&before), Some(&start), Some(&after)) =
-            (edge.get(middle - 1), edge.get(middle), edge.get(middle + 1))
-        else {
+        let (Some(&before), Some(&start), Some(&after)) = (
+            edge.get(BEFORE_MIDDLE_SAMPLE),
+            edge.get(MIDDLE_SAMPLE),
+            edge.get(AFTER_MIDDLE_SAMPLE),
+        ) else {
             return Ok(None);
         };
         let admission = EvaluationAdmission::Decode(ctx);

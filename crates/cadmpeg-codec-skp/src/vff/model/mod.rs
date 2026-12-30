@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `model.dat` TLV decoding into [`SkpModel`] with deferred reference records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -251,7 +253,12 @@ impl VffBuilder {
         if self.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS
             || self.unmapped_tags.contains_key(&key)
         {
-            *self.unmapped_tags.entry(key).or_insert(0) += 1;
+            let count = self.unmapped_tags.entry(key).or_insert(0);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            } else if let Some(overflow) = self.unknown_overflow_count.checked_add(1) {
+                self.unknown_overflow_count = overflow;
+            }
         } else if let Some(next) = self.unknown_overflow_count.checked_add(1) {
             self.unknown_overflow_count = next;
         }
@@ -497,7 +504,12 @@ impl VffBuilder {
                     }
                 }
                 TAG_ENTITY_ATTRS => {
-                    attrs = self.parse_attr_list(ctx, val, depth + 1, uv_out.as_deref_mut())?;
+                    attrs = self.parse_attr_list(
+                        ctx,
+                        val,
+                        add_depth(depth, 1)?,
+                        uv_out.as_deref_mut(),
+                    )?;
                 }
                 _ => {}
             }
@@ -520,8 +532,12 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "drawing") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) =
-                        self.parse_entity_base(ctx, val, depth + 1, uv_out.as_deref_mut())?;
+                    let (id, attrs) = self.parse_entity_base(
+                        ctx,
+                        val,
+                        add_depth(depth, 1)?,
+                        uv_out.as_deref_mut(),
+                    )?;
                     hdr.entity_id = id;
                     hdr.attr_dicts = attrs;
                 }
@@ -539,6 +555,12 @@ impl VffBuilder {
     }
 }
 
+pub(super) fn add_depth(depth: usize, delta: usize) -> Result<usize, CodecError> {
+    depth
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed("skp VFF TLV depth overflow"))
+}
+
 pub(super) fn summarize_diagnostics(
     state: &VffBuilder,
     meta: Option<&super::VffMetaSummary>,
@@ -547,7 +569,10 @@ pub(super) fn summarize_diagnostics(
     let model = &state.model;
     let mut counts: BTreeMap<DiagnosticKind, u64> = BTreeMap::new();
     for diag in &model.diagnostics {
-        *counts.entry(diag.kind).or_insert(0) += 1;
+        let count = counts.entry(diag.kind).or_insert(0);
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     for (kind, count) in counts {
         let code = match kind {

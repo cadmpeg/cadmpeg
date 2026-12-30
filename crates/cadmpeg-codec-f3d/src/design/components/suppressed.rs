@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences that a suppressed timeline item creates.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -389,7 +391,9 @@ pub(crate) fn state(occurrences: &mut [Occurrence], sources: &Sources<'_>) -> Ve
             .or_else(|| creations.get(occurrence.id.as_str()));
         if let Some(created) = created.filter(|created| created.suppressed) {
             occurrence.suppressed = Some(true);
-            assumed += usize::from(created.assumed);
+            if let Some(next) = assumed.checked_add(usize::from(created.assumed)) {
+                assumed = next;
+            }
         }
     }
     let mut losses = Vec::new();
@@ -509,11 +513,17 @@ fn unjoined(
                     .as_ref()
                     .is_some_and(|source| source.stream == stream)
         });
-        let copies = local.count() + external.count();
-        if copies == 0 {
+        let local_count = local.count();
+        let external_count = external.count();
+        let copies = local_count.checked_add(external_count);
+        if copies == Some(0_usize) {
             return None;
         }
-        format!("the instances of {label} item {record} of {stream}, which is {state}, are not read; {copies} repeated occurrence(s) that no item is joined to can be its instances and stay in the product")
+        let copies_text = match copies {
+            Some(count) => count.to_string(),
+            None => format!("{local_count} local and {external_count} external"),
+        };
+        format!("the instances of {label} item {record} of {stream}, which is {state}, are not read; {copies_text} repeated occurrence(s) that no item is joined to can be its instances and stay in the product")
     } else {
         format!("{label} item {record} of {stream} is {state}; not every occurrence that it creates is joined to it, and an occurrence that is not joined stays in the product")
     };

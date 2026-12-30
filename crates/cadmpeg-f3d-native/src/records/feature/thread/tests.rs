@@ -110,3 +110,25 @@ fn an_extended_thread_names_no_face_group_without_its_two_owners() {
         Vec::<u32>::new()
     );
 }
+
+#[test]
+fn the_owner_position_of_a_typed_owners_thread_survives_the_wire() {
+    use crate::records::feature::thread::DesignThreadForm;
+
+    for (name, form) in [
+        (
+            "standard_owners_leading",
+            DesignThreadForm::StandardOwnersLeading,
+        ),
+        (
+            "standard_owners_trailing",
+            DesignThreadForm::StandardOwnersTrailing,
+        ),
+    ] {
+        let mut wire = thread_wire();
+        wire["form"] = cadmpeg_core::json!(name);
+        let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+        assert_eq!(construction.form, form);
+        assert_eq!(json::to_value(construction).unwrap(), wire);
+    }
+}

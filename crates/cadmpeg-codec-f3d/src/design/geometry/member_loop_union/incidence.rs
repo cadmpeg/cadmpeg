@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate line and arc fragment ordinals against the participating curve graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::counted_incidence::fragments_cover_pieces;
 use super::super::curve_pieces::{circle_angles, circle_pieces, numbered, CurvePieces};
 use super::super::{
@@ -129,7 +131,7 @@ fn twin_circle_piece_at_pi(
 
 fn angle_at_pi(angle: f64, tolerance: f64) -> bool {
     use std::f64::consts::{PI, TAU};
-    let offset = (angle - PI).rem_euclid(TAU);
+    let offset = f64::rem_euclid(angle - PI, TAU);
     offset.min(TAU - offset) <= tolerance
 }
 
@@ -229,7 +231,10 @@ pub(super) fn validate_twin_circle_coincident(
         }
         let (entity_i, span_i, angular_i) = pending_pi[i];
         let mut match_index = None;
-        for j in (i + 1)..pending_pi.len() {
+        let Some(j_start) = i.checked_add(1_usize) else {
+            continue;
+        };
+        for j in j_start..pending_pi.len() {
             if paired[j] {
                 continue;
             }
@@ -320,7 +325,13 @@ fn arrangement_nodes(
     }
     let mut met = Vec::new();
     for (index, left) in curves.iter().enumerate() {
-        for right in &curves[index + 1..] {
+        let Some(rest) = index
+            .checked_add(1_usize)
+            .and_then(|start| curves.get(start..))
+        else {
+            continue;
+        };
+        for right in rest {
             if !left.meet(right, tolerance, &mut met) {
                 return Ok(None);
             }

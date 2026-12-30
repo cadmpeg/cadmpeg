@@ -39,19 +39,34 @@ impl ConstructionCurve {
             .map_err(|_| CodecError::malformed("SLDPRT construction curve degree overflows"))?;
         let knots = curve.knots().as_slice();
         let spans = (degree..curve.pole_rows().count())
-            .filter(|&span| knots[span] < knots[span + 1])
+            .filter(|&span| {
+                knots
+                    .get(span)
+                    .zip(span.checked_add(1).and_then(|next| knots.get(next)))
+                    .is_some_and(|(&a, &b)| a < b)
+            })
             .collect::<Vec<_>>();
         let Some(&last) = spans.last() else {
             return Ok(curve.pole_rows().raw_points());
         };
+        let basis_len = degree
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SLDPRT construction curve degree overflows"))?;
         let mut basis =
-            ctx.alloc_filled(degree + 1, 0.0, "sample SLDPRT construction curve basis")?;
+            ctx.alloc_filled(basis_len, 0.0, "sample SLDPRT construction curve basis")?;
         let mut points = Vec::new();
         for span in spans {
-            let steps = per_span + u32::from(span == last);
+            let next_span = span.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("SLDPRT construction curve span index overflows")
+            })?;
+            let steps = per_span
+                .checked_add(u32::from(span == last))
+                .ok_or_else(|| {
+                    CodecError::malformed("SLDPRT construction curve step count overflows")
+                })?;
             for step in 0..steps {
                 let fraction = f64::from(step) / f64::from(per_span);
-                let t = knots[span] + (knots[span + 1] - knots[span]) * fraction;
+                let t = knots[span] + (knots[next_span] - knots[span]) * fraction;
                 match nurbs_curve_point_at_with_basis(ctx, &curve, t, &mut basis) {
                     Ok(point) => points.push(point.get()),
                     Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native conic trim parameters and their STEP spline representation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, SphericalGreatCirclePcurve};
 use cadmpeg_ir::math::Point2;
@@ -132,11 +134,11 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
         sphere_coordinate(&mut view, [1.0, 0.0, 0.0])?;
         let mut first = view;
         let circle = sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
-        let length = view.position() - first.position();
+        let length = view.position().checked_sub(first.position())?;
         sphere_coordinate(&mut view, [0.0, -1.0, 0.0])?;
         let mut second = view;
         sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
-        if view.position() - second.position() != length
+        if view.position().checked_sub(second.position()) != Some(length)
             || first.take(length)? != second.take(length)?
         {
             return None;

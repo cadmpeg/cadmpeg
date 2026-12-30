@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge, edge-treatment vertex, and edge identity operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::parse_edge_identity_member;
 use super::face_sources::OperandHeaderIndex;
@@ -251,7 +252,10 @@ pub(crate) fn decode_edge_operands(
                 continue;
             };
             if passed.is_some_and(|position| parse(position).is_none()) {
-                *past_a_position.entry(stream).or_default() += 1;
+                let count = past_a_position.entry(stream).or_default();
+                *count = count.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("edge operand position count overflowed")
+                })?;
             }
 
             out.push(operand);
@@ -399,6 +403,7 @@ pub(crate) fn has_edge_recipe_operands(
             | Kind::Hole
             | Kind::RPattern
             | Kind::RectangularPattern
+            | Kind::PathPattern
             | Kind::WorkPoint
             | Kind::WorkPlane
             | Kind::WorkAxis
@@ -421,6 +426,7 @@ pub(crate) fn edge_recipe_terminal_delta(
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
         Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
+        _ if matches!(kind, Kind::PathPattern) => 7,
         _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }

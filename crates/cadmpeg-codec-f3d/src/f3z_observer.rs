@@ -6,6 +6,7 @@
 //! including a repeated decode of the same member, calls
 //! [`F3zMemberObserver::member_started`] before and
 //! [`F3zMemberObserver::member_finished`] after it. Classification emits one duration event per member.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -140,7 +141,9 @@ pub(super) struct ClassifyTiming {
 pub(super) fn timed<T>(duration: &mut Duration, work: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let result = work();
-    *duration += start.elapsed();
+    if let Some(total) = duration.checked_add(start.elapsed()) {
+        *duration = total;
+    }
     result
 }
 

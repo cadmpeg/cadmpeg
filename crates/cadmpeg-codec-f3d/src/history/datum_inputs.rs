@@ -556,7 +556,13 @@ impl<'a> Surroundings<'a> {
             .and_then(|plane| Some((plane.origin, plane.normal.unit()?)));
         let holds = |point: Point3| {
             plane.is_some_and(|(origin, normal)| {
-                point.vector_from(origin).dot(normal).abs() <= EPS_DATUM_INPUT_MM
+                cadmpeg_ir::design::sketch_measure::Straight::new(
+                    Vector3::new(origin.x, origin.y, origin.z),
+                    normal,
+                )
+                .along(Vector3::new(point.x, point.y, point.z))
+                .abs()
+                    <= EPS_DATUM_INPUT_MM
             })
         };
         let normal_to = |point, direction: Vector3| {
@@ -647,7 +653,12 @@ impl<'a> Surroundings<'a> {
 }
 
 fn line_holds(origin: Point3, direction: Vector3, point: Point3) -> bool {
-    point.vector_from(origin).cross(direction).norm() <= EPS_DATUM_INPUT_MM
+    cadmpeg_ir::design::sketch_measure::Straight::new(
+        Vector3::new(origin.x, origin.y, origin.z),
+        direction,
+    )
+    .distance(Vector3::new(point.x, point.y, point.z))
+        <= EPS_DATUM_INPUT_MM
 }
 
 fn same_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {

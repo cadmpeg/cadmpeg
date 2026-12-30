@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP presentation style and topology color decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
 use cadmpeg_core::text::write_separated;
@@ -1345,8 +1346,11 @@ impl StyleResolver<'_, '_, '_> {
                     continue;
                 }
             };
-            let mut claims =
-                Vec::with_capacity(2 + resolved_ctx.claimed_records.len() + color_claims.len());
+            let cap = 2_usize
+                .checked_add(resolved_ctx.claimed_records.len())
+                .and_then(|n| n.checked_add(color_claims.len()))
+                .ok_or_else(|| CodecError::malformed("presentation claim count overflow"))?;
+            let mut claims = Vec::with_capacity(cap);
             claims.push(psbc_id);
             claims.push(candidate.id);
             claims.extend(resolved_ctx.claimed_records);
@@ -2419,10 +2423,18 @@ fn find_color(
                 let Some(r) = rgb.parameters.get(offset).and_then(ValueExt::number) else {
                     return Ok(None);
                 };
-                let Some(g) = rgb.parameters.get(offset + 1).and_then(ValueExt::number) else {
+                let Some(g) = offset
+                    .checked_add(1)
+                    .and_then(|idx| rgb.parameters.get(idx))
+                    .and_then(ValueExt::number)
+                else {
                     return Ok(None);
                 };
-                let Some(b) = rgb.parameters.get(offset + 2).and_then(ValueExt::number) else {
+                let Some(b) = offset
+                    .checked_add(2)
+                    .and_then(|idx| rgb.parameters.get(idx))
+                    .and_then(ValueExt::number)
+                else {
                     return Ok(None);
                 };
                 let name_value = if record.partials.len() == 1 {

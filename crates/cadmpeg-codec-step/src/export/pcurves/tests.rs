@@ -726,10 +726,14 @@ fn a_nearly_closed_open_edge_probes_the_interior_before_flipping() {
         )
         .unwrap(),
     ));
-    // Shift pcurve center by 1e-10 toward end_pos so at_first is slightly closer to end than start.
+    // Place pcurve endpoints slightly past the opposite vertices:
+    // at_first is ~0.1e-6 from end_pos and ~0.9e-6 from start_pos;
+    // at_second is ~0.1e-6 from start_pos and ~1.1e-6 from end_pos.
+    // So against (~0.1e-6) < along (~1.1e-6) while both <= allowance (1e-5).
+    let use_range = [-0.9e-6 / radius, TAU + 0.1e-6 / radius];
     let pcurve = PcurveGeometry::Circle(
         CirclePcurve::try_new(
-            Point2::new(0.0, -1.0e-10),
+            Point2::new(0.0, 0.0),
             Point2::new(1.0, 0.0),
             Point2::new(0.0, 1.0),
             radius,
@@ -746,12 +750,12 @@ fn a_nearly_closed_open_edge_probes_the_interior_before_flipping() {
     let directed = builder
         .directed_use_range(
             &pcurve,
-            Some(DirectedParameterRange::new([0.0, end_angle]).unwrap()),
+            Some(DirectedParameterRange::new(use_range).unwrap()),
             &surface,
             &edge,
         )
         .unwrap();
-    assert_eq!(directed, Some([0.0, end_angle]));
+    assert_eq!(directed, Some(use_range));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! Helix polyline fitting.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
@@ -211,13 +212,15 @@ fn linear_model(
         return Ok(None);
     }
     let mut parameters = ctx.alloc_filled(points.len(), 0.0, "fit SLDPRT helix parameters")?;
-    for (index, pair) in points.windows(2).enumerate() {
+    let mut cumulative = 0.0;
+    for (pair, slot) in points.windows(2).zip(&mut parameters[1..]) {
         let delta = Vector3::new(
             pair[1].x - pair[0].x,
             pair[1].y - pair[0].y,
             pair[1].z - pair[0].z,
         );
-        parameters[index + 1] = parameters[index] + delta.norm();
+        cumulative += delta.norm();
+        *slot = cumulative;
     }
     let sweep = std::f64::consts::TAU * revolutions.get() * if clockwise { -1.0 } else { 1.0 };
     Ok((|| {

@@ -124,3 +124,18 @@ fn two_object_state_frames_read_seven_and_eight_byte_tails() {
     bad_sep[3] = 0x01;
     assert_eq!(read(&bad_sep), None);
 }
+
+#[test]
+fn single_object_state_frame_admits_nonzero_split_tracking_low_byte() {
+    let mut payload = payload_with_state(0x01);
+    let split_low = payload.len() - 6;
+    assert_eq!(payload[split_low], 0x00);
+    payload[split_low] = 0x01;
+    assert_eq!(read(&payload), Some(OperationState(0x01)));
+    assert_eq!(
+        read(&payload).and_then(OperationState::suppressed),
+        Some(false)
+    );
+    payload[split_low] = 0x02;
+    assert_eq!(read(&payload), None);
+}

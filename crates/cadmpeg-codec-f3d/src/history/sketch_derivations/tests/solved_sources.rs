@@ -386,6 +386,7 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
             LimitPlaces {
                 own: limit_place(SKETCH_COMPONENT, 1.0),
                 target: limit_place(context, 3.0),
+                confirmed: None,
             },
             false,
         ),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Emboss construction links and retain the control lanes without assigning enums.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::{
     emboss_counted_suffix as suffix, emboss_native_pair as pair, emboss_two_control_head as head,
@@ -33,12 +34,9 @@ pub(super) fn exact_emboss_construction(
         return Ok(None);
     };
     let mut construction = parsed.construction;
-    if parsed.pair_count > 1 {
-        let mut values = ctx.alloc_filled(
-            parsed.pair_count - 1,
-            [0; 2],
-            "decode F3D Emboss native pairs",
-        )?;
+    if let Some(additional_count) = parsed.pair_count.checked_sub(1).filter(|count| *count > 0) {
+        let mut values =
+            ctx.alloc_filled(additional_count, [0; 2], "decode F3D Emboss native pairs")?;
         let mut pairs = parsed.additional_pairs;
         for value in &mut values {
             let Some(pair) = read_native_pair(&mut pairs) else {

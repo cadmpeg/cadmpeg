@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of a ZIP, each read from its first byte.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::{Deref, Range};
 
@@ -42,7 +43,9 @@ pub(crate) fn zip64_extra(mut extra: &[u8]) -> Result<Option<&[u8]>, ExtraFault>
     while !extra.is_empty() {
         let tag = View::u16_le_at(extra, 0).ok_or(ExtraFault::Truncated)?;
         let size = View::u16_le_at(extra, 2).ok_or(ExtraFault::Truncated)?;
-        let end = 4 + usize::from(size);
+        let end = 4_usize
+            .checked_add(usize::from(size))
+            .ok_or(ExtraFault::Truncated)?;
         let value = extra.get(4..end).ok_or(ExtraFault::Truncated)?;
         if tag == ZIP64_EXTRA && found.replace(value).is_some() {
             return Err(ExtraFault::Duplicate);
@@ -59,20 +62,26 @@ pub(crate) struct MemberHeader {
     pub(crate) crc32: u32,
     pub(crate) compressed: u32,
     pub(crate) expanded: u32,
-    name_length: u16,
-    extra_length: u16,
+    name_start: usize,
+    name_end: usize,
+    extra_end: usize,
 }
 
 impl MemberHeader {
-    pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn read(bytes: &[u8], fixed_len: usize) -> Option<Self> {
+        let name_length = View::u16_le_at(bytes, local_header::NAME_LENGTH)?;
+        let extra_length = View::u16_le_at(bytes, local_header::EXTRA_LENGTH)?;
+        let name_end = fixed_len.checked_add(usize::from(name_length))?;
+        let extra_end = name_end.checked_add(usize::from(extra_length))?;
         Some(Self {
             flags: View::u16_le_at(bytes, local_header::FLAGS)?,
             method: View::u16_le_at(bytes, local_header::COMPRESSION)?,
             crc32: View::u32_le_at(bytes, local_header::CRC32)?,
             compressed: View::u32_le_at(bytes, local_header::COMPRESSED_LENGTH)?,
             expanded: View::u32_le_at(bytes, local_header::EXPANDED_LENGTH)?,
-            name_length: View::u16_le_at(bytes, local_header::NAME_LENGTH)?,
-            extra_length: View::u16_le_at(bytes, local_header::EXTRA_LENGTH)?,
+            name_start: fixed_len,
+            name_end,
+            extra_end,
         })
     }
 
@@ -83,22 +92,13 @@ impl MemberHeader {
     pub(crate) fn is_utf8(&self) -> bool {
         self.flags & 0x800 != 0
     }
-
-    fn name_after(&self, fixed_len: usize) -> Range<usize> {
-        fixed_len..fixed_len + usize::from(self.name_length)
-    }
-
-    fn extra_after(&self, fixed_len: usize) -> Range<usize> {
-        let start = fixed_len + usize::from(self.name_length);
-        start..start + usize::from(self.extra_length)
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CentralHeader {
     member: MemberHeader,
     local: u32,
-    comment_length: u16,
+    record_len: usize,
 }
 
 impl Deref for CentralHeader {
@@ -119,23 +119,26 @@ pub(crate) struct MemberExtent {
 impl CentralHeader {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
+        let member = MemberHeader::read(&record[2..], central_header::LEN)?;
+        let comment_length = View::u16_le_at(record, central_header::COMMENT_LENGTH)?;
+        let record_len = member.extra_end.checked_add(usize::from(comment_length))?;
         Some(Self {
-            member: MemberHeader::read(&record[2..])?,
+            member,
             local: View::u32_le_at(record, central_header::LOCAL_HEADER_POSITION)?,
-            comment_length: View::u16_le_at(record, central_header::COMMENT_LENGTH)?,
+            record_len,
         })
     }
 
     pub(crate) fn name(&self) -> Range<usize> {
-        self.member.name_after(central_header::LEN)
+        self.member.name_start..self.member.name_end
     }
 
     pub(crate) fn extra(&self) -> Range<usize> {
-        self.member.extra_after(central_header::LEN)
+        self.member.name_end..self.member.extra_end
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.extra().end + usize::from(self.comment_length)
+        self.record_len
     }
 
     pub(crate) fn extent(&self, extra: &[u8]) -> Result<MemberExtent, &'static str> {
@@ -187,20 +190,20 @@ impl LocalHeader {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, Self::SIGNATURE, local_header::LEN)?;
         Some(Self {
-            member: MemberHeader::read(record)?,
+            member: MemberHeader::read(record, local_header::LEN)?,
         })
     }
 
     pub(crate) fn name(&self) -> Range<usize> {
-        self.member.name_after(local_header::LEN)
+        self.member.name_start..self.member.name_end
     }
 
     pub(crate) fn extra(&self) -> Range<usize> {
-        self.member.extra_after(local_header::LEN)
+        self.member.name_end..self.member.extra_end
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.extra().end
+        self.member.extra_end
     }
 
     pub(crate) fn has_descriptor(&self) -> bool {
@@ -215,7 +218,7 @@ impl LocalHeader {
 pub(crate) fn directory_signature_len(bytes: &[u8]) -> Option<usize> {
     let record = signed(bytes, *b"PK\x05\x05", digital_signature::LEN)?;
     let data = View::u16_le_at(record, digital_signature::DATA_LENGTH)?;
-    Some(digital_signature::LEN + usize::from(data))
+    digital_signature::LEN.checked_add(usize::from(data))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -226,12 +229,14 @@ pub(crate) struct EndRecord {
     pub(crate) entries: u16,
     pub(crate) directory_size: u32,
     pub(crate) directory_position: u32,
-    comment_length: u16,
+    record_len: usize,
 }
 
 impl EndRecord {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x05\x06", end_record::LEN)?;
+        let comment_length = View::u16_le_at(record, end_record::COMMENT_LENGTH)?;
+        let record_len = end_record::LEN.checked_add(usize::from(comment_length))?;
         Some(Self {
             disk: View::u16_le_at(record, end_record::DISK)?,
             directory_disk: View::u16_le_at(record, end_record::DIRECTORY_DISK)?,
@@ -239,12 +244,12 @@ impl EndRecord {
             entries: View::u16_le_at(record, end_record::ENTRIES)?,
             directory_size: View::u32_le_at(record, end_record::DIRECTORY_SIZE)?,
             directory_position: View::u32_le_at(record, end_record::DIRECTORY_POSITION)?,
-            comment_length: View::u16_le_at(record, end_record::COMMENT_LENGTH)?,
+            record_len,
         })
     }
 
     pub(crate) fn len(&self) -> usize {
-        end_record::LEN + usize::from(self.comment_length)
+        self.record_len
     }
 }
 

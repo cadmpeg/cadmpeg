@@ -2,6 +2,8 @@
 //! Edge-layer transfer: curve-plan merging, support resolution, and the
 //! edge/curve/procedural-curve emit pass.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
@@ -71,7 +73,7 @@ fn curve_plan_parameter_range(plan: &CurvePlan) -> Option<[f64; 2]> {
             *curve
                 .knots()
                 .len()
-                .checked_sub(degree + 1)
+                .checked_sub(degree.checked_add(1)?)
                 .and_then(|index| curve.knots().get(index))?,
         ])
     })
@@ -400,8 +402,16 @@ pub(super) fn emit_edges(
             index,
             CurveId::mint,
         )?;
-        let endpoints = graph.vertices.edges()[&edge_id]
-            .map(|vertex| vertex.combined_index(graph.vertices.raw_points().len()));
+        let [start_vertex, end_vertex] = graph.vertices.edges()[&edge_id];
+        let raw_count = graph.vertices.raw_points().len();
+        let endpoints = [
+            start_vertex.combined_index(raw_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("vertex table count overflow")
+            })?,
+            end_vertex.combined_index(raw_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("vertex table count overflow")
+            })?,
+        ];
         let curve_plan = if let Some(plan) = plan.edge_curve_plan.remove(&edge_id) {
             plan
         } else {

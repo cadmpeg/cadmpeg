@@ -417,6 +417,15 @@ impl<'a> AssemblyWriter<'a, '_> {
             return Ok(Vec::new());
         }
         let blank = occurrence.visible == Some(false);
+        if occurrence.transform.is_none() {
+            self.part.losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                    "IGES",
+                    "places occurrences without a stated placement at the origin",
+                    std::iter::once(occurrence.id.as_str()),
+                ),
+            );
+        }
         let transform = occurrence.transform.unwrap_or_default();
         let Some((rotation, translation, scale)) = subfigure_placement(transform) else {
             self.part.losses.push(IgesLossCode::WriterOccurrenceFlattened.note(format!(
@@ -499,6 +508,15 @@ impl<'a> AssemblyWriter<'a, '_> {
                         "flattened occurrence {} has no instance entity for its name",
                         occurrence.id
                     )));
+            }
+            if occurrence.transform.is_none() {
+                self.part.losses.extend(
+                    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                        "IGES",
+                        "places occurrences without a stated placement at the origin",
+                        std::iter::once(occurrence.id.as_str()),
+                    ),
+                );
             }
             let transform =
                 transform.and_then(|t| t.compose(occurrence.transform.unwrap_or_default()).ok());

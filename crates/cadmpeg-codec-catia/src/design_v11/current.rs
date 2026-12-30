@@ -2,6 +2,8 @@
 //! Current states of a part's bodies (§5.5): each transferred body that the
 //! stored result of a design body names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
@@ -707,7 +709,8 @@ fn state_status(stated: &Stated<'_>, stale: &StaleRecords, at: &Position) -> Eva
                 let end = members
                     .iter()
                     .position(|member| matches!(member, Member::Feature(id) if id == feature))
-                    .map_or(members.len(), |idx| idx + 1);
+                    .and_then(|idx| idx.checked_add(1))
+                    .unwrap_or(members.len());
                 stale.containers.contains(container)
                     || any_feature_stale(&members[..end], feature_stale)
             }

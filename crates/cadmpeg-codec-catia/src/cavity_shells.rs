@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Void shells of a solid, from the side that their display triangles face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::topology::BodyKind;
@@ -18,10 +21,10 @@ struct Component<'a> {
     closed: ClosedShell<'a>,
 }
 
-pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) -> usize {
-    let (voids, unresolved) = nested_voids(ir);
+pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) -> Result<usize, CodecError> {
+    let (voids, unresolved) = nested_voids(ir)?;
     if voids.is_empty() {
-        return unresolved;
+        return Ok(unresolved);
     }
     let mut removed = HashSet::new();
     for (void, own, exterior) in voids {
@@ -37,10 +40,12 @@ pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) -> usize {
         .retain(|region| !removed.contains(&region.id));
     let removed = removed.iter().map(RegionId::as_str).collect::<HashSet<_>>();
     annotations.retain_entities(|id| !removed.contains(id));
-    unresolved
+    Ok(unresolved)
 }
 
-fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
+type NestedVoids = (Vec<(usize, usize, usize)>, usize);
+
+fn nested_voids(ir: &CadIr) -> Result<NestedVoids, CodecError> {
     let geometry = &ir.geometry;
     let mut regions = HashMap::<_, Vec<usize>>::new();
     for (index, region) in geometry.regions.iter().enumerate() {
@@ -54,7 +59,7 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
         .filter(|regions| regions.len() > 1)
         .collect::<Vec<_>>();
     if bodies.is_empty() {
-        return (Vec::new(), 0);
+        return Ok((Vec::new(), 0));
     }
     let triangles = face_triangle_map(ir);
     let shells = geometry
@@ -78,7 +83,8 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
         }
     }
     let mut voids = Vec::new();
-    let mut unresolved = 0usize;
+    let mut unresolved = 0_usize;
+    let mut overflow = false;
     for body in bodies {
         let closed = body
             .into_iter()
@@ -90,7 +96,10 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
                     return None;
                 };
                 let Some(faces) = groups.remove(id)? else {
-                    unresolved += 1;
+                    match unresolved.checked_add(1) {
+                        Some(next) => unresolved = next,
+                        None => overflow = true,
+                    }
                     return None;
                 };
                 Some(Component {
@@ -100,6 +109,11 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
                 })
             })
             .collect::<Vec<_>>();
+        if overflow {
+            return Err(CodecError::malformed(
+                "CATIA unresolved shell count overflow",
+            ));
+        }
         let (exteriors, inward): (Vec<_>, Vec<_>) = closed
             .iter()
             .partition(|component| component.closed.volume() > 0.0);
@@ -112,7 +126,7 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
             }
         }
     }
-    (voids, unresolved)
+    Ok((voids, unresolved))
 }
 
 #[cfg(test)]
@@ -149,7 +163,7 @@ mod tests {
     }
 
     fn nested(ir: &mut CadIr) -> (Vec<Vec<usize>>, usize) {
-        let unresolved = super::nest(ir, &mut Annotations::default());
+        let unresolved = super::nest(ir, &mut Annotations::default()).expect("nest shells");
         let place = |id: &ShellId| {
             ir.geometry
                 .shells

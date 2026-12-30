@@ -2236,7 +2236,7 @@ name = "thread_depth"
 offset = 92
 type = "f64"
 source = "spec"
-anchor = "| 92 | `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |"
+anchor = "| 92 | `f64` thread depth: in millimetres for fixed-offset threads, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |"
 
 [[record]]
 name = "hole_2d"
@@ -2287,8 +2287,15 @@ size = 1073
 
 [[record.gap]]
 offset = 0
-size = 1053
+size = 1045
 note = "§7.2 states the fields before the thread in the hole_prop_data record."
+
+[[record.field]]
+name = "nominal_diameter"
+offset = 1045
+type = "f64"
+source = "spec"
+anchor = "| 1045 | `f64` nominal thread diameter, in millimetres |"
 
 [[record.field]]
 name = "minor_diameter"
@@ -2856,40 +2863,6 @@ offset = 16
 type = "u32"
 source = "spec"
 anchor = "A 20-byte header holds a `u32` item count `n` at offset 16."
-
-[[record]]
-name = "occurrence_structure_entry"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
-section = "9.4"
-anchor = "An entry is 20 bytes:"
-size = 20
-
-[[record.field]]
-name = "flags"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "| 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |"
-
-[[record.field]]
-name = "detail"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "| 4 | `u32` detail; bit `0x10000` is set where a property list follows the entry |"
-
-[[record.field]]
-name = "object"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |"
-
-[[record.gap]]
-offset = 12
-size = 8
-note = "The word at offset 12 and the word at offset 16 do not affect the occurrence."
 
 [[record]]
 name = "file_moniker"
@@ -4661,27 +4634,26 @@ source = "spec"
 anchor = "body offset 365, in radians"
 
 [[record]]
-name = "occurrence_structure_node"
+name = "occurrence_structure_head"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
 section = "9.4"
-anchor = "A node has a 12-byte head:"
+anchor = "An item starts with a 12-byte head:"
 size = 12
 
 [[record.field]]
-name = "marker"
+name = "flags"
 offset = 0
 type = "u32"
-value = 0x80000000
 source = "spec"
-anchor = "| 0 | `u32` `0x80000000` |"
+anchor = "| 0 | `u32` flags |"
 
 [[record.field]]
 name = "detail"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "| 4 | `u32` detail; bit `0x10000` is set where a property list follows the head |"
+anchor = "| 4 | `u32` detail |"
 
 [[record.field]]
 name = "object"
@@ -4689,6 +4661,43 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |"
+
+[[record]]
+name = "occurrence_structure_placement"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.4"
+anchor = "A structure placement block has 160 bytes"
+size = 160
+note = "The placement block of a structure entry. It states no visibility."
+
+[[record.field]]
+name = "head"
+offset = 0
+type = "u32[2]"
+source = "spec"
+anchor = "A structure placement block has 160 bytes"
+
+[[record.field]]
+name = "words"
+offset = 8
+type = "u32[5]"
+source = "spec"
+anchor = "A structure placement block has 160 bytes"
+
+[[record.field]]
+name = "values"
+offset = 28
+type = "f64[16]"
+source = "spec"
+anchor = "A structure placement block has 160 bytes"
+
+[[record.field]]
+name = "last"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "A structure placement block has 160 bytes"
 
 [[record]]
 name = "occurrence_structure_property"
@@ -8804,7 +8813,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
 section = "6.1"
 anchor = "| 100 | the extent kind |"
-size = 188
+size = 412
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
@@ -8854,6 +8863,42 @@ offset = 184
 type = "u32"
 source = "spec"
 anchor = "| 184 | the depth of an extruded feature, or the axis of a revolved feature |"
+
+[[record.gap]]
+offset = 188
+size = 164
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_kind"
+offset = 352
+type = "u32"
+source = "spec"
+anchor = "| 352 | the second extent kind of an extruded feature |"
+
+[[record.gap]]
+offset = 356
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_side"
+offset = 380
+type = "u32"
+source = "spec"
+anchor = "| 380 | the second side |"
+
+[[record.gap]]
+offset = 384
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_depth"
+offset = 408
+type = "u32"
+source = "spec"
+anchor = "| 408 | the second depth |"
 
 [[record]]
 name = "revolve_slots"
@@ -8983,7 +9028,31 @@ anchor = "| 264 | the depth of a finite hole, a `CLSID_JDim` or `Double Value Ob
 
 [[record.gap]]
 offset = 268
-size = 192
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "from_plane"
+offset = 292
+type = "u32"
+source = "spec"
+anchor = "| 292 | the first plane of a hole between two planes |"
+
+[[record.gap]]
+offset = 296
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "to_plane"
+offset = 320
+type = "u32"
+source = "spec"
+anchor = "| 320 | the second plane of a hole between two planes |"
+
+[[record.gap]]
+offset = 324
+size = 136
 note = "Other feature fields."
 
 [[record.field]]
@@ -12475,3 +12544,45 @@ offset = 56
 type = "f64[3]"
 source = "spec"
 anchor = "| 56 | Orthogonal unit local X-axis. |"
+
+[[record]]
+name = "hole_thread_names"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+section = "7.2"
+anchor = "The first starts 98 bytes"
+size = 102
+note = "Offsets are relative to the designation end."
+
+[[record.gap]]
+offset = 0
+size = 98
+note = "Uninterpreted thread fields."
+
+[[record.field]]
+name = "first_name_length"
+offset = 98
+type = "u32"
+source = "spec"
+anchor = "The first starts 98 bytes"
+
+[[record]]
+name = "hole_thread_drill"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+section = "7.2"
+anchor = "starts 64 bytes after the third name end"
+size = 72
+note = "Offsets are relative to the third name end."
+
+[[record.gap]]
+offset = 0
+size = 64
+note = "Uninterpreted thread fields."
+
+[[record.field]]
+name = "tap_drill"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "starts 64 bytes after the third name end"

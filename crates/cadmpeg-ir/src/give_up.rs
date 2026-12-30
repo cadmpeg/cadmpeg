@@ -262,6 +262,50 @@ impl References {
         self.push(arena, id, targets);
     }
 
+    pub(crate) fn add_json_records<T: ArenaRecord + Serialize + Sync>(
+        &mut self,
+        arena: &Arena,
+        records: &[T],
+    ) {
+        let workers = cadmpeg_core::parallelism::parallelism();
+        if workers <= 1 || records.len() < 64 {
+            for entity in records {
+                self.add(arena, entity.record_identity(), entity);
+            }
+            return;
+        }
+        let native_links = self.native_links;
+        let ids = &self.ids;
+        let chunk_len = (records.len() / (workers * 4)).clamp(16, 256);
+        let chunks: Vec<&[T]> = records.chunks(chunk_len).collect();
+        let extracted: Vec<Vec<(&str, Vec<usize>)>> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers).map(chunks.len(), |idx| {
+                let mut out = Vec::new();
+                for entity in chunks[idx] {
+                    let id = entity.record_identity();
+                    let Some(holder) = Holder::named(native_links, arena, id, entity, |text| {
+                        ids.get_key_value(text).map(|(key, _)| key.as_str())
+                    }) else {
+                        continue;
+                    };
+                    let targets: Vec<usize> = holder
+                        .names
+                        .iter()
+                        .filter_map(|(_, target)| ids.get(target.as_str()).copied())
+                        .collect();
+                    if !targets.is_empty() {
+                        out.push((id, targets));
+                    }
+                }
+                out
+            });
+        for chunk in extracted {
+            for (id, targets) in chunk {
+                self.push(arena, id, targets);
+            }
+        }
+    }
+
     pub(crate) fn add_records<T: EntitySchema + ArenaRecord>(
         &mut self,
         arena: &Arena,
@@ -398,8 +442,8 @@ impl Walk {
                     .iter()
                     .map(|arena| {
                         let (home, field) = (arena.home().as_str(), arena.key());
-                        let topology = Schema::cadir()
-                            .and_then(|schema| schema.reaches(home, field, restate::TOPOLOGY));
+                        let topology =
+                            Schema::cadir().and_then(|schema| schema.reaches_topology(home, field));
                         let walk = match topology {
                             Some(false) => Self::Typed,
                             Some(true) => Self::Json,
@@ -1279,6 +1323,8 @@ pub(crate) fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTre
     }
 }
 
+type PreparedHolder = (Option<BTreeSet<String>>, Option<Holder>);
+
 fn release(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1300,17 +1346,66 @@ fn release(
         for (arena, id) in carried.drain(..) {
             drops.entry(arena).or_default().insert(id);
         }
-        for (arena, id) in references.naming(&gone) {
+        let gone_fast: HashSet<&str, FastBuildHasher> = gone.iter().map(String::as_str).collect();
+        let naming: Vec<&(Arena, String)> = references.naming(&gone).into_iter().collect();
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let precomputed: Option<Vec<PreparedHolder>> =
+            (workers > 1 && naming.len() >= 32).then(|| {
+                let native_links = references.native_links;
+                let ir_ref: &CadIr = ir;
+                let gone_ref = &gone;
+                let chunk_len = (naming.len() / (workers * 4)).clamp(8, 128);
+                let chunks: Vec<&[&(Arena, String)]> = naming.chunks(chunk_len).collect();
+                let chunk_out: Vec<Vec<PreparedHolder>> =
+                    cadmpeg_core::parallelism::Schedule::at_once(workers).map(chunks.len(), |ci| {
+                        chunks[ci]
+                            .iter()
+                            .map(|(arena, id)| {
+                                if arena.holds_states() {
+                                    let held = stated_ids(ir_ref, arena, id);
+                                    if held.is_empty() {
+                                        let holder =
+                                            ir_ref.holder(native_links, arena, id, gone_ref);
+                                        (None, holder)
+                                    } else {
+                                        let unheld: BTreeSet<String> =
+                                            gone_ref.difference(&held).cloned().collect();
+                                        let holder =
+                                            ir_ref.holder(native_links, arena, id, &unheld);
+                                        (Some(unheld), holder)
+                                    }
+                                } else {
+                                    let holder = ir_ref.holder(native_links, arena, id, gone_ref);
+                                    (None, holder)
+                                }
+                            })
+                            .collect()
+                    });
+                chunk_out.into_iter().flatten().collect()
+            });
+        // Apply mutations in deterministic arena/id order.
+        let mut precomputed = precomputed.map(Vec::into_iter);
+        for (arena, id) in naming {
             lazy.touch(arena);
-            let held = stated_ids(ir, arena, id);
-            let unheld: BTreeSet<String>;
-            let here = if held.is_empty() {
-                &gone
-            } else {
-                unheld = gone.difference(&held).cloned().collect();
-                &unheld
+            let (unheld, holder) = match precomputed.as_mut().and_then(Iterator::next) {
+                Some(pair) => pair,
+                None => {
+                    let held = if arena.holds_states() {
+                        stated_ids(ir, arena, id)
+                    } else {
+                        BTreeSet::new()
+                    };
+                    if held.is_empty() {
+                        (None, ir.holder(references.native_links, arena, id, &gone))
+                    } else {
+                        let unheld: BTreeSet<String> = gone.difference(&held).cloned().collect();
+                        let holder = ir.holder(references.native_links, arena, id, &unheld);
+                        (Some(unheld), holder)
+                    }
+                }
             };
-            let Some(mut holder) = ir.holder(references.native_links, arena, id, here) else {
+            let here: &BTreeSet<String> = unheld.as_ref().unwrap_or(&gone);
+            let Some(mut holder) = holder else {
                 continue;
             };
             released
@@ -1342,7 +1437,11 @@ fn release(
                 || keep_topology(ir, &holder)
                 || keep_pmi(ir, &holder)
                 || keep_drawing(ir, &holder)
-                || restate(ir, &holder, here)
+                || if unheld.is_none() {
+                    restate_fast(ir, &holder, &gone_fast)
+                } else {
+                    restate(ir, &holder, here)
+                }
                 || keep_feature(ir, &holder, here);
             if kept {
                 released.marked.insert(holder.id);
@@ -2299,6 +2398,21 @@ fn restate(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> bool {
         return false;
     };
     let Some(restate) = Restate::new(schema, gone, &holder.id, *home == "process") else {
+        return false;
+    };
+    ir.rewrite_records(&holder.arena, &holder.id, &mut |record| {
+        restate.record(home, field, record)
+    })
+}
+
+fn restate_fast(ir: &mut CadIr, holder: &Holder, gone: &HashSet<&str, FastBuildHasher>) -> bool {
+    let Arena::Home { home, field } = &holder.arena else {
+        return false;
+    };
+    let Some(schema) = Schema::cadir() else {
+        return false;
+    };
+    let Some(restate) = Restate::new_fast(schema, gone, &holder.id, *home == "process") else {
         return false;
     };
     ir.rewrite_records(&holder.arena, &holder.id, &mut |record| {

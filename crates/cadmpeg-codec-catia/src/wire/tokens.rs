@@ -5,6 +5,7 @@
 //! and `e5` scan loops. It is a thin adapter over [`Cursor`], which owns the
 //! byte semantics; `counted_refs` composes it. The free-function surface is the settled boundary
 //! between those position-threading loops and the cursor.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::cursor::Cursor;
 use cadmpeg_core::decode::View;
@@ -43,8 +44,11 @@ pub(crate) fn counted_refs(payload: &[u8]) -> Option<(Vec<u32>, usize)> {
 /// `(lead - 0xd1) * 256 + tail + 1`. Other leads and truncated atoms fail.
 fn compact_atom_from(lead: u8, read_next: impl FnOnce() -> Option<u8>) -> Option<u32> {
     match lead {
-        0x80..=0xd0 => Some(u32::from(lead - 0x80)),
-        0xd1..=0xe4 => Some(u32::from(lead - 0xd1) * 256 + u32::from(read_next()?) + 1),
+        0x80..=0xd0 => Some(u32::from(lead.checked_sub(0x80)?)),
+        0xd1..=0xe4 => u32::from(lead.checked_sub(0xd1)?)
+            .checked_mul(256)?
+            .checked_add(u32::from(read_next()?))?
+            .checked_add(1),
         _ => None,
     }
 }
@@ -123,7 +127,7 @@ impl ByteOrder {
 
 pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
     match tag {
-        0x34..=0xfd => Some(usize::from(tag - 0x34)),
+        0x34..=0xfd => Some(usize::from(tag.checked_sub(0x34)?)),
         _ => None,
     }
 }
@@ -138,8 +142,11 @@ pub(crate) fn ordinal_entry(ordinal: u32) -> Option<usize> {
 /// A field token is one tag byte `34..=FD` or `32 <ordinal:u32le>`.
 pub(crate) fn catalog_entry(data: &[u8], at: usize) -> Option<(usize, usize)> {
     match *data.get(at)? {
-        0x32 => Some((ordinal_entry(View::u32_le_at(data, at + 1)?)?, at + 5)),
-        tag => Some((tag_entry(tag)?, at + 1)),
+        0x32 => Some((
+            ordinal_entry(View::u32_le_at(data, at.checked_add(1)?)?)?,
+            at.checked_add(5)?,
+        )),
+        tag => Some((tag_entry(tag)?, at.checked_add(1)?)),
     }
 }
 

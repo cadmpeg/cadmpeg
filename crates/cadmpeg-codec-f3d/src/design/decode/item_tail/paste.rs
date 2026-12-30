@@ -2,6 +2,8 @@
 //! The `Base Feature` scope that the tail of a paste object links
 //! (f3d.md §3.1, "A paste or body-to-component timeline object").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{bounded_len, unique_keys, View};
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
@@ -45,7 +47,7 @@ impl ItemTails<'_> {
         let record = self.bytes.get(start..end)?;
         let mut tails = (0..record.len())
             .filter(|at| View::u32_le_at(record, *at) == Some(u32::MAX))
-            .filter_map(|at| self.associated(item, record, at + STATE_LEN));
+            .filter_map(|at| self.associated(item, record, at.checked_add(STATE_LEN)?));
         let associated = tails.next().filter(|_| tails.next().is_none())?;
         let (own, others) = associated.split_first()?;
         let mut scopes = others.iter().copied().filter(|other| self.is_base(*other));
@@ -54,6 +56,7 @@ impl ItemTails<'_> {
     }
 
     fn associated(&self, item: u64, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
+        const ZERO_RUN_LEN: usize = tail::FIRST_REFERENCE - tail::STATE_BYTES;
         let (_, kind_end) =
             lp_utf16_bounded_view(record, kind_at, 1..=KIND_UNITS, Utf16Controls::Reject)?;
         let count_at = associated_count_at(record, kind_end)?;
@@ -74,9 +77,8 @@ impl ItemTails<'_> {
             associated.push(target);
         }
         let state = cursor;
-        cursor = cursor.checked_add(tail::FIRST_REFERENCE - tail::STATE_BYTES)?;
-        (record.get(state..cursor)? == [0; tail::FIRST_REFERENCE - tail::STATE_BYTES])
-            .then_some(())?;
+        cursor = cursor.checked_add(ZERO_RUN_LEN)?;
+        (record.get(state..cursor)? == [0; ZERO_RUN_LEN]).then_some(())?;
         let results = reference(record, &mut cursor)?;
         self.refers(results, RESULTS_TYPE_GUID).then_some(())?;
         let mut flags = ClosingForm::all().filter_map(|form| {

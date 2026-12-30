@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence step of a new-component group.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
@@ -40,7 +41,7 @@ struct Group {
 
 fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> {
     fields.empty_prologue()?;
-    let count = fields.count(REFERENCE_LEN + 1)?;
+    let count = fields.count(REFERENCE_LEN.checked_add(1)?)?;
     ctx.retain_bytes(
         u64_from_index(count.checked_mul(std::mem::size_of::<DesignNewComponentRow>())?),
         "retain the rows of an F3D new-component group",

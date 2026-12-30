@@ -13,42 +13,70 @@
 //! The steps that only mark stored names (the legacy mark of a face name, the
 //! piece order of a split) are not applied.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::json;
 use serde_json::{Map, Value};
 
 use crate::dialect::CURRENT_FORMAT;
 
-type Step = (u32, fn(&mut Value));
+/// Defaults synthesized while upgrading an earlier document to the current
+/// format semantics.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct MigratedDefaults {
+    /// Body names whose format-3 look record synthesized `name` and `opacity`.
+    pub(crate) looks: BTreeSet<String>,
+    /// Feature ids where format-5 migration synthesized `participants: ["*"]`.
+    pub(crate) participants: BTreeSet<u64>,
+    /// Extrude feature ids where format-52 migration synthesized
+    /// `through_all_by_direction: true`.
+    pub(crate) through_all_by_direction: BTreeSet<u64>,
+}
 
-pub(crate) fn upgrade(version: u32, object: &Map<String, Value>) -> Option<Map<String, Value>> {
+/// An upgraded copy of an earlier document together with the records that
+/// received synthesized defaults.
+pub(crate) struct Migrated {
+    pub(crate) object: Map<String, Value>,
+    pub(crate) defaults: MigratedDefaults,
+}
+
+pub(crate) fn upgrade_tracked(version: u32, object: &Map<String, Value>) -> Option<Migrated> {
     if version >= CURRENT_FORMAT {
         return None;
     }
     let mut value = Value::Object(object.clone());
-    let steps: [Step; 7] = [
-        (3, appearances),
-        (4, joint_flips),
-        (5, participants),
-        (6, xz_frame),
-        (28, two_sided_direction),
-        (40, feature_ids),
-        (51, second_follows_first),
-    ];
-    for (reaches, step) in steps {
-        if version < reaches {
-            step(&mut value);
-        }
+    let mut defaults = MigratedDefaults::default();
+    if version < 3 {
+        appearances(&mut value, &mut defaults.looks);
+    }
+    if version < 4 {
+        joint_flips(&mut value);
+    }
+    if version < 5 {
+        participants(&mut value, &mut defaults.participants);
+    }
+    if version < 6 {
+        xz_frame(&mut value);
+    }
+    if version < 28 {
+        two_sided_direction(&mut value);
+    }
+    if version < 40 {
+        feature_ids(&mut value);
+    }
+    if version < 51 {
+        second_follows_first(&mut value);
     }
     if version < 52 {
-        through_all_by_direction(&mut value);
+        through_all_by_direction(&mut value, &mut defaults.through_all_by_direction);
     }
     match value {
-        Value::Object(map) => Some(map),
+        Value::Object(object) => Some(Migrated { object, defaults }),
         _ => None,
     }
 }
 
-fn through_all_by_direction(value: &mut Value) {
+fn through_all_by_direction(value: &mut Value, migrated: &mut BTreeSet<u64>) {
     let Some(features) = value.get_mut("features").and_then(Value::as_array_mut) else {
         return;
     };
@@ -56,6 +84,7 @@ fn through_all_by_direction(value: &mut Value) {
         if feature.get("type").and_then(Value::as_str) != Some("extrude") {
             continue;
         }
+        let feature_id = feature.get("id").and_then(Value::as_u64);
         let Some(extent) = feature.get_mut("extent").and_then(Value::as_object_mut) else {
             continue;
         };
@@ -63,11 +92,14 @@ fn through_all_by_direction(value: &mut Value) {
             && extent.get("to").is_none_or(Value::is_null)
         {
             extent.insert("through_all_by_direction".to_owned(), Value::Bool(true));
+            if let Some(id) = feature_id {
+                migrated.insert(id);
+            }
         }
     }
 }
 
-fn appearances(value: &mut Value) {
+fn appearances(value: &mut Value, migrated: &mut BTreeSet<String>) {
     let Some(Value::Object(old)) = value.get("appearances") else {
         return;
     };
@@ -77,6 +109,7 @@ fn appearances(value: &mut Value) {
     let bodies: Map<String, Value> = old
         .iter()
         .map(|(name, color)| {
+            migrated.insert(name.clone());
             (
                 name.clone(),
                 json!({"name": "Custom", "color": color, "opacity": 1.0}),
@@ -103,7 +136,7 @@ fn joint_flips(value: &mut Value) {
     }
 }
 
-fn participants(value: &mut Value) {
+fn participants(value: &mut Value, migrated: &mut BTreeSet<u64>) {
     let has_components = value
         .get("components")
         .and_then(Value::as_array)
@@ -120,6 +153,9 @@ fn participants(value: &mut Value) {
                 && object.get("participants").is_none()
             {
                 object.insert("participants".to_owned(), json!(["*"]));
+                if let Some(id) = object.get("id").and_then(Value::as_u64) {
+                    migrated.insert(id);
+                }
             }
         }
     }
@@ -290,11 +326,12 @@ fn feature_ids(value: &mut Value) {
 mod tests {
     use super::*;
 
-    fn upgraded(version: u32, value: &Value) -> Value {
+    fn upgraded(version: u32, value: &Value) -> (Value, MigratedDefaults) {
         let Value::Object(object) = value else {
             panic!("an object");
         };
-        Value::Object(upgrade(version, object).unwrap())
+        let migrated = upgrade_tracked(version, object).unwrap();
+        (Value::Object(migrated.object), migrated.defaults)
     }
 
     #[test]
@@ -311,14 +348,19 @@ mod tests {
                 {"id": 3, "name": "Mid", "type": "construction_plane"},
                 {"id": 4, "name": "On", "type": "sketch",
                  "plane": {"type": "construction", "name": "MID"}},
-                {"id": 5, "name": "Copies", "type": "pattern", "features": ["Boss", "gone"]}
+                {"id": 5, "name": "Copies", "type": "pattern", "features": ["Boss", "gone"]},
+                {"id": 6, "name": "Thru", "type": "extrude",
+                 "extent": {"through_all": true, "direction": "positive"}}
             ]
         });
-        let old = upgraded(1, &design);
+        let (old, old_defaults) = upgraded(1, &design);
         assert_eq!(
             old["appearances"]["bodies"]["Body1"]["color"],
             json!([1, 2, 3])
         );
+        assert!(old_defaults.looks.contains("Body1"));
+        assert_eq!(old_defaults.participants, BTreeSet::from([2, 3, 5, 6]));
+        assert_eq!(old_defaults.through_all_by_direction, BTreeSet::from([6]));
         assert_eq!(
             old["assembly"]["joints"],
             json!([{"flip": true}, {"flip": true}])
@@ -333,7 +375,14 @@ mod tests {
             json!({"type": "construction", "feature": 3})
         );
         assert_eq!(old["features"][4]["features"], json!([2, 0]));
-        let later = upgraded(45, &design);
+        assert_eq!(
+            old["features"][5]["extent"]["through_all_by_direction"],
+            true
+        );
+        let (later, later_defaults) = upgraded(45, &design);
+        assert!(later_defaults.looks.is_empty());
+        assert!(later_defaults.participants.is_empty());
+        assert_eq!(later_defaults.through_all_by_direction, BTreeSet::from([6]));
         assert_eq!(later["features"][0]["plane"]["type"], "origin");
         assert_eq!(later["features"][1]["extent"]["direction"], "negative");
         assert_eq!(later["features"][1]["extent"]["second_follows_first"], true);

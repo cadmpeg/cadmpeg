@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural validation for detached CMS signatures in Part 21.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -33,25 +35,22 @@ pub(super) fn decode_payload(
 ) -> Result<Vec<u8>, ParseError> {
     let mut compact = Vec::new();
 
-    let mut at = payload.start;
+    let mut at: usize = payload.start;
     while at < payload.end {
-        if input[at].is_ascii_control() || input[at] == b' ' {
-            at += 1;
-            continue;
+        let (next, _) = cadmpeg_ir::part21::lex::skip_signature_trivia(input, at, payload.end)
+            .map_err(|(offset, message)| ParseError::Syntax {
+                offset,
+                message: message.into(),
+            })?;
+        at = next;
+        if at >= payload.end {
+            break;
         }
-        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
-            if end <= payload.end {
-                at = end;
-                continue;
-            }
-        }
-        if let Some(Ok(end)) = cadmpeg_ir::part21::lex::comment_end(input, at, payload.end, false) {
-            at = end;
-            continue;
-        }
-
         compact.push(input[at]);
-        at += 1;
+        at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
+            offset: payload.start,
+            message: "SIGNATURE cursor overflow".into(),
+        })?;
     }
     let estimate = base64::decoded_len_estimate(compact.len());
 
@@ -144,7 +143,7 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
     fn take_header(&mut self) -> Result<(u8, BerLen), SigErr> {
         let tag = self.take_tag_octet()?;
         let first_length = *self.input.get(self.at).ok_or("missing BER length")?;
-        self.at += 1;
+        self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
         if first_length == 0x80 {
             if tag & 0x20 == 0 {
                 return Err("indefinite length on primitive CMS value".into());
@@ -172,15 +171,16 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
     }
 
     fn take_tag_octet(&mut self) -> Result<u8, SigErr> {
+        const TAG_OCTET_LIMIT: usize = std::mem::size_of::<usize>() * 8;
         let tag = *self.input.get(self.at).ok_or("missing BER tag")?;
-        self.at += 1;
+        self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
         if tag & 0x1f == 0x1f {
-            let mut octets = 0;
+            let mut octets = 0_usize;
             loop {
                 let byte = *self.input.get(self.at).ok_or("truncated BER tag")?;
-                self.at += 1;
-                octets += 1;
-                if octets > std::mem::size_of::<usize>() * 8 {
+                self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
+                octets = octets.checked_add(1).ok_or("BER tag is too long")?;
+                if octets > TAG_OCTET_LIMIT {
                     return Err("BER tag is too long".into());
                 }
                 if byte & 0x80 == 0 {

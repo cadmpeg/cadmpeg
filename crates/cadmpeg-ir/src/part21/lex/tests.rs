@@ -223,23 +223,44 @@ fn comment_delimiters_ignore_embedded_control_bytes() {
 
 #[test]
 fn metadata_mode_recovers_closed_malformed_enumeration() {
-    let source = b".USER-DEFINED.,1";
-    let tokens = with_service_context(source, |bytes, ctx| {
-        let mut lexer = Lexer::new(bytes, ctx);
-        lexer.set_literal_admission(super::LiteralAdmission::Metadata);
-        let mut tokens = Vec::new();
-        while let Some(token) = lexer.next_token()? {
-            tokens.push(token);
-        }
-        Ok::<_, super::LexError>(tokens)
-    })
-    .expect("metadata enumeration recovery");
+    for source in [
+        b".USER-DEFINED.,1".as_slice(),
+        b".USER DEFINED.,1".as_slice(),
+        b".A/B.,1".as_slice(),
+    ] {
+        let tokens = with_service_context(source, |bytes, ctx| {
+            let mut lexer = Lexer::new(bytes, ctx);
+            lexer.set_literal_admission(super::LiteralAdmission::Metadata);
+            let mut tokens = Vec::new();
+            while let Some(token) = lexer.next_token()? {
+                tokens.push(token);
+            }
+            Ok::<_, super::LexError>(tokens)
+        })
+        .expect("metadata enumeration recovery");
+        assert_eq!(
+            tokens.iter().map(|token| &token.kind).collect::<Vec<_>>(),
+            vec![
+                &TokenKind::UninterpretedLiteral(Cause::Unreadable),
+                &TokenKind::Comma,
+                &TokenKind::Integer(1),
+            ],
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn comment_end_handles_long_control_run_without_blowup() {
+    let mut input = b"/*".to_vec();
+    input.resize(2 + 50_000, b'\n');
     assert_eq!(
-        tokens.iter().map(|token| &token.kind).collect::<Vec<_>>(),
-        vec![
-            &TokenKind::UninterpretedLiteral(Cause::Unreadable),
-            &TokenKind::Comma,
-            &TokenKind::Integer(1),
-        ]
+        super::comment_end(&input, 0, input.len(), false),
+        Some(Err(0))
+    );
+    input.extend_from_slice(b"*\n/");
+    assert_eq!(
+        super::comment_end(&input, 0, input.len(), false),
+        Some(Ok(input.len()))
     );
 }

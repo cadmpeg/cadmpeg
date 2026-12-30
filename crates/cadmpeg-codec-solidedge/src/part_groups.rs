@@ -3,6 +3,8 @@
 //! (`docs/formats/solidedge.md` §4.2): pattern groups that list the parts
 //! they hold, and mirror groups that list the parts they created.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 

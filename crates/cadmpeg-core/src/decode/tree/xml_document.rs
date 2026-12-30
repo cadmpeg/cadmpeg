@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
@@ -77,10 +78,10 @@ impl<'input> XmlDocument<'input> {
         let position = |offset: usize| {
             if offset <= at {
                 offset
-            } else if offset < at + inserted {
+            } else if at.checked_add(inserted).is_none_or(|end| offset < end) {
                 at
             } else {
-                offset - inserted
+                offset.abs_diff(inserted)
             }
         };
         position(range.start)..position(range.end)

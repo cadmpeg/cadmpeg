@@ -6,6 +6,8 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use cadmpeg_core::decode::index_from_u32;
@@ -152,7 +154,7 @@ impl SectionArc {
         let width = if turn {
             TAU
         } else {
-            (high - low).rem_euclid(TAU)
+            f64::rem_euclid(high - low, TAU)
         };
         Self { low, width }
     }
@@ -168,7 +170,7 @@ impl SectionArc {
         if self.width == TAU {
             return Some([0.0, TAU]);
         }
-        let low = (self.low - start).rem_euclid(TAU);
+        let low = f64::rem_euclid(self.low - start, TAU);
         let high = low + self.width;
         (high <= TAU + Self::ROUNDING).then_some([low, high.min(TAU)])
     }

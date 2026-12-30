@@ -2,6 +2,8 @@
 //! The constraints between the components of a product
 //! (`docs/formats/catia.md` §3.7.6 to §3.7.8).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -301,8 +303,17 @@ pub(super) fn read(
     for connection in connections {
         match reader.constraint(connection)? {
             Some(constraint) => constraints.stated.push(constraint),
-            None if reader.is_feature_input(connection) => constraints.feature_inputs += 1,
-            None => constraints.unread += 1,
+            None if reader.is_feature_input(connection) => {
+                constraints.feature_inputs =
+                    constraints.feature_inputs.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("CATIA product feature input count overflow")
+                    })?;
+            }
+            None => {
+                constraints.unread = constraints.unread.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("CATIA product unread constraint count overflow")
+                })?;
+            }
         }
     }
     Ok(constraints)

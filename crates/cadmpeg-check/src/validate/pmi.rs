@@ -22,19 +22,12 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::report::check::Ruled;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 use nominals::BoundParameters;
 use std::collections::BTreeSet;
 
 fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
-    record_finding(
-        findings,
-        Check::Pmi,
-        Severity::Error,
-        Some(annotation),
-        message,
-    );
+    crate::validate::record_error(findings, Check::Pmi, annotation, message);
 }
 
 pub(super) fn check_pmi(

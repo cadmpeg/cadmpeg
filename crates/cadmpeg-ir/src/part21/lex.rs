@@ -174,22 +174,74 @@ pub fn comment_end(
     limit: usize,
     draft: bool,
 ) -> Option<Result<usize, usize>> {
-    let slice = &input[..limit];
+    let slice = input.get(..limit)?;
     let (mut cursor, close) = if let Some(after) = match_exact_ignoring_controls(slice, at, b"/*") {
-        (after, b"*/".as_slice())
+        (after, b"*/")
     } else if draft {
         let after = match_exact_ignoring_controls(slice, at, b"!*")?;
-        (after, b"*!".as_slice())
+        (after, b"*!")
     } else {
         return None;
     };
-    while cursor < limit {
-        if let Some(end) = match_exact_ignoring_controls(slice, cursor, close) {
-            return Some(Ok(end));
-        }
+    let mut saw_first = false;
+    while let Some(&byte) = slice.get(cursor) {
         cursor += 1;
+        if byte.is_ascii_control() {
+            continue;
+        }
+        if saw_first && byte == close[1] {
+            return Some(Ok(cursor));
+        }
+        saw_first = byte == close[0];
     }
     Some(Err(at))
+}
+
+/// Advances past Part 21 signature trivia (ASCII control octets, spaces,
+/// print controls, and `/*...*/` comments) starting at `at` within `..end`.
+///
+/// Returns `Ok((next, saw_separator))` where `saw_separator` is true when a
+/// space, print control, or comment was skipped.
+///
+/// # Errors
+///
+/// Returns `(offset, message)` when a comment is unterminated or a print
+/// control crosses `end`.
+pub fn skip_signature_trivia(
+    input: &[u8],
+    mut at: usize,
+    end: usize,
+) -> Result<(usize, bool), (usize, &'static str)> {
+    let mut saw_separator = false;
+    while at < end {
+        let Some(&byte) = input.get(at) else {
+            break;
+        };
+        if byte.is_ascii_control() {
+            at += 1;
+            continue;
+        }
+        if byte == b' ' {
+            saw_separator = true;
+            at += 1;
+            continue;
+        }
+        if let Some(separator_end) = print_control_end(input, at) {
+            if separator_end > end {
+                return Err((at, "invalid SIGNATURE base64 character"));
+            }
+            saw_separator = true;
+            at = separator_end;
+            continue;
+        }
+        if let Some(comment) = comment_end(input, at, end, false) {
+            at = comment.map_err(|start| (start, "unterminated comment"))?;
+            saw_separator = true;
+            continue;
+        }
+        break;
+    }
+    Ok((at, saw_separator))
 }
 
 /// Why a Base64 text fails structural validation.
@@ -504,38 +556,19 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     fn validate_signature_payload(&self, start: usize, end: usize) -> Result<(), LexError> {
         let mut check = Base64Check::default();
         let mut trailing_separator = false;
-        let mut relative = 0;
-        while relative < end - start {
-            let offset = start + relative;
-            let byte = self.input[offset];
-            if byte.is_ascii_control() {
-                relative += 1;
-                continue;
-            }
-            if byte == b' ' {
-                trailing_separator |= check.saw_content;
-                relative += 1;
-                continue;
-            }
-            if let Some(separator_end) = self.print_control_end(offset) {
-                if separator_end > end {
-                    return Err(Self::error(offset, "invalid SIGNATURE base64 character"));
-                }
-                trailing_separator |= check.saw_content;
-                relative = separator_end - start;
-                continue;
-            }
-            if let Some(comment) = comment_end(self.input, offset, end, false) {
-                let comment_end = comment
-                    .map_err(|comment_start| Self::error(comment_start, "unterminated comment"))?;
-                trailing_separator |= check.saw_content;
-                relative = comment_end - start;
+        let mut offset = start;
+        while offset < end {
+            let (next, saw_separator) = skip_signature_trivia(self.input, offset, end)
+                .map_err(|(at, message)| Self::error(at, message))?;
+            if next > offset {
+                trailing_separator |= check.saw_content && saw_separator;
+                offset = next;
                 continue;
             }
             if trailing_separator {
                 return Err(Self::error(offset, "invalid SIGNATURE base64 character"));
             }
-            if let Err(error) = check.push(byte) {
+            if let Err(error) = check.push(self.input[offset]) {
                 return Err(Self::error(
                     offset,
                     match error {
@@ -544,7 +577,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                     },
                 ));
             }
-            relative += 1;
+            offset += 1;
         }
         check.finish().map_err(|error| match error {
             Base64Error::Empty => Self::error(start, "SIGNATURE section has empty base64 content"),
@@ -828,13 +861,27 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                     self.at = end + 1;
                     return Ok(TokenKind::UninterpretedLiteral(error.cause));
                 }
-                if byte.is_ascii_control()
-                    || byte.is_ascii_alphanumeric()
-                    || matches!(byte, b'_' | b'-')
-                {
-                    continue;
+                if matches!(
+                    byte,
+                    b';' | b'('
+                        | b')'
+                        | b','
+                        | b'\''
+                        | b'"'
+                        | b'<'
+                        | b'>'
+                        | b'='
+                        | b'{'
+                        | b'}'
+                        | b':'
+                        | b'#'
+                        | b'@'
+                        | b'!'
+                        | b'*'
+                        | b'$'
+                ) {
+                    break;
                 }
-                break;
             }
             Err(error)
         })

@@ -2,6 +2,8 @@
 //! The instance definitions that no instance reference names, as product
 //! definitions that stand at no place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
 use cadmpeg_check::checkpoint::ModelCheckpoint;

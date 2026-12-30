@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded inflate steps with admission before output production.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{ScanBudget, StopReason};
 use crate::decode::scan_budget::RetainedLease;
@@ -54,11 +55,22 @@ impl ScanBudget<'_> {
             let status = decoder
                 .decompress(bytes, &mut chunk[..capacity], FlushDecompress::None)
                 .map_err(|error| StopReason::Malformed(error.to_string()))?;
-            let consumed = usize::try_from(decoder.total_in() - before_in)
-                .map_err(|_| StopReason::SourceBytes)?;
-            let produced = usize::try_from(decoder.total_out() - before_out)
-                .map_err(|_| StopReason::ExpandedBytes)?;
-            self.release_expansion(u64_from_index(capacity - produced));
+            let consumed = decoder
+                .total_in()
+                .checked_sub(before_in)
+                .ok_or_else(|| StopReason::Malformed("DEFLATE input counter went backwards".into()))
+                .and_then(|delta| usize::try_from(delta).map_err(|_| StopReason::SourceBytes))?;
+            let produced = decoder
+                .total_out()
+                .checked_sub(before_out)
+                .ok_or_else(|| {
+                    StopReason::Malformed("DEFLATE output counter went backwards".into())
+                })
+                .and_then(|delta| usize::try_from(delta).map_err(|_| StopReason::ExpandedBytes))?;
+            let unused = capacity
+                .checked_sub(produced)
+                .ok_or(StopReason::ExpandedBytes)?;
+            self.release_expansion(u64_from_index(unused));
             input.req_take(consumed)?;
             output
                 .try_reserve(produced)
@@ -72,7 +84,7 @@ impl ScanBudget<'_> {
             };
             let kept = u64_from_index(produced);
             step.keep(kept);
-            output_lease.adopt(kept);
+            output_lease.adopt(kept)?;
             drop(step);
             if let Some(total_in) = total_in {
                 output_lease.keep_all();

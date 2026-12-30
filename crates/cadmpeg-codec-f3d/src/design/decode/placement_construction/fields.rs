@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference};
@@ -17,7 +19,7 @@ pub(super) struct ReferenceListSpan<'a> {
     bytes: View<'a>,
 }
 
-type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
+pub(super) type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
 
 fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
     Located::read(view, View::u8)

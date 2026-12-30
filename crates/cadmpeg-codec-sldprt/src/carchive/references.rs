@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The counted lists of references that the feature objects of a stream hold.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reader::{Reader, WalkedEntity};
 
 pub(super) const WRAPPER_SUFFIX: &str = "Ref_w";
@@ -50,7 +52,10 @@ pub(super) fn lists(reader: &Reader<'_>) -> Vec<ReferenceList> {
         if let Some(items) = &mut list.items {
             items.push(entity);
         }
-        *left -= 1;
+        let Some(next) = left.checked_sub(1_usize) else {
+            break;
+        };
+        *left = next;
         if *left == 0 {
             lists.extend(open.take().map(|(list, _)| list));
         }

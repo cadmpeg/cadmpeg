@@ -2,6 +2,8 @@
 //! Deterministic tolerance-based edge splitting, face sewing, and solid shell
 //! orientation for decoded IGES trimmed and bounded surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
 use cadmpeg_check::draft::ModelDraft;
@@ -44,6 +46,7 @@ use track::{
 
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
+const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
@@ -71,7 +74,7 @@ pub(super) enum SewnGroup<'entry> {
         body_id: BodyId,
         faces: Vec<&'entry DirectoryEntry>,
         draft: ModelDraft,
-        sheet_fallback: Option<Box<ModelDraft>>,
+        sheet_fallback: bool,
         derivations: Vec<BoundaryVertexDerivation>,
         dependencies: Vec<u32>,
         fallback_singles: Vec<StagedTrimmedFace<'entry>>,
@@ -436,13 +439,11 @@ fn collect_c0_kink_points(
         }
         let knots = nurbs.knots();
         let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
-        let mut idx = 0;
-        while idx < knots.len() {
-            let knot = knots[idx];
-            let mut mult = 1;
-            while idx + mult < knots.len() && knots[idx + mult] == knot {
-                mult += 1;
-            }
+        let mut idx: usize = 0;
+        while let Some(&knot) = knots.get(idx) {
+            let mult = knots.get(idx..).map_or(1_usize, |rest| {
+                rest.iter().take_while(|&&k| k == knot).count()
+            });
             if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
                 let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
                 if dt > 0.0 {
@@ -471,7 +472,10 @@ fn collect_c0_kink_points(
                     }
                 }
             }
-            idx += mult;
+            let Some(next_idx) = idx.checked_add(mult) else {
+                break;
+            };
+            idx = next_idx;
         }
     }
     Ok(candidates)
@@ -697,10 +701,16 @@ impl EdgeSplit {
         let curve = edge.carrier.curve().zip(edge.carrier.param_range());
         let curve = curve.map(|(curve, range)| (curve, range.get()));
         let last = self.stops.len();
-        let parameter = |index: usize, range: [f64; 2]| match index {
-            0 => range[0],
-            index if index > last => range[1],
-            index => self.stops[index - 1].0,
+        let parameter = |index: usize, range: [f64; 2]| -> Result<f64, CodecError> {
+            match index {
+                0 => Ok(range[0]),
+                index if index > last => Ok(range[1]),
+                index => index
+                    .checked_sub(1)
+                    .and_then(|stop| self.stops.get(stop))
+                    .map(|&(param, _)| param)
+                    .ok_or_else(|| CodecError::malformed("edge split stop index out of bounds")),
+            }
         };
         let reversed = coedge.sense == Sense::Reversed;
         let mut slices = self.slices;
@@ -708,14 +718,20 @@ impl EdgeSplit {
             slices.reverse();
         }
         let mut slices = slices.into_iter();
-        let mut parts = Vec::with_capacity(last + 1);
+        let part_cap = last
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("edge split part count overflows usize"))?;
+        let mut parts = Vec::with_capacity(part_cap);
         for (index, vertices) in break_vertices.windows(2).enumerate() {
             let stem = stem.slot(index);
             let edge_id = crate::ids::edge(&stem);
             let coedge_id = crate::ids::coedge(&stem);
             let carrier = match curve {
                 Some((curve, range)) => {
-                    let part = [index, index + 1].map(|index| parameter(index, range));
+                    let next_index = index
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("edge split index overflows usize"))?;
+                    let part = [parameter(index, range)?, parameter(next_index, range)?];
                     EdgeCarrier::new(Some(curve.clone()), Some(part))
                         .map_err(|e| CodecError::malformed(e.to_string()))?
                 }
@@ -751,7 +767,11 @@ impl EdgeSplit {
 
         if let Some(lp) = ws.loops.get_mut(&coedge.owner_loop) {
             if let LoopBoundary::Ring(ring) = &lp.boundary {
-                let mut updated = Vec::with_capacity(ring.coedges().len() + last);
+                let updated_cap =
+                    ring.coedges().len().checked_add(last).ok_or_else(|| {
+                        CodecError::malformed("loop coedge count overflows usize")
+                    })?;
+                let mut updated = Vec::with_capacity(updated_cap);
                 for existing in ring.coedges() {
                     if *existing == coedge.id {
                         updated.extend(parts.iter().cloned());
@@ -833,10 +853,18 @@ fn partition_pcurves(
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
         return Ok(None);
     };
-    let end = (segments.len() - 1, last.range[1]);
+    let last_segment = segments
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| CodecError::malformed("pcurve segment list is empty"))?;
+    let end = (last_segment, last.range[1]);
     let mut previous = (0, first.range[0]);
     let mut placed = Vec::with_capacity(stops.len());
-    let mut slices = Vec::with_capacity(stops.len() + 1);
+    let slice_cap = stops
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("pcurve slice count overflows usize"))?;
+    let mut slices = Vec::with_capacity(slice_cap);
     for stop in stops {
         let place =
             place_on_pcurves(carrier, ctx, &segments, previous, stop, tol)?.filter(|&place| {
@@ -932,7 +960,8 @@ fn pcurves_between(
     to: (usize, f64),
 ) -> Vec<PcurveUse> {
     let mut uses = Vec::new();
-    for (index, segment) in segments.iter().enumerate().take(to.0 + 1).skip(from.0) {
+    let end_idx = to.0.checked_add(1).unwrap_or(segments.len());
+    for (index, segment) in segments.iter().enumerate().take(end_idx).skip(from.0) {
         let start = if index == from.0 {
             from.1
         } else {
@@ -1001,7 +1030,7 @@ fn sample_edge_descriptor(
     else {
         return Ok(None);
     };
-    let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let mut samples = Vec::with_capacity(EDGE_SAMPLE_POINTS);
     for step in 0..=EDGE_SAMPLES {
         let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
         let Some(point) = track.point(ctx, track.parameter(fraction))? else {
@@ -1067,7 +1096,10 @@ fn match_and_merge_edges(
     let matches = ctx.try_map_chunks(&places, EDGE_SAMPLE_CHUNK, |ctx, &i| {
         let edge = &descs[i];
         let mut matches = Vec::new();
-        for (j, other) in descs.iter().enumerate().skip(i + 1) {
+        let Some(start) = i.checked_add(1) else {
+            return Ok::<_, CodecError>(matches);
+        };
+        for (j, other) in descs.iter().enumerate().skip(start) {
             if other.aabb_min[0] - other.tol > edge.aabb_max[0] + edge.tol {
                 break;
             }
@@ -1254,7 +1286,31 @@ fn match_and_merge_edges(
     }
     v_ids.clear();
 
-    for merge in &merges {
+    let deviations: Vec<Option<f64>> = ctx
+        .try_map_chunks(&merges, EDGE_SAMPLE_CHUNK, |fork_ctx, merge| {
+            let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge) else {
+                return Ok::<_, CodecError>(None);
+            };
+            let Some(ce_drop_id) = ws.coedge_by_edge.get(&merge.drop_edge) else {
+                return Ok::<_, CodecError>(None);
+            };
+            measure_shared_edge_deviation(
+                ws,
+                &merge.keep_edge,
+                ce_keep_id,
+                ce_drop_id,
+                merge.opposite_dir,
+                carrier_index,
+                fork_ctx,
+            )
+            .map(Some)
+        })?
+        .collect();
+
+    for (merge, deviation) in merges.iter().zip(deviations) {
+        let Some(deviation) = deviation else {
+            continue;
+        };
         let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge).cloned() else {
             continue;
         };
@@ -1276,14 +1332,6 @@ fn match_and_merge_edges(
             .get(&merge.drop_edge)
             .and_then(|e| e.tolerance)
             .map_or(0.0, PositiveLength::get);
-        let deviation = measure_shared_edge_deviation(
-            ws,
-            &merge.keep_edge,
-            &ce_keep_id,
-            &ce_drop_id,
-            carrier_index,
-            ctx,
-        )?;
         if let Some(keep_edge) = ws.edges.get_mut(&merge.keep_edge) {
             let cur_tol = keep_edge.tolerance.map_or(0.0, PositiveLength::get);
             let combined = cur_tol
@@ -1304,6 +1352,7 @@ fn measure_shared_edge_deviation(
     edge_id: &EdgeId,
     ce_a_id: &CoedgeId,
     ce_b_id: &CoedgeId,
+    flip_b: bool,
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<f64, CodecError> {
@@ -1333,7 +1382,7 @@ fn measure_shared_edge_deviation(
             }
         }
     }
-    for ce_id in [ce_a_id, ce_b_id] {
+    for (ce_id, flip) in [(ce_a_id, false), (ce_b_id, flip_b)] {
         let Some(ce) = ws.coedges.get(ce_id) else {
             continue;
         };
@@ -1346,7 +1395,8 @@ fn measure_shared_edge_deviation(
         let Some(carrier) = ws.face_carrier(carrier_index, face_idx) else {
             continue;
         };
-        let reversed = ce.sense == Sense::Reversed;
+        let sense = if flip { ce.sense.reversed() } else { ce.sense };
+        let reversed = sense == Sense::Reversed;
         let ends = [
             (ce.pcurves.first(), reversed),
             (ce.pcurves.last(), !reversed),
@@ -1497,17 +1547,7 @@ fn build_multi_group<'entry>(
         },
         ctx,
     )?;
-    let sheet_fallback = if is_solid {
-        Some(Box::new(assemble_component_draft(
-            ws,
-            component,
-            &anchor_stem,
-            BodyKind::Sheet,
-            ctx,
-        )?))
-    } else {
-        None
-    };
+    let sheet_fallback = is_solid;
 
     let mut faces = Vec::with_capacity(component.len());
     let mut derivations_by_vertex: BTreeMap<VertexId, BoundaryVertexDerivation> = BTreeMap::new();
@@ -1640,66 +1680,85 @@ fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
 /// The volume that the faces of `component`, a closed shell, enclose: positive
 /// where their loops run counterclockwise seen from outside. `None` where the
 /// faces state none.
+type FaceVolumeSample = (Vec<Vec<Point3>>, Option<Point3>);
+
 fn component_signed_volume(
     ws: &SewingWorkspace<'_>,
     component: &[usize],
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let mut volume = ShellVolume::default();
-    for &f_idx in component {
-        let mut loop_polylines = Vec::new();
-        let mut middles = Vec::new();
+    let face_data: Vec<Option<FaceVolumeSample>> = ctx
+        .try_map_chunks(component, EDGE_SAMPLE_CHUNK, |fork_ctx, &f_idx| {
+            let mut loop_polylines = Vec::new();
+            let mut middles = Vec::new();
 
-        for lp_id in &ws.face_slots[f_idx].loop_ids {
-            let Some(lp) = ws.loops.get(lp_id) else {
-                return Ok(None);
-            };
-            let LoopBoundary::Ring(ring) = &lp.boundary else {
-                return Ok(None);
-            };
-            let mut poly = Vec::new();
-            for ce_id in ring.coedges() {
-                let ce = &ws.coedges[ce_id];
-                let edge = &ws.edges[&ce.edge];
-                let Some(track) = ws.edge_track(carrier_index, edge, ce)? else {
+            for lp_id in &ws.face_slots[f_idx].loop_ids {
+                let Some(lp) = ws.loops.get(lp_id) else {
+                    return Ok::<_, CodecError>(None);
+                };
+                let LoopBoundary::Ring(ring) = &lp.boundary else {
                     return Ok(None);
                 };
-                for step in 0..EDGE_SAMPLES {
-                    let step = match ce.sense {
-                        Sense::Forward => step,
-                        Sense::Reversed => EDGE_SAMPLES - step,
-                    };
-                    let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
-                    let Some(pt) = track.point(ctx, track.parameter(fraction))? else {
+                let mut poly = Vec::new();
+                for ce_id in ring.coedges() {
+                    let ce = &ws.coedges[ce_id];
+                    let edge = &ws.edges[&ce.edge];
+                    let Some(track) = ws.edge_track(carrier_index, edge, ce)? else {
                         return Ok(None);
                     };
-                    poly.push(pt);
-                }
-                for pu in &ce.pcurves {
-                    if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([u0, u1]) = pc.range_of(pu) {
-                            let um = 0.5 * (u0 + u1);
-                            if let Some(uv) =
-                                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pc.geometry, um),
-                                )?)?
-                            {
-                                middles.push(uv.get());
+                    for step in 0..EDGE_SAMPLES {
+                        let step = match ce.sense {
+                            Sense::Forward => step,
+                            Sense::Reversed => EDGE_SAMPLES.checked_sub(step).ok_or_else(|| {
+                                CodecError::malformed("edge sample step exceeds EDGE_SAMPLES")
+                            })?,
+                        };
+                        let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
+                        let Some(pt) = track.point(fork_ctx, track.parameter(fraction))? else {
+                            return Ok(None);
+                        };
+                        poly.push(pt);
+                    }
+                    for pu in &ce.pcurves {
+                        if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
+                            if let Some([u0, u1]) = pc.range_of(pu) {
+                                let um = 0.5 * (u0 + u1);
+                                if let Some(uv) =
+                                    finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                                        cadmpeg_ir::eval::decode::pcurve_uv(
+                                            fork_ctx,
+                                            &pc.geometry,
+                                            um,
+                                        ),
+                                    )?)?
+                                {
+                                    middles.push(uv.get());
+                                }
                             }
                         }
                     }
                 }
+                loop_polylines.push(poly);
             }
-            loop_polylines.push(poly);
-        }
 
-        let inside = match mean_chart_point(&middles) {
-            Some(uv) => match ws.face_carrier(carrier_index, f_idx) {
-                Some(carrier) => carrier.point(ctx, [uv.u, uv.v])?.map(FinitePoint3::get),
-                None => None,
-            },
-            None => inside_curved_face(ws, f_idx, &loop_polylines, carrier_index, ctx)?,
+            let inside = match mean_chart_point(&middles) {
+                Some(uv) => match ws.face_carrier(carrier_index, f_idx) {
+                    Some(carrier) => carrier
+                        .point(fork_ctx, [uv.u, uv.v])?
+                        .map(FinitePoint3::get),
+                    None => None,
+                },
+                None => inside_curved_face(ws, f_idx, &loop_polylines, carrier_index, fork_ctx)?,
+            };
+            Ok(Some((loop_polylines, inside)))
+        })?
+        .collect();
+
+    let mut volume = ShellVolume::default();
+    for entry in face_data {
+        let Some((loop_polylines, inside)) = entry else {
+            return Ok(None);
         };
         if volume.add_face(&loop_polylines, inside).is_none() {
             return Ok(None);

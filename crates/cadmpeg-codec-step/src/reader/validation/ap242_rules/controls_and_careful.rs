@@ -6,6 +6,7 @@
 //! - Known-source property qualifying name scope (0, 1, 2 scopes + sibling)
 //! - Duplicate language assignment on `(item, attribute_name, language/class)`
 //! - Centre-of-mass representation with a single `CARTESIAN_POINT`
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -382,7 +383,7 @@ pub(super) fn check_duplicate_language_assignment(
 
     for entity in entities {
         for assign_id in sorted_entity_ids(exchange, entity) {
-            total_records += 1;
+            total_records = total_records.checked_add(1).unwrap_or(total_records);
             let Some(record) = exchange.records().get(assign_id) else {
                 continue;
             };

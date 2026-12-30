@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The record header every design entity carries: module and base-type tags, segment types and the feature timeline.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -365,18 +366,29 @@ impl DesignTimelineFrame {
         let items = items
             .into_iter()
             .enumerate()
-            .map(|(index, item)| Located {
-                value: item.value,
-                offset: byte_offset + 35 + u64_from_index(index) * 11,
+            .map(|(index, item)| {
+                let offset = u64_from_index(index)
+                    .checked_mul(11)
+                    .and_then(|delta| delta.checked_add(35))
+                    .and_then(|delta| byte_offset.checked_add(delta))
+                    .ok_or("timeline item offset overflows")?;
+                Ok(Located {
+                    value: item.value,
+                    offset,
+                })
             })
-            .collect::<Vec<_>>();
-        Self::new(
-            byte_offset,
-            34 + u64_from_index(items.len()) * 11,
-            byte_offset + 20,
-            byte_offset + 30,
-            items,
-        )
+            .collect::<Result<Vec<_>, String>>()?;
+        let frame_length = u64_from_index(items.len())
+            .checked_mul(11)
+            .and_then(|delta| delta.checked_add(34))
+            .ok_or("timeline frame length overflows")?;
+        let count_offset = byte_offset
+            .checked_add(20)
+            .ok_or("timeline count offset overflows")?;
+        let first_offset = byte_offset
+            .checked_add(30)
+            .ok_or("timeline first offset overflows")?;
+        Self::new(byte_offset, frame_length, count_offset, first_offset, items)
     }
 }
 

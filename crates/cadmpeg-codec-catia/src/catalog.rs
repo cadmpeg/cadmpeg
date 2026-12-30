@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed CATIA `7C02` UTF-8 string catalogs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
@@ -46,13 +48,15 @@ pub(crate) fn parse(bytes: &[u8]) -> CatalogScan {
         .len()
         .checked_mul(MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE)
         .unwrap_or(bytes.len());
-    let mut bounded_candidates = 0;
+    let mut bounded_candidates = 0_usize;
     let catalogs = blocks(bytes, 0x02, 0, |frame| {
         match parse_candidate(bytes, frame, &mut walk_allowance) {
             Candidate::Catalog(catalog) => Some(catalog),
             Candidate::Rejected => None,
             Candidate::Bounded => {
-                bounded_candidates += 1;
+                if let Some(next) = bounded_candidates.checked_add(1) {
+                    bounded_candidates = next;
+                }
                 None
             }
         }
@@ -80,18 +84,25 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
         let Some((value_len, header_len)) = entry_header(bytes, at) else {
             return Candidate::Rejected;
         };
-        let Some(next) = at
-            .checked_add(header_len)
-            .and_then(|value_start| value_start.checked_add(value_len))
+        let Some(value_start) = at.checked_add(header_len) else {
+            return Candidate::Rejected;
+        };
+        let Some(next) = value_start
+            .checked_add(value_len)
             .filter(|next| *next <= end)
         else {
             return Candidate::Rejected;
         };
-        let Some(remaining) = allowance.checked_sub(next - at) else {
+        let Some(span) = next.checked_sub(at) else {
+            return Candidate::Rejected;
+        };
+        let Some(remaining) = allowance.checked_sub(span) else {
             return Candidate::Bounded;
         };
         *allowance = remaining;
-        let raw = &bytes[at + header_len..next];
+        let Some(raw) = bytes.get(value_start..next) else {
+            return Candidate::Rejected;
+        };
         if !prefix_entry(&mut opening, ordinal, raw) {
             return Candidate::Rejected;
         }
@@ -111,9 +122,12 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
     if at != end || entries.len() < prefix_len {
         return Candidate::Rejected;
     }
+    let Some(total_len) = end.checked_sub(pos) else {
+        return Candidate::Rejected;
+    };
     Candidate::Catalog(Catalog {
         pos,
-        total_len: end - pos,
+        total_len,
         entries: entries
             .into_iter()
             .map(|(ordinal, pos, value)| CatalogEntry {
@@ -149,14 +163,17 @@ fn entry_run(bytes: &[u8], frame: &Range<usize>) -> Option<(usize, usize)> {
     if frame.len() < 8 {
         return None;
     }
-    let (declared_count, at) = compact_atom(bytes, frame.start + 6)?;
+    let (declared_count, at) = compact_atom(bytes, frame.start.checked_add(6)?)?;
     let entry_count = usize::try_from(declared_count.checked_sub(1)?).ok()?;
     (entry_count <= frame.end.checked_sub(at)?).then_some((entry_count, at))
 }
 
 fn entry_header(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     match *bytes.get(at)? {
-        0 => Some((usize::try_from(View::u32_le_at(bytes, at + 1)?).ok()?, 5)),
+        0 => Some((
+            usize::try_from(View::u32_le_at(bytes, at.checked_add(1)?)?).ok()?,
+            5,
+        )),
         len => Some((usize::from(len).checked_sub(1)?, 1)),
     }
 }

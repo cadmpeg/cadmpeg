@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited parameter or feature.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
@@ -483,7 +485,9 @@ impl Patcher<'_> {
                     continue;
                 };
                 let payload = &mut self.native.feature_input_lanes[lane].native_payload;
-                let stored = payload.get_mut(field..field + 2);
+                let stored = field
+                    .checked_add(2)
+                    .and_then(|end| payload.get_mut(field..end));
                 if let Some(stored) =
                     stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
                 {
@@ -524,8 +528,14 @@ pub(super) fn write_scalar(
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
         .map_err(|_| CodecError::Malformed("SLDPRT scalar offset exceeds address space".into()))?;
+    let end = offset.checked_add(8).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "SLDPRT scalar {} offset overflows address space",
+            scalar.id
+        ))
+    })?;
     lane.native_payload
-        .get_mut(offset..offset + 8)
+        .get_mut(offset..end)
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "SLDPRT scalar {} lies outside its payload",
@@ -591,8 +601,13 @@ fn feature_input_renames(
             .iter()
             .filter(|class| class.name == *input_class)
         {
-            let name_offset =
-                class.offset + 6 + cadmpeg_core::decode::u64_from_index(class.name.len());
+            let name_offset = class
+                .offset
+                .checked_add(6)
+                .and_then(|at| {
+                    at.checked_add(cadmpeg_core::decode::u64_from_index(class.name.len()))
+                })
+                .ok_or_else(|| CodecError::Malformed("SLDPRT class name offset overflow".into()))?;
             if let Some((name_index, _)) = lane
                 .names
                 .iter()

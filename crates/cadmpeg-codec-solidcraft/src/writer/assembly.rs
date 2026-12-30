@@ -632,7 +632,7 @@ pub(super) fn joint_record(
 /// The looks that the document states, and what stays behind.
 pub(super) struct Appearances {
     pub record: Value,
-    pub loss: Option<LossNote>,
+    pub losses: Vec<LossNote>,
     pub coverage: ArenaDisposition,
 }
 
@@ -653,7 +653,12 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     // Whether the written look of the record says all that is bound to it.
     let says_all = |bindings: &[&AppearanceBinding]| match bindings {
         [] => true,
-        [only] => display.shows(only) && only.channels.is_empty() && only.visible.is_none(),
+        [only] => {
+            display.shows(only)
+                && only.channels.is_empty()
+                && only.visible.is_none()
+                && only.precedence.is_none()
+        }
         _ => false,
     };
     let mut bindings = 0;
@@ -696,27 +701,53 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     let used: BTreeSet<_> = (ir.model.appearance_bindings.iter())
         .map(|binding| &binding.appearance)
         .collect();
+    let reduced_appearances: Vec<&str> = ir
+        .model
+        .appearances
+        .iter()
+        .filter(|look| {
+            !look.properties.is_empty()
+                || !look.textures.is_empty()
+                || look.physical_token.is_some()
+                || look.library_id.is_some()
+                || look.asset_guid.is_some()
+                || look.visual_guid.is_some()
+                || look.category.is_some()
+        })
+        .map(|look| look.id.as_str())
+        .collect();
+    let precedence_bindings: Vec<&str> = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| binding.precedence.is_some())
+        .map(|binding| binding.id.as_str())
+        .collect();
     complete &= bindings == ir.model.appearance_bindings.len()
-        && ir.model.appearances.iter().all(|look| {
-            used.contains(&look.id)
-                && look.properties.is_empty()
-                && look.textures.is_empty()
-                && look.physical_token.is_none()
-        });
-    let loss = omitted.first().map(|first| {
-        SolidcraftLossCode::WriterLookOmitted.note(format!(
+        && reduced_appearances.is_empty()
+        && precedence_bindings.is_empty()
+        && ir
+            .model
+            .appearances
+            .iter()
+            .all(|look| used.contains(&look.id));
+    let mut losses = Vec::new();
+    if let Some(first) = omitted.first() {
+        losses.push(SolidcraftLossCode::WriterLookOmitted.note(format!(
             "The writer omits the looks of {} bodies and faces, {first} first. No written feature names them.",
             omitted.len()
-        ))
-    });
-    let coverage = match &loss {
-        _ if !complete => ArenaDisposition::Omitted,
-        Some(_) => ArenaDisposition::Reported,
-        None => ArenaDisposition::Written,
+        )));
+    }
+    let coverage = if !complete {
+        ArenaDisposition::Omitted
+    } else if !omitted.is_empty() {
+        ArenaDisposition::Reported
+    } else {
+        ArenaDisposition::Written
     };
     Appearances {
         record,
-        loss,
+        losses,
         coverage,
     }
 }
@@ -942,5 +973,68 @@ mod tests {
             panic!("a suppressed root occurrence is refused");
         };
         assert_eq!(reason, "unsupported occurrence state");
+    }
+
+    #[test]
+    fn unplaced_occurrence_and_appearance_metadata_charge_losses() {
+        use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+        use cadmpeg_ir::design::configuration::AppearancePrecedence;
+        use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
+        use cadmpeg_ir::topology::Color;
+
+        let mut ir = assembly_ir();
+        let root_index = ir
+            .model
+            .product_definitions
+            .iter()
+            .position(|product| product.is_root())
+            .unwrap();
+        let part_id = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| !product.is_root())
+            .unwrap()
+            .id
+            .clone();
+        let occ_id: OccurrenceId = "test:model:occurrence#unplaced".try_into().unwrap();
+        ir.model.product_definitions[root_index]
+            .occurrences
+            .push(occ_id.clone());
+        ir.model
+            .occurrences
+            .push(Occurrence::new(occ_id.clone(), part_id, None));
+        let plan = AssemblyPlan::build(&ir).expect("plan");
+        let losses = plan.omission_losses(&ir, &[]);
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.message.contains(occ_id.as_str())),
+            "{losses:?}"
+        );
+
+        let mut cube = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body_id = cube.geometry.bodies[0].id.clone();
+        let app_id = AppearanceId::mint("test:model:appearance#meta").unwrap();
+        cube.model.appearances.push(Appearance {
+            base_color: Some(Color::new(0.2, 0.4, 0.6, 1.0).unwrap()),
+            library_id: Some("lib".to_owned()),
+            ..Appearance::new(app_id.clone())
+        });
+        let binding_id = AppearanceBindingId::mint("test:model:binding#prec").unwrap();
+        cube.model.appearance_bindings.push(AppearanceBinding {
+            precedence: Some(AppearancePrecedence::Outer),
+            ..AppearanceBinding::new(binding_id.clone(), AppearanceTarget::Body(body_id), app_id)
+        });
+        let looked = super::appearances(&cube, &super::Lineage::default());
+        assert_eq!(looked.coverage, super::ArenaDisposition::Omitted);
+        assert!(looked
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("test:model:appearance#meta")));
+        assert!(looked
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(binding_id.as_str())));
     }
 }

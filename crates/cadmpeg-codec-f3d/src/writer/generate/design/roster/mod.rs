@@ -4,6 +4,8 @@
 //! role fixes, written from its layout template or its stated form, and the
 //! archive members around them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod act;
 mod bodies;
 mod browser;
@@ -444,7 +446,8 @@ impl<'a> Roster<'a> {
             parameter_indices.push(next);
             next = next.checked_add(1).ok_or_else(overflow)?;
         }
-        let mut geometry = Vec::<Geometry<'a>>::with_capacity(items.len() + rolled.len());
+        let geometry_len = items.len().checked_add(rolled.len()).ok_or_else(overflow)?;
+        let mut geometry = Vec::<Geometry<'a>>::with_capacity(geometry_len);
         for (preceding, item) in (super::history::ROOT_STATE..).zip(items) {
             let body = result_bodies
                 .iter()
@@ -552,7 +555,8 @@ impl<'a> Roster<'a> {
 
 pub(super) struct RosterBody<'a> {
     pub(super) id: &'a BodyId,
-    pub(super) entities: usize,
+    pub(super) faces: usize,
+    pub(super) edges: usize,
     pub(super) sheet: bool,
     pub(super) node_guid: String,
     pub(super) parameter_guid: String,

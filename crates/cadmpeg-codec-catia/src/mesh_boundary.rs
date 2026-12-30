@@ -2,6 +2,8 @@
 //! The boundary of a triangle mesh: the triangle sides that no other triangle
 //! runs against, joined into directed chains.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, insert_unique};
@@ -52,10 +54,12 @@ struct Boundary {
 impl Boundary {
     fn new(triangles: &[[u32; 3]]) -> Self {
         let mut repeats = false;
-        let mut apexes = SideMap::with_capacity_and_hasher(
-            triangles.len().checked_mul(3).unwrap_or(triangles.len()),
-            FastBuildHasher::default(),
-        );
+        let mut apexes = triangles
+            .len()
+            .checked_mul(3)
+            .map_or_else(SideMap::default, |capacity| {
+                SideMap::with_capacity_and_hasher(capacity, FastBuildHasher::default())
+            });
         for &[a, b, c] in triangles {
             for (from, to, apex) in [(a, b, c), (b, c, a), (c, a, b)] {
                 repeats |= from == to || apexes.insert((from, to), apex).is_some();
@@ -216,12 +220,14 @@ impl Outline {
             let count = vertices.len();
             let steps = match (closed, along) {
                 (true, _) => count,
-                (false, true) => count - 1 - at,
+                (false, true) => vertices
+                    .get(at..)
+                    .and_then(|tail| tail.get(1..))
+                    .map_or(0_usize, <[_]>::len),
                 (false, false) => at,
             };
-            (1..=steps).map(move |step| {
-                let to = if along { at + step } else { at + count - step };
-                vertices[to % count]
+            (1..=steps).filter_map(move |step| {
+                walk_index(count, at, step, along).and_then(|to| vertices.get(to).copied())
             })
         })
     }
@@ -232,6 +238,21 @@ impl Outline {
             let mut walks = self.walks(a, along);
             walks.any(|mut walk| walk.next() == Some(b))
         })
+    }
+}
+
+fn walk_index(count: usize, at: usize, step: usize, along: bool) -> Option<usize> {
+    if along {
+        let tail = count.checked_sub(at)?;
+        if step < tail {
+            at.checked_add(step)
+        } else {
+            step.checked_sub(tail)
+        }
+    } else if step <= at {
+        at.checked_sub(step)
+    } else {
+        count.checked_sub(step.checked_sub(at)?)
     }
 }
 

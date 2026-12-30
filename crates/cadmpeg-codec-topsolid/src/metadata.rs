@@ -3,6 +3,8 @@
 //! OPC core properties, UTF-8 / UTF-16LE text metadata records, and OLE2
 //! `\x05SummaryInformation` / `\x05DocumentSummaryInformation` streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes;
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -447,19 +449,36 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut
 }
 
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut SubsystemFlags) {
+    // resource-cap: MAX_DECODED_LEN = 1
+    const MAX_DECODED_LEN: usize = MAX_METADATA_VALUE_CHARS + 64;
     let capped = &slice[..slice.len().min(MAX_UTF16_SCAN_BYTES)];
     let mut i = 0usize;
-    while i + 8 <= capped.len() {
-        let preceded_by_ascii = i > 0 && capped[i - 1].is_ascii_graphic();
-        if !preceded_by_ascii && capped[i].is_ascii_alphabetic() && capped[i + 1] == 0 {
+    while i.checked_add(8).is_some_and(|end| end <= capped.len()) {
+        let preceded_by_ascii = i
+            .checked_sub(1)
+            .and_then(|idx| capped.get(idx))
+            .is_some_and(u8::is_ascii_graphic);
+        if !preceded_by_ascii
+            && capped.get(i).is_some_and(u8::is_ascii_alphabetic)
+            && i.checked_add(1).and_then(|idx| capped.get(idx)) == Some(&0)
+        {
             let start = i;
             let mut decoded = String::new();
-            while i + 1 < capped.len() && decoded.len() < MAX_METADATA_VALUE_CHARS + 64 {
-                let lo = capped[i];
-                let hi = capped[i + 1];
+            while i.checked_add(1).is_some_and(|idx| idx < capped.len())
+                && decoded.len() < MAX_DECODED_LEN
+            {
+                let Some(lo) = capped.get(i).copied() else {
+                    break;
+                };
+                let Some(hi) = i.checked_add(1).and_then(|idx| capped.get(idx).copied()) else {
+                    break;
+                };
                 if hi == 0 && (0x20..=0x7e).contains(&lo) {
                     decoded.push(char::from(lo));
-                    i += 2;
+                    let Some(next) = i.checked_add(2) else {
+                        return;
+                    };
+                    i = next;
                 } else {
                     break;
                 }
@@ -468,10 +487,16 @@ fn extract_utf16le_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &m
                 apply_metadata_line(&decoded, meta, flags);
             }
             if i == start {
-                i += 2;
+                let Some(next) = i.checked_add(2) else {
+                    return;
+                };
+                i = next;
             }
         } else {
-            i += 1;
+            let Some(next) = i.checked_add(1) else {
+                return;
+            };
+            i = next;
         }
     }
 }
@@ -564,7 +589,7 @@ fn split_key_value(line: &str) -> Option<(&str, &str)> {
         (None, None) => return None,
     };
     let key = line.get(..idx)?.trim();
-    let val = line.get(idx + 1..)?.trim();
+    let val = line.get(idx.checked_add(1)?..)?.trim();
     if key.is_empty() || key.len() > 40 {
         return None;
     }
@@ -639,8 +664,10 @@ pub(crate) fn parse_ole_summary_information(bytes: &[u8], meta: &mut TopSolidMet
         let Some(pid) = View::u32_le_at(section, entry_pos) else {
             break;
         };
-        let Some(val_offset) =
-            View::u32_le_at(section, entry_pos + 4).and_then(|v| usize::try_from(v).ok())
+        let Some(val_offset) = entry_pos
+            .checked_add(4)
+            .and_then(|pos| View::u32_le_at(section, pos))
+            .and_then(|v| usize::try_from(v).ok())
         else {
             continue;
         };
@@ -690,8 +717,10 @@ pub(crate) fn parse_ole_doc_summary_information(bytes: &[u8], meta: &mut TopSoli
         let Some(pid) = View::u32_le_at(section, entry_pos) else {
             break;
         };
-        let Some(val_offset) =
-            View::u32_le_at(section, entry_pos + 4).and_then(|v| usize::try_from(v).ok())
+        let Some(val_offset) = entry_pos
+            .checked_add(4)
+            .and_then(|pos| View::u32_le_at(section, pos))
+            .and_then(|v| usize::try_from(v).ok())
         else {
             continue;
         };
@@ -704,6 +733,8 @@ pub(crate) fn parse_ole_doc_summary_information(bytes: &[u8], meta: &mut TopSoli
 }
 
 fn read_ole_string_value(section: &[u8], val_offset: usize) -> Option<String> {
+    // resource-cap: MAX_OLE_STRING_LEN = 1
+    const MAX_OLE_STRING_LEN: usize = MAX_METADATA_VALUE_CHARS + 1;
     let vt = View::u32_le_at(section, val_offset)?;
     let count = View::u32_le_at(section, val_offset.checked_add(4)?)
         .and_then(|v| usize::try_from(v).ok())?;
@@ -711,7 +742,7 @@ fn read_ole_string_value(section: &[u8], val_offset: usize) -> Option<String> {
     match vt {
         30 => {
             // VT_LPSTR
-            let byte_len = count.min(MAX_METADATA_VALUE_CHARS + 1);
+            let byte_len = count.min(MAX_OLE_STRING_LEN);
             let raw = section.get(start..start.checked_add(byte_len)?)?;
             let nul_trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
             let text = std::str::from_utf8(nul_trimmed).ok()?;
@@ -720,7 +751,7 @@ fn read_ole_string_value(section: &[u8], val_offset: usize) -> Option<String> {
         }
         31 => {
             // VT_LPWSTR
-            let char_count = count.min(MAX_METADATA_VALUE_CHARS + 1);
+            let char_count = count.min(MAX_OLE_STRING_LEN);
             let byte_len = char_count.checked_mul(2)?;
             let raw = section.get(start..start.checked_add(byte_len)?)?;
             let mut units = Vec::with_capacity(char_count);

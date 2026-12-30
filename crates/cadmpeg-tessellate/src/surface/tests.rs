@@ -591,3 +591,56 @@ fn a_vertex_blend_carrier_sets_canonical_domain_and_inverts_edges() {
         );
     }
 }
+
+#[test]
+fn cacheless_offset_inherits_reversed_nurbs_normal_sign() {
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let support = SurfaceId::mint("test:model:surface#support").unwrap();
+    let offset = SurfaceId::mint("test:model:surface#offset").unwrap();
+    let construction = ProceduralSurfaceId::mint("test:model:surface-construction#offset").unwrap();
+    let rows = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+    ];
+    let nurbs = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial { rows },
+        true,
+    )
+    .unwrap();
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Offset(
+            OffsetSurfaceConstruction::try_new(support, 2.0).unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        offset.clone(),
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        },
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let work = WorkBudget::new(1000);
+    let carrier =
+        super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &offset).unwrap();
+    assert_eq!(carrier.normal_sign, -1.0);
+}

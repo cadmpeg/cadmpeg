@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operands of the cuts of solids by a surface (`moSurfCut_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reader::{Reader, Trace, WalkedEntity};
 
 pub(super) const SURFACE_CUT_CLASS: &str = "moSurfCut_c";
@@ -39,7 +41,10 @@ pub(super) fn cuts(reader: &Reader<'_>) -> Vec<SurfaceCut> {
     let cuts = read.filter(|(_, object)| &*object.class == SURFACE_CUT_CLASS);
     cuts.filter_map(|(index, object)| {
         let end = *reader.ends.get(&object.at)?;
-        let nested = reader.trace.get(index + 1..).unwrap_or_default();
+        let nested = index
+            .checked_add(1_usize)
+            .and_then(|start| reader.trace.get(start..))
+            .unwrap_or_default();
         let last = nested.partition_point(|object| object.at < end);
         cut(reader, nested.get(..last)?, end)
     })

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Classic MFC binary `SketchUp` reader (versions 3 through 20).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod archive;
 mod convert;
 mod objects;
@@ -165,7 +167,18 @@ pub(crate) fn scan_structure<'a>(root: View<'a>, header: &ClassicHeader) -> Clas
     }
 
     let after_cvm = cursor.position();
-    let byte_len = after_cvm.abs_diff(header.version_map_offset);
+    let Some(byte_len) = after_cvm.checked_sub(header.version_map_offset) else {
+        return ClassicStructure {
+            version_map: VersionMapSummary {
+                entry_count: 0,
+                byte_len: 0,
+                terminated: false,
+                capped: false,
+            },
+            thumbnail: ClassicThumbnail::Absent,
+            model_offset: header.version_map_entries_offset,
+        };
+    };
     let version_map = VersionMapSummary {
         entry_count,
         byte_len,

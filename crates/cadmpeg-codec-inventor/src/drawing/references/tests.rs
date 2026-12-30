@@ -228,3 +228,23 @@ fn cached_view_join_requires_one_zero_scope_zero_extension_view_target() -> Test
     assert!(!record_links_are_valid(&cache, &tables, &[wrong_type]));
     Ok(())
 }
+
+#[test]
+fn revision_reference_count_mismatch_is_rejected() -> TestResult {
+    use super::record_links_are_valid;
+    let mut source = table()?;
+    source.revisions[0].reference_count = 99;
+    let mut target = table()?;
+    target.id = "inventor:drawing:reference-tables#target".into();
+    target.segment_token = cadmpeg_ir::identity_key!("target");
+    target.segment_id = [0x11; 16].into();
+    let cache = cache_record()?;
+    let view = view_record()?;
+    assert!(!source.revision_counts_valid());
+    assert!(!record_links_are_valid(
+        &cache,
+        &[source, target],
+        std::slice::from_ref(&view),
+    ));
+    Ok(())
+}

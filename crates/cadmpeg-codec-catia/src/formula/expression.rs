@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reading of relation expression text as a neutral tree (`catia.md` §7.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::text::number_length;
@@ -510,23 +512,26 @@ impl<'a> Reader<'a> {
         self.text.get(self.at..).unwrap_or_default()
     }
 
+    fn advance(&mut self, len: usize) -> Option<()> {
+        self.at = self.at.checked_add(len)?;
+        Some(())
+    }
+
     fn skip_whitespace(&mut self) {
         loop {
             self.take_while(|character| character.is_ascii_whitespace());
             let Some(length) = comment_length(self.rest()) else {
                 return;
             };
-            self.at += length;
+            if self.advance(length).is_none() {
+                return;
+            }
         }
     }
 
     pub(super) fn take(&mut self, token: &str) -> bool {
         self.skip_whitespace();
-        let found = self.rest().starts_with(token);
-        if found {
-            self.at += token.len();
-        }
-        found
+        self.rest().starts_with(token) && self.advance(token.len()).is_some()
     }
 
     fn take_while(&mut self, part: impl Fn(char) -> bool) -> &'a str {
@@ -534,7 +539,9 @@ impl<'a> Reader<'a> {
         let end = rest
             .find(|character: char| !part(character))
             .unwrap_or(rest.len());
-        self.at += end;
+        if self.advance(end).is_none() {
+            return "";
+        }
         rest.get(..end).unwrap_or_default()
     }
 
@@ -555,14 +562,18 @@ impl<'a> Reader<'a> {
     pub(super) fn take_name(&mut self, admits: impl Fn(&str) -> bool) -> Option<&'a str> {
         self.skip_whitespace();
         let name = self.name();
-        (!name.is_empty() && admits(name)).then(|| {
-            self.at += name.len();
-            name
-        })
+        if name.is_empty() || !admits(name) {
+            return None;
+        }
+        self.advance(name.len())?;
+        Some(name)
     }
 
     fn nested(&mut self, depth: usize, read: fn(&mut Self, usize) -> Option<Term>) -> Option<Term> {
-        (depth < MAX_NESTING_DEPTH).then(|| read(self, depth + 1))?
+        if depth >= MAX_NESTING_DEPTH {
+            return None;
+        }
+        read(self, depth.checked_add(1)?)
     }
 
     fn conditional(&mut self, depth: usize) -> Option<Term> {
@@ -697,7 +708,7 @@ impl<'a> Reader<'a> {
         while self.take(".") || self.take("->") {
             let name = self.name();
             (!name.is_empty()).then_some(())?;
-            self.at += name.len();
+            self.advance(name.len())?;
             self.take("(").then_some(())?;
             self.arguments(depth)?;
             value = Term::Opaque;
@@ -709,7 +720,7 @@ impl<'a> Reader<'a> {
         self.skip_whitespace();
         match self.rest().chars().next()? {
             '(' => {
-                self.at += 1;
+                self.advance(1)?;
                 let value = self.nested(depth, Self::conditional)?;
                 self.take(")").then_some(value)
             }
@@ -724,10 +735,10 @@ impl<'a> Reader<'a> {
         self.skip_whitespace();
         let start = self.at;
         self.rest().starts_with('#').then_some(())?;
-        self.at += 1;
+        self.advance(1)?;
         self.take_while(|character| character.is_ascii_digit());
         self.rest().starts_with('_').then_some(())?;
-        self.at += 1;
+        self.advance(1)?;
         self.text.get(start..self.at)
     }
 
@@ -746,10 +757,10 @@ impl<'a> Reader<'a> {
     }
 
     fn string(&mut self) -> Option<Term> {
-        self.at += 1;
+        self.advance(1)?;
         let text = self.take_while(|character| character != '"');
         self.rest().starts_with('"').then_some(())?;
-        self.at += 1;
+        self.advance(1)?;
         text.chars()
             .all(|character| character != '\\' && !character.is_control())
             .then(|| Term::Text(Node::Text(text.to_owned())))
@@ -757,13 +768,13 @@ impl<'a> Reader<'a> {
 
     fn number(&mut self) -> Option<Term> {
         let start = self.at;
-        self.at += number_length(self.rest().as_bytes())?;
+        self.advance(number_length(self.rest().as_bytes())?)?;
         let value = self.text.get(start..self.at)?.parse::<f64>().ok()?;
         self.skip_whitespace();
         let word = self.name();
         let symbol = unit_symbol(word);
         if symbol.is_some() {
-            self.at += word.len();
+            self.advance(word.len())?;
         }
         Some(Term::number(
             Node::literal(value, symbol.map(Unit::from).unwrap_or_default())?,
@@ -775,7 +786,7 @@ impl<'a> Reader<'a> {
     fn named(&mut self, depth: usize) -> Option<Term> {
         let name = self.name();
         (!name.is_empty()).then_some(())?;
-        self.at += name.len();
+        self.advance(name.len())?;
         if self.take("(") {
             return called(name, self.arguments(depth)?);
         }

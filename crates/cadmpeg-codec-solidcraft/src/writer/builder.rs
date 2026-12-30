@@ -2704,7 +2704,7 @@ fn build_document(
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
     let appearances = super::assembly::appearances(ir, &lowered.lineage);
-    lowered.lineage.losses.get_mut().extend(appearances.loss);
+    lowered.lineage.losses.get_mut().extend(appearances.losses);
     let (records, looks) = (&timeline.records, &appearances.record);
     let assumed_names = assumed_body_names(
         ir,

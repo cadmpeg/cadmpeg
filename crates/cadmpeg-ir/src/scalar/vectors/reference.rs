@@ -86,6 +86,9 @@ impl ReferenceRule {
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
+    /// The default reference axis of a STEP XML (STPX) axis placement:
+    /// projects +x unless `|axis.x| >= 0.9`, else +y.
+    pub const STEP_STPX: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The default reference axis of a STEP placement (ISO 10303-42
     /// `first_proj_axis`): projects +x unless `|axis.x| >= 1 - 1e-12`, else +y.
     pub const STEP_AXIS: Self = Self {

@@ -2,6 +2,8 @@
 //! `3DXML` and `3DEXPERIENCE` `.3dxc` container, metadata, payload
 //! classification, and product-structure decode into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};

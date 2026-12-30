@@ -723,7 +723,7 @@ fn invisibility_without_a_list_does_not_hide_a_drawing_view() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("INVISIBILITY #3 has no item set")));
+        .any(|loss| loss.code == crate::loss::StepLossCode::DecodeWarning.kind()));
 }
 
 #[test]

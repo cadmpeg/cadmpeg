@@ -3,6 +3,22 @@
 //! exchange, a Part 26 HDF5 file, a Part 28 XML document, or an AP242 XML
 //! model.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+#[inline]
+fn advance(cursor: &mut usize, delta: usize) -> bool {
+    let Some(next) = cursor.checked_add(delta) else {
+        return false;
+    };
+    *cursor = next;
+    true
+}
+
+#[inline]
+fn slice_from(bytes: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+    bytes.get(at..at.checked_add(len)?)
+}
+
 pub(crate) fn starts_with_step_magic(bytes: &[u8]) -> bool {
     starts_with_exchange_magic(bytes, b"ISO-10303-21;", false)
         || draft_exchange_offset(bytes).is_some()
@@ -22,13 +38,15 @@ pub(crate) fn has_ifc_file_schema(bytes: &[u8]) -> bool {
 
 /// Classifies the first `FILE_SCHEMA` string of a Part 21 prefix as IFC vs non-IFC.
 pub(crate) fn part21_schema_kind(bytes: &[u8]) -> Part21SchemaKind {
-    let mut at = 0;
+    let mut at = 0_usize;
     if !skip_part21_trivia(bytes, &mut at) {
         return Part21SchemaKind::Unknown;
     }
     for &expected in b"ISO-10303-21;" {
         while bytes.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
+            if !advance(&mut at, 1_usize) {
+                return Part21SchemaKind::Unknown;
+            }
         }
         if !bytes
             .get(at)
@@ -36,7 +54,9 @@ pub(crate) fn part21_schema_kind(bytes: &[u8]) -> Part21SchemaKind {
         {
             return Part21SchemaKind::Unknown;
         }
-        at += 1;
+        if !advance(&mut at, 1_usize) {
+            return Part21SchemaKind::Unknown;
+        }
     }
     let Some(header_kw) = read_part21_ident(bytes, &mut at) else {
         return Part21SchemaKind::Unknown;
@@ -59,12 +79,16 @@ pub(crate) fn part21_schema_kind(bytes: &[u8]) -> Part21SchemaKind {
             {
                 return Part21SchemaKind::Unknown;
             }
-            at += 1;
+            if !advance(&mut at, 1_usize) {
+                return Part21SchemaKind::Unknown;
+            }
             let start = at;
             while let Some(&byte) = bytes.get(at) {
                 if byte == b'\'' {
-                    if bytes.get(at + 1) == Some(&b'\'') {
-                        at += 2;
+                    if at.checked_add(1_usize).and_then(|n| bytes.get(n)) == Some(&b'\'') {
+                        if !advance(&mut at, 2_usize) {
+                            return Part21SchemaKind::Unknown;
+                        }
                         continue;
                     }
                     let stem = &bytes[start..at];
@@ -82,7 +106,9 @@ pub(crate) fn part21_schema_kind(bytes: &[u8]) -> Part21SchemaKind {
                         Part21SchemaKind::NonIfc
                     };
                 }
-                at += 1;
+                if !advance(&mut at, 1_usize) {
+                    return Part21SchemaKind::Unknown;
+                }
             }
             return Part21SchemaKind::Unknown;
         }
@@ -98,7 +124,9 @@ fn skip_part21_trivia(bytes: &[u8], at: &mut usize) -> bool {
             .get(*at)
             .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
         {
-            *at += 1;
+            if !advance(at, 1_usize) {
+                return false;
+            }
         }
         if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, *at, bytes.len(), false)
         {
@@ -118,8 +146,7 @@ fn skip_part21_trivia(bytes: &[u8], at: &mut usize) -> bool {
 
 fn consume_part21_byte(bytes: &[u8], at: &mut usize, expected: u8) -> bool {
     if skip_part21_trivia(bytes, at) && bytes.get(*at) == Some(&expected) {
-        *at += 1;
-        true
+        advance(at, 1_usize)
     } else {
         false
     }
@@ -134,9 +161,11 @@ fn read_part21_ident<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
         .get(*at)
         .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-')
     {
-        *at += 1;
+        if !advance(at, 1_usize) {
+            return None;
+        }
     }
-    (*at > start).then_some(&bytes[start..*at])
+    (*at > start).then_some(bytes.get(start..*at)?)
 }
 
 fn skip_part21_statement(bytes: &[u8], at: &mut usize) -> bool {
@@ -145,25 +174,34 @@ fn skip_part21_statement(bytes: &[u8], at: &mut usize) -> bool {
             return false;
         }
         match bytes[*at] {
-            b';' => {
-                *at += 1;
-                return true;
-            }
+            b';' => return advance(at, 1_usize),
             b'\'' => {
-                *at += 1;
+                if !advance(at, 1_usize) {
+                    return false;
+                }
                 while *at < bytes.len() {
                     if bytes[*at] == b'\'' {
-                        *at += 1;
+                        if !advance(at, 1_usize) {
+                            return false;
+                        }
                         if bytes.get(*at) == Some(&b'\'') {
-                            *at += 1;
+                            if !advance(at, 1_usize) {
+                                return false;
+                            }
                             continue;
                         }
                         break;
                     }
-                    *at += 1;
+                    if !advance(at, 1_usize) {
+                        return false;
+                    }
                 }
             }
-            _ => *at += 1,
+            _ => {
+                if !advance(at, 1_usize) {
+                    return false;
+                }
+            }
         }
     }
     false
@@ -187,13 +225,15 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
 }
 
 fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
-    let mut at = 0;
+    let mut at = 0_usize;
     loop {
         while bytes
             .get(at)
             .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
         {
-            at += 1;
+            if !advance(&mut at, 1_usize) {
+                return false;
+            }
         }
         if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, at, bytes.len(), draft) {
             let Ok(next) = comment else {
@@ -210,7 +250,9 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
     }
     for &expected_byte in magic {
         while bytes.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
+            if !advance(&mut at, 1_usize) {
+                return false;
+            }
         }
         if !bytes
             .get(at)
@@ -218,7 +260,9 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
         {
             return false;
         }
-        at += 1;
+        if !advance(&mut at, 1_usize) {
+            return false;
+        }
     }
     true
 }
@@ -277,68 +321,68 @@ fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let local_name = name
         .iter()
         .rposition(|byte| *byte == b':')
-        .map_or(name, |separator| &name[separator + 1..]);
+        .and_then(|separator| name.get(separator.checked_add(1_usize)?..))
+        .unwrap_or(name);
     Some((local_name, attributes))
 }
 
 fn xml_root_start_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut cursor = if bytes.starts_with(b"\xef\xbb\xbf") {
-        3
+        3_usize
     } else {
-        0
+        0_usize
     };
     loop {
         while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
         if bytes.get(cursor) != Some(&b'<') {
             return None;
         }
-        if bytes.get(cursor + 1) == Some(&b'?') {
-            let end = bytes
-                .get(cursor + 2..)?
+        let next = cursor.checked_add(1_usize)?;
+        if bytes.get(next) == Some(&b'?') {
+            let body = cursor.checked_add(2_usize)?;
+            let rel = bytes
+                .get(body..)?
                 .windows(2)
-                .position(|window| window == b"?>")?
-                + cursor
-                + 2;
-            cursor = end + 2;
+                .position(|window| window == b"?>")?;
+            cursor = body.checked_add(rel)?.checked_add(2_usize)?;
             continue;
         }
-        if bytes.get(cursor + 1..cursor + 4) == Some(b"!--") {
-            let end = bytes
-                .get(cursor + 4..)?
+        if slice_from(bytes, next, 3_usize) == Some(b"!--") {
+            let body = cursor.checked_add(4_usize)?;
+            let rel = bytes
+                .get(body..)?
                 .windows(3)
-                .position(|window| window == b"-->")?
-                + cursor
-                + 4;
-            cursor = end + 3;
+                .position(|window| window == b"-->")?;
+            cursor = body.checked_add(rel)?.checked_add(3_usize)?;
             continue;
         }
-        if bytes.get(cursor + 1) == Some(&b'!') {
-            let end = bytes
-                .get(cursor + 2..)?
-                .iter()
-                .position(|byte| *byte == b'>')?
-                + cursor
-                + 2;
-            cursor = end + 1;
+        if bytes.get(next) == Some(&b'!') {
+            let body = cursor.checked_add(2_usize)?;
+            let rel = bytes.get(body..)?.iter().position(|byte| *byte == b'>')?;
+            cursor = body.checked_add(rel)?.checked_add(1_usize)?;
             continue;
         }
         break;
     }
 
-    let tag_end = find_xml_tag_end(bytes, cursor + 1)?;
-    let mut name_end = cursor + 1;
+    let name_start = cursor.checked_add(1_usize)?;
+    let tag_end = find_xml_tag_end(bytes, name_start)?;
+    let mut name_end = name_start;
     while bytes
         .get(name_end)
         .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'/' && *byte != b'>')
     {
-        name_end += 1;
+        name_end = name_end.checked_add(1_usize)?;
     }
-    if name_end == cursor + 1 {
+    if name_end == name_start {
         return None;
     }
-    Some((&bytes[cursor + 1..name_end], &bytes[name_end..tag_end]))
+    Some((
+        bytes.get(name_start..name_end)?,
+        bytes.get(name_end..tag_end)?,
+    ))
 }
 
 fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
@@ -351,7 +395,7 @@ fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
             None if byte == b'>' => return Some(cursor),
             None => {}
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
     }
     None
 }
@@ -367,10 +411,10 @@ fn xml_attribute_value(
     attributes: &[u8],
     mut matches: impl FnMut(&[u8], &[u8]) -> bool,
 ) -> Option<&[u8]> {
-    let mut cursor = 0;
+    let mut cursor = 0_usize;
     while cursor < attributes.len() {
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
         if attributes.get(cursor).is_none_or(|byte| *byte == b'/') {
             break;
@@ -380,33 +424,33 @@ fn xml_attribute_value(
             .get(cursor)
             .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'=' && *byte != b'/')
         {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
-        let name = &attributes[name_start..cursor];
+        let name = attributes.get(name_start..cursor)?;
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
         if attributes.get(cursor) != Some(&b'=') {
             return None;
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
         let delimiter = *attributes.get(cursor)?;
         if delimiter != b'\'' && delimiter != b'"' {
             return None;
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
         let value_start = cursor;
         while attributes
             .get(cursor)
             .is_some_and(|byte| *byte != delimiter)
         {
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
         }
-        let value = &attributes[value_start..cursor];
-        cursor += 1;
+        let value = attributes.get(value_start..cursor)?;
+        cursor = cursor.checked_add(1_usize)?;
         if matches(name, value) {
             return Some(value);
         }
