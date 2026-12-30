@@ -526,7 +526,7 @@ fn hole_counts(regions: &[SketchProfileRegion]) -> Vec<usize> {
         .map(|region| match region {
             SketchProfileRegion::Trimmed {
                 hole_boundaries, ..
-            } => hole_boundaries.iter().count(),
+            } => hole_boundaries.len(),
             SketchProfileRegion::Loops { .. } => panic!("trimmed region required"),
         })
         .collect()
@@ -628,7 +628,7 @@ fn caps_that_do_not_settle_the_stored_loops_select_no_region() {
             &[],
         )
         .is_none(),
-        "the two travel planes show different regions"
+        "no travel plane shows every named curve"
     );
     let one_plane = [(1, 0.0, vec![left])];
     assert!(
@@ -641,5 +641,16 @@ fn caps_that_do_not_settle_the_stored_loops_select_no_region() {
         )
         .is_none(),
         "no cap shows the second loop"
+    );
+    assert!(
+        stored_loop_regions(
+            DesignExtrudeOperation::NewBody,
+            (&entities, &one_plane),
+            &[0.0],
+            &[&all[..5]],
+            &[],
+        )
+        .is_none(),
+        "the loop names a curve that no cap shows"
     );
 }

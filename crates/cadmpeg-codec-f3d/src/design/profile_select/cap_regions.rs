@@ -1088,9 +1088,10 @@ impl StoredLoops {
 ///
 /// A cap counts when its carriers are proven, the outline of the regions
 /// inside it equals its boundary, and that outline holds only named and later
-/// curves. The caps of one plane show the selection when every stored loop has
-/// a curve on their outlines. Planes that show different selections, or no
-/// plane that shows every loop, give `None`. A Join or a Cut also leaves the
+/// curves. The caps of one plane show the selection when every named curve is
+/// on their outlines: a named curve that the Sketch still holds and no cap
+/// shows tells that the caps are not the picked area. Planes that show
+/// different selections, or no plane that shows every named curve, give `None`. A Join or a Cut also leaves the
 /// face beside the picked area, which the curves of the profile bound too. For
 /// these, each cap needs a stored outward normal and the travel needs two end
 /// planes, since [`bounds_other_material`] tells the two apart only then.
@@ -1152,11 +1153,12 @@ pub(super) fn stored_loop_selection(
                 on_outline.extend(outline);
             }
         }
-        let shows_every_loop = stored
+        let shows_every_curve = stored
             .named
             .iter()
-            .all(|ring| ring.iter().any(|entity| on_outline.contains(entity)));
-        if !shows_every_loop {
+            .flatten()
+            .all(|entity| on_outline.contains(entity));
+        if !shows_every_curve {
             continue;
         }
         let plane = plane.into_iter().collect::<Vec<_>>();
@@ -1168,6 +1170,9 @@ pub(super) fn stored_loop_selection(
     Ok(chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work)))
 }
 
+/// The indices of regions and the curves on their common outline.
+type OutlinedRegions<'a> = (Vec<usize>, Vec<&'a SketchEntityId>);
+
 /// The regions inside `cap` and the curves on their outline, when this outline
 /// equals the boundary of the cap and holds only curves of `stored`.
 fn stored_loop_cap<'a>(
@@ -1175,7 +1180,7 @@ fn stored_loop_cap<'a>(
     sampled: &'a [Sampled<'_>],
     stored: &StoredLoops,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<(Vec<usize>, Vec<&'a SketchEntityId>)>, CodecError> {
+) -> Result<Option<OutlinedRegions<'a>>, CodecError> {
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
     let entities = resolution.entities;
