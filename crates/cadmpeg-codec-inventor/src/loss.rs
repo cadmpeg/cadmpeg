@@ -296,6 +296,7 @@ pub(crate) enum InventorLossCode {
     MaterialTransparencyInvalid,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
+    AppearanceAlphaRefused,
     UfrxTableMalformed,
     AssemblyComponentExternal,
     AssemblyPlacementNotTransferred,
@@ -755,6 +756,7 @@ impl InventorLossCode {
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
+            Self::AppearanceAlphaRefused => "appearance.alpha-refused",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
@@ -1139,6 +1141,7 @@ impl InventorLossCode {
             | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
+            | Self::AppearanceAlphaRefused
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
             | Self::DrawingModelsExternal
@@ -1471,6 +1474,7 @@ mod tests {
                 "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
+                "appearance.alpha-refused",
                 "ufrx.table-malformed",
                 "assembly.component-external",
                 "assembly.placement-not-transferred",

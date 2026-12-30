@@ -49,6 +49,7 @@ pub(crate) enum IronCadLossCode {
     AssemblyBoundByOrder,
     PropertyUnread,
     SketchCurveDegenerate,
+    PaintValueRefused,
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
@@ -200,6 +201,10 @@ impl IronCadLossCode {
             Self::UnitsUnrecognized => ("units.unrecognized", LossTaxonomy::MetadataNotTransferred),
             Self::UnitsScaleConflict => ("units.scale-conflict", LossTaxonomy::DecodeDiagnostic),
             Self::PropertyUnread => ("property.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::PaintValueRefused => (
+                "appearance.paint-value-refused",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
             Self::SketchCurveDegenerate => (
                 "sketch.curve-degenerate",
                 LossTaxonomy::FeatureHistoryRetained,

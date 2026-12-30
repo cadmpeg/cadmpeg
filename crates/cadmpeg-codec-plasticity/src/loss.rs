@@ -16,6 +16,7 @@ pub(crate) enum PlasticityLossCode {
     BodyPartial,
     BodyScanCapped,
     MaterialColorAssumed,
+    MaterialColorRefused,
     ExtrasNotTransferred,
 }
 }
@@ -40,6 +41,10 @@ impl PlasticityLossCode {
             Self::MaterialColorAssumed => {
                 ("material.color-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::MaterialColorRefused => (
+                "material.color-refused",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
             Self::ExtrasNotTransferred => {
                 ("extras.not-transferred", LossTaxonomy::AssetNotTransferred)
             }
@@ -86,6 +91,10 @@ mod tests {
             (
                 PlasticityLossCode::MaterialColorAssumed,
                 "material.color-assumed",
+            ),
+            (
+                PlasticityLossCode::MaterialColorRefused,
+                "material.color-refused",
             ),
             (
                 PlasticityLossCode::ExtrasNotTransferred,

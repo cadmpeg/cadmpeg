@@ -2065,6 +2065,12 @@ fn decode_container<'a>(
                 format!("{count} PmGraphics face binding(s) retain additional style references without neutral channel assignments.")
             },
         ));
+        losses.extend(InventorLossCode::AppearanceAlphaRefused.counted(
+            presentation_projection.refused_alphas,
+            |count| {
+                format!("{count} rendering style color(s) state an alpha outside 0 to 1; the color is opaque.")
+            },
+        ));
         for (cause, count) in &presentation_projection.unresolved_face_overrides {
             losses.push(
                 InventorLossCode::AppearanceFaceOverrideUnresolved.note(format!(

@@ -704,10 +704,16 @@ pub(crate) fn resolve_parts<'a>(
             }
             transform
         });
-        let smartpaint = part
-            .smartpaint_span
-            .clone()
-            .and_then(|span| crate::appearance::parse_legacy_smartpaint(shape_data.window(), span));
+        let smartpaint = part.smartpaint_span.clone().and_then(|span| {
+            let paint = crate::appearance::parse_legacy_smartpaint(shape_data.window(), span);
+            if paint.is_none() {
+                losses.push(IronCadLossCode::PaintValueRefused.note(format!(
+                    "the SmartPaint record of legacy part `{}` does not read",
+                    part.name
+                )));
+            }
+            paint
+        });
         let facet_mesh = part
             .facet_span
             .clone()

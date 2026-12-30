@@ -14,12 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
+use crate::loss::IronCadLossCode;
 use crate::placement::M_TO_MM;
 
 pub(crate) const PUBLIC_ACCESS_DATA: &str = "Public Access Data";
@@ -74,6 +76,8 @@ const MAX_TREE_DEPTH: usize = 64;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SmartPaint {
     pub(crate) color: Color,
+    /// The record states a transparency outside 0 to 1; `color` is opaque.
+    pub(crate) transparency_refused: bool,
     pub(crate) shininess: Option<FiniteReal>,
     pub(crate) diffuse_intensity: Option<FiniteReal>,
     pub(crate) specular_intensity: Option<FiniteReal>,
@@ -142,7 +146,13 @@ pub(crate) fn project(
         {
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
-        bind(unique, &part_appearance_index, result_bodies, ir);
+        bind(
+            unique,
+            &part_appearance_index,
+            result_bodies,
+            ir,
+            &mut spare.losses,
+        );
         admit_facets(ctx, facets, result_bodies, ir);
         Ok(Ok(()))
     })
@@ -202,7 +212,22 @@ fn admit_facets(
 
 /// States the appearances `paints` and binds the bodies of each part result to
 /// the one that `of_part` names.
-fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>], ir: &mut CadIr) {
+fn bind(
+    paints: Vec<SmartPaint>,
+    of_part: &[usize],
+    result_bodies: &[Vec<BodyId>],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let refused = paints
+        .iter()
+        .filter(|paint| paint.transparency_refused)
+        .count();
+    if refused != 0 {
+        losses.push(IronCadLossCode::PaintValueRefused.note(format!(
+            "{refused} SmartPaint record(s) state a transparency outside 0 to 1; the color is opaque"
+        )));
+    }
     let appearance_ids: Vec<AppearanceId> = paints
         .into_iter()
         .enumerate()
@@ -845,6 +870,7 @@ pub(crate) fn project_legacy(
     facets: Vec<Option<FacetMesh>>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
     if paints.len() == result_bodies.len() {
         let mut unique: Vec<SmartPaint> = Vec::new();
@@ -883,7 +909,7 @@ pub(crate) fn project_legacy(
                         .map(|(bodies, _)| bodies.clone())
                         .collect();
                     let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
-                    bind(unique, &indices, &bodies_per_part, ir);
+                    bind(unique, &indices, &bodies_per_part, ir, losses);
                 }
             }
         }
@@ -904,7 +930,7 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let g = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(8)?)?;
     let b = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(16)?)?;
     let transparency = View::f64_le_at(payload, field(TRANSPARENCY_OFFSET)?)?;
-    let color = Color::new(r, g, b, transparency)?.invert_alpha();
+    let (color, transparency_refused) = Color::with_alpha_or_opaque(r, g, b, 1.0 - transparency)?;
     let shininess = View::f64_le_at(payload, field(SHININESS_OFFSET)?).and_then(FiniteReal::new);
     let diffuse_intensity =
         View::f64_le_at(payload, field(DIFFUSE_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
@@ -913,6 +939,7 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let ior = View::f64_le_at(payload, field(IOR_OFFSET)?).and_then(FiniteReal::new);
     Some(SmartPaint {
         color,
+        transparency_refused,
         shininess,
         diffuse_intensity,
         specular_intensity,

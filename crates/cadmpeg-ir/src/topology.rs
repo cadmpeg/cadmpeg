@@ -57,6 +57,16 @@ impl Color {
         }
     }
 
+    /// The color with alpha `a`. When only `a` is outside the unit interval, the
+    /// opaque color and `true`: a wrong alpha does not cost the red, green and
+    /// blue.
+    pub fn with_alpha_or_opaque(r: f64, g: f64, b: f64, a: f64) -> Option<(Self, bool)> {
+        match Self::new(r, g, b, a) {
+            Some(color) => Some((color, false)),
+            None => Self::new(r, g, b, 1.0).map(|color| (color, true)),
+        }
+    }
+
     /// Construct RGBA from admitted binary32 unit fractions.
     #[must_use]
     pub fn from_unit_binary32(components: [UnitBinary32; 4]) -> Self {
