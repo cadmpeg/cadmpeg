@@ -1127,7 +1127,7 @@ fn non_body_type_308_and_320_definitions_charge_retained_unprojected() {
         "\
 PT@00010000 116,0,0,0,0;
 NONBODY@00000200 308,0,7HNONBODY,1,1;
-NETDEF@00000200 320,0,6HNETDEF,1,1,0,0H,0,0;",
+NETDEF@00000200 320,0,6HNETDEF,0,0,3HREF,0,0;",
     );
     let result = decode(source);
     assert!(
