@@ -48,6 +48,8 @@ pub(super) struct Context<'a> {
     /// Each point that a record of a planar sketch states, with its helper kind.
     pub(super) point_records:
         &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
+    /// The curves that are pieces of the carrier of another curve of their sketch.
+    pub(super) pieces: HashSet<SketchEntityId>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// The entities that their sketch deleted.
     pub(super) deleted: &'a HashSet<SketchEntityId>,

@@ -134,6 +134,8 @@ pub(super) struct Out {
     origin_centers: Vec<FeatureId>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     planar_boundaries: Vec<FeatureId>,
+    /// The sweeps whose path is one of two chains of a sketch.
+    piece_paths: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -469,6 +471,15 @@ impl Out {
                 let text = format!("{feature} retains {clause}.");
                 notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
             }
+        }
+        if !self.piece_paths.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepPathPieceAssumed.note(format!(
+                "{} sweeps name a path sketch that holds a chain of curves and a chain of pieces of \
+                 their carriers, and no record names one chain; the path is taken as the chain that \
+                 ends on the plane of the section: {}",
+                self.piece_paths.len(),
+                NamedCount::of(&self.piece_paths)
+            )));
         }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();

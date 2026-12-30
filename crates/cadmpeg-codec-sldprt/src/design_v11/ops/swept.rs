@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -24,8 +25,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
@@ -334,7 +335,7 @@ impl Reader<'_> {
             .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
     }
 
-    fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
+    fn sketch_path(&mut self, record: &str, section: &SweepSection) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
             .context
@@ -348,7 +349,17 @@ impl Reader<'_> {
             })
             .unzip();
         let curves = curves.into_iter().collect::<Option<Vec<_>>>()?;
-        let (order, along) = sketch_chain::order(&curves)?;
+        let read = sketch_chain::order(&curves);
+        let (order, along) = read.or_else(|| {
+            let copied = entities
+                .iter()
+                .map(|entity| self.context.pieces.contains(&entity.id));
+            let on_section = self.on_section(&sketch, section)?;
+            let copied = copied.collect::<Vec<_>>();
+            let read = sketch_chain::of_copies(&curves, &copied, on_section)?;
+            self.out.piece_paths.push(self.feature.id.clone());
+            Some(read)
+        })?;
         if !along {
             self.out.sweep_paths.push(self.feature.id.clone());
         }
@@ -361,6 +372,35 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
+    /// Whether a point of the sketch `path` lies on the plane of the sketch of `section`.
+    fn on_section(
+        &self,
+        path: &SketchId,
+        section: &SweepSection,
+    ) -> Option<impl Fn(FinitePoint2) -> bool> {
+        let SweepSection::Profile(profile) = section else {
+            return None;
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            return None;
+        };
+        let [pick] = picks.as_slice() else {
+            return None;
+        };
+        let PickTarget::Sketch(section) = &pick.target else {
+            return None;
+        };
+        let frame = |sketch: &SketchId| self.context.stored.get(sketch)?.frame;
+        let (origin, normal, u_axis) = frame(path)?;
+        let plane = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
+        let (on, across, _) = frame(section)?;
+        let across = UnitVector3::normalized_nonzero(across)?;
+        Some(move |end: FinitePoint2| {
+            let apart = plane.model_point(end.get()).vector_from(on.get());
+            apart.dot(*across.as_raw()).abs() <= EPS_PATH_END_MM
+        })
+    }
+
     fn section_diameter(&mut self, diameter_mm: f64) -> Option<Dimension<PositiveLength>> {
         let holds = self
             .value("D3", &LENGTH, PositiveLength::new)
@@ -375,6 +415,8 @@ impl Reader<'_> {
 }
 
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
+/// How far from the plane of a section the end of its path can lie.
+const EPS_PATH_END_MM: f64 = 1.0e-6;
 
 /// The path of a sweep along edges of the model: the second of the two groups of its object. The
 /// first one is the section.
@@ -515,7 +557,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
         .or_else(|| reader.stated_chain(unsettled?))
-        .or_else(|| reader.sketch_path(&unsettled?.id))
+        .or_else(|| reader.sketch_path(&unsettled?.id, &section))
         .or_else(|| reader.spatial_path(unsettled?));
     let path_mismatch = walked_path
         .zip(path_record)

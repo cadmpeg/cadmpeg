@@ -221,6 +221,8 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathRosterAssumed,
     FeatureSweepPathHeaderAssumed,
     FeatureSweepPathOrientationAssumed,
+    /// The path of a sweep is the one of two chains of its sketch that ends on the section plane.
+    FeatureSweepPathPieceAssumed,
     /// A sweep path in a spatial sketch reads the endpoint indices of a curve
     /// record of a curve list as point-record positions, the basis that the
     /// curve lists of a planar sketch establish. No stored result tests that
@@ -817,6 +819,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
+            Self::FeatureSweepPathPieceAssumed => "feature.sweep-path-piece-assumed",
             Self::FeatureSweepPathPointBasisAssumed => "feature.sweep-path-point-basis-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
             Self::FeatureSweepSectionSourceAssumed => "feature.sweep-section-source-assumed",
@@ -1365,6 +1368,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPieceAssumed
             | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
@@ -2088,6 +2092,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPieceAssumed
             | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
@@ -2324,6 +2329,7 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-path-orientation-assumed",
+                "feature.sweep-path-piece-assumed",
                 "feature.sweep-path-point-basis-assumed",
                 "feature.sweep-merge-assumed",
                 "feature.sweep-section-source-assumed",
