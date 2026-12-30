@@ -5344,7 +5344,7 @@ Heights and widths convert to millimetres by a factor of `1000` (§9). Where `Co
 
 ### 14.3 Sheet previews, views, and referenced models
 
-- `Images/Sheet_<N>` holds a PNG preview for 0-based sheet `N`.
+- `Images/Sheet_<N>` holds a PNG preview for 0-based sheet `N`. A section without the PNG signature is reported by `sldprt/drawing.sheet-image-unreadable`, and its sheet has no preview.
 - `Contents/Definition` declares drawing views with MFC class declarations such as `moAbsoluteView`, `moUnfoldedView`, `moDetailView`, `moSectionView`, `moProjectedView`, `moRelativeView`, and `moBreakView`. View geometry, projections, dimensions, annotations, and tables are not transferred and charge `drawing.views-not-transferred`.
 - `Header2` (with `Contents/Definition` as fallback) stores framed UTF-16LE paths ending in `.sldprt` or `.sldasm` (ASCII case-insensitive). Each unique path becomes an external `ProductDefinition` and charges `drawing.models-external`.
 - `docProps/core.xml` (`lastModifiedBy`, `created`, `modified`) and `docProps/app.xml` (`Application`, `AppVersion`, `Company`) supply document metadata attributes when present.

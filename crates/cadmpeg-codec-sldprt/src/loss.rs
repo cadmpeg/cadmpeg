@@ -660,6 +660,8 @@ pub(crate) enum SldprtLossCode {
     DrawingModelsExternal,
     /// A `.slddrw` drawing sheet states no readable width and height.
     DrawingSheetSizeUnread,
+    /// A sheet preview image section holds no PNG.
+    DrawingSheetImageUnreadable,
 }
 }
 
@@ -1176,6 +1178,7 @@ impl SldprtLossCode {
             Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
             Self::DrawingModelsExternal => "drawing.models-external",
             Self::DrawingSheetSizeUnread => "drawing.sheet-size-unread",
+            Self::DrawingSheetImageUnreadable => "drawing.sheet-image-unreadable",
         }
     }
 
@@ -1610,6 +1613,7 @@ impl SldprtLossCode {
             | Self::AssemblyComponentBomUnread
             | Self::DrawingViewsNotTransferred
             | Self::DrawingSheetSizeUnread
+            | Self::DrawingSheetImageUnreadable
             | Self::AssemblyNestedVisibilityNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
@@ -1977,9 +1981,9 @@ impl SldprtLossCode {
             | Self::HistoryApplicationNestingCut
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => LossTaxonomy::MetadataNotTransferred,
-            Self::DrawingViewsNotTransferred | Self::DrawingSheetSizeUnread => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnread
+            | Self::DrawingSheetImageUnreadable => LossTaxonomy::DecodeDiagnostic,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -2639,6 +2643,7 @@ mod tests {
                 "drawing.views-not-transferred",
                 "drawing.models-external",
                 "drawing.sheet-size-unread",
+                "drawing.sheet-image-unreadable",
             ]
         );
     }

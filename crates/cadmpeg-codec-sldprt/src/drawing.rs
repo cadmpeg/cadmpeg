@@ -355,7 +355,10 @@ fn path_basename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a [u8]> {
+fn collect_sheet_images<'a>(
+    scan: &'a ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<usize, &'a [u8]> {
     let mut images = BTreeMap::new();
     for section in scan.sections() {
         let Some(name) = section.name() else {
@@ -371,6 +374,10 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
         let payload = section.payload();
         if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
+        } else {
+            losses.push(SldprtLossCode::DrawingSheetImageUnreadable.note(format!(
+                "the preview image section {name} holds no PNG; the sheet has no preview"
+            )));
         }
     }
     images
@@ -499,7 +506,7 @@ pub(crate) fn decode(
         .map(|section| scan_definition_summary(section.payload()))
         .unwrap_or_default();
     let fallback_size = extract_format_size_from_custom_xml(ctx, scan, &mut losses)?;
-    let sheet_images = collect_sheet_images(scan);
+    let sheet_images = collect_sheet_images(scan, &mut losses);
     let model_paths = referenced_model_paths(scan);
 
     let sheet_count = sheet_names
