@@ -537,6 +537,10 @@ pub(crate) enum SketchConstraintKind {
     Collinear(SketchEntityId, SketchEntityId),
     Tangent(SketchEntityId, SketchEntityId),
     Equal(SketchEntityId, SketchEntityId),
+    EqualDistance {
+        first: [SketchConstraintOperand; 2],
+        second: [SketchConstraintOperand; 2],
+    },
     Fixed(SketchEntityId),
     Distance {
         a: SketchConstraintOperand,
@@ -611,7 +615,22 @@ impl SketchConstraintKind {
             ResolvedConstraintKind::Equal(a, b) => {
                 Self::Equal(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
             }
-            ResolvedConstraintKind::Fixed(oid) => Self::Fixed(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::EqualDistance { first, second } => Self::EqualDistance {
+                first: [
+                    SketchConstraintOperand::resolve(first[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(first[1], by_oid, by_vertex_oid)?,
+                ],
+                second: [
+                    SketchConstraintOperand::resolve(second[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(second[1], by_oid, by_vertex_oid)?,
+                ],
+            },
+            ResolvedConstraintKind::Fixed(op) => {
+                match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {
+                    SketchConstraintOperand::Entity(id) => Self::Fixed(id),
+                    _ => return None,
+                }
+            }
             ResolvedConstraintKind::Distance { a, b, along, value } => Self::Distance {
                 a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
                 b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,

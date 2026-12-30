@@ -144,11 +144,7 @@ fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Res<u16> {
     for _ in 0..count {
         r.ptr(None)?;
     }
-    let refs = r.u16()?;
-    for _ in 0..refs {
-        r.ptr(None)?;
-    }
-    Ok(refs)
+    super::feature::skip_counted_ptrs(r, u16::MAX, "chamfer identity refs")
 }
 
 fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {

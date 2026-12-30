@@ -16,7 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,31 +128,19 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
             return None;
         };
         match surface {
-            SolvedSurfaceGeometry::Plane(plane) => plane_normals.push(*plane.frame().axis()),
+            SolvedSurfaceGeometry::Plane(plane) => {
+                plane_normals.push(plane.frame().axis().to_unit_length());
+            }
             SolvedSurfaceGeometry::Sphere(sphere) => sphere_centers.push(sphere.center().get()),
             _ => {
                 let (origin, axis) = surface.revolution_axis()?;
-                axes.push((origin.get(), axis));
+                axes.push((origin.get(), axis.to_unit_length()));
             }
         }
     }
     if !saw_row {
         return None;
     }
-    let [(first_origin, first_direction), rest @ ..] = axes.as_slice() else {
-        return None;
-    };
-    let mut direction = first_direction.to_unit_length();
-    if <[f64; 3]>::from(*direction.as_raw())
-        .iter()
-        .find(|component| component.abs() > EPS_DIRECTION_COMPONENT)
-        .is_some_and(|component| component.is_sign_negative())
-    {
-        direction = direction.negated();
-    }
-    let origin = Point3::from(<[f64; 3]>::from(
-        direction.perpendicular_part(Vector3::from(<[f64; 3]>::from(*first_origin))),
-    ));
     let limit = axes
         .iter()
         .map(|(origin, _)| origin)
@@ -161,24 +149,20 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         .map(f64::abs)
         .fold(1.0, f64::max)
         * EPS_AXIS_OFFSET;
-    let on_axis = |(point, along): (Point3, UnitVector3)| {
-        parallel::lines((origin, direction), (point, along), AXIS_ALIGNMENT_SINE)
-            .is_some_and(|(_, distance)| distance <= limit)
-    };
-    let one_axis = rest
+    let (origin, direction) =
+        parallel::common_axis_line(axes, 1, AXIS_ALIGNMENT_SINE, limit, EPS_DIRECTION_COMPONENT)?;
+    let agrees = sphere_centers.iter().all(|center| {
+        parallel::lines(
+            (origin.get(), direction),
+            (*center, direction),
+            AXIS_ALIGNMENT_SINE,
+        )
+        .is_some_and(|(_, distance)| distance <= limit)
+    }) && plane_normals
         .iter()
-        .all(|(origin, axis)| on_axis((*origin, axis.to_unit_length())))
-        && sphere_centers
-            .iter()
-            .all(|center| on_axis((*center, direction)))
-        && plane_normals.iter().all(|normal| {
-            parallel::directions(direction, normal.to_unit_length(), AXIS_ALIGNMENT_SINE).is_some()
-        });
-    if !one_axis {
-        return None;
-    }
-    Some(RevolutionAxis {
-        origin: FinitePoint3::new(origin)?,
+        .all(|normal| parallel::directions(direction, *normal, AXIS_ALIGNMENT_SINE).is_some());
+    agrees.then_some(RevolutionAxis {
+        origin,
         direction: NonzeroVector3::from(direction),
     })
 }

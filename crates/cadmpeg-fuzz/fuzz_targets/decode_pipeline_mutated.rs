@@ -65,6 +65,8 @@ use cadmpeg_codec_ironcad::IronCadCodec;
 use cadmpeg_codec_jt::JtCodec;
 #[cfg(feature = "kompas")]
 use cadmpeg_codec_kompas::KompasCodec;
+#[cfg(feature = "mjcf")]
+use cadmpeg_codec_mjcf::MjcfCodec;
 #[cfg(feature = "nwd")]
 use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
@@ -109,6 +111,8 @@ use cadmpeg_codec_step::StepCodec;
 use cadmpeg_codec_topsolid::TopSolidCodec;
 #[cfg(feature = "u3d")]
 use cadmpeg_codec_u3d::U3dCodec;
+#[cfg(feature = "urdf")]
+use cadmpeg_codec_urdf::UrdfCodec;
 
 #[cfg(feature = "svg")]
 use cadmpeg_codec_svg::SvgCodec;
@@ -222,6 +226,10 @@ fuzz_target!(|data: &[u8]| {
         Box::new(FbxCodec),
         #[cfg(feature = "vda")]
         Box::new(VdaCodec),
+        #[cfg(feature = "mjcf")]
+        Box::new(MjcfCodec),
+        #[cfg(feature = "urdf")]
+        Box::new(UrdfCodec),
         #[cfg(feature = "nwd")]
         Box::new(NwdCodec),
         #[cfg(feature = "ckd")]

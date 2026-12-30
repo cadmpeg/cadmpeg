@@ -7,12 +7,34 @@ fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{key}")).expect("entity")
 }
 
+struct SketchEntry {
+    id: SketchEntityId,
+    class: Option<EntityClass>,
+    bounded: Option<bool>,
+    positions: Vec<[f64; 2]>,
+}
+
 #[derive(Default)]
-struct Sketch(Vec<(SketchEntityId, Option<EntityClass>, Vec<[f64; 2]>)>);
+struct Sketch(Vec<SketchEntry>);
 
 impl Sketch {
     fn with(mut self, key: &str, class: Option<EntityClass>, positions: &[[f64; 2]]) -> Self {
-        self.0.push((entity(key), class, positions.to_vec()));
+        self.0.push(SketchEntry {
+            id: entity(key),
+            class,
+            bounded: None,
+            positions: positions.to_vec(),
+        });
+        self
+    }
+
+    fn with_bounded(mut self, key: &str, class: Option<EntityClass>, bounded: bool) -> Self {
+        self.0.push(SketchEntry {
+            id: entity(key),
+            class,
+            bounded: Some(bounded),
+            positions: Vec::new(),
+        });
         self
     }
 }
@@ -30,17 +52,21 @@ impl SketchPlaces<Planar> for Sketch {
     }
 
     fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
-        let (.., positions) = self.0.iter().find(|(id, ..)| id == entity)?;
+        let entry = self.0.iter().find(|entry| &entry.id == entity)?;
         let index = match point {
             None | Some(CurvePoint::Start) => 0,
             Some(CurvePoint::Center) => 1,
             Some(CurvePoint::End) => 2,
         };
-        positions.get(index).copied()
+        entry.positions.get(index).copied()
     }
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
-        self.0.iter().find(|(id, ..)| id == entity)?.1
+        self.0.iter().find(|entry| &entry.id == entity)?.class
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.0.iter().find(|entry| &entry.id == entity)?.bounded
     }
 }
 
@@ -322,6 +348,9 @@ fn the_origin_and_an_axis_are_two_members_of_a_group() {
         fn class(&self, _: &SketchEntityId) -> Option<EntityClass> {
             None
         }
+        fn bounded(&self, _: &SketchEntityId) -> Option<bool> {
+            None
+        }
     }
     let [origin, axis] = ["origin", "axis"].map(entity);
     let typed = |members: [&SketchEntityId; 2]| {
@@ -458,4 +487,118 @@ fn angle_between_rejects_non_line_operands() {
         crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
     ));
     assert_eq!(stated.typed(&mut sketch, Some(&value), false), None);
+}
+
+#[test]
+fn sweep_rejects_non_arc_entity() {
+    let mut sketch = Sketch::default()
+        .with("line", Some(EntityClass::Line), &[])
+        .with_bounded("circle", Some(EntityClass::Circle), false)
+        .with_bounded("arc", Some(EntityClass::Circle), true)
+        .with_bounded("ellipse", Some(EntityClass::Ellipse), false)
+        .with_bounded("elliptic_arc", Some(EntityClass::Ellipse), true);
+    let value = ScalarDimension::Angle(Dimension::Literal(
+        crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
+    ));
+    for rejected in ["line", "circle", "ellipse"] {
+        let id = entity(rejected);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert_eq!(
+            stated.typed(&mut sketch, Some(&value), false),
+            None,
+            "{rejected}"
+        );
+    }
+    for accepted in ["arc", "elliptic_arc"] {
+        let id = entity(accepted);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert!(
+            stated.typed(&mut sketch, Some(&value), false).is_some(),
+            "{accepted}"
+        );
+    }
+}
+
+#[test]
+fn midpoint_rejects_unbounded_curve() {
+    let mut sketch = Sketch::default()
+        .with("point", Some(EntityClass::Point), &[[0.0, 0.0]])
+        .with_bounded("circle", Some(EntityClass::Circle), false)
+        .with_bounded("infinite", Some(EntityClass::Line), false)
+        .with_bounded("arc", Some(EntityClass::Circle), true)
+        .with("unknown", Some(EntityClass::Line), &[]);
+    let point = entity("point");
+    for rejected in ["circle", "infinite"] {
+        let curve = entity(rejected);
+        let stated = StatedRelation::<Planar>::Midpoint {
+            point: (&point, None),
+            of: &curve,
+        };
+        assert_eq!(stated.typed(&mut sketch, None, false), None, "{rejected}");
+    }
+    for accepted in ["arc", "unknown"] {
+        let curve = entity(accepted);
+        let stated = StatedRelation::<Planar>::Midpoint {
+            point: (&point, None),
+            of: &curve,
+        };
+        assert!(
+            stated.typed(&mut sketch, None, false).is_some(),
+            "{accepted}"
+        );
+    }
+}
+
+#[test]
+fn sweep_accepts_concentric_with_unknown_boundedness() {
+    let mut sketch = Sketch::default()
+        .with("ellipse", Some(EntityClass::Ellipse), &[])
+        .with("circle", Some(EntityClass::Circle), &[])
+        .with("line", Some(EntityClass::Line), &[]);
+    let value = ScalarDimension::Angle(Dimension::Literal(
+        crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
+    ));
+    for accepted in ["ellipse", "circle"] {
+        let id = entity(accepted);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert!(
+            stated.typed(&mut sketch, Some(&value), false).is_some(),
+            "{accepted}"
+        );
+    }
+    let line = entity("line");
+    assert_eq!(
+        StatedRelation::<Planar>::Sweep(&line).typed(&mut sketch, Some(&value), false),
+        None
+    );
+}
+
+#[test]
+fn planar_curve_is_bounded_matches_spatial_carrier_forms() {
+    use crate::design::ops::sketch::{BoundedCurve, PlanarCurve, SpatialCurve};
+    use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use crate::geometry::InlineCurve;
+    use crate::math::Point3;
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("nonempty polyline"),
+        },
+        0.01,
+    )
+    .expect("polyline");
+    let curve = PlanarCurve::Spatial(SpatialCurve::Bounded(BoundedCurve::new(
+        InlineCurve::Polyline(polyline),
+    )));
+    assert!(curve.is_bounded());
 }

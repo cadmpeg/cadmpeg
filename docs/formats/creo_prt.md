@@ -1422,7 +1422,11 @@ A bounded rotation-matrix cylinder stores four parameter bounds in the order
 `u0`, `v0`, `u1`, `v1`, followed by two XYZ envelope corners. Both parameter
 intervals have increasing finite bounds. The ten scalars use the signed
 first-coordinate lane and the compact rotation scalar forms in §4.1. They also
-admit the surface-row tiny-magnitude literals of §2.3. `18` is zero, and `e4`,
+admit the surface-row tiny-magnitude literals of §2.3. Alternatively, the ten
+envelope scalars, the `e3`-separated twelve-slot `local_sys`, and the trailing
+radius may use the §9.1 `frame_scalar` lattice (with `0d` denoting `0.25` and
+`e4..e6` repeat runs, requiring at least one grouped-lattice token `19..4a` in
+the envelope). `18` is zero, and `e4`,
 `e5`, and `e6` repeat the preceding scalar one, two, and three times.
 Repetition carries across the four parameter bounds and across the six corner
 coordinates; each group must be complete.
@@ -8659,7 +8663,10 @@ tolerance-zone symbols.
 
 `PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
 `e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
-`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`S⌀` states a spherical zone. The decimal magnitude follows. An optional
+dual-unit bracket ` [<value>]` immediately after the magnitude is accepted when
+its value matches the primary magnitude converted between millimetres and inches
+within half of its displayed decimal unit. The suffix symbols
 `Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
 state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
 zone. `Ⓤ<length>` states profile displacement. After a material symbol,
@@ -9117,8 +9124,18 @@ is not known (open item PP-4071). The decoder leaves such a result out and charg
 `name`, and integer `unit_type`. Kinds 0, 1, and 2 identify length, mass, and time.
 The first row labels its fields. Later rows use field references and field
 successors. `p_unit_info` follows the array. The unit name states the unit;
-the stored factor is not used. An unknown name charges
+the stored factor is not used. Recognized time unit names are `SECS` and `HOURS`.
+An unknown name charges
 `metadata.unit-unresolved`. No scale is selected from an unknown name.
+
+In legacy ASCII files whose `BasicText` section carries the `@Sld_BasicText`
+object tree instead of the binary field-linked stream, the decoder reads the
+same fields from the parsed persistence tree. In `assem_mass_prop_ptr`,
+`mass_prop_ptr`, and `p_calc_obj_mp`, a revision value of `-1` is the unset
+sentinel; any other revision or any nonzero measure states a calculated result.
+When `p_unit_info` is absent from a legacy ASCII `Sld_BasicText` record, a
+`unit_arr` with kinds `0` and `1` (length and mass) is complete and leaves the
+time unit unset.
 
 The reading of `init_dens = 1` as a set absolute density is an assumption. It
 requires `init_rel_dens = 0`, zero relative density, a positive finite density,

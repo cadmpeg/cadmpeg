@@ -538,7 +538,7 @@ impl<'a> DimensionRecord<'a, '_> {
         crate::loss::SldprtLossCode::SketchSecondReading.note(format!(
             "relation {} in sketch {}: multiple collinear line pieces fit; first pair ({}, {}) chosen in file order",
             self.relation.id, self.profile.sketch, pair[0].0, pair[1].0
-        ))
+        )).about(self.profile.sketch)
     }
 
     fn line_distance(

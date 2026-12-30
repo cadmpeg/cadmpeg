@@ -41,6 +41,7 @@ default = [
   "ironcad",
   "jt",
   "kompas",
+  "mjcf",
   "nwd",
   "nx",
   "onshape",
@@ -64,6 +65,7 @@ default = [
   "svg",
   "topsolid",
   "u3d",
+  "urdf",
   "usd",
   "vda",
   "vwx",
@@ -100,6 +102,7 @@ inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
 kompas = ["_reader", "dep:cadmpeg-codec-kompas"]
+mjcf = ["_writer", "dep:cadmpeg-codec-mjcf"]
 nwd = ["_reader", "dep:cadmpeg-codec-nwd"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
@@ -123,6 +126,7 @@ step = ["_writer", "dep:cadmpeg-codec-step"]
 svg = ["_reader", "dep:cadmpeg-codec-svg"]
 topsolid = ["_reader", "dep:cadmpeg-codec-topsolid"]
 u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
+urdf = ["_writer", "dep:cadmpeg-codec-urdf"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vda = ["_reader", "dep:cadmpeg-codec-vda"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
@@ -172,6 +176,7 @@ cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-kompas = { workspace = true, optional = true }
+cadmpeg-codec-mjcf = { workspace = true, optional = true }
 cadmpeg-codec-nwd = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
@@ -195,6 +200,7 @@ cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-svg = { workspace = true, optional = true }
 cadmpeg-codec-topsolid = { workspace = true, optional = true }
 cadmpeg-codec-u3d = { workspace = true, optional = true }
+cadmpeg-codec-urdf = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vda = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }

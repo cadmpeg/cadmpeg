@@ -182,3 +182,40 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
         }
     }
 }
+
+#[test]
+fn malformed_spatial_member_records_issue_with_ordinal_and_detail() {
+    use crate::container::InventorContainer;
+    use crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut sketch = content_at(7, 22, &[]);
+    sketch.extend_from_slice(&(-1_i32).to_le_bytes());
+    sketch.extend_from_slice(&1_u32.to_le_bytes());
+    sketch.extend_from_slice(&list(8, &[0x8000_0002]));
+    push_fields(&mut sketch, "u32:0 u32:0");
+    for _ in 0..6 {
+        sketch.extend_from_slice(&0.0_f64.to_le_bytes());
+    }
+    let truncated_arc = content_at(7, 22, &[]);
+    let bytes = primary_envelope_fixture_with_design_version(
+        &[],
+        &[(TYPE, sketch), (ARC_TYPE, truncated_arc)],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, source) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let container = InventorContainer::open(&ctx, source).expect("container");
+    let found = inventory(&ctx, &container.rse).expect("spatial inventory");
+    assert_eq!(
+        found.issues.len(),
+        1,
+        "expected a RecordIssue for truncated arc"
+    );
+    assert_eq!(found.issues[0].record_ordinal, 1);
+    assert!(
+        !found.issues[0].detail.is_empty(),
+        "expected parse error detail in RecordIssue"
+    );
+}

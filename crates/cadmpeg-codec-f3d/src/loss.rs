@@ -1013,6 +1013,7 @@ pub(crate) enum F3dLossCode {
     DesignRecordsUntransferred,
     MeshOnlyDesignUntransferred,
     AssemblyComponentsExternal,
+    DocumentTypeAssumed,
     NurbsSurfaceCarrier,
     SketchRegionBodyOmitted,
     NurbsCurveCarrier,
@@ -2273,6 +2274,7 @@ impl F3dLossCode {
             Self::DesignRecordsUntransferred => "design.records-untransferred",
             Self::MeshOnlyDesignUntransferred => "design.mesh-only-untransferred",
             Self::AssemblyComponentsExternal => "assembly.components-external",
+            Self::DocumentTypeAssumed => "document.type-assumed",
             Self::NurbsSurfaceCarrier => "geometry.nurbs-surface-carrier",
             Self::SketchRegionBodyOmitted => "geometry.sketch-region-body-omitted",
             Self::NurbsCurveCarrier => "geometry.nurbs-curve-carrier",
@@ -3216,6 +3218,7 @@ impl F3dLossCode {
             | Self::XrefContainedPoseDisagrees
             | Self::XrefOwnedPoseDisagrees
             | Self::XrefPlacementMetadataMissing
+            | Self::DocumentTypeAssumed
             | Self::XrefPlacementSuperseded
             | Self::XrefOwnerUnresolved
             | Self::JointPlacedOccurrenceUnsolved
@@ -4181,6 +4184,7 @@ impl F3dLossCode {
             | Self::NurbsCurveCarrier
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
+            | Self::DocumentTypeAssumed
             | Self::HelixAxisAssumed
             | Self::IntersectionWayAssumed
             | Self::TsplineSharpListAssumed
@@ -5133,6 +5137,7 @@ mod tests {
                 "design.records-untransferred",
                 "design.mesh-only-untransferred",
                 "assembly.components-external",
+                "document.type-assumed",
                 "geometry.nurbs-surface-carrier",
                 "geometry.sketch-region-body-omitted",
                 "geometry.nurbs-curve-carrier",

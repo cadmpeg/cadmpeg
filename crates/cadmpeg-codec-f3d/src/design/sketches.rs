@@ -269,6 +269,8 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
+            point: false,
+            non_curve: false,
             curve: entity.geometry.curve().map(neutral_curve),
         }
     }

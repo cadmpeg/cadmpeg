@@ -260,12 +260,12 @@ pub(super) fn validate_fillet_sets<'a>(
 /// Whether a Mirror scope owns an operand group of this role: faces or
 /// bodies to mirror, the mirror plane, or the `0x10` selection run.
 pub(super) fn mirror_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Mirror,
         role,
-        DesignOperandRole::BODIES_A
-            | DesignOperandRole::ROLE_0X5
-            | DesignOperandRole::BODIES_B
-            | DesignOperandRole::ROLE_0X10
+    ) || matches!(
+        role,
+        DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
     )
 }
 
@@ -285,9 +285,9 @@ pub(super) fn mirror_operand_recipe_admitted(
 }
 
 pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Revolve,
         role,
-        DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
     )
 }
 
@@ -295,7 +295,7 @@ pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
-    role == DesignOperandRole::PROFILE
+    super::construction_operands::is_revolve_profile_role(role)
         && kind == records::recipes::ConstructionRecipeKind::BoundedFace
 }
 
