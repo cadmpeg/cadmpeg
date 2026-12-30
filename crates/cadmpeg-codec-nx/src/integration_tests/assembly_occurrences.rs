@@ -765,7 +765,7 @@ fn inline_parasolid_assembly_reports_external_components_not_opened() {
             loss.code == crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened.kind()
         })
         .expect("expected assembly.external-components-not-opened loss");
-    assert_eq!(loss.severity, cadmpeg_ir::report::loss::Severity::Warning);
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(
         loss.message.contains("not opened"),
         "unexpected message: {}",
