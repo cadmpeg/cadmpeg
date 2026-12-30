@@ -3,6 +3,8 @@
 //! ISO 32000-1 §13.6 3D annotation, view, node, cross-section, and callout
 //! inventory with strict indirect-reference resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compression::inflate_zlib_member;
@@ -362,7 +364,7 @@ pub(crate) fn parse_pdf_header(bytes: &[u8]) -> Option<PdfHeader> {
     if !leading.iter().all(u8::is_ascii_whitespace) {
         return None;
     }
-    let version_bytes = bytes.get(offset + 5..offset + 8)?;
+    let version_bytes = bytes.get(offset.checked_add(5)?..offset.checked_add(8)?)?;
     if !version_bytes[0].is_ascii_digit()
         || version_bytes[1] != b'.'
         || !version_bytes[2].is_ascii_digit()
@@ -396,9 +398,14 @@ pub(crate) fn detect_pdf(
         if !budget.charge() {
             break;
         }
-        let kw_pos = cursor + rel;
+        let Some(kw_pos) = cursor.checked_add(rel) else {
+            break;
+        };
         let Some(body_start) = stream_body_start(bytes, kw_pos) else {
-            cursor = kw_pos + 6;
+            let Some(next) = kw_pos.checked_add(6) else {
+                break;
+            };
+            cursor = next;
             continue;
         };
         let Some((dict_start, dict_end)) = find_preceding_dictionary(bytes, kw_pos) else {
@@ -472,9 +479,14 @@ pub(crate) fn extract_u3d_streams_with_budget<'a>(
             )));
             break;
         }
-        let kw_pos = cursor + rel;
+        let Some(kw_pos) = cursor.checked_add(rel) else {
+            break;
+        };
         let Some(body_start) = stream_body_start(bytes, kw_pos) else {
-            cursor = kw_pos + 6;
+            let Some(next) = kw_pos.checked_add(6) else {
+                break;
+            };
+            cursor = next;
             continue;
         };
         let Some((dict_start, dict_end)) = find_preceding_dictionary(bytes, kw_pos) else {
@@ -491,7 +503,13 @@ pub(crate) fn extract_u3d_streams_with_budget<'a>(
         let owner_label = format_stream_owner(object_id, body_start);
 
         if is_subtype_u3d {
-            declared_u3d_annotations += 1;
+            let Some(next) = declared_u3d_annotations.checked_add(1) else {
+                losses.push(
+                    U3dLossCode::PdfScanCapped.note("PDF U3D annotation count overflow".to_owned()),
+                );
+                break;
+            };
+            declared_u3d_annotations = next;
         }
 
         let next_cursor = advance_past_stream(bytes, body_start, declared_len);
@@ -777,19 +795,31 @@ fn check_stream_bounds(
         }
         return StreamBounds::Complete(end);
     }
-    if let Some(rel) = memmem::find(&bytes[body_start..], b"endstream") {
-        let mut end = body_start + rel;
-        if end > body_start && bytes[end - 1] == b'\n' {
-            end -= 1;
-            if end > body_start && bytes[end - 1] == b'\r' {
-                end -= 1;
+    if let Some(tail) = bytes.get(body_start..) {
+        if let Some(rel) = memmem::find(tail, b"endstream") {
+            let body = tail.get(..rel).unwrap_or_default();
+            let trimmed = body
+                .strip_suffix(b"\r\n")
+                .or_else(|| body.strip_suffix(b"\n"))
+                .or_else(|| body.strip_suffix(b"\r"))
+                .unwrap_or(body);
+            if let Some(end) = body_start.checked_add(trimmed.len()) {
+                return StreamBounds::Complete(end);
             }
-        } else if end > body_start && bytes[end - 1] == b'\r' {
-            end -= 1;
         }
-        return StreamBounds::Complete(end);
     }
     StreamBounds::Truncated("missing endstream terminator".to_owned())
+}
+
+fn record_unresolved_link(
+    unresolved_link_count: &mut usize,
+    losses: &mut Vec<LossNote>,
+    msg: String,
+) {
+    if let Some(next) = unresolved_link_count.checked_add(1) {
+        *unresolved_link_count = next;
+    }
+    losses.push(U3dLossCode::PdfLinkUnresolved.note(msg));
 }
 
 fn index_pdf_objects(
@@ -800,22 +830,36 @@ fn index_pdf_objects(
     let mut objects = BTreeMap::new();
     let finder = memmem::Finder::new(b"obj");
     let mut cursor = start_offset;
-    while let Some(rel) = finder.find(&bytes[cursor..]) {
+    while let Some(rel) = bytes.get(cursor..).and_then(|tail| finder.find(tail)) {
         if objects.len() >= MAX_PDF_OBJECTS || !budget.charge() {
             break;
         }
-        let kw_pos = cursor + rel;
-        cursor = kw_pos + 3;
-        if kw_pos > 0 && !is_pdf_whitespace(bytes[kw_pos - 1]) {
-            continue;
+        let Some(kw_pos) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(after_kw) = kw_pos.checked_add(3) else {
+            break;
+        };
+        cursor = after_kw;
+        if let Some(prev_idx) = kw_pos.checked_sub(1) {
+            if bytes
+                .get(prev_idx)
+                .is_some_and(|byte| !is_pdf_whitespace(*byte))
+            {
+                continue;
+            }
         }
-        if let Some(&after) = bytes.get(kw_pos + 3) {
+        if let Some(&after) = bytes.get(after_kw) {
             if !is_pdf_whitespace(after) && after != b'<' {
                 continue;
             }
         }
-        let dict_start = skip_pdf_ws(bytes, kw_pos + 3);
-        if bytes.get(dict_start..dict_start + 2) != Some(b"<<") {
+        let dict_start = skip_pdf_ws(bytes, after_kw);
+        if dict_start
+            .checked_add(2)
+            .and_then(|end| bytes.get(dict_start..end))
+            != Some(b"<<".as_slice())
+        {
             continue;
         }
         let Some(object_id) = parse_preceding_object_id(bytes, dict_start) else {
@@ -871,11 +915,14 @@ fn parse_pdf_3d_views(
         if let Some(p_val) = extract_top_level_value_slice(dict, b"P") {
             if let Some(target) = parse_indirect_ref(p_val) {
                 if !objects.contains_key(&target) {
-                    *unresolved_link_count += 1;
-                    losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                        "PDF /Type /3DView obj {} {} has unresolved /P reference to obj {} {}",
-                        object_id.0, object_id.1, target.0, target.1
-                    )));
+                    record_unresolved_link(
+                        unresolved_link_count,
+                        losses,
+                        format!(
+                            "PDF /Type /3DView obj {} {} has unresolved /P reference to obj {} {}",
+                            object_id.0, object_id.1, target.0, target.1
+                        ),
+                    );
                 }
             }
         }
@@ -894,20 +941,26 @@ fn parse_pdf_3d_views(
                                 nodes.push(parse_node_dict(Some(target), node_dict));
                             } else {
                                 unresolved_node_refs.push(target);
-                                *unresolved_link_count += 1;
-                                losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                                    "PDF /Type /3DView obj {} {} /NA target obj {} {} is not a /Type /3DNode dictionary",
-                                    object_id.0, object_id.1, target.0, target.1
-                                )));
+                                record_unresolved_link(
+                                    unresolved_link_count,
+                                    losses,
+                                    format!(
+                                        "PDF /Type /3DView obj {} {} /NA target obj {} {} is not a /Type /3DNode dictionary",
+                                        object_id.0, object_id.1, target.0, target.1
+                                    ),
+                                );
                             }
                         }
                         None => {
                             unresolved_node_refs.push(target);
-                            *unresolved_link_count += 1;
-                            losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                                "PDF /Type /3DView obj {} {} has unresolved /NA reference to obj {} {}",
-                                object_id.0, object_id.1, target.0, target.1
-                            )));
+                            record_unresolved_link(
+                                unresolved_link_count,
+                                losses,
+                                format!(
+                                    "PDF /Type /3DView obj {} {} has unresolved /NA reference to obj {} {}",
+                                    object_id.0, object_id.1, target.0, target.1
+                                ),
+                            );
                         }
                     },
                     PdfArrayItem::InlineDict(node_dict) => {
@@ -933,20 +986,26 @@ fn parse_pdf_3d_views(
                                     .push(parse_cross_section_dict(Some(target), sa_dict));
                             } else {
                                 unresolved_section_refs.push(target);
-                                *unresolved_link_count += 1;
-                                losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                                    "PDF /Type /3DView obj {} {} /SA target obj {} {} is not a /Type /3DCrossSection dictionary",
-                                    object_id.0, object_id.1, target.0, target.1
-                                )));
+                                record_unresolved_link(
+                                    unresolved_link_count,
+                                    losses,
+                                    format!(
+                                        "PDF /Type /3DView obj {} {} /SA target obj {} {} is not a /Type /3DCrossSection dictionary",
+                                        object_id.0, object_id.1, target.0, target.1
+                                    ),
+                                );
                             }
                         }
                         None => {
                             unresolved_section_refs.push(target);
-                            *unresolved_link_count += 1;
-                            losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                                "PDF /Type /3DView obj {} {} has unresolved /SA reference to obj {} {}",
-                                object_id.0, object_id.1, target.0, target.1
-                            )));
+                            record_unresolved_link(
+                                unresolved_link_count,
+                                losses,
+                                format!(
+                                    "PDF /Type /3DView obj {} {} has unresolved /SA reference to obj {} {}",
+                                    object_id.0, object_id.1, target.0, target.1
+                                ),
+                            );
                         }
                     },
                     PdfArrayItem::InlineDict(sa_dict) => {
@@ -1012,22 +1071,28 @@ fn parse_pdf_3d_annotations(
                 StreamLinkStatus::Readable(target)
             }
             Some(target) if ctx.failed_stream_ids.contains_key(&target) => {
-                *unresolved_link_count += 1;
-                losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                    "PDF /Subtype /3D annotation obj {} {} references failed U3D stream obj {} {} via /3DD (no substitute selected)",
-                    object_id.0, object_id.1, target.0, target.1
-                )));
+                record_unresolved_link(
+                    unresolved_link_count,
+                    losses,
+                    format!(
+                        "PDF /Subtype /3D annotation obj {} {} references failed U3D stream obj {} {} via /3DD (no substitute selected)",
+                        object_id.0, object_id.1, target.0, target.1
+                    ),
+                );
                 StreamLinkStatus::Failed(target)
             }
             Some(target) => {
                 if let Some(subtype) = ctx.unsupported_ids.get(&target) {
                     StreamLinkStatus::UnsupportedPayload(target, subtype.clone())
                 } else {
-                    *unresolved_link_count += 1;
-                    losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                        "PDF /Subtype /3D annotation obj {} {} has unresolved /3DD reference to obj {} {} (no substitute selected)",
-                        object_id.0, object_id.1, target.0, target.1
-                    )));
+                    record_unresolved_link(
+                        unresolved_link_count,
+                        losses,
+                        format!(
+                            "PDF /Subtype /3D annotation obj {} {} has unresolved /3DD reference to obj {} {} (no substitute selected)",
+                            object_id.0, object_id.1, target.0, target.1
+                        ),
+                    );
                     StreamLinkStatus::Unresolved(target)
                 }
             }
@@ -1057,11 +1122,14 @@ fn parse_pdf_3d_annotations(
         let default_view_resolved = match default_view_ref {
             Some(target) if ctx.view_ids.contains(&target) => true,
             Some(target) => {
-                *unresolved_link_count += 1;
-                losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                    "PDF /Subtype /3D annotation obj {} {} has unresolved /3DV reference to obj {} {} (no substitute view selected)",
-                    object_id.0, object_id.1, target.0, target.1
-                )));
+                record_unresolved_link(
+                    unresolved_link_count,
+                    losses,
+                    format!(
+                        "PDF /Subtype /3D annotation obj {} {} has unresolved /3DV reference to obj {} {} (no substitute view selected)",
+                        object_id.0, object_id.1, target.0, target.1
+                    ),
+                );
                 false
             }
             None => false,
@@ -1075,11 +1143,14 @@ fn parse_pdf_3d_annotations(
                     view_array_refs.push(target);
                     if !ctx.view_ids.contains(&target) {
                         unresolved_view_refs.push(target);
-                        *unresolved_link_count += 1;
-                        losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                            "PDF /Subtype /3D annotation obj {} {} has unresolved /3DVA reference to obj {} {}",
-                            object_id.0, object_id.1, target.0, target.1
-                        )));
+                        record_unresolved_link(
+                            unresolved_link_count,
+                            losses,
+                            format!(
+                                "PDF /Subtype /3D annotation obj {} {} has unresolved /3DVA reference to obj {} {}",
+                                object_id.0, object_id.1, target.0, target.1
+                            ),
+                        );
                     }
                 }
             }
@@ -1134,11 +1205,14 @@ fn parse_pdf_callouts(
         let view_resolved = match view_ref {
             Some(target) if view_ids.contains(&target) => true,
             Some(target) => {
-                *unresolved_link_count += 1;
-                losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                    "PDF callout obj {} {} has unresolved /3DV reference to obj {} {}",
-                    object_id.0, object_id.1, target.0, target.1
-                )));
+                record_unresolved_link(
+                    unresolved_link_count,
+                    losses,
+                    format!(
+                        "PDF callout obj {} {} has unresolved /3DV reference to obj {} {}",
+                        object_id.0, object_id.1, target.0, target.1
+                    ),
+                );
                 false
             }
             None => false,
@@ -1153,11 +1227,14 @@ fn parse_pdf_callouts(
                     (parsed.node_name, true)
                 }
                 None => {
-                    *unresolved_link_count += 1;
-                    losses.push(U3dLossCode::PdfLinkUnresolved.note(format!(
-                        "PDF callout obj {} {} has unresolved /3DNode reference to obj {} {}",
-                        object_id.0, object_id.1, target.0, target.1
-                    )));
+                    record_unresolved_link(
+                        unresolved_link_count,
+                        losses,
+                        format!(
+                            "PDF callout obj {} {} has unresolved /3DNode reference to obj {} {}",
+                            object_id.0, object_id.1, target.0, target.1
+                        ),
+                    );
                     (None, false)
                 }
             },
@@ -1318,17 +1395,17 @@ fn is_zlib_header(bytes: &[u8]) -> bool {
 }
 
 fn stream_body_start(bytes: &[u8], kw_pos: usize) -> Option<usize> {
-    if kw_pos > 0 {
-        let prev = bytes[kw_pos - 1];
+    if let Some(prev_idx) = kw_pos.checked_sub(1) {
+        let prev = *bytes.get(prev_idx)?;
         if !is_pdf_whitespace(prev) && prev != b'>' {
             return None;
         }
     }
     let after = kw_pos.checked_add(6)?;
-    if bytes.get(after..after + 2) == Some(b"\r\n") {
-        Some(after + 2)
+    if bytes.get(after..after.checked_add(2)?) == Some(b"\r\n".as_slice()) {
+        after.checked_add(2)
     } else if matches!(bytes.get(after), Some(b'\n' | b'\r')) {
-        Some(after + 1)
+        after.checked_add(1)
     } else {
         None
     }
@@ -1342,38 +1419,55 @@ fn advance_past_stream(bytes: &[u8], body_start: usize, declared_len: Option<usi
         if after_body > bytes.len() {
             return bytes.len();
         }
-        if let Some(rel) = memmem::find(
-            &bytes[after_body..bytes.len().min(after_body + 32)],
-            b"endstream",
-        ) {
-            return after_body + rel + 9;
+        let lookahead_end = after_body
+            .checked_add(32)
+            .map_or(bytes.len(), |limit| limit.min(bytes.len()));
+        if let Some(window) = bytes.get(after_body..lookahead_end) {
+            if let Some(rel) = memmem::find(window, b"endstream") {
+                if let Some(next) = after_body
+                    .checked_add(rel)
+                    .and_then(|pos| pos.checked_add(9))
+                {
+                    return next;
+                }
+            }
         }
         return after_body;
     }
-    if let Some(rel) = memmem::find(&bytes[body_start..], b"endstream") {
-        return body_start + rel + 9;
+    if let Some(tail) = bytes.get(body_start..) {
+        if let Some(rel) = memmem::find(tail, b"endstream") {
+            if let Some(next) = body_start
+                .checked_add(rel)
+                .and_then(|pos| pos.checked_add(9))
+            {
+                return next;
+            }
+        }
     }
     bytes.len()
 }
 
 fn find_preceding_dictionary(bytes: &[u8], kw_pos: usize) -> Option<(usize, usize)> {
     let mut end = kw_pos;
-    while end > 0 && is_pdf_whitespace(bytes[end - 1]) {
-        end -= 1;
+    while let Some(prev) = end.checked_sub(1) {
+        if !is_pdf_whitespace(bytes[prev]) {
+            break;
+        }
+        end = prev;
     }
-    if end < 2 || bytes.get(end - 2..end) != Some(b">>") {
+    let mut pos = end.checked_sub(2)?;
+    if bytes.get(pos..end) != Some(b">>".as_slice()) {
         return None;
     }
     let window_start = window_floor(end, MAX_PDF_DICT_BYTES);
-    let mut pos = end - 2;
     let mut depth = 1_usize;
     let mut paren_depth = 0_usize;
 
     while pos > window_start {
-        pos -= 1;
+        pos = pos.checked_sub(1)?;
         let ch = bytes[pos];
         if ch == b')' && !is_escaped_in_reverse(bytes, pos) {
-            paren_depth += 1;
+            paren_depth = paren_depth.checked_add(1)?;
             continue;
         }
         if ch == b'(' && !is_escaped_in_reverse(bytes, pos) {
@@ -1385,17 +1479,19 @@ fn find_preceding_dictionary(bytes: &[u8], kw_pos: usize) -> Option<(usize, usiz
         if paren_depth > 0 {
             continue;
         }
-        if pos > window_start && bytes[pos - 1] == b'>' && ch == b'>' {
-            depth += 1;
-            if depth > MAX_PDF_DICT_DEPTH {
-                return None;
-            }
-            pos -= 1;
-        } else if pos > window_start && bytes[pos - 1] == b'<' && ch == b'<' {
-            depth -= 1;
-            pos -= 1;
-            if depth == 0 {
-                return Some((pos, end));
+        if let Some(prev) = pos.checked_sub(1).filter(|&prev| prev >= window_start) {
+            if bytes[prev] == b'>' && ch == b'>' {
+                depth = depth.checked_add(1)?;
+                if depth > MAX_PDF_DICT_DEPTH {
+                    return None;
+                }
+                pos = prev;
+            } else if bytes[prev] == b'<' && ch == b'<' {
+                depth = depth.checked_sub(1)?;
+                pos = prev;
+                if depth == 0 {
+                    return Some((pos, end));
+                }
             }
         }
     }
@@ -1403,46 +1499,51 @@ fn find_preceding_dictionary(bytes: &[u8], kw_pos: usize) -> Option<(usize, usiz
 }
 
 fn find_matching_dict_end(bytes: &[u8], dict_start: usize) -> Option<usize> {
-    if bytes.get(dict_start..dict_start + 2) != Some(b"<<") {
+    let start_pair_end = dict_start.checked_add(2)?;
+    if bytes.get(dict_start..start_pair_end) != Some(b"<<".as_slice()) {
         return None;
     }
     let limit = dict_start
         .checked_add(MAX_PDF_DICT_BYTES)
         .map_or(bytes.len(), |end| bytes.len().min(end));
-    let mut pos = dict_start + 2;
+    let mut pos = start_pair_end;
     let mut depth = 1_usize;
     while pos < limit {
         match bytes[pos] {
             b'%' => {
                 while pos < limit && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
-                    pos += 1;
+                    pos = pos.checked_add(1)?;
                 }
             }
-            b'(' => pos = skip_pdf_literal_string(bytes, pos).min(limit),
-            b'<' if bytes.get(pos..pos + 2) == Some(b"<<") => {
-                depth += 1;
+            b'(' => pos = skip_pdf_literal_string(bytes, pos)?.min(limit),
+            b'<' if pos.checked_add(2).and_then(|end| bytes.get(pos..end))
+                == Some(b"<<".as_slice()) =>
+            {
+                depth = depth.checked_add(1)?;
                 if depth > MAX_PDF_DICT_DEPTH {
                     return None;
                 }
-                pos += 2;
+                pos = pos.checked_add(2)?;
             }
-            b'>' if bytes.get(pos..pos + 2) == Some(b">>") => {
-                depth -= 1;
-                pos += 2;
+            b'>' if pos.checked_add(2).and_then(|end| bytes.get(pos..end))
+                == Some(b">>".as_slice()) =>
+            {
+                depth = depth.checked_sub(1)?;
+                pos = pos.checked_add(2)?;
                 if depth == 0 {
                     return Some(pos);
                 }
             }
             b'<' => {
-                pos += 1;
+                pos = pos.checked_add(1)?;
                 while pos < limit && bytes[pos] != b'>' {
-                    pos += 1;
+                    pos = pos.checked_add(1)?;
                 }
                 if pos < limit {
-                    pos += 1;
+                    pos = pos.checked_add(1)?;
                 }
             }
-            _ => pos += 1,
+            _ => pos = pos.checked_add(1)?,
         }
     }
     None
@@ -1451,50 +1552,75 @@ fn find_matching_dict_end(bytes: &[u8], dict_start: usize) -> Option<usize> {
 fn is_escaped_in_reverse(bytes: &[u8], pos: usize) -> bool {
     let mut backslashes = 0_usize;
     let mut idx = pos;
-    while idx > 0 && bytes[idx - 1] == b'\\' {
-        backslashes += 1;
-        idx -= 1;
+    while let Some(prev) = idx.checked_sub(1) {
+        if bytes[prev] != b'\\' {
+            break;
+        }
+        let Some(next) = backslashes.checked_add(1) else {
+            return false;
+        };
+        backslashes = next;
+        idx = prev;
     }
     (backslashes & 1) == 1
 }
 
 fn window_floor(end: usize, span: usize) -> usize {
-    end - end.min(span)
+    if end >= span {
+        end.abs_diff(span)
+    } else {
+        0
+    }
 }
 
 fn parse_preceding_object_id(bytes: &[u8], dict_start: usize) -> Option<(u32, u32)> {
     let mut end = dict_start;
-    while end > 0 && is_pdf_whitespace(bytes[end - 1]) {
-        end -= 1;
+    while let Some(prev) = end.checked_sub(1) {
+        if !is_pdf_whitespace(bytes[prev]) {
+            break;
+        }
+        end = prev;
     }
-    if end < 3 || bytes.get(end - 3..end) != Some(b"obj") {
+    let marker_start = end.checked_sub(3)?;
+    if bytes.get(marker_start..end) != Some(b"obj".as_slice()) {
         return None;
     }
-    let mut pos = end - 3;
-    while pos > 0 && is_pdf_whitespace(bytes[pos - 1]) {
-        pos -= 1;
+    let mut pos = marker_start;
+    while let Some(prev) = pos.checked_sub(1) {
+        if !is_pdf_whitespace(bytes[prev]) {
+            break;
+        }
+        pos = prev;
     }
     let (gen_num, before_gen) = read_ascii_u32_rev(bytes, pos)?;
     pos = before_gen;
-    while pos > 0 && is_pdf_whitespace(bytes[pos - 1]) {
-        pos -= 1;
+    while let Some(prev) = pos.checked_sub(1) {
+        if !is_pdf_whitespace(bytes[prev]) {
+            break;
+        }
+        pos = prev;
     }
     let (obj_num, before_obj) = read_ascii_u32_rev(bytes, pos)?;
-    if before_obj > 0 && !is_pdf_whitespace(bytes[before_obj - 1]) {
-        return None;
+    if let Some(prev) = before_obj.checked_sub(1) {
+        if !is_pdf_whitespace(bytes[prev]) {
+            return None;
+        }
     }
     Some((obj_num, gen_num))
 }
 
 fn read_ascii_u32_rev(bytes: &[u8], end: usize) -> Option<(u32, usize)> {
     let mut start = end;
-    while start > 0 && bytes[start - 1].is_ascii_digit() {
-        start -= 1;
+    while let Some(prev) = start.checked_sub(1) {
+        if !bytes[prev].is_ascii_digit() {
+            break;
+        }
+        start = prev;
     }
     if start == end {
         return None;
     }
-    let text = std::str::from_utf8(&bytes[start..end]).ok()?;
+    let text = std::str::from_utf8(bytes.get(start..end)?).ok()?;
     Some((text.parse::<u32>().ok()?, start))
 }
 
@@ -1504,7 +1630,7 @@ fn top_level_name_value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
         return None;
     }
     let end = scan_pdf_name_end(val, 1);
-    Some(&val[1..end])
+    val.get(1..end)
 }
 
 fn has_top_level_name_pair(dict: &[u8], key: &[u8], value: &[u8]) -> bool {
@@ -1531,18 +1657,27 @@ fn parse_filter(dict: &[u8]) -> PdfFilter {
     match val.first() {
         Some(&b'/') => {
             let end = scan_pdf_name_end(val, 1);
-            classify_single_filter(&val[1..end])
+            match val.get(1..end) {
+                Some(name) => classify_single_filter(name),
+                None => PdfFilter::Unsupported("invalid-filter-span".into()),
+            }
         }
         Some(&b'[') => {
-            let mut cursor = 1;
+            let mut cursor = 1_usize;
             let mut filters = Vec::new();
             while cursor < val.len() {
                 cursor = skip_pdf_ws(val, cursor);
                 match val.get(cursor) {
                     Some(&b']') => break,
                     Some(&b'/') => {
-                        let end = scan_pdf_name_end(val, cursor + 1);
-                        filters.push(&val[cursor + 1..end]);
+                        let Some(name_start) = cursor.checked_add(1) else {
+                            return PdfFilter::Unsupported("invalid-filter-offset".into());
+                        };
+                        let end = scan_pdf_name_end(val, name_start);
+                        let Some(name) = val.get(name_start..end) else {
+                            return PdfFilter::Unsupported("invalid-filter-span".into());
+                        };
+                        filters.push(name);
                         cursor = end;
                     }
                     _ => return PdfFilter::Unsupported("non-name filter array".into()),
@@ -1574,10 +1709,9 @@ fn classify_single_filter(name: &[u8]) -> PdfFilter {
 }
 
 fn find_top_level_key(dict: &[u8], key: &[u8]) -> Option<usize> {
-    if dict.len() < 4 || dict.get(..2) != Some(b"<<") || dict.get(dict.len() - 2..) != Some(b">>") {
-        return None;
-    }
-    let inner = &dict[2..dict.len() - 2];
+    let inner = dict
+        .strip_prefix(b"<<")
+        .and_then(|rest| rest.strip_suffix(b">>"))?;
     let mut pos = 0_usize;
     let mut dict_depth = 0_usize;
     let mut array_depth = 0_usize;
@@ -1585,62 +1719,65 @@ fn find_top_level_key(dict: &[u8], key: &[u8]) -> Option<usize> {
     while pos < inner.len() {
         let ch = inner[pos];
         if is_pdf_whitespace(ch) {
-            pos += 1;
+            pos = pos.checked_add(1)?;
             continue;
         }
         if ch == b'%' {
             while pos < inner.len() && inner[pos] != b'\n' && inner[pos] != b'\r' {
-                pos += 1;
+                pos = pos.checked_add(1)?;
             }
             continue;
         }
         if ch == b'(' {
-            pos = skip_pdf_literal_string(inner, pos);
+            pos = skip_pdf_literal_string(inner, pos)?;
             continue;
         }
-        if inner.get(pos..pos + 2) == Some(b"<<") {
-            dict_depth += 1;
-            pos += 2;
-            continue;
-        }
-        if inner.get(pos..pos + 2) == Some(b">>") {
-            if let Some(next) = dict_depth.checked_sub(1) {
-                dict_depth = next;
+        if let Some(pair_end) = pos.checked_add(2) {
+            if inner.get(pos..pair_end) == Some(b"<<".as_slice()) {
+                dict_depth = dict_depth.checked_add(1)?;
+                pos = pair_end;
+                continue;
             }
-            pos += 2;
-            continue;
+            if inner.get(pos..pair_end) == Some(b">>".as_slice()) {
+                if let Some(next) = dict_depth.checked_sub(1) {
+                    dict_depth = next;
+                }
+                pos = pair_end;
+                continue;
+            }
         }
         if ch == b'<' {
-            pos += 1;
+            pos = pos.checked_add(1)?;
             while pos < inner.len() && inner[pos] != b'>' {
-                pos += 1;
+                pos = pos.checked_add(1)?;
             }
             if pos < inner.len() {
-                pos += 1;
+                pos = pos.checked_add(1)?;
             }
             continue;
         }
         if ch == b'[' {
-            array_depth += 1;
-            pos += 1;
+            array_depth = array_depth.checked_add(1)?;
+            pos = pos.checked_add(1)?;
             continue;
         }
         if ch == b']' {
             if let Some(next) = array_depth.checked_sub(1) {
                 array_depth = next;
             }
-            pos += 1;
+            pos = pos.checked_add(1)?;
             continue;
         }
         if ch == b'/' {
-            let name_end = scan_pdf_name_end(inner, pos + 1);
-            if dict_depth == 0 && array_depth == 0 && &inner[pos + 1..name_end] == key {
-                return Some(2 + name_end);
+            let name_start = pos.checked_add(1)?;
+            let name_end = scan_pdf_name_end(inner, name_start);
+            if dict_depth == 0 && array_depth == 0 && inner.get(name_start..name_end) == Some(key) {
+                return name_end.checked_add(2);
             }
             pos = name_end;
             continue;
         }
-        pos += 1;
+        pos = pos.checked_add(1)?;
     }
     None
 }
@@ -1652,19 +1789,19 @@ fn extract_top_level_value_slice<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [
     if start >= dict_inner_end {
         return None;
     }
-    let slice = &dict[start..dict_inner_end];
+    let slice = dict.get(start..dict_inner_end)?;
     let end = scan_value_end(slice)?;
-    Some(&slice[..end])
+    slice.get(..end)
 }
 
 fn scan_value_end(bytes: &[u8]) -> Option<usize> {
     let first = *bytes.first()?;
     match first {
-        b'(' => Some(skip_pdf_literal_string(bytes, 0)),
-        b'<' if bytes.get(..2) == Some(b"<<") => find_matching_dict_end(bytes, 0),
+        b'(' => skip_pdf_literal_string(bytes, 0),
+        b'<' if bytes.get(..2) == Some(b"<<".as_slice()) => find_matching_dict_end(bytes, 0),
         b'<' => {
             let rel = memchr::memchr(b'>', bytes)?;
-            Some(rel + 1)
+            rel.checked_add(1)
         }
         b'[' => find_matching_array_end(bytes, 0),
         b'/' => Some(scan_pdf_name_end(bytes, 1)),
@@ -1673,21 +1810,22 @@ fn scan_value_end(bytes: &[u8]) -> Option<usize> {
                 let gen_start = skip_pdf_ws(bytes, after_obj);
                 if let Some((_, after_gen)) = read_ascii_usize(bytes, gen_start) {
                     let r_pos = skip_pdf_ws(bytes, after_gen);
+                    let after_r = r_pos.checked_add(1)?;
                     if bytes.get(r_pos) == Some(&b'R')
                         && bytes
-                            .get(r_pos + 1)
+                            .get(after_r)
                             .is_none_or(|b| is_pdf_whitespace(*b) || is_pdf_delimiter(*b))
                     {
-                        return Some(r_pos + 1);
+                        return Some(after_r);
                     }
                 }
             }
-            let mut pos = 0;
+            let mut pos = 0_usize;
             while pos < bytes.len()
                 && !is_pdf_whitespace(bytes[pos])
                 && !is_pdf_delimiter(bytes[pos])
             {
-                pos += 1;
+                pos = pos.checked_add(1)?;
             }
             (pos > 0).then_some(pos)
         }
@@ -1698,35 +1836,35 @@ fn find_matching_array_end(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(start) != Some(&b'[') {
         return None;
     }
-    let mut pos = start + 1;
+    let mut pos = start.checked_add(1)?;
     let mut depth = 1_usize;
     while pos < bytes.len() {
         match bytes[pos] {
             b'%' => {
                 while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
-                    pos += 1;
+                    pos = pos.checked_add(1)?;
                 }
             }
-            b'(' => pos = skip_pdf_literal_string(bytes, pos),
+            b'(' => pos = skip_pdf_literal_string(bytes, pos)?,
             b'[' => {
-                depth += 1;
-                pos += 1;
+                depth = depth.checked_add(1)?;
+                pos = pos.checked_add(1)?;
             }
             b']' => {
-                depth -= 1;
-                pos += 1;
+                depth = depth.checked_sub(1)?;
+                pos = pos.checked_add(1)?;
                 if depth == 0 {
                     return Some(pos);
                 }
             }
-            _ => pos += 1,
+            _ => pos = pos.checked_add(1)?,
         }
     }
     None
 }
 
 fn parse_indirect_ref(val: &[u8]) -> Option<(u32, u32)> {
-    let val = &val[skip_pdf_ws(val, 0)..];
+    let val = val.get(skip_pdf_ws(val, 0)..)?;
     let (obj_num, after_obj) = read_ascii_u32(val, 0)?;
     let gen_start = skip_pdf_ws(val, after_obj);
     let (gen_num, after_gen) = read_ascii_u32(val, gen_start)?;
@@ -1734,7 +1872,7 @@ fn parse_indirect_ref(val: &[u8]) -> Option<(u32, u32)> {
     if val.get(r_pos) != Some(&b'R') {
         return None;
     }
-    let tail = skip_pdf_ws(val, r_pos + 1);
+    let tail = skip_pdf_ws(val, r_pos.checked_add(1)?);
     (tail == val.len()).then_some((obj_num, gen_num))
 }
 
@@ -1742,19 +1880,25 @@ fn parse_array_items(val: &[u8], limit: usize) -> Vec<PdfArrayItem<'_>> {
     if val.first() != Some(&b'[') || val.last() != Some(&b']') {
         return Vec::new();
     }
-    let inner = &val[1..val.len() - 1];
+    let Some(inner) = val.len().checked_sub(1).and_then(|end| val.get(1..end)) else {
+        return Vec::new();
+    };
     let mut pos = 0_usize;
     let mut items = Vec::new();
     while pos < inner.len() && items.len() < limit {
         pos = skip_pdf_ws(inner, pos);
-        if pos >= inner.len() {
+        let Some(rest) = inner.get(pos..) else {
+            break;
+        };
+        if rest.is_empty() {
             break;
         }
-        let rest = &inner[pos..];
         let Some(len) = scan_value_end(rest) else {
             break;
         };
-        let token = &rest[..len];
+        let Some(token) = rest.get(..len) else {
+            break;
+        };
         if token.starts_with(b"<<") {
             items.push(PdfArrayItem::InlineDict(token));
         } else if let Some(target) = parse_indirect_ref(token) {
@@ -1762,13 +1906,16 @@ fn parse_array_items(val: &[u8], limit: usize) -> Vec<PdfArrayItem<'_>> {
         } else {
             items.push(PdfArrayItem::Other(token));
         }
-        pos += len;
+        let Some(next) = pos.checked_add(len) else {
+            break;
+        };
+        pos = next;
     }
     items
 }
 
 fn parse_fixed_f64_array<const N: usize>(val: &[u8]) -> Option<[f64; N]> {
-    let items = parse_array_items(val, N + 1);
+    let items = parse_array_items(val, N.checked_add(1)?);
     if items.len() != N {
         return None;
     }
@@ -1800,43 +1947,54 @@ fn parse_pdf_string(val: &[u8]) -> Option<String> {
     let val = val.trim_ascii();
     if let Some(inner) = val.strip_prefix(b"(").and_then(|s| s.strip_suffix(b")")) {
         let mut out = Vec::with_capacity(inner.len());
-        let mut i = 0;
+        let mut i = 0_usize;
         while i < inner.len() {
-            if inner[i] == b'\\' && i + 1 < inner.len() {
-                i += 1;
-                match inner[i] {
-                    b'n' => out.push(b'\n'),
-                    b'r' => out.push(b'\r'),
-                    b't' => out.push(b'\t'),
-                    b'b' => out.push(0x08),
-                    b'f' => out.push(0x0c),
-                    b'(' => out.push(b'('),
-                    b')' => out.push(b')'),
-                    b'\\' => out.push(b'\\'),
-                    b'\n' | b'\r' => {}
-                    d if (b'0'..=b'7').contains(&d) => {
-                        let mut oct = u16::from(d - b'0');
-                        let mut consumed = 0;
-                        while consumed < 2 && i + 1 < inner.len() {
-                            let next = inner[i + 1];
-                            if (b'0'..=b'7').contains(&next) {
-                                oct = oct * 8 + u16::from(next - b'0');
-                                i += 1;
-                                consumed += 1;
-                            } else {
-                                break;
+            if inner[i] == b'\\' {
+                if let Some(esc_idx) = i.checked_add(1).filter(|&idx| idx < inner.len()) {
+                    i = esc_idx;
+                    match inner[i] {
+                        b'n' => out.push(b'\n'),
+                        b'r' => out.push(b'\r'),
+                        b't' => out.push(b'\t'),
+                        b'b' => out.push(0x08),
+                        b'f' => out.push(0x0c),
+                        b'(' => out.push(b'('),
+                        b')' => out.push(b')'),
+                        b'\\' => out.push(b'\\'),
+                        b'\n' | b'\r' => {}
+                        d if (b'0'..=b'7').contains(&d) => {
+                            let mut oct = u16::from(d.checked_sub(b'0')?);
+                            let mut consumed = 0_usize;
+                            while consumed < 2 {
+                                let Some(next_idx) =
+                                    i.checked_add(1).filter(|&idx| idx < inner.len())
+                                else {
+                                    break;
+                                };
+                                let next = inner[next_idx];
+                                if (b'0'..=b'7').contains(&next) {
+                                    oct = oct
+                                        .checked_mul(8)?
+                                        .checked_add(u16::from(next.checked_sub(b'0')?))?;
+                                    i = next_idx;
+                                    consumed = consumed.checked_add(1)?;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if let Ok(byte) = u8::try_from(oct & 0xff) {
+                                out.push(byte);
                             }
                         }
-                        if let Ok(byte) = u8::try_from(oct & 0xff) {
-                            out.push(byte);
-                        }
+                        other => out.push(other),
                     }
-                    other => out.push(other),
+                } else {
+                    out.push(inner[i]);
                 }
             } else {
                 out.push(inner[i]);
             }
-            i += 1;
+            i = i.checked_add(1)?;
         }
         return Some(String::from_utf8_lossy(&out).into_owned());
     }
@@ -1847,16 +2005,15 @@ fn parse_pdf_string(val: &[u8]) -> Option<String> {
             .filter(|b| !is_pdf_whitespace(*b))
             .collect();
         let mut out = Vec::with_capacity(digits.len().div_ceil(2));
-        let mut i = 0;
+        let mut i = 0_usize;
         while i < digits.len() {
             let hi = hex_digit(digits[i])?;
-            let lo = if i + 1 < digits.len() {
-                hex_digit(digits[i + 1])?
-            } else {
-                0
+            let lo = match i.checked_add(1).and_then(|idx| digits.get(idx)) {
+                Some(&b) => hex_digit(b)?,
+                None => 0,
             };
             out.push((hi << 4) | lo);
-            i += 2;
+            i = i.checked_add(2)?;
         }
         if let Some(utf16) = out.strip_prefix(&[0xfe, 0xff]) {
             let units: Vec<u16> = utf16
@@ -1872,15 +2029,21 @@ fn parse_pdf_string(val: &[u8]) -> Option<String> {
 
 const fn hex_digit(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'0'..=b'9' => b.checked_sub(b'0'),
+        b'a'..=b'f' => match b.checked_sub(b'a') {
+            Some(v) => v.checked_add(10),
+            None => None,
+        },
+        b'A'..=b'F' => match b.checked_sub(b'A') {
+            Some(v) => v.checked_add(10),
+            None => None,
+        },
         _ => None,
     }
 }
 
-fn skip_pdf_literal_string(bytes: &[u8], start: usize) -> usize {
-    let mut pos = start + 1;
+fn skip_pdf_literal_string(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut pos = start.checked_add(1)?;
     let mut depth = 1_usize;
     while pos < bytes.len() && depth > 0 {
         match bytes[pos] {
@@ -1888,29 +2051,41 @@ fn skip_pdf_literal_string(bytes: &[u8], start: usize) -> usize {
                 pos = pos.checked_add(2).unwrap_or(bytes.len()).min(bytes.len());
             }
             b'(' => {
-                depth += 1;
-                pos += 1;
+                depth = depth.checked_add(1)?;
+                pos = pos.checked_add(1)?;
             }
             b')' => {
-                depth -= 1;
-                pos += 1;
+                depth = depth.checked_sub(1)?;
+                pos = pos.checked_add(1)?;
             }
-            _ => pos += 1,
+            _ => pos = pos.checked_add(1)?,
         }
     }
-    pos
+    Some(pos)
 }
 
 fn skip_pdf_ws(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && is_pdf_whitespace(bytes[pos]) {
-        pos += 1;
+    while let Some(&b) = bytes.get(pos) {
+        if !is_pdf_whitespace(b) {
+            break;
+        }
+        let Some(next) = pos.checked_add(1) else {
+            return bytes.len();
+        };
+        pos = next;
     }
     pos
 }
 
 fn scan_pdf_name_end(bytes: &[u8], mut pos: usize) -> usize {
-    while pos < bytes.len() && !is_pdf_whitespace(bytes[pos]) && !is_pdf_delimiter(bytes[pos]) {
-        pos += 1;
+    while let Some(&b) = bytes.get(pos) {
+        if is_pdf_whitespace(b) || is_pdf_delimiter(b) {
+            break;
+        }
+        let Some(next) = pos.checked_add(1) else {
+            return bytes.len();
+        };
+        pos = next;
     }
     pos
 }
@@ -1919,11 +2094,14 @@ fn read_ascii_usize(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let mut pos = start;
     let mut value = 0_usize;
     let mut digits = 0_usize;
-    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-        let digit = usize::from(bytes[pos] - b'0');
+    while let Some(&b) = bytes.get(pos) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        let digit = usize::from(b.checked_sub(b'0')?);
         value = value.checked_mul(10)?.checked_add(digit)?;
-        pos += 1;
-        digits += 1;
+        pos = pos.checked_add(1)?;
+        digits = digits.checked_add(1)?;
     }
     if digits == 0 {
         return None;

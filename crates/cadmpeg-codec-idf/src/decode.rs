@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IDF container inspection and document decode into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};

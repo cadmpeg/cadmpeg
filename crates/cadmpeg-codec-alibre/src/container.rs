@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Alibre compound-container classification and stream access.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compound::ledger::undecoded_streams;
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
@@ -59,10 +60,13 @@ const DRAWING_STEP_MARKERS: [&[u8]; 13] = [
 
 const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
     let mut bytes = [0; N];
-    let mut at = 0;
+    let mut at: usize = 0;
     while at < head.len() {
         bytes[at] = head[at];
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
     }
     bytes
 }
@@ -374,7 +378,9 @@ fn insert_attribute(entry: &mut ContainerEntry, key: &str, value: impl std::fmt:
 /// The GUID after the first bar of the text of a `VERSION` stream.
 fn version_document_guid(bytes: &[u8]) -> Option<String> {
     let bar = bytes.iter().position(|byte| *byte == b'|')?;
-    let candidate = std::str::from_utf8(bytes.get(bar + 1..bar + 1 + 36)?).ok()?;
+    let start = bar.checked_add(1)?;
+    let end = start.checked_add(36)?;
+    let candidate = std::str::from_utf8(bytes.get(start..end)?).ok()?;
     is_guid_hyphenated(candidate).then(|| candidate.to_ascii_uppercase())
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded L0 decoding for ISO 14739-1 PRC streams and 3D PDF containers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -120,7 +121,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut total_uncompressed_files = 0_usize;
 
     for (stream_idx, stream) in opened.streams.iter().enumerate() {
-        total_uncompressed_files += stream.header.uncompressed_files.len();
+        total_uncompressed_files = total_uncompressed_files
+            .checked_add(stream.header.uncompressed_files.len())
+            .ok_or_else(|| CodecError::malformed("PRC uncompressed file count overflow"))?;
         if stream_idx == 0 {
             record_primary_stream_header(stream, &mut attributes, &mut declared);
         }
@@ -131,7 +134,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     SectionKind::Header => {
                         match prc::parse_structure_header(stream.view, span.start, span.end) {
                             Ok(fs_header) => {
-                                total_uncompressed_files += fs_header.uncompressed_files.len();
+                                total_uncompressed_files = total_uncompressed_files
+                                    .checked_add(fs_header.uncompressed_files.len())
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "PRC uncompressed file count overflow",
+                                        )
+                                    })?;
                             }
                             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                             Err(error) => {

@@ -5,6 +5,8 @@
 //! `MbMesh`, `MbAssembly`, `MbInstance`, `MbAttribute`), and header/model
 //! metadata extraction under [`WorkBudget`] and [`DecodeContext`] bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
@@ -37,6 +39,9 @@ const MAX_ZLIB_INSPECT_BYTES: usize = 256 * 1024;
 
 // resource-cap: MAX_METADATA_VALUE_CHARS = 1
 const MAX_METADATA_VALUE_CHARS: usize = 256;
+
+// resource-cap: MAX_METADATA_LINE_CHARS = 1
+const MAX_METADATA_LINE_CHARS: usize = MAX_METADATA_VALUE_CHARS + 64;
 
 // resource-cap: MAX_UTF16_SCAN_BYTES = 2
 const MAX_UTF16_SCAN_BYTES: usize = 256 * 1024;
@@ -299,11 +304,22 @@ fn scan_ascii_body(
             result.scan_capped = true;
             break;
         }
-        let rel_end = body[line_start..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(body.len(), |pos| line_start + pos + 1);
-        let raw_line = &body[line_start..rel_end];
+        let Some(tail) = body.get(line_start..) else {
+            break;
+        };
+        let rel_end = match tail.iter().position(|&b| b == b'\n') {
+            Some(pos) => match line_start.checked_add(pos).and_then(|v| v.checked_add(1)) {
+                Some(next) => next,
+                None => {
+                    result.scan_capped = true;
+                    break;
+                }
+            },
+            None => body.len(),
+        };
+        let Some(raw_line) = body.get(line_start..rel_end) else {
+            break;
+        };
         let trimmed_line = trim_line(raw_line);
 
         if let Some(sec_name) = parse_ascii_section_open(trimmed_line) {
@@ -739,23 +755,39 @@ fn contains_token(haystack: &[u8], needle: &[u8]) -> bool {
     }
     let first = needle[0];
     let mut pos = 0usize;
-    while pos + needle.len() <= haystack.len() {
-        let Some(rel) = haystack[pos..].iter().position(|&b| b == first) else {
+    while pos
+        .checked_add(needle.len())
+        .is_some_and(|end| end <= haystack.len())
+    {
+        let Some(tail) = haystack.get(pos..) else {
             return false;
         };
-        let idx = pos + rel;
-        if idx + needle.len() > haystack.len() {
+        let Some(rel) = tail.iter().position(|&b| b == first) else {
             return false;
-        }
-        if &haystack[idx..idx + needle.len()] == needle {
-            let left_ok = idx == 0 || !is_ident_byte(haystack[idx - 1]);
-            let right_idx = idx + needle.len();
-            let right_ok = right_idx == haystack.len() || !is_ident_byte(haystack[right_idx]);
+        };
+        let Some(idx) = pos.checked_add(rel) else {
+            return false;
+        };
+        let Some(right_idx) = idx
+            .checked_add(needle.len())
+            .filter(|&end| end <= haystack.len())
+        else {
+            return false;
+        };
+        if haystack.get(idx..right_idx) == Some(needle) {
+            let left_ok = idx
+                .checked_sub(1)
+                .and_then(|prev| haystack.get(prev))
+                .is_none_or(|&b| !is_ident_byte(b));
+            let right_ok = haystack.get(right_idx).is_none_or(|&b| !is_ident_byte(b));
             if left_ok && right_ok {
                 return true;
             }
         }
-        pos = idx + 1;
+        let Some(next) = idx.checked_add(1) else {
+            return false;
+        };
+        pos = next;
     }
     false
 }
@@ -767,13 +799,23 @@ const fn is_ident_byte(b: u8) -> bool {
 fn trim_line(line: &[u8]) -> &[u8] {
     let mut start = 0usize;
     let mut end = line.len();
-    while start < end && line[start].is_ascii_whitespace() {
-        start += 1;
+    while start < end && line.get(start).is_some_and(u8::is_ascii_whitespace) {
+        let Some(next) = start.checked_add(1) else {
+            break;
+        };
+        start = next;
     }
-    while end > start && line[end - 1].is_ascii_whitespace() {
-        end -= 1;
+    while end > start {
+        let Some(prev) = end.checked_sub(1) else {
+            break;
+        };
+        if line.get(prev).is_some_and(u8::is_ascii_whitespace) {
+            end = prev;
+        } else {
+            break;
+        }
     }
-    &line[start..end]
+    line.get(start..end).unwrap_or(&[])
 }
 
 fn parse_ascii_section_open(line: &[u8]) -> Option<String> {
@@ -805,18 +847,26 @@ fn is_ascii_section_close(line: &[u8]) -> bool {
 
 fn extract_ascii_metadata(slice: &[u8], meta: &mut ModelMetadata) {
     let mut i = 0usize;
-    while i < slice.len() {
-        if !is_printable_text_byte(slice[i]) {
-            i += 1;
+    while let Some(&byte) = slice.get(i) {
+        if !is_printable_text_byte(byte) {
+            let Some(next) = i.checked_add(1) else {
+                break;
+            };
+            i = next;
             continue;
         }
         let start = i;
-        while i < slice.len() && is_printable_text_byte(slice[i]) {
-            i += 1;
+        while slice.get(i).is_some_and(|&b| is_printable_text_byte(b)) {
+            let Some(next) = i.checked_add(1) else {
+                break;
+            };
+            i = next;
         }
-        if let Ok(text) = std::str::from_utf8(&slice[start..i]) {
-            for line in text.lines() {
-                parse_metadata_line(line, meta);
+        if let Some(span) = slice.get(start..i) {
+            if let Ok(text) = std::str::from_utf8(span) {
+                for line in text.lines() {
+                    parse_metadata_line(line, meta);
+                }
             }
         }
     }
@@ -824,27 +874,33 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut ModelMetadata) {
 
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut ModelMetadata) {
     let limit = slice.len().min(MAX_UTF16_SCAN_BYTES);
-    let bytes = &slice[..limit];
+    let bytes = slice.get(..limit).unwrap_or(slice);
     let mut i = 0usize;
     let mut buf = String::new();
-    while i + 1 < bytes.len() {
+    while let Some(next_byte) = i.checked_add(1).filter(|&n| n < bytes.len()) {
         let Some(unit) = View::u16_le_at(bytes, i) else {
             break;
         };
-        let boundary_ok = !buf.is_empty() || i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        let boundary_ok = !buf.is_empty()
+            || i.checked_sub(1)
+                .and_then(|prev| bytes.get(prev))
+                .is_none_or(|&b| !b.is_ascii_alphanumeric());
         if boundary_ok && (0x20..=0x7E).contains(&unit) {
-            if buf.len() < MAX_METADATA_VALUE_CHARS + 64 {
+            if buf.len() < MAX_METADATA_LINE_CHARS {
                 if let Some(ch) = char::from_u32(u32::from(unit)) {
                     buf.push(ch);
                 }
             }
-            i += 2;
+            let Some(next) = i.checked_add(2) else {
+                break;
+            };
+            i = next;
         } else {
             if buf.len() >= 5 {
                 parse_metadata_line(&buf, meta);
             }
             buf.clear();
-            i += 1;
+            i = next_byte;
         }
     }
     if buf.len() >= 5 {
@@ -858,15 +914,21 @@ const fn is_printable_text_byte(b: u8) -> bool {
 
 fn parse_metadata_line(raw: &str, meta: &mut ModelMetadata) {
     let trimmed = raw.trim();
-    if trimmed.len() < 3 || trimmed.len() > MAX_METADATA_VALUE_CHARS + 64 {
+    if trimmed.len() < 3 || trimmed.len() > MAX_METADATA_LINE_CHARS {
         return;
     }
     let sep = trimmed.find('=').or_else(|| trimmed.find(':'));
     let Some(idx) = sep else {
         return;
     };
-    let key = trimmed[..idx].trim();
-    let val = sanitize_value(trimmed[idx + 1..].trim());
+    let (Some(raw_key), Some(raw_val)) = (
+        trimmed.get(..idx),
+        idx.checked_add(1).and_then(|start| trimmed.get(start..)),
+    ) else {
+        return;
+    };
+    let key = raw_key.trim();
+    let val = sanitize_value(raw_val.trim());
     if key.is_empty() || val.is_empty() {
         return;
     }

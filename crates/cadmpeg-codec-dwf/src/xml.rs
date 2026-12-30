@@ -3,6 +3,8 @@
 //! section `descriptor.xml`, and `DWFx` OPC metadata (`[Content_Types].xml`,
 //! `_rels/.rels`, `docProps/core.xml`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -655,7 +657,11 @@ fn parse_manifest_section(
                     *resources_capped = true;
                     break;
                 }
-                *total_resources += 1;
+                let Some(next_total) = total_resources.checked_add(1) else {
+                    *resources_capped = true;
+                    break;
+                };
+                *total_resources = next_total;
                 let parsed = parse_resource_node(res);
                 if parsed.is_descriptor() && descriptor_href.is_none() {
                     descriptor_href.clone_from(&parsed.href);

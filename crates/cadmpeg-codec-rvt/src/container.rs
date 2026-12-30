@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Autodesk Revit compound file detection, opening, and container inspection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{

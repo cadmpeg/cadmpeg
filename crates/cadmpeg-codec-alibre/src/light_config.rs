@@ -16,6 +16,7 @@
 //!   - `edge_rgba: [u8; 4]` (attribute 11[2] as RGBA in a part; zero in an
 //!     assembly)
 //!   - `tail: [u8; 16]` (all zero in every verified stream)
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 

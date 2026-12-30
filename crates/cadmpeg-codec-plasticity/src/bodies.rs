@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded Parasolid transmit-stream decoding for Plasticity items.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -165,6 +166,13 @@ impl XtHostHooks for ItemHost {
     }
 }
 
+fn inc_item_count(count: &mut usize) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Plasticity item count overflow"))?;
+    Ok(())
+}
+
 pub(crate) fn decode_items(
     ctx: &DecodeContext<'_>,
     manifest: &Manifest,
@@ -203,7 +211,7 @@ pub(crate) fn decode_items(
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} references out-of-range bufferView {bv_idx}"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         if bv.buffer != 0 {
@@ -211,14 +219,14 @@ pub(crate) fn decode_items(
                 "item {item_idx} bufferView {bv_idx} references unsupported buffer {}",
                 bv.buffer
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         }
         let Some(end) = bv.byte_offset.checked_add(bv.byte_length) else {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx} bufferView {bv_idx} overflows usize"
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let Some(payload) = bin_bytes.get(bv.byte_offset..end) else {
@@ -227,7 +235,7 @@ pub(crate) fn decode_items(
                 bv.byte_offset,
                 bin_bytes.len()
             )));
-            outcome.failed_items += 1;
+            inc_item_count(&mut outcome.failed_items)?;
             continue;
         };
         let scope = match item.stable_id {
@@ -258,18 +266,18 @@ pub(crate) fn decode_items(
         };
         match decode_one_item(&env, &mut sink) {
             Ok(Some(body_ids)) => {
-                outcome.decoded_items += 1;
+                inc_item_count(&mut outcome.decoded_items)?;
                 outcome.bodies_by_item.insert(item_idx, body_ids);
             }
             Ok(None) => {
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                 losses.push(
                     PlasticityLossCode::BodyScanCapped
                         .note(format!("item {item_idx} stopped at decode limit: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
                 break;
             }
             Err(error) => {
@@ -277,7 +285,7 @@ pub(crate) fn decode_items(
                     PlasticityLossCode::BodyUnreadable
                         .note(format!("item {item_idx} failed Parasolid decode: {error}")),
                 );
-                outcome.failed_items += 1;
+                inc_item_count(&mut outcome.failed_items)?;
             }
         }
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U3D and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{
@@ -126,7 +128,9 @@ pub(crate) fn open<'a>(
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    failed_stream_count += 1;
+                    failed_stream_count = failed_stream_count
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("u3d failed stream count overflow"))?;
                     let owner = match extracted.object_id {
                         Some((obj, gen_num)) => {
                             format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)

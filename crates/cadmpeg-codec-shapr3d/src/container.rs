@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Shapr3D` ZIP archive and raw `SQLite` 3 workspace detection, opening, and
 //! container summary.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
 use cadmpeg_core::container::{
