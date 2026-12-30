@@ -277,6 +277,7 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
     for entry in &scan.container.entries {
         let content = entry.content();
         if content.retains_opaque_payload_at(typed_native == TypedNative::ContainerOnly)
+            && entry.payload_in(&scan.container.data).is_some()
             && !(typed_native == TypedNative::Available
                 && content == EntryContent::SaveToggleInfo
                 && crate::native::toggle::has_complete_saved_toggle_stream(&scan.container))

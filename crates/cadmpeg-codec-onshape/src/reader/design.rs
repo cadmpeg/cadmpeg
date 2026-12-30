@@ -93,6 +93,7 @@ pub(super) struct Source<'a> {
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
     quantities: BTreeMap<&'static str, f64>,
+    pub(super) revolve_angle: Option<f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     owned_from_history: Vec<(&'static str, cadmpeg_ir::design::ids::ParameterId)>,
@@ -128,6 +129,9 @@ impl<'a> Source<'a> {
         usage: ParameterUsage<'a>,
         history: &History,
     ) -> Self {
+        let revolve_angle = (record.get("featureType").and_then(Value::as_str) == Some("revolve"))
+            .then(|| evaluated(record, "angle", history))
+            .flatten();
         let mut source = Self {
             id,
             name: name.to_owned(),
@@ -138,6 +142,7 @@ impl<'a> Source<'a> {
             read: Read::Refused,
             usage,
             quantities: BTreeMap::new(),
+            revolve_angle,
             legacy: None,
             parameters: Vec::new(),
             owned_from_history: Vec::new(),
@@ -484,7 +489,9 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
+            (Some("extrude" | "sheetMetalStart"), "depth") => {
+                matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -507,7 +514,10 @@ impl Source<'_> {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
             }
             (Some("revolve"), "angle") => {
-                !flag("fullRevolve") && tag("revolveType") != Some("FULL")
+                matches!(
+                    features::revolve_extent(self.record),
+                    Ok(features::RevolveExtent::Blind)
+                ) && !self.revolve_angle.is_some_and(features::is_full_turn)
             }
             (Some("revolve"), "angleBack") => flag("hasStartBound"),
             (Some("fillet"), "radius") => tag("blendControlType") != Some("WIDTH"),
@@ -624,12 +634,14 @@ impl Source<'_> {
                 }
                 continue;
             }
-            let role =
-                if self.kind() == Some("extrude") && key == "depth" && self.symmetric_extrude()? {
-                    "TotalDistance"
-                } else {
-                    role
-                };
+            let role = if matches!(self.kind(), Some("extrude" | "sheetMetalStart"))
+                && key == "depth"
+                && self.symmetric_extrude()?
+            {
+                features::extrude_depth_role(true)
+            } else {
+                role
+            };
             if let Some(parameter) =
                 features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {

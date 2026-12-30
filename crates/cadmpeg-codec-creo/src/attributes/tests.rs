@@ -185,3 +185,18 @@ fn signed_integer_values_keep_their_sign_and_refuse_truncation() {
         assert!(super::typed_value(&mut View::over_retained(bytes), 0x34, false).is_none());
     }
 }
+
+#[test]
+fn real_constant_08_and_half_pi_tail_override_decode() {
+    let mut view = View::over_retained(b"\x08");
+    assert!(matches!(super::real(&mut view), Some(Value::Real(Some(value))) if value == 0.003));
+    assert!(view.unread().is_empty());
+
+    let mut view = View::over_retained(b"\x01\x12\x2c\xfd");
+    let expected = f64::from_bits((std::f64::consts::FRAC_PI_2.to_bits() & !0xffff) | 0x2cfd);
+    assert!(
+        matches!(super::real(&mut view), Some(Value::Real(Some(value))) if value.to_bits() == expected.to_bits())
+    );
+    assert!(view.unread().is_empty());
+    assert!(super::real(&mut View::over_retained(b"\x01\x12\x2c")).is_none());
+}

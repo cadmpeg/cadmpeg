@@ -1401,19 +1401,6 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
             },
         },
         emit: |ctx, m, r, ns| {
-            let _count =
-                m.om.operation_state_groups
-                    .iter()
-                    .try_fold(0usize, |total, table| {
-                        total.checked_add(table.groups().len())
-                    })
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "{} exceeds its local bound",
-                            "NX roll-forward catalog group count"
-                        ))
-                    })?;
-
             let mut groups = Vec::new();
             groups.extend(
                 m.om.operation_state_groups

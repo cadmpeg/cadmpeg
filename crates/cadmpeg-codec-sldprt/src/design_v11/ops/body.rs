@@ -363,7 +363,10 @@ fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
     let cut = read.held(reader.record, ExactProfiles::surface_cut);
     let targets = cut.and_then(|cut| {
         let targets = cut.targets.as_deref()?;
-        let targets = named(targets.iter().map(|target| reader.entity(target.as_ref()?)))?;
+        // A component with no face reference and no identifier names no body.
+        let absent = Some(WalkedEntity::BodyIds(Vec::new()));
+        let targets = targets.iter().filter(|target| **target != absent);
+        let targets = named(targets.map(|target| reader.entity(target.as_ref()?)))?;
         Some(reader.selection(targets))
     });
     let tool = cut.and_then(|cut| {
@@ -425,7 +428,10 @@ impl<'a> BodySplit<'a> {
         };
         let targets = targets.items.as_deref()?;
         let body = |item: &Option<WalkedEntity>| {
-            matches!(item, Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_)))
+            matches!(
+                item,
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) | WalkedEntity::BodyIds(_))
+            )
         };
         let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
         let tools = tools.items.as_deref()?;
