@@ -2146,7 +2146,7 @@ impl StateDecoder<'_> {
         {
             let read = WantRead { want, role: *role };
             let (delta_slots, delta_changes) = if wi == 0 {
-                (item.delta_slots.as_slice(), item.delta_changes.as_slice())
+                (item.delta_slots.as_slice(), item.delta_changes.as_ref())
             } else {
                 (&[][..], &[][..])
             };
