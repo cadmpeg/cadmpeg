@@ -314,6 +314,77 @@ fn trailer_lane(object_id: u32, trailer: &[u8]) -> (FeatureInputLane, FeatureInp
     (lane, name)
 }
 
+#[test]
+fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
+    let lane_with_code = |id: &str, code: u32| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Revolve1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: None,
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "rev".into(),
+        parent: "history".into(),
+        xml_tag: "Revolution".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Revolve1".into(),
+        kind: "Revolution".into(),
+        input_class: Some("moRevolution_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let join = lane_with_code("join", 6);
+    let other = lane_with_code("other", 9);
+    let names = |lanes: &[FeatureInputLane]| {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        super::revolution_operation_of(&record, &names(std::slice::from_ref(&join)), Some(8)),
+        Some(Stated::Join)
+    );
+    assert_eq!(
+        super::revolution_operation_of(&record, &names(&[join, other]), Some(8)),
+        None
+    );
+}
+
 mod sweep_consensus;
 
 mod inline_continuations;

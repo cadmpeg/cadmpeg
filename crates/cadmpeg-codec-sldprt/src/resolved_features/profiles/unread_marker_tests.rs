@@ -616,6 +616,8 @@ fn a_full_circle_takes_its_center_from_the_stored_index() {
     let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]].map(Some);
     let mut one_unread = points;
     one_unread[1] = None;
+    let mut center_unread = points;
+    center_unread[0] = None;
     for (prefix, record, kind) in [
         (
             LEGACY_EXTENDED_SKETCH_MARKER,
@@ -651,6 +653,11 @@ fn a_full_circle_takes_its_center_from_the_stored_index() {
         );
         assert_eq!(
             drawn_circle(prefix, record, kind, (3, 1), &one_unread),
+            None,
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (2, 0), &center_unread[..3]),
             None,
             "{prefix:?} {record:?} {kind:?}"
         );

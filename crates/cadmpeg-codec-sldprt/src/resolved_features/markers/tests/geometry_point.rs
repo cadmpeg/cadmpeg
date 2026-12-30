@@ -83,4 +83,8 @@ fn both_geometry_point_layouts_read_one_tail() {
     let mut extended_nan = extended.clone();
     extended_nan[56 + 2..56 + 10].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(extended_identity_inline_line_record(&extended_nan, 0));
+    assert_eq!(
+        super::super::marker_coordinates(&current, 0).map(FiniteVector::get),
+        Some(point)
+    );
 }
