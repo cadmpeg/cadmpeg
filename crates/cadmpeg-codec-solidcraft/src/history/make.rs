@@ -12,12 +12,12 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
+    state_option, BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use serde_json::Value;
@@ -244,20 +244,7 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
 }
 
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
-    Some(match value {
-        Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                NativeOption::Integer(Dimension::Literal(integer))
-            } else if let Some(unsigned) = number.as_u64() {
-                NativeOption::unsigned(unsigned)
-            } else {
-                NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
-            }
-        }
-        Value::String(value) => NativeOption::text(value.as_str()),
-        Value::Null | Value::Array(_) | Value::Object(_) => return None,
-    })
+    NativeOption::from_json_scalar(value)
 }
 
 const NATIVE_TEXT_LIMIT: usize = 1024;
@@ -283,7 +270,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
         };
         match codec_name(key).zip(option) {
             Some((name, option)) => {
-                stated.options.insert(name, option);
+                if !state_option(&mut stated.options, name, option) {
+                    stated.omitted.push(key.clone());
+                }
             }
             None => stated.omitted.push(key.clone()),
         }
@@ -293,9 +282,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption, Targets};
 
-    use super::{json, option, output};
+    use super::{body_targets, json, option, output};
 
     #[test]
     fn an_unsigned_above_i64_keeps_its_decimal() {
@@ -329,6 +318,21 @@ mod tests {
             let mut ambiguous = record.clone();
             ambiguous[key] = value;
             assert_eq!(output(&ambiguous, &bodies).body, None, "{ambiguous}");
+        }
+    }
+
+    #[test]
+    fn unread_body_targets_keep_the_stated_text() {
+        let bodies = super::super::bind::BodyNames::default();
+        for (record, expected) in [
+            (json!({"targets": ["*"]}), "[\"*\"]"),
+            (json!({"targets": 42}), "42"),
+        ] {
+            let Targets::Selected(selection) = body_targets(&record, &bodies) else {
+                panic!("expected unread selected targets for {record}");
+            };
+            let native = selection.native.expect("native target text should be kept");
+            assert_eq!(native.as_slice(), [expected]);
         }
     }
 }

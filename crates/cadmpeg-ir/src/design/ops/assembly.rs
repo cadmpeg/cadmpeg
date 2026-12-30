@@ -81,10 +81,11 @@ fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
     let FeatureOperation::Place(place) = operation else {
         return None;
     };
-    matches!(
-        place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
-        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
-    )
+    (place
+        .source_settings
+        .get(&crate::codec_name!("f3d:item_kind"))
+        .and_then(NativeOption::literal_text)
+        == Some("CutPaste"))
     .then_some(&place.occurrence)
 }
 

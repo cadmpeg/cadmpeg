@@ -4,10 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::Value;
 
 use super::operation::picks;
@@ -106,23 +104,7 @@ fn value(row: &Value) -> Option<NativeOption> {
     {
         return Some(NativeOption::text(expression));
     }
-    match row.get("value")? {
-        Value::Bool(flag) => Some(NativeOption::Bool(Dimension::Literal(*flag))),
-        Value::String(value) => Some(NativeOption::text(value.as_str())),
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                Some(NativeOption::Integer(Dimension::Literal(integer)))
-            } else if let Some(unsigned) = number.as_u64() {
-                Some(NativeOption::unsigned(unsigned))
-            } else {
-                number
-                    .as_f64()
-                    .and_then(FiniteReal::new)
-                    .map(|real| NativeOption::Real(Dimension::Literal(real)))
-            }
-        }
-        _ => None,
-    }
+    NativeOption::from_json_scalar(row.get("value")?)
 }
 
 fn query(query: &Value) -> Option<NativeOption> {
@@ -152,7 +134,7 @@ fn query(query: &Value) -> Option<NativeOption> {
 
 #[cfg(test)]
 mod tests {
-    use super::{name, stored};
+    use super::{name, stored, unstated};
     use cadmpeg_ir::design::options::NativeOption;
 
     #[test]
@@ -162,6 +144,35 @@ mod tests {
         assert_eq!(
             options.get(&name("count").expect("name")),
             Some(&NativeOption::text("18446744073709551615"))
+        );
+    }
+
+    #[test]
+    fn unstated_reports_unreadable_query_and_non_array_rows() {
+        let bad_query_string = cadmpeg_core::json!({
+            "parameterId": "q1",
+            "queries": [{"deterministicIds": [], "queryString": 42}]
+        });
+        let non_array_queries = cadmpeg_core::json!({
+            "parameterId": "q2",
+            "queries": "bad"
+        });
+        let non_array_items = cadmpeg_core::json!({
+            "parameterId": "q3",
+            "items": "bad"
+        });
+        let non_array_ids = cadmpeg_core::json!({
+            "parameterId": "q4",
+            "queries": [{"deterministicIds": 42}]
+        });
+        assert_eq!(
+            unstated([
+                &bad_query_string,
+                &non_array_queries,
+                &non_array_items,
+                &non_array_ids
+            ]),
+            vec!["q1", "q2", "q3", "q4"]
         );
     }
 }

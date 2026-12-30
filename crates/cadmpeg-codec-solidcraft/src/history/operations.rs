@@ -1111,7 +1111,7 @@ impl Inputs<'_> {
             .get("sections")?
             .as_array()?
             .iter()
-            .map(|section| Some(Section::new(SectionForm::Profile(self.section(section)?))))
+            .map(|section| Some(Section::of(self.section(section)?)))
             .collect::<Option<Vec<_>>>()?;
         (sections.len() >= 2).then_some(())?;
         let guides = match record.get("rails") {

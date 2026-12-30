@@ -18,6 +18,7 @@ use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection}
 use super::units::{Area, Quantity, ValueKind};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::topology::BodyKind;
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
@@ -113,6 +114,40 @@ impl NativeOption {
             Ok(value) => Self::Integer(Dimension::Literal(value)),
             Err(_) => Self::text(value.to_string()),
         }
+    }
+
+    /// The text of a literal text option, else `None`.
+    #[must_use]
+    pub fn literal_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(Dimension::Literal(text)) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The option of a JSON boolean, number, or string, else `None`. An
+    /// unsigned integer above the range of `i64` keeps its decimal digits as
+    /// text via [`Self::unsigned`].
+    #[must_use]
+    pub fn from_json_scalar(value: &serde_json::Value) -> Option<Self> {
+        Some(match value {
+            serde_json::Value::Bool(flag) => Self::Bool(Dimension::Literal(*flag)),
+            serde_json::Value::Number(number) => {
+                if let Some(integer) = number.as_i64() {
+                    Self::Integer(Dimension::Literal(integer))
+                } else if let Some(unsigned) = number.as_u64() {
+                    Self::unsigned(unsigned)
+                } else {
+                    Self::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
+                }
+            }
+            serde_json::Value::String(text) => Self::text(text.as_str()),
+            serde_json::Value::Null
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => {
+                return None;
+            }
+        })
     }
 }
 
@@ -244,6 +279,22 @@ pub enum BodyForm {
     /// A surface result.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Sheet,
+}
+
+impl BodyForm {
+    /// The one form of `kinds`: `Solid` or `Sheet` where every body has that
+    /// kind, else `None`.
+    #[must_use]
+    pub fn of_kinds(kinds: impl IntoIterator<Item = BodyKind>) -> Option<Self> {
+        let mut kinds = kinds.into_iter();
+        let kind = kinds.next()?;
+        kinds.all(|other| other == kind).then_some(())?;
+        match kind {
+            BodyKind::Solid => Some(Self::Solid),
+            BodyKind::Sheet => Some(Self::Sheet),
+            _ => None,
+        }
+    }
 }
 
 /// A solid wall about the profile curves.

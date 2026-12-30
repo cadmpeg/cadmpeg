@@ -81,10 +81,10 @@ use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::{ARRANGEMENTS_ENTRY, ASSET_CATALOG_ENTRY, PART_ATTRIBUTES_ENTRY};
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
-    DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve,
-    ShellRecord, SketchConstraintKind, SketchConstraintRecord, SketchEntityContent,
-    SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
+    DraftRecord, EdgeBlend, Extrude, History, MirrorFeatureRecord, Operation, ParameterUse,
+    PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    SketchConstraintKind, SketchConstraintRecord, SketchEntityContent, SketchEntityKind,
+    SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -3418,23 +3418,7 @@ fn extrude_definition(
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
         _ => None,
     };
-    let form = match output_kinds {
-        [cadmpeg_ir::topology::BodyKind::Solid, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Solid) =>
-        {
-            Some(ExtrudeForm::Solid)
-        }
-        [cadmpeg_ir::topology::BodyKind::Sheet, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Sheet) =>
-        {
-            Some(ExtrudeForm::Sheet)
-        }
-        _ => None,
-    };
+    let form = cadmpeg_ir::design::options::BodyForm::of_kinds(output_kinds.iter().copied());
     let sketch_offset = resolved.and_then(|r| r.sketch_label_offset);
     let sketch = sketch_offset.and_then(|off| sketches.ids.get(&off).cloned());
     let sketch_len = sketch_offset

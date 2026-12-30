@@ -963,11 +963,11 @@ impl Plan {
 }
 
 fn forced_generic(joint: &Joint) -> bool {
-    matches!(
-        joint.native_options.get("usd:jointType"),
-        Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name)))
-            if name.as_str() == "PhysicsJoint"
-    )
+    joint
+        .native_options
+        .get("usd:jointType")
+        .and_then(cadmpeg_ir::design::options::NativeOption::literal_text)
+        == Some("PhysicsJoint")
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {

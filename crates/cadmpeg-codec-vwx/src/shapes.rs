@@ -37,7 +37,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, Loft,
-    LoftShape, Revolve, Section, SectionForm,
+    LoftShape, Revolve, Section,
 };
 use cadmpeg_ir::design::options::{
     state_option, BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, SolidOutput,
@@ -858,10 +858,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 section_frame,
                 std::slice::from_ref(shape),
             )?;
-            sections.push(Section::new(SectionForm::Profile(OrderedSelection::one(
+            sections.push(Section::of(OrderedSelection::one(
                 Anchor::Input,
                 Picked::new(PickTarget::Sketch(s_id)),
-            ))));
+            )));
         }
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());

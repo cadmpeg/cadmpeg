@@ -95,16 +95,14 @@ pub(super) struct RecordLiteral {
 
 impl RecordLiteral {
     fn of(parameter: &DesignParameter, form: Form) -> Option<Self> {
-        let Some(NativeOption::Text(Dimension::Literal(text))) = parameter
+        let text = parameter
             .source_settings
             .get(crate::design_v11::parameters::LITERAL)
-        else {
-            return None;
-        };
-        let node = crate::design_v11::parameters::literal(text.as_str(), parameter.kind.as_ref())?;
+            .and_then(NativeOption::literal_text)?;
+        let node = crate::design_v11::parameters::literal(text, parameter.kind.as_ref())?;
         let canonical = expression::evaluate(&node, &|_| None).filter(|value| value.is_finite())?;
         Some(Self {
-            text: text.as_str().to_owned(),
+            text: text.to_owned(),
             value: form.database(canonical),
         })
     }

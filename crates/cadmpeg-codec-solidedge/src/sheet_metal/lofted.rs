@@ -12,7 +12,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section};
 use cadmpeg_ir::design::options::{
     BodyForm, CornerRound, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
 };
@@ -142,7 +142,7 @@ impl Flange<'_, '_> {
                 false,
                 "section",
             )?;
-            sections.push(Section::new(SectionForm::Profile(selection)));
+            sections.push(Section::of(selection));
         }
         let metres = self.value(slots::THICKNESS, "thickness")?;
         let thickness = positive_length(metres, "thickness")?;

@@ -1065,20 +1065,15 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
-        let mut kinds = scope
-            .output_bodies
-            .iter()
-            .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = match kinds.next() {
-            Some(kind) => kind?,
-            None => scope.inserted_body_kind?,
-        };
-        kinds.all(|other| other == Some(kind)).then_some(())?;
-        match kind {
-            BodyKind::Solid => Some(BodyForm::Solid),
-            BodyKind::Sheet => Some(BodyForm::Sheet),
-            _ => None,
+        if scope.output_bodies.is_empty() {
+            return BodyForm::of_kinds(scope.inserted_body_kind);
         }
+        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
+            self.index
+                .bodies
+                .get(output)
+                .map_or(BodyKind::General, |body| body.kind)
+        }))
     }
 
     pub(super) fn scope(
@@ -3273,8 +3268,7 @@ impl<'a> Read<'a> {
         if self.names_face(scope, record) {
             return self.face_witness(scope, record);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let (recipe, slot) = Self::by_scope_record(scope, record, &self.index.edges)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
@@ -3308,8 +3302,7 @@ impl<'a> Read<'a> {
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
             return input(previous?, slot);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        let (state, slot) = Self::by_scope_record(scope, record, &self.index.group_faces)?;
         input(state, slot)
     }
 
@@ -3836,16 +3829,21 @@ impl<'a> Read<'a> {
     }
 
     fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        if self.scope.spanned.len() != 1 {
+            return false;
+        }
+        let spaces = &self.index.records.design_component_naming_spaces;
         let stream = native_stream(&scope.id);
-        let mut components = self
-            .index
-            .records
-            .design_component_naming_spaces
+        let listed = spaces
             .iter()
-            .filter(|space| native_stream(&space.id) == stream)
-            .map(|space| space.component_record_index);
-        let first = components.next();
-        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
+            .any(|space| native_stream(&space.id) == stream);
+        !listed
+            || crate::history::scope_graph::sole_component(
+                spaces,
+                self.index.records.design_types,
+                &scope.id,
+            )
+            .is_some()
     }
 
     fn profile_placement(

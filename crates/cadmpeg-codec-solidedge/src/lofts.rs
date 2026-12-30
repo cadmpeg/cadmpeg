@@ -114,7 +114,7 @@ pub(crate) fn operands(
         } else {
             select(profile, "section")?
         };
-        sections.push(Section::new(SectionForm::Profile(selection)));
+        sections.push(Section::of(selection));
     }
     if sections.len() < MIN_SECTIONS {
         return Err(format!(

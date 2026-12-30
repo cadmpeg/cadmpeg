@@ -22,8 +22,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, ScalingLaw, Section, SectionForm, Spine, SpineLimits, Sweep,
-    SweepControls, SweepGuide, SweepSection,
+    Guide, Loft, LoftShape, ScalingLaw, Section, Spine, SpineLimits, Sweep, SweepControls,
+    SweepGuide, SweepSection,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
@@ -220,10 +220,7 @@ fn sweep(
     } else {
         sections.push(last);
         FeatureOperation::Loft(Box::new(Loft {
-            sections: sections
-                .into_iter()
-                .map(|section| Section::new(SectionForm::Profile(section)))
-                .collect(),
+            sections: sections.into_iter().map(Section::of).collect(),
             spine: Some(Spine::Path {
                 path: path.selection,
                 controls: Box::new(controls),

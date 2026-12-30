@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -89,7 +89,14 @@ pub(super) fn options(
         } else {
             NativeOption::List(values)
         };
-        options.insert(key(name)?, value);
+        let key = key(name)?;
+        if !state_option(&mut options, key.clone(), value) {
+            return Err(CodecError::malformed(format!(
+                "Creo v11 feature {} has conflicting native option {}",
+                record.id.as_str(),
+                key.as_str()
+            )));
+        }
     }
     Ok(options)
 }

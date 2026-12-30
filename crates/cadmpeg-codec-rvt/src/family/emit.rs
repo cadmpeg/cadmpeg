@@ -22,8 +22,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
-    CornerTransition, Extrude, ExtrudeDirection, Loft, LoftShape, Revolve, Section, SectionForm,
-    Spine, Sweep, SweepControls, SweepSection,
+    CornerTransition, Extrude, ExtrudeDirection, Loft, LoftShape, Revolve, Section, Spine, Sweep,
+    SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BlankText, BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
@@ -953,10 +953,10 @@ pub(super) fn emit_family_doc_indexed(
                     .iter()
                     .filter_map(|sid| emitted_sketches.get(sid))
                     .map(|(sk_id, _, _)| {
-                        Section::new(SectionForm::Profile(OrderedSelection::one(
+                        Section::of(OrderedSelection::one(
                             Anchor::Input,
                             Picked::new(PickTarget::Sketch(sk_id.clone())),
-                        )))
+                        ))
                     })
                     .collect();
                 FeatureOperation::Loft(Box::new(Loft {
@@ -1104,10 +1104,10 @@ pub(super) fn emit_family_doc_indexed(
                             })
                     })
                     .map(|sk_id| {
-                        Section::new(SectionForm::Profile(OrderedSelection::one(
+                        Section::of(OrderedSelection::one(
                             Anchor::Input,
                             Picked::new(PickTarget::Sketch(sk_id)),
-                        )))
+                        ))
                     })
                     .collect();
                 let spine = sb

@@ -1457,7 +1457,7 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             } else {
                 None
             },
-            ..Section::new(SectionForm::Profile(selection))
+            ..Section::of(selection)
         });
     }
     if let Some(error) = first_error {

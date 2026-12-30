@@ -25,8 +25,8 @@ use cadmpeg_ir::design::ops::surface::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Correspondence, CouplingMode, ExtrudeDirection, Guide, Helix, HelixLaw, HelixShape, HelixStart,
-    Loft, LoftShape, Revolve, Seam, Section, SectionForm, Spine, SpineLimits, Sweep, SweepControls,
-    SweepGuide, SweepSection,
+    Loft, LoftShape, Revolve, Seam, Section, Spine, SpineLimits, Sweep, SweepControls, SweepGuide,
+    SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, ProjectionDirection, SectionCondition,
@@ -650,9 +650,7 @@ fn loft(
                     flip: section.reversed.map(Dimension::Literal),
                     seam: seam.map(Seam::Vertex),
                     condition: condition(section, reach)?,
-                    ..Section::new(SectionForm::Profile(
-                        reach.one(&section.curve, Field::Profile)?,
-                    ))
+                    ..Section::of(reach.one(&section.curve, Field::Profile)?)
                 })
             })
             .collect::<Result<_, CodecError>>()?,

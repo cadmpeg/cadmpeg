@@ -37,8 +37,8 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     CornerTransition, Correspondence, CouplingMode, Extrude, ExtrudeDirection, ExtrudeOrigin, Loft,
-    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SectionForm, SpineLimits,
-    Sweep, SweepControls, SweepOrientation, SweepSection, Twist,
+    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SpineLimits, Sweep,
+    SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, SectionCondition, SolidOutput,
@@ -409,7 +409,7 @@ impl Projection<'_> {
                         condition: shape
                             .and_then(|shape| shape.ends.get(index))
                             .and_then(|end| section_condition(*end)),
-                        ..Section::new(SectionForm::Profile(self.sketch_pick(*sketch)?))
+                        ..Section::of(self.sketch_pick(*sketch)?)
                     })
                 })
                 .collect::<Result<Vec<_>, CodecError>>()?,
