@@ -37,8 +37,9 @@ impl From<RmDisplayColorAssignmentEncoding> for EncodingWire {
     fn from(value: RmDisplayColorAssignmentEncoding) -> Self {
         match value {
             RmDisplayColorAssignmentEncoding::Linked(row) => {
+                let first = row.first_index();
                 let (object_index, raw_object_index, object_index_source_offset) =
-                    super::super::column_row::wire::atom_triple(&row.first_index(), |atom| {
+                    super::super::column_row::wire::atom_triple(first.atom, first.offset, |atom| {
                         atom.raw().to_vec().into()
                     });
                 Self::Linked {

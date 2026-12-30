@@ -7,7 +7,6 @@ use super::control_index_data_block;
 use crate::container::Container;
 use crate::om::compact_lane::scan::{abr_lanes, counted_lanes};
 use crate::om::compact_lane::{AbrLane, CountedLane};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::Deserialize;
 use wire::{DataBlockAbrReferenceLaneWire, DataBlockCountedIndexLaneWire};

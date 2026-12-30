@@ -142,7 +142,6 @@ struct Counters {
     extra_matrices: usize,
     palette_drops: usize,
     undecoded_texts: usize,
-    palette_drops: usize,
     other_config_dim_texts: usize,
     other_config_node_texts: usize,
     privacy_path_texts: usize,
@@ -2106,7 +2105,7 @@ fn apply_dim_style(
                 .and_then(|table| table.get(usize::from(index)))
             {
                 Some(&rgb) => apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb),
-                None if super::drawings::text::colour_targets(mask).1 => {
+                None if super::drawings::colour_targets(mask).1 => {
                     bump(palette_drops, "annotation palette drop count overflow")?;
                 }
                 None => {}
@@ -2639,7 +2638,6 @@ struct DimCollect {
     seen_assumed_layers: BTreeSet<SegmentId>,
     assumed_encoding: usize,
     undecoded_texts: usize,
-    palette_drops: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,
     palette_drops: usize,

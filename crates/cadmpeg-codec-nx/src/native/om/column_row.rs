@@ -7,7 +7,6 @@ use super::{column_storage_block_at, control_index_data_block};
 use crate::container::Container;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::{CompactIndexAtom, PositionedIndex};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
 mod borrowed_wires;

@@ -50,14 +50,14 @@ impl<B> CountedPatternReferences<B> {
         self.entries.declared_count()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, PayloadIndexToken, &B)> + Clone {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &PayloadIndexToken, &B)> + Clone {
         token_offsets(
             self.entries.as_slice(),
             self.entries_offset,
             |(token, _)| token.raw().len(),
         )
         .zip(self.entries.as_slice())
-        .map(|(offset, (token, target))| (offset, *token, target))
+        .map(|(offset, (token, target))| (offset, token, target))
     }
 }
 

@@ -606,9 +606,8 @@ pub(super) fn om_sections_by_offset<'a>(
 > {
     let mut sections = BTreeMap::new();
     for (entry, section) in framed {
-        let Some(offset) = entry.file_span().map_or(
-            0,
-            |(base, _)| basecrate::om::checked_relocate(),
+        let Some(offset) = crate::om::checked_relocate(
+            entry.file_span().map_or(0, |(base, _)| base),
             section.offset,
         ) else {
             continue;

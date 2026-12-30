@@ -121,14 +121,11 @@ pub(in crate::native) fn rm_display_color_assignments(
         };
         let record_area_offset = record_area.offset;
         let record_area = record_area.bytes;
-        let source_base = entry
-            .file_span()
-            .map_or(
-                0,
-                |(offset, _)| offsetcrate::om::checked_relocate(),
-                record_area_offset,
-            )
-            .ok_or_else(|| CodecError::malformed("NX display color source base overflows"))?;
+        let source_base = crate::om::checked_relocate(
+            entry.file_span().map_or(0, |(offset, _)| offset),
+            record_area_offset,
+        )
+        .ok_or_else(|| CodecError::malformed("NX display color source base overflows"))?;
         let linked = scan::linked_rows(record_area).into_iter().map(|row| {
             let at = (row.offset(), row.target_index().atom.value());
             let row = row.into_absolute(source_base);

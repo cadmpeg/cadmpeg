@@ -10,11 +10,12 @@ use crate::om::compact::{
 use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
 use serde::{Deserialize, Serialize};
 
-pub(in crate::native::om) fn atom_triple<T, R>(
-    index: &PositionedIndex<'_, T, u64>,
+pub(in crate::native::om) fn atom_triple<R>(
+    atom: CompactIndexAtom,
+    offset: u64,
     raw: impl FnOnce(CompactIndexAtom) -> R,
 ) -> (u32, R, u64) {
-    (index.atom.value(), raw(index.atom), index.offset)
+    (atom.value(), raw(atom), offset)
 }
 
 pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
@@ -58,7 +59,7 @@ impl TargetFieldsWire<RawCompactIndex> {
     ) -> Self {
         let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
         let (target_index, raw_target_index, target_index_source_offset) =
-            atom_triple(target, RawCompactIndex);
+            atom_triple(target.atom, target.offset, RawCompactIndex);
         Self {
             target_index,
             raw_target_index,
@@ -417,10 +418,9 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>
 #[cfg(test)]
 impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
     fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
+        let first = value.frame.first_index();
         let (first_index, raw_first_index, first_index_source_offset) =
-            atom_triple(&value.frame.first_index(), |atom| {
-                atom.raw().to_vec().into()
-            });
+            atom_triple(first.atom, first.offset, |atom| atom.raw().to_vec().into());
         let (indices, raw_indices, index_source_offsets) =
             index_columns(&value.frame.indices(), |atom| atom.raw().to_vec().into());
         Self {
@@ -490,10 +490,9 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
 #[cfg(test)]
 impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
     fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
+        let first = value.frame.first_index();
         let (first_index, raw_first_index, first_index_source_offset) =
-            atom_triple(&value.frame.first_index(), |atom| {
-                atom.raw().to_vec().into()
-            });
+            atom_triple(first.atom, first.offset, |atom| atom.raw().to_vec().into());
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,

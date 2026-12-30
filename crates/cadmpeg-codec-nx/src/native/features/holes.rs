@@ -9,12 +9,12 @@ use super::format_feature_history_id;
 
 use super::operation_record::FeatureOperationRecord;
 
+use super::collect_operation_records;
 use super::reference::ConstructionReference;
 use super::unique_offset_data_block_id;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
 use super::OperationStores;
-use super::{collect_operation_records, try_visit_feature_history_operation_records};
 use crate::container::Container;
 
 use crate::native::om::DataBlock;

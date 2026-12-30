@@ -77,10 +77,13 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
                         super::super::column_row::wire::index_columns(&row.indices(), |atom| {
                             atom.raw().to_vec().into()
                         });
+                    let first = row.first_index();
                     let (first_index, raw_first_index, first_index_source_offset) =
-                        super::super::column_row::wire::atom_triple(&row.first_index(), |atom| {
-                            atom.raw().to_vec()
-                        });
+                        super::super::column_row::wire::atom_triple(
+                            first.atom,
+                            first.offset,
+                            |atom| atom.raw().to_vec(),
+                        );
                     (
                         Some(first_index),
                         Some(raw_first_index),
@@ -98,10 +101,13 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
                     row,
                     target_object_id,
                 } => {
+                    let first = row.first_index();
                     let (first_index, raw_first_index, first_index_source_offset) =
-                        super::super::column_row::wire::atom_triple(&row.first_index(), |atom| {
-                            atom.raw().to_vec()
-                        });
+                        super::super::column_row::wire::atom_triple(
+                            first.atom,
+                            first.offset,
+                            |atom| atom.raw().to_vec(),
+                        );
                     (
                         Some(first_index),
                         Some(raw_first_index),

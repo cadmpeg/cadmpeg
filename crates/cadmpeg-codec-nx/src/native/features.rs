@@ -5783,7 +5783,7 @@ pub(super) fn has_dense_ordinals<T>(items: &[&T], ordinal: impl Fn(&T) -> u32) -
 pub(super) fn dense_resolved_group<'a, T>(
     mut group: Vec<&'a T>,
     ordinal: impl Fn(&T) -> u32,
-    block: impl Fn(&T) -> Option<&'a str>,
+    block: impl Fn(&'a T) -> Option<&'a str>,
     require_single_store: bool,
 ) -> Option<Vec<&'a T>> {
     group.sort_by_key(|item| ordinal(item));
@@ -5898,7 +5898,7 @@ pub(super) fn collect_parameter_class_envelopes<F, R>(
             }
             let Some(source_offset) =
                 crate::om::checked_relocate(entry_offset, record.payload_offset())
-                    .filter(|offset| crate::om::checked_relocate(offset, byte_len).is_some())
+                    .filter(|offset| crate::om::checked_relocate(*offset, byte_len).is_some())
             else {
                 return Ok(None);
             };
@@ -7378,9 +7378,9 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         })) else {
             continue;
         };
-        let operation_key = (*operation_label)
+        let operation_key = operation_label
             .rsplit_once('#')
-            .map_or(*operation_label, |(_, key)| key);
+            .map_or(operation_label, |(_, key)| key);
         let point_key = point
             .id
             .rsplit_once('#')
@@ -7388,7 +7388,7 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         let id = format!(
             "nx:feature-history:sketch-preceding-named-point-use#{operation_key}-{point_key}"
         );
-        let operation_label = (*operation_label).to_owned();
+        let operation_label = operation_label.to_owned();
         let first_sketch_reference = first_reference.id.clone();
         let named_point = point.id.clone();
         let following_data_block = first_block.to_owned();

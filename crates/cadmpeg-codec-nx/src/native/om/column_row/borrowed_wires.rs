@@ -93,7 +93,10 @@ fn serialize_target_offsets<M: SerializeMap>(
     indices: &[crate::om::compact::PositionedIndex<'_, String, u64>; 3],
 ) -> Result<(), M::Error> {
     wire.serialize_entry("target_index_source_offset", &target.offset)?;
-    wire.serialize_entry("index_source_offsets", &indices.map(|index| index.offset))
+    wire.serialize_entry(
+        "index_source_offsets",
+        &indices.each_ref().map(|index| index.offset),
+    )
 }
 
 impl ColumnRowFrameWire for LinkedRow<String, u64> {

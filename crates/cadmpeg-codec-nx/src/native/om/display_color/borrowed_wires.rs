@@ -29,9 +29,11 @@ impl From<&RmDisplayColorAssignmentEncoding> for EncodingView {
     fn from(value: &RmDisplayColorAssignmentEncoding) -> Self {
         match value {
             RmDisplayColorAssignmentEncoding::Linked(row) => {
+                let first = row.first_index();
                 let (object_index, raw_object_index, object_index_source_offset) =
                     super::super::column_row::wire::atom_triple(
-                        &row.first_index(),
+                        first.atom,
+                        first.offset,
                         RawCompactIndex,
                     );
                 Self::Linked {

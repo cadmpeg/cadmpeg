@@ -121,13 +121,13 @@ pub(crate) enum DatumPlaneBranch<B> {
 
 impl<B> DatumPlaneBranch<B> {
     fn byte_len(&self) -> Option<u64> {
-        let (first, separator_len, second, suffix) = match self {
+        let (first_len, separator_len, second, suffix) = match self {
             Self::Single {
                 form,
                 descriptor,
                 object,
             } => (
-                &descriptor.0,
+                descriptor.0.raw().len(),
                 form.separator().len(),
                 &object.0,
                 form.suffix_parts(),
@@ -136,21 +136,17 @@ impl<B> DatumPlaneBranch<B> {
                 form,
                 objects: [first, second],
             } => (
-                &first.0,
+                first.0.raw().len(),
                 form.separator().len(),
                 &second.0,
                 form.suffix_parts(),
             ),
         };
-        let fixed = crate::om::checked_relocate(
-            crate::om::checked_relocate(
-                crate::om::checked_relocate(10_u64, separator_len)?,
-                suffix.0.len(),
-            )?,
-            suffix.1.len(),
-        )?;
-        super::reference_index::checked_token_frame_end(0, fixed, [Some(first), Some(second)], "")
-            .ok()
+        let fixed = crate::om::checked_relocate(10_u64, first_len)
+            .and_then(|v| crate::om::checked_relocate(v, separator_len))
+            .and_then(|v| crate::om::checked_relocate(v, suffix.0.len()))
+            .and_then(|v| crate::om::checked_relocate(v, suffix.1.len()))?;
+        super::reference_index::checked_token_frame_end(0, fixed, [Some(second)], "").ok()
     }
 }
 

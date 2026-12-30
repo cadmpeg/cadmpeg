@@ -11,6 +11,7 @@
 
 mod geometry;
 mod text;
+pub(in crate::hsf) use text::colour_targets;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

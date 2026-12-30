@@ -979,7 +979,7 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         reference.operation_label.as_str()
     });
     let mut output = Vec::new();
-    for (operation_label, mut graph) in grouped {
+    for (operation_label, graph) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };

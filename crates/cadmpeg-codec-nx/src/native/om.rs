@@ -3605,10 +3605,27 @@ fn registry_definitions<T>(
 ) -> Result<Vec<T>, cadmpeg_core::CodecError> {
     let framed_sections = container.om_sections()?;
     let indexed_sections = container.indexed_om_sections();
-    let collect = |entry: &crate::container::EntryRef<'_>,
-                   section_offset: usize,
-                   types: &[crate::om::TypeDefinition<'_>],
-                   fields: &[crate::om::FieldDefinition<'_>]| {
+    fn collect_registry_entries<'a>(
+        kind: RegistryKind,
+        entry: &'a crate::container::entry_ref::EntryRef<'a>,
+        section_offset: usize,
+        types: &'a [crate::om::TypeDefinition<'a>],
+        fields: &'a [crate::om::FieldDefinition<'a>],
+    ) -> impl Iterator<
+        Item = (
+            (usize, usize),
+            (
+                &'a crate::container::entry_ref::EntryRef<'a>,
+                usize,
+                &'static str,
+                usize,
+                usize,
+                &'a str,
+                u8,
+                &'a [u8],
+            ),
+        ),
+    > {
         let entry_index = entry.index();
         let (marker, count) = match kind {
             RegistryKind::Class => (":class#", types.len()),
@@ -3640,13 +3657,14 @@ fn registry_definitions<T>(
                 ),
             ))
         })
-    };
+    }
     let merged = merge_registry_items(
         framed_sections.iter().flat_map(|(entry, section)| {
-            collect(entry, section.offset, &section.types, &section.fields)
+            collect_registry_entries(kind, entry, section.offset, &section.types, &section.fields)
         }),
         indexed_sections.iter().flat_map(|(entry, section)| {
-            collect(
+            collect_registry_entries(
+                kind,
                 entry,
                 section.base_offset(),
                 &section.types,

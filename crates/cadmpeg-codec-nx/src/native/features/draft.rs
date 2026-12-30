@@ -609,7 +609,7 @@ pub(in crate::native) fn feature_draft_construction_references(
                     .map(|field| field.references().into_iter().collect()),
             )
         },
-        crate::om::reference_index::PayloadIndexToken::value,
+        |token| token.value(),
         |id, operation_label, ordinal, token, data_block, source_offset| {
             FeatureDraftConstructionReference {
                 id,

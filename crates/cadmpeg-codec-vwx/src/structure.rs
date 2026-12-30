@@ -1119,10 +1119,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     }
                 }
                 None if class.fill != 0 => {
-                    self.inc(
-                        &mut self.unresolved_palette_colors,
-                        "unresolved_palette_colors",
-                    )?;
+                    self.unresolved_palette_colors = self
+                        .unresolved_palette_colors
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("VWX unresolved palette color count overflows")
+                        })?;
                 }
                 None => {}
             }
@@ -1133,10 +1135,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     }
                 }
                 None if class.pen != 0 => {
-                    self.inc(
-                        &mut self.unresolved_palette_colors,
-                        "unresolved_palette_colors",
-                    )?;
+                    self.unresolved_palette_colors = self
+                        .unresolved_palette_colors
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("VWX unresolved palette color count overflows")
+                        })?;
                 }
                 None => {}
             }
@@ -4559,7 +4563,15 @@ mod tests {
     fn class_unresolved_palette_color_reports_loss_only_when_active() {
         let layout = RecordHeaderLayout::V200;
         let mut body = Vec::new();
-        body.extend_from_slice(&build_doc_header(layout, 210));
+        body.extend_from_slice(&build_doc_header(
+            0x9e0,
+            0,
+            25.4,
+            "Millimeters",
+            "mm",
+            0,
+            [0.0, 0.0],
+        ));
         // Inactive class: fill == 0, pen == 0 with OOB palette indices -> no loss.
         let mut inactive = build_class_record(layout, 2, ROOT_ADDR, 0x80, 0);
         let p = 0x50;

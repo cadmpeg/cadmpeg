@@ -17,11 +17,11 @@ use super::{
     collect_operation_records, collect_resolved_feature_references, construction_payload_names,
     construction_payload_scalar_lanes, construction_payload_scalar_pairs,
     construction_payload_strings, construction_printable_strings, format_feature_history_id,
-    offset_data_block_bytes, resolve_payload_points, visit_feature_history_operation_records,
-    FeatureBlockConstruction, FeatureBlockDimension, FeatureBlockDimensions,
-    FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint, FeatureBlockPayloadPointGroup,
-    FeatureBodyReference, FeatureConstructionMember, FeatureConstructionOwner,
-    FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
+    offset_data_block_bytes, resolve_payload_points, try_visit_feature_history_operation_records,
+    visit_feature_history_operation_records, FeatureBlockConstruction, FeatureBlockDimension,
+    FeatureBlockDimensions, FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint,
+    FeatureBlockPayloadPointGroup, FeatureBodyReference, FeatureConstructionMember,
+    FeatureConstructionOwner, FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
     FeatureExtrudeConstructionProfileReference, FeatureExtrudePayloadHeader,
     FeatureExtrudeProfileReference, FeatureOperationBody11Continuation, FeatureOperationBodyMember,
     FeatureOperationBodyOperand, FeatureOperationBodyReferenceLane, FeatureOperationBodyReferences,
@@ -65,7 +65,7 @@ pub(in crate::native) fn feature_projected_curve_references(
                 ),
             )
         },
-        PayloadIndexToken::value,
+        |token| token.value(),
         |id, operation_label, ordinal, token, data_block, source_offset| {
             FeatureProjectedCurveReference {
                 id,
@@ -333,7 +333,7 @@ pub(in crate::native) fn feature_surface_construction_references(
                     }),
             )
         },
-        |(token, _)| token.value(),
+        |token| token.value(),
         |id, operation_label, ordinal, token, data_block, source_offset| {
             FeatureSurfaceConstructionReference {
                 id,
@@ -367,7 +367,7 @@ pub(in crate::native) fn feature_studio_post_branch_references(
                 ),
             )
         },
-        PayloadIndexToken::value,
+        |token| token.value(),
         |id, operation_label, ordinal, token, data_block, source_offset| {
             FeatureSurfaceConstructionReference {
                 id,
@@ -1477,7 +1477,7 @@ pub(in crate::native) fn data_block_object_frames(
                 CodecError::malformed("NX data block object frame ordinal exceeds u32")
             })?;
             let offset =
-                crate::om::checked_relocate(source_offset, frame.offset).ok_or_else(|| {
+                crate::om::checked_relocate(*source_offset, frame.offset).ok_or_else(|| {
                     CodecError::malformed("NX data block object frame offset overflows")
                 })?;
             ctx.charge_entities(1, "NX data block object frame")?;
