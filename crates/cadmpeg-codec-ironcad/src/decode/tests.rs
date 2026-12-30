@@ -246,7 +246,8 @@ fn a_parasolid_result_with_empty_user_fields_decodes_without_give_up() {
     let result = parasolid_record(CREATED, 1);
     let payload = parasolid_part(&result);
     let (bodies, losses) = classified(&payload);
-    assert!(bodies.parasolid.is_empty());
+    assert_eq!(bodies.parasolid.len(), 1);
+    assert!(bodies.parasolid[0].geometry.bodies.is_empty());
     assert!(bodies.retained.is_empty());
     assert!(
         bodies.given_up.is_empty(),
