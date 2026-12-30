@@ -7511,6 +7511,19 @@ Parsed by:
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 
+## `loft_group_member_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 66 | `zeros_first` | `bytes[66]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
+| 66 | 5 | `words` | `bytes[5]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes · value `[2, 0, 0, 0, 2]` |
+| 71 | 71 | `zeros_last` | `bytes[71]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
