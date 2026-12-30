@@ -18,7 +18,7 @@ use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity}
 use super::placements::principal;
 use super::selections::{self, Reach};
 use crate::operation::Placed;
-use crate::operation::{Definition, Input, PrincipalPlane, Reference, Target};
+use crate::operation::{Definition, Input, PrincipalPlane, Reference};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
