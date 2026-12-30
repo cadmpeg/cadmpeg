@@ -557,7 +557,7 @@ fn thin_extrude_replay_refuses_missing_reversal_key() {
         &feature,
         1,
         &inputs,
-        &history::History::default(),
+        &super::history::History::default(),
         &mut staged,
         &mut map_report,
         &usage,
