@@ -203,7 +203,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
     let mut recipe_operands = Vec::new();
     let mut edge_scopes = Vec::new();
     let mut edge_operands = Vec::new();
-    let mut scope_histories = crate::history::scope_histories::HistoryDraft::default();
+    let mut scope_histories = crate::design::scope_histories::HistoryDraft::default();
 
     for index in 0..4_u32 {
         let base_state = i64::from(index) * 10 + 1;

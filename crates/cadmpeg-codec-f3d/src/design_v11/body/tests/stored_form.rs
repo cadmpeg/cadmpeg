@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{group, scope, Document, Stated};
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{

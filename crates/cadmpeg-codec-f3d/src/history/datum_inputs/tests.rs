@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind, DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::{
     authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };

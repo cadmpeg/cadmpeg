@@ -5,7 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

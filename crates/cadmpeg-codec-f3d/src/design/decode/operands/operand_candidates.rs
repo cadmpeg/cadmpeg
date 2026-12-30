@@ -5,7 +5,7 @@
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::own_reference::joining_faces;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };

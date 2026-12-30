@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Removed faces of a `Shell` feature, from the faces that its transition walls.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::HistoryDraft;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{

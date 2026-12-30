@@ -6,7 +6,7 @@
 //! the side of the axis on which the boundary of the face lies directs the
 //! axis.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 

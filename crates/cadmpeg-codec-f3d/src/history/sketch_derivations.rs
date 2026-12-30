@@ -6,7 +6,7 @@
 
 mod projection;
 
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;

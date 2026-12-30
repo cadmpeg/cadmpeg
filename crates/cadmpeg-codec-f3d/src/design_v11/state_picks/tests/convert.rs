@@ -3,7 +3,7 @@
 
 use super::loft_sections::cube_topology_with_slots;
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 #[test]
 fn a_conversion_resolves_the_face_that_gives_its_body() {

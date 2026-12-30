@@ -4,8 +4,8 @@ use super::{bind, confirm, withdraw, Inputs, LimitFaces, Withdrawn};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::extrude_target::tests::{add_plane, fixture, state};
-use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
     authored_timeline, bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,

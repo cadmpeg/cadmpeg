@@ -2,8 +2,8 @@
 use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::extrude_target::tests::{add_plane, state};
-use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
 use crate::test_support::history::history_scope;
 use crate::test_support::sketch_container::{sketch_container, ContainerVersion, HALF_TURN};

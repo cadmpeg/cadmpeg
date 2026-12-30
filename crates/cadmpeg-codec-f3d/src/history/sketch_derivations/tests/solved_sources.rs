@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";

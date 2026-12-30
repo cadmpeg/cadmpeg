@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};

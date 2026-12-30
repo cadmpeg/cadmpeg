@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,

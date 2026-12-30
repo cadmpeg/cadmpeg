@@ -5,8 +5,8 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, EntitySelectionPathResolution, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {

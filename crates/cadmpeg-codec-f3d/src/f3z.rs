@@ -17,7 +17,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 

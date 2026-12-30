@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::{authored_timeline, set_history_state, three_face_history};
 use crate::test_support::work_point::{bound_work_point, placing_recipe, resolved};
 use cadmpeg_f3d_native::history_records::AsmHistory;

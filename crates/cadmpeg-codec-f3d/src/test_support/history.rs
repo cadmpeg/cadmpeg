@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound construction-history fixtures.
 
-use crate::history::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,

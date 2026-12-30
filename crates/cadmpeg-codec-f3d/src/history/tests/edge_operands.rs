@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical edge-operand binding tests.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
-use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_core::serde_erase::json;
 
 #[test]

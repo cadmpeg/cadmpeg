@@ -2,7 +2,7 @@
 //! The history states that the features of a Design stream leave, in authored
 //! order.
 
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;

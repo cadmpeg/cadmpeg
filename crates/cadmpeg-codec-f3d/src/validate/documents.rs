@@ -3,9 +3,9 @@
 //! document.
 
 use super::native_edge_recipe_faces;
+use crate::design::scope_histories::HistoryDraft;
 use crate::design_v11::records::ByDocument;
 use crate::history;
-use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::native;

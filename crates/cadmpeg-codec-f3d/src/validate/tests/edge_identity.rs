@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::operand_groups::validate_edge_identity_operands;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 
 fn native() -> cadmpeg_f3d_native::native::F3dNative {
     use cadmpeg_f3d_native::records::{

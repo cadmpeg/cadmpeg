@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_geometry;
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 

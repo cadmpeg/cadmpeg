@@ -2,7 +2,7 @@
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
 use super::topology_rows::plane_of_face;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{

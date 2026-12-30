@@ -2,7 +2,7 @@
 //! The body picks of a Reverse Normal.
 
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::options::NativeOption;
 
 fn reverse_normal_body_pick(

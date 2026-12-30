@@ -2,7 +2,7 @@
 //! The body slots that the body browser nodes of whole-body reference tails
 //! name (§3.1).
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;

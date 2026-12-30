@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Combine` tools whose selections store the entities of their bodies.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::options::BooleanOp;

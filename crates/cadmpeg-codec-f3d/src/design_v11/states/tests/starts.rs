@@ -2,7 +2,7 @@
 //! The state before the first item of a history that a stated state holds.
 
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 #[test]
 fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {

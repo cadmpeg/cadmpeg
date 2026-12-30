@@ -2,7 +2,7 @@
 //! `Combine` tools that take the body of another component from a body browser
 //! node.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;

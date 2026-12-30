@@ -3,7 +3,7 @@
 //! compact `ConsumedTimeline` / content-ordered `ConsumedRank`, aggregate-capped
 //! `DigestCache`, and scan-free `Reader::emit` fast paths (T17, T18, T23, T25).
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 

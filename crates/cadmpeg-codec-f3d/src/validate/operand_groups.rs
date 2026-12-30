@@ -4,7 +4,7 @@
 
 use super::assembly::body_recipe_reference_table_is_admitted;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;

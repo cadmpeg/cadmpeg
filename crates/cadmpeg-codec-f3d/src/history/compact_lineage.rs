@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
 use super::brep_source::{faces_match_source, historical_brep_source, FaceMatch};
-use super::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::states::history_state_pair;
 use cadmpeg_f3d_native::history_records::AsmHistory;

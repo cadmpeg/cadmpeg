@@ -2,7 +2,7 @@
 //! A work point at a vertex that a recipe names, after the features before it.
 
 use super::history::{authored_timeline, set_history_state};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,

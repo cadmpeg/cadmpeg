@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,

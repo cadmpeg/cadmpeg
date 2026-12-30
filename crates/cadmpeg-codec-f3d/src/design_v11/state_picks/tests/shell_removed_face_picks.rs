@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::{BlendControls, Chamfer, ChamferSet, ShellFeature};
 use cadmpeg_ir::design::options::{Thickness, WallSide};

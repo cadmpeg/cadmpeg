@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Two selected regions, each split by a curve that the selection omits.
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 
 use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;

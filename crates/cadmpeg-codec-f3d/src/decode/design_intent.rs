@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::history::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};

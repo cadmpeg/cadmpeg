@@ -9,9 +9,9 @@ use super::{
     DesignParameterScope, EdgeAssignmentCandidates, EdgeTreatmentInputs, ScopeTreatmentGroup,
     ScopeTreatmentInputs,
 };
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
-use crate::history::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,

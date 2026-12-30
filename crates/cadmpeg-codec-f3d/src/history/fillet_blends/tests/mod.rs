@@ -2,7 +2,7 @@
 
 use super::{group_edges, transition_blends, Blend, Candidate, Found};
 use crate::design::edge_resolve::group_edges::Treatment;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;

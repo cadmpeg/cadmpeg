@@ -27,7 +27,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::HashSet;
 
 use crate::design::scope_members::{Operands, ScopeGroups};

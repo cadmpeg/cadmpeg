@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::u64_from_index;
 
 const COMPACT_UNION_LINEAR_TOLERANCE: f64 = 1.0e-7;

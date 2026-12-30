@@ -19,7 +19,7 @@
 mod act_roles;
 mod cam;
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;

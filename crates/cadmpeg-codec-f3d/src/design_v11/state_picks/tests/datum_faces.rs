@@ -2,7 +2,7 @@
 //! Datum inputs whose faces the solved datum selects.
 
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};

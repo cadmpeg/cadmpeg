@@ -2,7 +2,7 @@
 //! The bodies that a feature makes or changes and that a later timeline item
 //! consumes (§5.5).
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;

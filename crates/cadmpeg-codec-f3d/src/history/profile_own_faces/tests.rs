@@ -3,8 +3,8 @@
 use super::{bind, Inputs};
 use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{FaceNames, OwnNameFace};
-use crate::history::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{

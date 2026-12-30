@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::bind_datum_face_history;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };

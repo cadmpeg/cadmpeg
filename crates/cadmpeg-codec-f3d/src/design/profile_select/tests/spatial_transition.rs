@@ -8,11 +8,11 @@ use crate::design::profile_select::{
     resolved_spatial_extrude_profile_selection, spatial_polyline_profile_containing_points,
     transition_spatial_profile_selection, ExtrudeProfileResolution,
 };
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
 };
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,

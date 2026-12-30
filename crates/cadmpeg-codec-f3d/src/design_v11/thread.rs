@@ -17,7 +17,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;

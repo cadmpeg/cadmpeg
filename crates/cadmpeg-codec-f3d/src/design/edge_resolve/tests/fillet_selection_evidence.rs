@@ -3,7 +3,7 @@
 
 use super::super::group_edges;
 use super::{fixed_scope, group, identity, recipe_edge_operand, recipe_reference};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::construction::{

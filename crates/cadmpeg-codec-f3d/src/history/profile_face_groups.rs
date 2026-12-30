@@ -4,8 +4,8 @@
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::{surface_of_face, FacePlanes};
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::scope_members::{OperandPlaces, ScopeGroups};
-use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};

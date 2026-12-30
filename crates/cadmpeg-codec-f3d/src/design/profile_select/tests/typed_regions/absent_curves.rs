@@ -10,8 +10,8 @@ use crate::design::profile_select::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;

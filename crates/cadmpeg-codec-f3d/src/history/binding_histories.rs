@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::history::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use std::collections::hash_map::Entry;
 
 use cadmpeg_core::decode::DecodeContext;

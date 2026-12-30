@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The only profile of a spatial sketch and the curves that a selection names.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{

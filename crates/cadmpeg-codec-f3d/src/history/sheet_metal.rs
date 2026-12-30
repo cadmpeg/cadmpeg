@@ -2,7 +2,7 @@
 //! The sheet-metal facts that only the faces of a feature's state show.
 
 use super::{edge_flange, hem_gap_forms};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,
 };

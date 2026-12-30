@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrudes whose profile group selects curves of a spatial Sketch.
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 

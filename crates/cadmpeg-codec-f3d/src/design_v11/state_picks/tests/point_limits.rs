@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The points at which an Extrude ends.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::ids::VertexId;
 
 use super::loft_sections::cube_topology_with_slots;

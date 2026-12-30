@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;

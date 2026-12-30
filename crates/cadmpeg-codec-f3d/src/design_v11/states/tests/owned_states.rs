@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Items that take a state in several histories.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};

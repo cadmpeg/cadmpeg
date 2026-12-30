@@ -16,7 +16,7 @@
 //! plus deterministic later-fork eviction and wave resumption, and `DigestCache`
 //! hooked into `MemoryLedger`.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::history::delta_state;
 use crate::test_support::history::history_scope;
 use crate::test_support::producers::{FeatureRow, Made};

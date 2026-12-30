@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::scope_histories::HistoryDraft;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;

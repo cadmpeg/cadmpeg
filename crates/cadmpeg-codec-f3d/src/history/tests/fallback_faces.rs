@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::referencing_history_scope;
 use crate::test_support::operand_group_frame;
 

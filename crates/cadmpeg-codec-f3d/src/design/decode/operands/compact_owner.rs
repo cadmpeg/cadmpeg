@@ -313,7 +313,7 @@ mod tests {
                     7,
                 )
             });
-            let mut draft = crate::history::scope_histories::HistoryDraft::default();
+            let mut draft = crate::design::scope_histories::HistoryDraft::default();
             let bound = crate::history::compact_lineage::bind(
                 crate::history::compact_lineage::Inputs {
                     scopes: std::slice::from_ref(&scope),

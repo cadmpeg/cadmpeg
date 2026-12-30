@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The reason of a Sweep path or guide pick that keeps its native identity.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 use super::*;

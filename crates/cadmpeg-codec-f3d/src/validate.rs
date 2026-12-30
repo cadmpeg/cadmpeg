@@ -531,7 +531,7 @@ fn validate_loaded(
         native.design_face_operands.clone()
     };
     let scope_histories = if compacted_with_source {
-        history::scope_histories::HistoryDraft::default()
+        crate::design::scope_histories::HistoryDraft::default()
     } else {
         let scope_histories = ctx.documents.scope_histories(native);
         expected_face_operands = ctx.documents.bind(

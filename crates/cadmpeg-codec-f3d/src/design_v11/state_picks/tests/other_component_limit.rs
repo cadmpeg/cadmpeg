@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The limit face of an Extrude in another component.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::selection::{Picked, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;

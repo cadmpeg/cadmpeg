@@ -84,7 +84,7 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
             },
             (
                 &[],
-                &crate::history::scope_histories::HistoryDraft::default(),
+                &crate::design::scope_histories::HistoryDraft::default(),
             ),
             &mut losses,
         )

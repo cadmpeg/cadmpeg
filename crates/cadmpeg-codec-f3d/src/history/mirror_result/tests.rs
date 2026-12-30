@@ -2,7 +2,7 @@
 //! The plane of a Mirror from the plane faces that it adds.
 
 use super::plane;
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::selection::bind_mirror_selection_planes;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;

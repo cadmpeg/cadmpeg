@@ -2,7 +2,7 @@
 //! Unit tests for `head_consumed` body-tail matching, multi-node operand
 //! tails, and `Standard` `Combine` tail fallback.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};

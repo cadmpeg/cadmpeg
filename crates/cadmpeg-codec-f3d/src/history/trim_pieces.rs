@@ -2,7 +2,7 @@
 //! The faces that `SurfaceTrim` operations divide, and the numbers of their
 //! pieces.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,

@@ -2,7 +2,7 @@
 //! The producers of features that a test states as rows, without their
 //! timeline records.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored members of a tangent chain, a rule that states no seed.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, SetSelection, Witness};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that the design layer of a Fusion document reads.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

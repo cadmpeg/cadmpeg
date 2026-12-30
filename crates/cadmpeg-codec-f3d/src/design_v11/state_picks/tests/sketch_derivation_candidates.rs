@@ -2,7 +2,7 @@
 //! Sibling-history sketch derivation candidates bind only when exactly one
 //! candidate entity is uniquely live in the sketch's entering stored state.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::selection::{Members, PickContext, Picks};

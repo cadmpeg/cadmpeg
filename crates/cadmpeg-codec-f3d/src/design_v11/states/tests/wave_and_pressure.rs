@@ -2,7 +2,7 @@
 //! Wave scheduling, tight-ledger backpressure, and `HistoryWalkMemo` concurrency
 //! torture tests (`T25`).
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 

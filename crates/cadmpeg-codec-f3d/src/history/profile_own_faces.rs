@@ -2,7 +2,7 @@
 //! Select the faces of an Extrude profile by the names that the recipes of its
 //! members store for them.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeSet, HashSet};
 

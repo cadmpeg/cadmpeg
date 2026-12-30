@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::operand_group_wire;
 use cadmpeg_core::serde_erase::json;

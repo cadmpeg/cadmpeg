@@ -3,8 +3,8 @@
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
-use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::selection::{
     bind_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
 };

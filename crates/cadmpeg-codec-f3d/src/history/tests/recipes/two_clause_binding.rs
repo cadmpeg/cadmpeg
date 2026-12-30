@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding of an edge operand through the two-clause recipe tail.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::edge_operand_history::{
     bind_active_edge_operand_for_scope, bind_edge_operand_history_candidates_with_notes,
     two_clause_tail_note, EdgeReading,
 };
-use crate::history::scope_histories::HistoryDraft;
 use crate::test_support::two_clause_edge_recipe::{
     decoded, decoded_with, decoded_with_the_tail_alone, Decoded, DESIGN_REFERENCE, NAMES,
     TWO_FACE_PROGRAM,

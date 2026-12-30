@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use super::resolution_rules::{extrude_group, history_with_topologies, make_member};
 use crate::design::geometry::ProfileGeometryWork;

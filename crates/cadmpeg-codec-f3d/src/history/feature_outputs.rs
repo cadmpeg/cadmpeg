@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::brep_source::historical_brep_source;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::stored_results::Producer;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};

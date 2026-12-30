@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source bodies of a body paste.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};

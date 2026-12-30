@@ -3,7 +3,7 @@
 //! where an earlier step deletes that face and the stored caps show its plane
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;

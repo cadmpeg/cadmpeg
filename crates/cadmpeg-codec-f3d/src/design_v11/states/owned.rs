@@ -2,7 +2,7 @@
 //! The states that a timeline item with no scope tail takes from the scopes
 //! it owns, each in the history of the component of its scope.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;

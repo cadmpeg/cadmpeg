@@ -2,7 +2,7 @@
 //! Find the Extrudes whose stored profile normal points against their Sketch,
 //! and the side on which their caps lie.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The faces that limit extrusions, where a current plane shows them.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;

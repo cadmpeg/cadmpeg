@@ -138,7 +138,7 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
             &[],
             &[],
             &[history],
-            &crate::history::scope_histories::HistoryDraft::default(),
+            &crate::design::scope_histories::HistoryDraft::default(),
         )
     })
     .unwrap();

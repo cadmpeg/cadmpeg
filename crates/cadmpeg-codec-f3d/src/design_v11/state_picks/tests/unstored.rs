@@ -2,7 +2,7 @@
 //! Blend picks whose entering state a later item's evaluation stores, or that
 //! the document does not store.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::selection::Members;
 
 use super::*;

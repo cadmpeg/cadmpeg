@@ -11,8 +11,8 @@ use super::resolved_edge_operand;
 use super::surface_patch_grouped_recipe_edges;
 use super::treatment_edges;
 use super::SurfacePatchRecipeEdges;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
-use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -139,7 +139,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
         },
         (
             &[],
-            &crate::history::scope_histories::HistoryDraft::default(),
+            &crate::design::scope_histories::HistoryDraft::default(),
         ),
         &mut Vec::new(),
     )

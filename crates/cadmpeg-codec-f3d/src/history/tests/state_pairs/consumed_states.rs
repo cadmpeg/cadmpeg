@@ -67,7 +67,7 @@ fn bind(
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     timelines: &[DesignFeatureTimeline],
-) -> scope_histories::HistoryDraft {
+) -> crate::design::scope_histories::HistoryDraft {
     scope_histories::read(
         scopes,
         &[],

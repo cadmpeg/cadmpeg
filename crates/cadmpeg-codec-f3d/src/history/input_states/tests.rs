@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::history::history_scope;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::history_records::{

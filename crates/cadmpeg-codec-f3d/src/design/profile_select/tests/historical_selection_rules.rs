@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regression tests for historical face matching, text guards, and chain walks.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 
 use super::resolution_rules::{
     circle_entity, extrude_group, face_member_topology, history_with_topologies, make_member,

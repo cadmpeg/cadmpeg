@@ -2,7 +2,7 @@
 //! The passes that bind a stored design to its product definitions and
 //! configurations.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::ids::BodyId;

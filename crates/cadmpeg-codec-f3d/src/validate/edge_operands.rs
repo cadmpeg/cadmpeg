@@ -4,7 +4,7 @@
 
 use super::operand_groups::recipe_reference_frames_match;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
-use crate::history::scope_histories::HistoryDraft;
+use crate::design::scope_histories::HistoryDraft;
 use crate::{design, history};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;

@@ -4,7 +4,7 @@
 use super::{recipe_edge_operand, resolved_edge_operand};
 use crate::design::edge_resolve::bind_two_clause_edge;
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::construction::{

@@ -2,7 +2,7 @@
 //! Bind the Extrude terminations that select a face of another component, or of
 //! another occurrence of the same component.
 
-use crate::history::scope_histories::ScopeHistories;
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
