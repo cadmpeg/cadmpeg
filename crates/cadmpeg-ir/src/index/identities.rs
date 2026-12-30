@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped lookup of borrowed identity text.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::hash::Hasher;
 
@@ -50,7 +52,8 @@ impl<'a, V> FlatStrMap<'a, V> {
             return Self::new();
         }
         let target = capacity
-            .checked_add(capacity / 3)
+            .checked_div(3)
+            .and_then(|third| capacity.checked_add(third))
             .and_then(|n| n.checked_add(1))
             .map_or(8, |n| n.max(8));
         let cap = target.checked_next_power_of_two().unwrap_or(8);
@@ -81,11 +84,16 @@ impl<'a, V> FlatStrMap<'a, V> {
         let mut new_slots = Vec::with_capacity(new_cap);
         new_slots.resize_with(new_cap, || None);
         let mut new_tags = vec![0_u8; new_slots.len()];
-        let mask = new_cap - 1;
+        let Some(mask) = new_cap.checked_sub(1) else {
+            return;
+        };
         for slot in self.slots.drain(..).flatten() {
             let mut idx = Self::slot_index(slot.hash, mask);
             while new_tags[idx] != 0 {
-                idx = (idx + 1) & mask;
+                let Some(next) = idx.checked_add(1) else {
+                    return;
+                };
+                idx = next & mask;
             }
             new_tags[idx] = Self::tag(slot.hash);
             new_slots[idx] = Some(slot);
@@ -97,7 +105,8 @@ impl<'a, V> FlatStrMap<'a, V> {
     #[inline]
     fn ensure_space(&mut self) {
         let cap = self.slots.len();
-        if cap == 0 || self.len >= (cap / 4) * 3 {
+        let threshold = cap.checked_div(4).and_then(|q| q.checked_mul(3));
+        if cap == 0 || threshold.is_some_and(|limit| self.len >= limit) {
             self.grow();
         }
     }
@@ -120,7 +129,7 @@ impl<'a, V> FlatStrMap<'a, V> {
         if self.tags.is_empty() {
             return None;
         }
-        let mask = self.tags.len() - 1;
+        let mask = self.tags.len().checked_sub(1)?;
         let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
@@ -138,7 +147,7 @@ impl<'a, V> FlatStrMap<'a, V> {
                     }
                 }
             }
-            idx = (idx + 1) & mask;
+            idx = idx.checked_add(1)? & mask;
         }
     }
 
@@ -149,7 +158,7 @@ impl<'a, V> FlatStrMap<'a, V> {
 
     pub(crate) fn insert_with_hash(&mut self, key: &'a str, hash: u64, value: V) -> Option<V> {
         self.ensure_space();
-        let mask = self.tags.len() - 1;
+        let mask = self.tags.len().checked_sub(1)?;
         let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
@@ -157,7 +166,9 @@ impl<'a, V> FlatStrMap<'a, V> {
             if cur == 0 {
                 self.tags[idx] = tag;
                 self.slots[idx] = Some(FlatStrSlot { hash, key, value });
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1) {
+                    self.len = next_len;
+                }
                 return None;
             }
             if cur == tag {
@@ -170,7 +181,7 @@ impl<'a, V> FlatStrMap<'a, V> {
                     }
                 }
             }
-            idx = (idx + 1) & mask;
+            idx = idx.checked_add(1)? & mask;
         }
     }
 
@@ -191,7 +202,10 @@ impl<'a, V> FlatStrMap<'a, V> {
         value: impl FnOnce() -> V,
     ) -> &mut V {
         self.ensure_space();
-        let mask = self.tags.len() - 1;
+        let mut mask = 0_usize;
+        if let Some(m) = self.tags.len().checked_sub(1) {
+            mask = m;
+        }
         let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         let target_idx = loop {
@@ -209,11 +223,17 @@ impl<'a, V> FlatStrMap<'a, V> {
                     }
                 }
             }
-            idx = (idx + 1) & mask;
+            if let Some(next) = idx.checked_add(1) {
+                idx = next & mask;
+            } else {
+                break idx;
+            }
         };
         if self.tags[target_idx] == 0 {
             self.tags[target_idx] = tag;
-            self.len += 1;
+            if let Some(next_len) = self.len.checked_add(1) {
+                self.len = next_len;
+            }
         }
         &mut self.slots[target_idx]
             .get_or_insert_with(|| FlatStrSlot {
@@ -278,7 +298,7 @@ impl<T> Slots<T> {
     }
 
     fn count(&self) -> usize {
-        1 + self.later.len()
+        self.later.len().checked_add(1).unwrap_or(self.later.len())
     }
 
     fn last(&self) -> &T {
@@ -313,7 +333,9 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
                 }
                 Entry::Occupied(mut entry) => entry.get_mut().later.push(value),
             }
-            index.len += 1;
+            if let Some(next_len) = index.len.checked_add(1) {
+                index.len = next_len;
+            }
         });
         index
     }
@@ -338,7 +360,9 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
             Entry::Occupied(_) => false,
             Entry::Vacant(entry) => {
                 entry.insert(Slots::new(value));
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1) {
+                    self.len = next_len;
+                }
                 true
             }
         }
@@ -351,7 +375,9 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
             }
             Entry::Vacant(entry) => {
                 entry.insert(Slots::new(value));
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1) {
+                    self.len = next_len;
+                }
                 None
             }
         }

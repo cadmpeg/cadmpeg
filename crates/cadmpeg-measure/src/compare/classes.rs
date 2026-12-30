@@ -7,6 +7,8 @@
 //! the two documents by multiplicity in ID order and leaves the surplus
 //! unmatched. A class that is not clean is ambiguous.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeMap;
 
@@ -35,9 +37,12 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
     let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            *pairs
+            let slot = pairs
                 .entry(disjoint_set::root(&mut parent, first))
-                .or_default() += 1;
+                .or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
         }
     }
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -57,9 +62,12 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
         let Some(members) = components.remove(&label) else {
             continue;
         };
-        let distinct = members.len().checked_mul(members.len() - 1);
+        let distinct = members
+            .len()
+            .checked_sub(1_usize)
+            .and_then(|other| members.len().checked_mul(other));
         let compatible = pairs.get(&label).copied().unwrap_or_default();
-        if distinct.map(|ordered| ordered / 2) != Some(compatible) {
+        if distinct.and_then(|ordered| ordered.checked_div(2_usize)) != Some(compatible) {
             found.push(Class::Ambiguous(members));
             continue;
         }

@@ -96,15 +96,11 @@ type ResolvedCurveGenerator<'a> = (
 );
 
 pub(in crate::decode) fn resolve_curve_generator<'a>(
-    parameters: &'a [crate::curve::CurveParameterRecord],
+    record: &'a crate::curve::CurveParameterRecord,
     row: &crate::curve::CurveTopologyRow,
     mut patch_for_face: impl FnMut(u32) -> Option<CylinderPatch>,
 ) -> Option<ResolvedCurveGenerator<'a>> {
-    let record = exactly_one(
-        parameters
-            .iter()
-            .filter(|record| record.curve_id == row.id && record.type_byte == row.type_byte),
-    )?;
+    (record.type_byte == row.type_byte).then_some(())?;
     let [Some(first_face), Some(second_face)] = row.faces else {
         return None;
     };

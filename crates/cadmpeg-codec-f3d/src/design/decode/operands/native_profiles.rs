@@ -275,10 +275,13 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         let records = picks
             .into_iter()
             .filter_map(|pick| match &pick.native.as_ref()?.value {
-                NativeNameValue::Integers(records) => Some(records),
+                NativeNameValue::Integers(values) => match values.as_slice() {
+                    [record] => Some(*record),
+                    // Not a record: the slot of a held face or edge.
+                    _ => None,
+                },
                 _ => None,
             })
-            .flatten()
             .collect::<Vec<_>>();
         let members = if records.is_empty() {
             "its members".to_owned()

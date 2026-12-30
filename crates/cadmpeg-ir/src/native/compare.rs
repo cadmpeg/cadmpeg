@@ -6,6 +6,8 @@
 //! expected side writes each scalar through the same writer, so equal scalars
 //! have equal text.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{canon, NativeConvertError, NativeRecord};
 use crate::json_text::{replay, MAX_NATIVE_NESTING_DEPTH};
 use cadmpeg_core::decode::{DecodeContext, DepthGuard};
@@ -77,7 +79,7 @@ fn matches_erased(
         Matcher {
             ctx,
             actual: Some(&actual),
-            remaining: MAX_NATIVE_NESTING_DEPTH + 1,
+            remaining: const { MAX_NATIVE_NESTING_DEPTH + 1 },
         },
         write,
     )
@@ -109,7 +111,7 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
         })
     }
     fn scalar(self, value: impl Serialize) -> Result<bool, Error> {
-        let expected = canon::to_text(self.ctx, MAX_NATIVE_NESTING_DEPTH + 1, &value)?;
+        let expected = canon::to_text(self.ctx, const { MAX_NATIVE_NESTING_DEPTH + 1 }, &value)?;
         Ok(self.actual == Some(expected.as_str()))
     }
     fn sequence(

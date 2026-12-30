@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NX sketches (§6.1): the sketch each `SKETCH` operation owns, with the
-//! entities and resolved plane frame the decoder reads.
+//! entities, constraints, and resolved plane frame the decoder reads.
 //!
 //! Solved planar entities from the `model` OM section state `Free` curves on
 //! the resolved sketch plane frame (`SketchOrigin::Stored`). Fallback native
@@ -10,16 +10,21 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Planar, Sketch, SketchEntity, SketchOrigin, SketchPlane,
-    SketchSolve,
+    AngleOperands, EntityDefinition, EntityForm, Operand, Planar, RadialMeasure, Sketch,
+    SketchConstraint, SketchEntity, SketchOrigin, SketchPlane, SketchRelation, SketchSolve,
 };
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::scalar::Length;
 
 use super::operation::{resolved_construction, taken_frame};
-use crate::native::operation::{SketchEntityContent, SketchRecord};
+use crate::native::operation::{
+    SketchConstraintKind, SketchConstraintOperand, SketchEntityContent, SketchRecord,
+};
 
 /// The plane of the sketch, from the coordinate system that places it.
 fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
@@ -30,10 +35,21 @@ fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
     }
 }
 
-pub(super) fn state(
-    owner: &FeatureId,
-    record: &SketchRecord,
-) -> Result<(Sketch, Vec<SketchEntity<Planar>>), CodecError> {
+fn operand(op: &SketchConstraintOperand) -> Operand<Planar> {
+    match op {
+        SketchConstraintOperand::Entity(id) => Operand::Entity(id.clone()),
+        SketchConstraintOperand::FrameXAxis => Operand::Frame(PrincipalEntity::XAxis),
+        SketchConstraintOperand::FrameYAxis => Operand::Frame(PrincipalEntity::YAxis),
+    }
+}
+
+pub(super) struct StatedSketch {
+    pub(super) sketch: Sketch,
+    pub(super) entities: Vec<SketchEntity<Planar>>,
+    pub(super) constraints: Vec<SketchConstraint<Planar>>,
+}
+
+pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSketch, CodecError> {
     let sketch = Sketch {
         name: record.name.clone(),
         origin: record.plane.as_ref().map(|_| SketchOrigin::Stored),
@@ -66,7 +82,69 @@ pub(super) fn state(
             })
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
-    Ok((sketch, entities))
+    let constraints = record
+        .constraints
+        .iter()
+        .map(|constraint| {
+            let relation = match &constraint.kind {
+                SketchConstraintKind::Horizontal(id) => SketchRelation::Horizontal {
+                    a: Operand::Entity(id.clone()),
+                    b: None,
+                },
+                SketchConstraintKind::Vertical(id) => SketchRelation::Vertical {
+                    a: Operand::Entity(id.clone()),
+                    b: None,
+                },
+                SketchConstraintKind::Parallel(a, b) => SketchRelation::Parallel {
+                    a: Operand::Entity(a.clone()),
+                    b: Operand::Entity(b.clone()),
+                },
+                SketchConstraintKind::Perpendicular(a, b) => SketchRelation::Perpendicular {
+                    a: Operand::Entity(a.clone()),
+                    b: Operand::Entity(b.clone()),
+                },
+                SketchConstraintKind::Collinear(a, b) => SketchRelation::Collinear {
+                    a: Operand::Entity(a.clone()),
+                    b: Operand::Entity(b.clone()),
+                },
+                SketchConstraintKind::Tangent(a, b) => SketchRelation::Tangent {
+                    a: Operand::Entity(a.clone()),
+                    b: Operand::Entity(b.clone()),
+                    contact: None,
+                },
+                SketchConstraintKind::Equal(a, b) => SketchRelation::Equal {
+                    members: vec![Operand::Entity(a.clone()), Operand::Entity(b.clone())],
+                },
+                SketchConstraintKind::Fixed(id) => SketchRelation::Fixed {
+                    of: Operand::Entity(id.clone()),
+                },
+                SketchConstraintKind::Radial {
+                    entity,
+                    diameter,
+                    value,
+                } => SketchRelation::Radial {
+                    of: entity.clone(),
+                    measure: if *diameter {
+                        RadialMeasure::Diameter
+                    } else {
+                        RadialMeasure::Radius
+                    },
+                    value: Dimension::Literal(Length::from(*value)),
+                },
+                SketchConstraintKind::Angle { a, b, value } => SketchRelation::Angle {
+                    between: AngleOperands::Between([operand(a), operand(b)]),
+                    sector: None,
+                    value: Dimension::Literal(*value),
+                },
+            };
+            SketchConstraint::<Planar>::new(constraint.id.clone(), record.id.clone(), relation)
+        })
+        .collect();
+    Ok(StatedSketch {
+        sketch,
+        entities,
+        constraints,
+    })
 }
 
 #[cfg(test)]

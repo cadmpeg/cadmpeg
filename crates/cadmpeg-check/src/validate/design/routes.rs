@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cable routes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::error;
 use super::selections::check_path;
 use cadmpeg_ir::design::route::CableRoute;
@@ -43,11 +45,11 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
 fn count_defect(route: &CableRoute) -> Option<String> {
     let anchors = route.anchors.len();
     let lengths = route.span_lengths.len();
-    if lengths != 0 && lengths + 1 != anchors {
+    if lengths != 0 && lengths.checked_add(1_usize) != Some(anchors) {
         return Some(format!("{lengths} span lengths"));
     }
     let installed = route.installed.as_ref()?;
-    if installed.spans.len() + 1 != anchors {
+    if installed.spans.len().checked_add(1_usize) != Some(anchors) {
         return Some(format!("{} installed spans", installed.spans.len()));
     }
     if installed.anchors.len() != anchors {

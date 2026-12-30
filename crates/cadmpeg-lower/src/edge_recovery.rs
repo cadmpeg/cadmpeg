@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recover edge carriers from retained coedge geometry for semantic writers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -771,7 +773,9 @@ fn certified_composition(
         breaks.sort_unstable_by(f64::total_cmp);
     }
     breaks.push(1.0);
-    let mut spans = breaks.len() - 1;
+    let Some(mut spans) = breaks.len().checked_sub(1) else {
+        return Composition::Refused;
+    };
     if spans > MAX_CERTIFIED_SPANS {
         return Composition::Refused;
     }
@@ -830,7 +834,10 @@ fn certified_composition(
             if spans >= MAX_CERTIFIED_SPANS {
                 return Composition::Refused;
             }
-            spans += 1;
+            let Some(next_spans) = spans.checked_add(1) else {
+                return Composition::Refused;
+            };
+            spans = next_spans;
             let middle = f64::midpoint(a, b);
             pending.push((middle, b));
             pending.push((a, middle));

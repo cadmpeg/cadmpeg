@@ -861,6 +861,8 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
     let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     let sampled_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let mut settled_paths = BTreeSet::new();
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let geometry = |surface_id| {
             surface_positions
@@ -870,9 +872,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         };
         let resolved = match row.faces {
             [Some(only_face), None] | [None, Some(only_face)] => {
-                let Some(only_row) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, only_face.get())
-                else {
+                let Some(only_row) = unique_rows.get(only_face.get()) else {
                     continue;
                 };
                 let Some(only_geometry) = geometry(only_row.id) else {
@@ -887,14 +887,10 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                 .map(|geometry| (geometry, NurbsBoundaryKind::SampledIsoline))
             }
             [Some(first_face), Some(second_face)] => {
-                let Some(first) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, first_face.get())
-                else {
+                let Some(first) = unique_rows.get(first_face.get()) else {
                     continue;
                 };
-                let Some(second) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, second_face.get())
-                else {
+                let Some(second) = unique_rows.get(second_face.get()) else {
                     continue;
                 };
                 let Some(first_geometry) = geometry(first.id) else {
@@ -1037,11 +1033,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             continue;
         }
         if matches!(kind, NurbsBoundaryKind::SampledIsoline) {
-            cadmpeg_ir::report::loss::withdraw(
-                losses,
-                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-                row.id,
-            );
+            settled_paths.insert(row.id.to_string());
         }
         result
             .ids
@@ -1066,6 +1058,11 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             NurbsBoundaryKind::SampledIsoline => {}
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(
+        losses,
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        &settled_paths,
+    );
     Ok(result)
 }
 

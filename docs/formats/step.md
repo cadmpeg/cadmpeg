@@ -4907,3 +4907,47 @@ are present).
 - Standalone AP242 validation registers `additive_manufacturing_build_setup`
   to validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
   without a source sidecar.
+
+### Composite laminate stack and E4 instructions
+
+Alongside the `product.composite-omitted` withholding that keeps plies, cores,
+stock definitions, laminate tables, and sequences out of assembly
+`ProductDefinition` and `Occurrence` counts (while preserving any real
+mechanical part named `ply`), the reader decodes structured laminate definitions
+into the `step` native `laminate` arena when composite layup entities, AP242
+Edition 4 composite instructions, or `cadmpeg.laminate.v1:` metadata items are
+present.
+
+- Every collection is canonicalized by explicit sequence order and logical
+  identity rather than Part 21 `#id` numbering so reordering source records has
+  no effect.
+- Swapping middle plies preserves total nominal thickness and keeps the signed
+  orientation sequence and local material orientation frame distinct across
+  export and re-read without the original STEP source.
+- Drop-off zones record active and dropped plies, nominal thickness, boundary,
+  stack direction, material, and support surface links. Missing material or
+  local frame declarations emit `laminate.missing-material` or
+  `laminate.missing-frame` naming the exact affected ply/layer.
+- Processed cores, ply pieces, applied area, material usage, and declared
+  validation properties are checked independently against computed stack totals;
+  disagreements emit `laminate.validation-mismatch`.
+- AP242 Edition 4 distinguishes point (`POINT_ZONE_GIVEN_BY_POINT` /
+  `core_sample`), line (`GUIDE_CURVE`), and area
+  (`FIBRE_ORIENTATION_TOLERANCE_REGION`) composite instructions with separate
+  specification IDs, shapes, assignments, scopes, revisions, and measured
+  extents, transformed cleanly into fixed assembly coordinates under rotated
+  occurrences.
+- Deleting a ply never reassigns or widens its instructions to overlapping plies
+  or the whole panel; missing targets emit `laminate.unresolved-instruction` and
+  missing occurrence placements emit `laminate.unsupported-placement`.
+- Native AP242 Edition 4 composite instruction entities appearing under earlier
+  declared schemas (`AP203`, `AP214`, `AP242-E1`..`E3`) emit
+  `laminate.schema-mismatch`.
+- Exporting laminate stacks or E4 composite instructions to targets that lack
+  native support emits `laminate.schema-unavailable`,
+  `laminate.property-reduced`, and `laminate.instruction-reduced` notes naming
+  every reduced item before any widening; `StepWriteOptions::laminate_policy`
+  set to `LaminateExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `laminate_stack_and_instructions` to
+  validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.

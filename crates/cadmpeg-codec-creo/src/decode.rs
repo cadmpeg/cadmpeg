@@ -72,6 +72,7 @@ pub(crate) fn decode(
     surfaces::cap_envelopes::withhold_unresolved_cap_envelopes(ctx, &mut scan)?;
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
     scan.plane_candidates = crate::plane::PlaneCandidateMemo::on();
+    scan.surface_arrays = crate::surface::SurfaceArrayMemo::on();
     let classification = crate::dialect::classify(&scan)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
