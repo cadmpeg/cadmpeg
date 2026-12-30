@@ -810,8 +810,8 @@ fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> R
     Ok(())
 }
 
-/// The relations of the relation list (§9.5). Form 1 has entries of its own;
-/// the other forms are the entries of an occurrence list.
+/// The relations of the relation list (§9.5). Form 1 has entries of its own and
+/// form 2 has none; the other forms are the entries of an occurrence list.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -820,6 +820,9 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         return Vec::new();
     };
     let bytes = object.bytes;
+    if bytes.get(references_collection::FORM) == Some(&collection::FORM_EMPTY) {
+        return Vec::new();
+    }
     if View::u32_le_at(bytes, references_collection::COUNT).is_none() {
         losses.push(
             SolidEdgeLossCode::AssemblyRelationUnread
@@ -845,7 +848,7 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     } else {
         if let Some(form) = found.assumed_form {
             losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-                "collection form {form} is neither 1 nor 3; the list is read as form 3"
+                "collection form {form} is unknown; the list is read as form 3"
             )));
         }
         found.entries.iter().map(|entry| entry.object).collect()

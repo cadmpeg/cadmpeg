@@ -251,47 +251,108 @@ pub(super) fn infer_edge_parameter_ranges(
         let Some(solved) = geometry.solved() else {
             continue;
         };
+        if matches!(
+            solved.unplaced(),
+            SolvedCurveGeometry::Composite { .. } | SolvedCurveGeometry::Unknown { .. }
+        ) {
+            continue;
+        }
+        let fit = model_index
+            .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+            .and_then(|constructions| constructions.last())
+            .and_then(|construction| construction.cache_fit_tolerance())
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        let allowance = [
+            edge.tolerance.map(PositiveLength::get),
+            start_vertex.tolerance.map(PositiveLength::get),
+            end_vertex.tolerance.map(PositiveLength::get),
+            fit,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(tolerance, f64::max);
         let (start, end) = (start.position().get(), end.position().get());
-        let start_offset = conic_irreducible_offset(solved, start, tolerance);
-        let end_offset = conic_irreducible_offset(solved, end, tolerance);
+        let start_offset = conic_irreducible_offset(solved, start, allowance);
+        let end_offset = conic_irreducible_offset(solved, end, allowance);
+        let closed = ends.start == ends.end;
+        let drop_range = |losses: &mut Vec<LossNote>, reason: &str| {
+            losses.push(StepLossCode::EdgeVertexOffCarrier.note(format!(
+                "edge {}: parameter range could not be inferred ({reason}); leaving param_range unstated",
+                edge.id
+            )));
+        };
         let ends_with_tol = [
-            (start, tolerance + start_offset.unwrap_or(0.0)),
-            (end, tolerance + end_offset.unwrap_or(0.0)),
+            (start, allowance + start_offset.unwrap_or(0.0)),
+            (end, allowance + end_offset.unwrap_or(0.0)),
         ];
-        let Some(range) = directed_curve_range(
-            ctx,
-            &model_index,
-            curve,
-            ends_with_tol,
-            ends.start == ends.end,
-        )?
-        else {
-            if model_curve_period(&model_index, curve).is_none() {
-                if let Some(parameters) =
-                    vertex_parameters(ctx, &model_index, curve, ends_with_tol)?
-                {
-                    if parameters[1] <= parameters[0] {
-                        losses.push(StepLossCode::DecodeWarning.note(format!(
-                            "edge {}: vertex parameters [{}, {}] do not increase along non-periodic curve {curve}; parameter range omitted",
-                            edge.id, parameters[0], parameters[1]
-                        )));
-                    }
+        let directed = directed_curve_range(ctx, &model_index, curve, ends_with_tol, closed)?;
+        if directed.is_none() && model_curve_period(&model_index, curve).is_none() {
+            if let Some(parameters) = vertex_parameters(ctx, &model_index, curve, ends_with_tol)? {
+                if parameters[1] <= parameters[0] {
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "edge {}: vertex parameters [{}, {}] do not increase along non-periodic curve {curve}; parameter range omitted",
+                        edge.id, parameters[0], parameters[1]
+                    )));
+                    continue;
                 }
             }
-            continue;
+        }
+        let range = match directed {
+            Some(range) => (
+                range,
+                start_offset
+                    .into_iter()
+                    .chain(end_offset)
+                    .fold(0.0f64, f64::max),
+            ),
+            None if cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                solved, start, allowance,
+            ) && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                solved, end, allowance,
+            ) =>
+            {
+                let Some(params) = vertex_parameters(
+                    ctx,
+                    &model_index,
+                    curve,
+                    [(start, f64::MAX), (end, f64::MAX)],
+                )?
+                else {
+                    drop_range(losses, "analytic endpoint inversion failed");
+                    continue;
+                };
+                let Some(range) =
+                    edge_parameter_range(model_curve_period(&model_index, curve), params, closed)
+                else {
+                    drop_range(losses, "analytic endpoints gave an empty parameter range");
+                    continue;
+                };
+                let worst = cadmpeg_ir::eval::edge_range::worst_endpoint_offset(
+                    ctx,
+                    &model_index,
+                    curve,
+                    [start, end],
+                    params,
+                )?;
+                (range, worst)
+            }
+            None => {
+                drop_range(
+                    losses,
+                    "endpoints outside tolerance without analytic fallback",
+                );
+                continue;
+            }
         };
-        let worst = start_offset
-            .into_iter()
-            .chain(end_offset)
-            .fold(0.0f64, f64::max);
+        let (range, worst) = range;
         let mut edge_tolerance = None;
-        if worst > tolerance {
+        if worst > allowance {
             edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance + worst);
             let carried = edge_tolerance.map_or_else(String::new, |bound| {
                 format!("; the edge carries {:.6e} as its tolerance", bound.get())
             });
             losses.push(StepLossCode::EdgeVertexOffCarrier.note(format!(
-                "edge {}: a vertex lies {worst:.6e} off its circular carrier, \
+                "edge {}: a vertex lies {worst:.6e} off its carrier, \
                  {:.0}x the document's stated accuracy of {tolerance:.6e}; the arc's \
                  parameter range was derived from the carrier's own closed form, which \
                  the offset cannot change, and the vertex was transferred as \
@@ -350,24 +411,8 @@ fn conic_irreducible_offset(
     point: Point3,
     tolerance: f64,
 ) -> Option<f64> {
-    let SolvedCurveGeometry::Circle(circle) = geometry else {
-        return None;
-    };
-    let frame = circle.frame();
-    let radius = circle.radius().get();
-    let axis = *frame.axis().as_raw();
-    let reference = *frame.reference().as_raw();
-    let transverse = axis.cross(reference);
-    let delta = point.vector_from(circle.center().get());
-    let along_reference = delta.dot(reference);
-    let along_transverse = delta.dot(transverse);
-    let along_axis = delta.dot(axis);
-    let in_plane = along_reference.hypot(along_transverse);
-    if !in_plane.is_finite() || in_plane <= tolerance {
-        return None;
-    }
-    let offset = (in_plane - radius).hypot(along_axis);
-    offset.is_finite().then_some(offset)
+    let (in_plane, offset) = cadmpeg_ir::eval::edge_range::conic_frame_projection(geometry, point)?;
+    (in_plane > tolerance).then_some(offset?)
 }
 
 pub(super) fn directed_curve_range(
