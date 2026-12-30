@@ -109,7 +109,9 @@ impl<'a> Builder<'a> {
                 continue;
             }
 
-            let forks = {
+            let mut lpt_indices = wave_indices.clone();
+            lpt_indices.sort_by(|&a, &b| plan[b].face_count.cmp(&plan[a].face_count));
+            let forks_lpt = {
                 let sources = ChunkSources {
                     tables: &self.tables,
                     approximations: self.approximations.ahead_view(),
@@ -121,7 +123,7 @@ impl<'a> Builder<'a> {
                         workers,
                         max_inflight_weight: None,
                     },
-                    &wave_indices,
+                    &lpt_indices,
                     |&index| u64_from_index(plan[index].face_count),
                     |fork_ctx, &index| {
                         let meta = &plan[index];
@@ -131,11 +133,23 @@ impl<'a> Builder<'a> {
                             regions[index].region.id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
+                            meta.face_count,
                         ))
                     },
                 )
             };
-            let mut forks = forks.into_iter();
+            let mut pos_by_reg =
+                FastMap::with_capacity_and_hasher(wave_indices.len(), FastBuildHasher::default());
+            for (pos, &reg_idx) in wave_indices.iter().enumerate() {
+                pos_by_reg.insert(reg_idx, pos);
+            }
+            let mut by_wave_pos: Vec<Option<_>> = (0..wave_indices.len()).map(|_| None).collect();
+            for (reg_idx, forked) in lpt_indices.into_iter().zip(forks_lpt) {
+                if let Some(&pos) = pos_by_reg.get(&reg_idx) {
+                    by_wave_pos[pos] = Some(forked);
+                }
+            }
+            let mut forks = by_wave_pos.into_iter();
 
             let Some(&last_wave_reg) = wave_indices.last() else {
                 continue;
@@ -152,7 +166,7 @@ impl<'a> Builder<'a> {
                     cursor += 1;
                     continue;
                 }
-                let Some(forked) = forks.next() else {
+                let Some(Some(forked)) = forks.next() else {
                     refused_at = Some(cursor);
                     break;
                 };
@@ -641,14 +655,12 @@ fn push_vertex_touch<'a>(
     if !seen_vertices.insert(vid) {
         return;
     }
-    push_indexed(
-        &tables.vertices,
-        vid,
-        ARENA_VERTEX,
-        &mut touches.vertices,
-        &mut touches.dangling,
-    );
-    if let Some(v) = tables.vertices.get(vid).copied() {
+    if let Some((idx, v)) = tables.vertices.get_indexed(vid) {
+        if let Ok(idx) = u32::try_from(idx) {
+            touches.vertices.push(idx);
+        } else {
+            touches.dangling.push((ARENA_VERTEX, vid));
+        }
         push_indexed(
             &tables.points,
             v.point.as_str(),
@@ -656,6 +668,8 @@ fn push_vertex_touch<'a>(
             &mut touches.points,
             &mut touches.dangling,
         );
+    } else {
+        touches.dangling.push((ARENA_VERTEX, vid));
     }
 }
 
@@ -670,14 +684,12 @@ fn push_edge_touch<'a>(
     if !seen_edges.insert(eid) {
         return;
     }
-    push_indexed(
-        &tables.edges,
-        eid,
-        ARENA_EDGE,
-        &mut touches.edges,
-        &mut touches.dangling,
-    );
-    if let Some(edge) = tables.edges.get(eid).copied() {
+    if let Some((idx, edge)) = tables.edges.get_indexed(eid) {
+        if let Ok(idx) = u32::try_from(idx) {
+            touches.edges.push(idx);
+        } else {
+            touches.dangling.push((ARENA_EDGE, eid));
+        }
         if let Some(ends) = &edge.ends {
             push_vertex_touch(tables, ends.start.as_str(), touches, seen_vertices);
             push_vertex_touch(tables, ends.end.as_str(), touches, seen_vertices);
@@ -685,6 +697,8 @@ fn push_edge_touch<'a>(
         if let Some(cid) = edge.curve() {
             curve_stack.push(cid.as_str());
         }
+    } else {
+        touches.dangling.push((ARENA_EDGE, eid));
     }
 }
 
@@ -702,16 +716,14 @@ fn classify_single_region<'a>(
     let mut seen_curves: super::FastSet<&'a str> = super::FastSet::default();
 
     for shell_id in plan.shells() {
-        let Some(shell) = tables.shells.get(shell_id.as_str()).copied() else {
+        let Some((shell_idx, shell)) = tables.shells.get_indexed(shell_id.as_str()) else {
             continue;
         };
-        push_indexed(
-            &tables.shells,
-            shell.id.as_str(),
-            ARENA_SHELL,
-            &mut touches.shells,
-            &mut touches.dangling,
-        );
+        if let Ok(idx) = u32::try_from(shell_idx) {
+            touches.shells.push(idx);
+        } else {
+            touches.dangling.push((ARENA_SHELL, shell.id.as_str()));
+        }
         for vid in shell.free_vertices() {
             push_vertex_touch(tables, vid.as_str(), &mut touches, &mut seen_vertices);
         }
@@ -751,16 +763,15 @@ fn classify_single_region<'a>(
                 }
             }
             for loop_id in face.loops.stated() {
-                push_indexed(
-                    &tables.loops,
-                    loop_id.as_str(),
-                    ARENA_LOOP,
-                    &mut touches.loops,
-                    &mut touches.dangling,
-                );
-                let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
+                let Some((loop_idx, lp)) = tables.loops.get_indexed(loop_id.as_str()) else {
+                    touches.dangling.push((ARENA_LOOP, loop_id.as_str()));
                     continue;
                 };
+                if let Ok(idx) = u32::try_from(loop_idx) {
+                    touches.loops.push(idx);
+                } else {
+                    touches.dangling.push((ARENA_LOOP, loop_id.as_str()));
+                }
                 match &lp.boundary {
                     cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
                         push_vertex_touch(
@@ -781,17 +792,17 @@ fn classify_single_region<'a>(
                     }
                     cadmpeg_ir::topology::LoopBoundary::Ring(_) => {
                         for coedge_id in lp.coedges() {
-                            push_indexed(
-                                &tables.coedges,
-                                coedge_id.as_str(),
-                                ARENA_COEDGE,
-                                &mut touches.coedges,
-                                &mut touches.dangling,
-                            );
-                            let Some(coedge) = tables.coedges.get(coedge_id.as_str()).copied()
+                            let Some((coedge_idx, coedge)) =
+                                tables.coedges.get_indexed(coedge_id.as_str())
                             else {
+                                touches.dangling.push((ARENA_COEDGE, coedge_id.as_str()));
                                 continue;
                             };
+                            if let Ok(idx) = u32::try_from(coedge_idx) {
+                                touches.coedges.push(idx);
+                            } else {
+                                touches.dangling.push((ARENA_COEDGE, coedge_id.as_str()));
+                            }
                             for p in &coedge.pcurves {
                                 push_indexed(
                                     &tables.pcurves,
@@ -876,14 +887,12 @@ fn classify_single_region<'a>(
             if !seen_curves.insert(cid) {
                 continue;
             }
-            push_indexed(
-                &tables.curves,
-                cid,
-                ARENA_CURVE,
-                &mut touches.curves,
-                &mut touches.dangling,
-            );
-            if let Some(curve) = tables.curves.get(cid).copied() {
+            if let Some((curve_idx, curve)) = tables.curves.get_indexed(cid) {
+                if let Ok(idx) = u32::try_from(curve_idx) {
+                    touches.curves.push(idx);
+                } else {
+                    touches.dangling.push((ARENA_CURVE, cid));
+                }
                 if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
                     &curve.geometry
                 {
@@ -891,6 +900,8 @@ fn classify_single_region<'a>(
                         curve_stack.push(seg.curve.as_str());
                     }
                 }
+            } else {
+                touches.dangling.push((ARENA_CURVE, cid));
             }
             if let Some(proc_curve) = tables.procedural_curves.get(cid).copied() {
                 let definition = proc_curve.definition();
@@ -1066,15 +1077,19 @@ struct ChunkEmitter {
 }
 
 impl ChunkEmitter {
-    fn new(schema: StepSchema) -> Self {
+    fn with_face_count(schema: StepSchema, face_count: usize) -> Self {
+        let est = face_count.clamp(1, WAVE_FACES);
         Self {
             schema,
-            text: String::new(),
-            pieces: Vec::new(),
-            ops: Vec::new(),
+            text: String::with_capacity(est * 128),
+            pieces: Vec::with_capacity(est * 12),
+            ops: Vec::with_capacity(est * 8),
             scratch: String::new(),
             key_scratch: String::new(),
-            local_coords: FastMap::with_capacity_and_hasher(256, FastBuildHasher::default()),
+            local_coords: FastMap::with_capacity_and_hasher(
+                (est * 4).max(256),
+                FastBuildHasher::default(),
+            ),
             local_interned: FastMap::default(),
             local_pcurve_context: None,
             non_finite_ops: Vec::new(),
@@ -1293,6 +1308,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
         helix_surfaces: &'t Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
         helix_curves: &'t Helices<'a, HelixCurveConstruction, NurbsCurve>,
         context: &'c DecodeContext<'c>,
+        face_count: usize,
     ) -> Self {
         Self {
             tables,
@@ -1301,7 +1317,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             helix_curves,
             context,
             chunk: RegionChunk {
-                emitter: ChunkEmitter::new(tables.schema),
+                emitter: ChunkEmitter::with_face_count(tables.schema, face_count),
                 surface_refs: FastMap::default(),
                 curve_refs: FastMap::default(),
                 consumed_surfaces: FastMap::default(),
@@ -1701,6 +1717,7 @@ fn emit_brep_region_chunk<'a>(
     region_id: &str,
     region_shells: &[ShellId],
     closed: bool,
+    face_count: usize,
 ) -> ChunkOutcome<'a> {
     let mut runner = RegionChunkRunner::new(
         sources.tables,
@@ -1708,6 +1725,7 @@ fn emit_brep_region_chunk<'a>(
         sources.helix_surfaces,
         sources.helix_curves,
         context,
+        face_count,
     );
     let Some((outer_id, void_ids)) = region_shells.split_first() else {
         return ChunkOutcome::NeedsSerial;

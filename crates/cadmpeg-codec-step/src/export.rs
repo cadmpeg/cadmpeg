@@ -352,8 +352,8 @@ pub(crate) fn write_step_outcome_overlay_sink_with_local_splines(
 }
 
 pub(crate) struct StepMemberRefs {
-    pub(crate) face_refs: HashMap<FaceId, u64>,
-    pub(crate) surface_refs: HashMap<cadmpeg_ir::ids::SurfaceId, u64>,
+    pub(crate) face_refs: FastMap<FaceId, u64>,
+    pub(crate) surface_refs: FastMap<cadmpeg_ir::ids::SurfaceId, u64>,
 }
 
 pub(crate) struct StepMemberWriteOutcome {
@@ -396,8 +396,8 @@ pub(crate) fn write_step_member_with_refs(
     Ok(StepMemberWriteOutcome {
         outcome,
         refs: refs.unwrap_or(StepMemberRefs {
-            face_refs: HashMap::new(),
-            surface_refs: HashMap::new(),
+            face_refs: FastMap::default(),
+            surface_refs: FastMap::default(),
         }),
     })
 }
@@ -518,13 +518,15 @@ fn write_step_outcome_core(
     b.drop_non_finite();
     b.note_written();
     let refs = run.collect_refs.then(|| {
-        let mut face_refs = HashMap::with_capacity(b.face_step_refs.len());
+        let mut face_refs =
+            FastMap::with_capacity_and_hasher(b.face_step_refs.len(), FastBuildHasher::default());
         for face in &ir.geometry.faces {
             if let Some(r) = b.face_step_refs.get(face.id.as_str()) {
                 face_refs.insert(face.id.clone(), r.0);
             }
         }
-        let mut surface_refs = HashMap::with_capacity(b.surface_refs.len());
+        let mut surface_refs =
+            FastMap::with_capacity_and_hasher(b.surface_refs.len(), FastBuildHasher::default());
         for surface in &ir.geometry.surfaces {
             if let Some(ws) = b.surface_refs.get(surface.id.as_str()) {
                 surface_refs.insert(surface.id.clone(), ws.reference.0);
@@ -1454,7 +1456,23 @@ impl<'a> Builder<'a> {
         let build_index = |warm: bool| {
             let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
             if warm {
-                idx.warm_geometry();
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        // discarded-value: warms the ModelIndex surface lookup table ahead of parallel queries.
+                        let _ = idx.surfaces("", cadmpeg_ir::index::StandardIndex);
+                    });
+                    scope.spawn(|| {
+                        // discarded-value: warms the ModelIndex curve lookup table ahead of parallel queries.
+                        let _ = idx.curves("", cadmpeg_ir::index::StandardIndex);
+                    });
+                    scope.spawn(|| {
+                        // discarded-value: warms the ModelIndex point lookup table ahead of parallel queries.
+                        let _ = idx.points("", cadmpeg_ir::index::StandardIndex);
+                    });
+                    scope.spawn(|| {
+                        idx.warm_procedural();
+                    });
+                });
             }
             idx
         };
@@ -2083,7 +2101,12 @@ impl<'a> Builder<'a> {
         Some((relationships, last_def.as_str()))
     }
 
-    fn definition_body_owners(&self) -> (FastMap<&'a str, FastSet<&'a str>>, EntityOwners<'a>) {
+    fn definition_body_owners(
+        &self,
+    ) -> (
+        FastMap<&'a str, FastSet<&'a str>>,
+        std::cell::OnceCell<EntityOwners<'a>>,
+    ) {
         let mut def_bodies: FastMap<&'a str, FastSet<&'a str>> = FastMap::default();
         for definition in &self.ir.model.product_definitions {
             if !definition.bodies.is_empty() {
@@ -2093,10 +2116,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        (
-            def_bodies,
-            EntityOwners::from_topologies(&[&self.ir.geometry]),
-        )
+        (def_bodies, std::cell::OnceCell::new())
     }
 
     fn definition_owns_appearance_target(
@@ -2104,7 +2124,7 @@ impl<'a> Builder<'a> {
         def_id: &str,
         target: &AppearanceTarget,
         def_bodies: &FastMap<&str, FastSet<&str>>,
-        holders: &EntityOwners<'a>,
+        holders: &std::cell::OnceCell<EntityOwners<'a>>,
     ) -> bool {
         let Some(bodies) = def_bodies.get(def_id) else {
             return match target {
@@ -2120,11 +2140,13 @@ impl<'a> Builder<'a> {
             };
         };
         let owned = |owners: &[&str]| owners.iter().any(|owner| bodies.contains(owner));
+        let holders =
+            || holders.get_or_init(|| EntityOwners::from_topologies(&[&self.ir.geometry]));
         match target {
             AppearanceTarget::Body(id) => bodies.contains(id.as_str()),
-            AppearanceTarget::Face(id) => owned(&holders.of_face(id.as_str())),
-            AppearanceTarget::Edge(id) => owned(&holders.of_edge(id.as_str())),
-            AppearanceTarget::Vertex(id) => owned(&holders.of_vertex(id.as_str())),
+            AppearanceTarget::Face(id) => owned(&holders().of_face(id.as_str())),
+            AppearanceTarget::Edge(id) => owned(&holders().of_edge(id.as_str())),
+            AppearanceTarget::Vertex(id) => owned(&holders().of_vertex(id.as_str())),
             AppearanceTarget::Tessellation(mesh_id) => {
                 self.ir.model.tessellations.iter().any(|mesh| {
                     if &mesh.id != mesh_id {
@@ -2151,7 +2173,7 @@ impl<'a> Builder<'a> {
         def_id: &str,
         item: &PresentationItem,
         def_bodies: &FastMap<&str, FastSet<&str>>,
-        holders: &EntityOwners<'a>,
+        holders: &std::cell::OnceCell<EntityOwners<'a>>,
     ) -> bool {
         let target = match item {
             PresentationItem::Body { body } => AppearanceTarget::Body(body.clone()),
@@ -2491,23 +2513,43 @@ impl<'a> Builder<'a> {
             base_styled_items.entry(item.0).or_insert(si);
             styled.push(si);
         }
-        let mut faces: Vec<(&FaceId, Ref)> = ir
+        let mut body_cache: FastMap<&Identity, (Option<cadmpeg_ir::display::Look<'_>>, bool)> =
+            FastMap::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
+        for body in &ir.geometry.bodies {
+            let key: &Identity = body.id.as_ref();
+            body_cache.insert(key, (display.look(&body.id), hides(key)));
+        }
+        let mut faces: Vec<(&Face, Ref)> = ir
             .geometry
             .faces
             .iter()
-            .filter_map(|face| Some((&face.id, *self.face_step_refs.get(face.id.as_str())?)))
+            .filter_map(|face| Some((face, *self.face_step_refs.get(face.id.as_str())?)))
             .collect();
-        faces.sort_by(|a, b| a.0.cmp(b.0));
+        faces.sort_by(|a, b| a.0.id.cmp(&b.0.id));
         let mut styled_bodies: FastSet<&Identity> = FastSet::default();
-        for (face_id, face) in &faces {
-            let Some(look) = display.look(*face_id) else {
-                continue;
-            };
+        for (face_rec, face) in &faces {
+            let face_id = &face_rec.id;
+            let (look, body, hidden) =
+                if face_rec.color.is_none() && display.bindings(face_id).is_empty() {
+                    let Some(body) = display.body(face_id) else {
+                        continue;
+                    };
+                    let Some(&(Some(look), body_hidden)) = body_cache.get(body) else {
+                        continue;
+                    };
+                    (look, Some(body), body_hidden)
+                } else {
+                    let Some(look) = display.look(face_id) else {
+                        continue;
+                    };
+                    let body = display.body(face_id);
+                    let hidden = hides(face_id.as_ref()) || body.is_some_and(hides);
+                    (look, body, hidden)
+                };
             let Some(color) = look.color else {
                 continue;
             };
-            let body = display.body(*face_id);
-            let own = look.on == AsRef::<Identity>::as_ref(*face_id);
+            let own = look.on == AsRef::<Identity>::as_ref(face_id);
             if !own
                 && body.is_some_and(|body| bodies_with_occurrence_overrides.contains(body.as_str()))
             {
@@ -2516,7 +2558,6 @@ impl<'a> Builder<'a> {
             if own || body.is_some_and(|body| styled_bodies.insert(body)) {
                 self.note_written_look(&display, look);
             }
-            let hidden = hides((*face_id).as_ref()) || body.is_some_and(hides);
             let style = self.presentation_style(
                 StyleKind::Surface,
                 color,
@@ -2919,7 +2960,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            let mut distinct = HashSet::new();
+            let mut distinct = FastSet::default();
             assigned.retain(|reference| distinct.insert(*reference));
             if !unsupported.is_empty() {
                 self.loss(
@@ -4092,7 +4133,7 @@ impl<'a> Builder<'a> {
             }
         }
         let mut points = Vec::new();
-        let mut point_set = std::collections::HashSet::new();
+        let mut point_set = FastSet::default();
         for vertex_id in missing.difference(&retained) {
             let Some(point) = self
                 .vertices
@@ -4216,9 +4257,9 @@ impl<'a> Builder<'a> {
     }
 
     fn set_members_would_split_shared_topology(&self, faces: &[&Face]) -> bool {
-        let mut edges: HashSet<&str> = HashSet::new();
-        let mut vertices: HashMap<&str, usize> = HashMap::new();
-        let mut curves: HashMap<&str, usize> = HashMap::new();
+        let mut edges: FastSet<&str> = FastSet::default();
+        let mut vertices: FastMap<&str, usize> = FastMap::default();
+        let mut curves: FastMap<&str, usize> = FastMap::default();
         let face_loops = faces.iter().enumerate().flat_map(|(index, face)| {
             face.loops
                 .stated()
@@ -4226,7 +4267,7 @@ impl<'a> Builder<'a> {
                 .map(move |face_loop| (index, face_loop))
         });
         for (ordinal, (index, face_loop)) in face_loops.enumerate() {
-            let mut ends: HashMap<&str, usize> = HashMap::new();
+            let mut ends: FastMap<&str, usize> = FastMap::default();
             for coedge in face_loop.coedges() {
                 let Some(edge) = self
                     .coedges
@@ -4924,8 +4965,8 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let mut placed = HashSet::new();
-        let mut displayable = HashSet::new();
+        let mut placed = FastSet::default();
+        let mut displayable = FastSet::default();
         if self.states_structure {
             for product in &graph.definitions {
                 placed.insert(&product.id);
