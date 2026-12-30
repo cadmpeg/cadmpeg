@@ -2196,28 +2196,28 @@ fn parse_plain_dimension_frame_head<T>(
     resolve_geometry: impl Fn(u32) -> Option<Option<NonZeroU32>>,
 ) -> Option<PlainDimensionFrameHead<'_, T>> {
     let (class_tag, after_tag) = dimension_class_tag(bytes, start)?;
+    let frame = bytes.get(start..)?;
     if after_tag != start.checked_add(7)?
-        || bytes.get(start + 11..start + 19) != Some(&[0; 8])
-        || bytes.get(start + 19) != Some(&1)
+        || frame.get(11..19) != Some(&[0; 8])
+        || frame.get(19) != Some(&1)
     {
         return None;
     }
     let record_index = View::u32_le_at(bytes, after_tag)?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + 20)?).ok()?;
+    let count = usize::try_from(View::u32_le_at(frame, 20)?).ok()?;
     if !(1..=64).contains(&count) {
         return None;
     }
     let mut position = start.checked_add(24)?;
     let mut operands = Vec::new();
     for _ in 0..count {
-        if bytes.get(position) != Some(&1)
-            || bytes.get(position + 5..position + 11) != Some(&[0; 6])
-        {
+        let operand = bytes.get(position..)?;
+        if operand.first() != Some(&1) || operand.get(5..11) != Some(&[0; 6]) {
             return None;
         }
-        let stored = View::u32_le_at(bytes, position + 1)?;
+        let stored = View::u32_le_at(operand, 1)?;
         let geometry_record_index = resolve_geometry(stored)?;
-        let role = View::u32_le_at(bytes, position + 11)?;
+        let role = View::u32_le_at(operand, 11)?;
         operands.push(read_operand(position, geometry_record_index, role)?);
         position = position.checked_add(15)?;
     }
