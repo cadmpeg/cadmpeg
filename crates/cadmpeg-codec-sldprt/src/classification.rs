@@ -235,20 +235,18 @@ pub(crate) enum TreeNodeRole {
 }
 
 pub(crate) fn are_variants(left: &str, right: &str) -> bool {
-    let kind = |name| match name {
-        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
-        _ => native_object_class(name),
-    };
-    let left = kind(left);
+    let left = native_object_class(left);
     matches!(
         left,
         NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
-    ) && left == kind(right)
+    ) && left == native_object_class(right)
 }
 
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
-        "moExtrusion_c" | "moICE_c" | "moCut_c" => NativeClassKind::Extrusion,
+        "moExtrusion_c" | "moICE_c" | "moCut_c" | "moBossThin_c" | "moCutThin_c" => {
+            NativeClassKind::Extrusion
+        }
         "moExtruRefSurface_c" => NativeClassKind::SurfaceExtrusion,
         "Fillet_c" => NativeClassKind::Fillet,
         "Chamfer_c" => NativeClassKind::Chamfer,
@@ -665,7 +663,10 @@ mod tests {
     #[test]
     fn thin_extrusion_classes_are_extrusions() {
         for class in ["moBossThin_c", "moCutThin_c"] {
-            assert_eq!(native_object_class(class), NativeClassKind::Extrusion);
+            assert_eq!(
+                super::native_object_class(class),
+                super::NativeClassKind::Extrusion
+            );
             assert_eq!(
                 classify(&feature("Feature", "arbitrary", "Custom", Some(class))),
                 Some(FeatureClass::Extrude)

@@ -278,11 +278,12 @@ fn single_wrapped_stream(
     ctx: &DecodeContext<'_>,
 ) -> Result<Wrapped, CodecError> {
     let frame_at = magic_at + WRAPPED_PAYLOAD_MAGIC.len();
-    let Some(frame) = ZlibFrame::at(payload, frame_at)
-        .filter(|frame| !frame.is_empty() && frame.member.end <= payload.len())
-    else {
+    let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) else {
         return Ok(Wrapped::None);
     };
+    if frame.member.end > payload.len() {
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
+    }
     let member_end = frame.member.end;
     match inflate_kernel_frame(ctx, payload, &frame)? {
         Some(bytes) => extracted_stream(

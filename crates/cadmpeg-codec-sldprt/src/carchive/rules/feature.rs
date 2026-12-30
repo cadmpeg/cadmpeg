@@ -2142,7 +2142,8 @@ pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
     Ok(())
 }
 
-const VERSIONS: std::ops::RangeInclusive<u32> = 3000..=40000;
+pub(crate) const VERSION_MIN: u32 = 3000;
+const VERSIONS: std::ops::RangeInclusive<u32> = VERSION_MIN..=40000;
 
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -6142,38 +6143,38 @@ pub(crate) fn patternparam(reader: &mut Reader<'_>) -> Res<V> {
         reader.skip(2);
     }
     let outer = std::mem::replace(&mut reader.st.mate, true);
-    let direction = reader.ptr(None).and_then(|first| {
-        let gap = (0..PATTERN_DIRECTION_GAP).find(|&k| !reader.zeros(reader.p, k + 1));
-        match gap.filter(|&k| objat(reader, reader.p + k)) {
-            Some(k) => {
+    let result = (|| {
+        let direction = reader.ptr(None).and_then(|first| {
+            let gap = (0..PATTERN_DIRECTION_GAP).find(|&k| !reader.zeros(reader.p, k + 1));
+            match gap.filter(|&k| objat(reader, reader.p + k)) {
+                Some(k) => {
+                    reader.skip(k);
+                    Ok((first, reader.ptr(None)?))
+                }
+                None => Ok((first, Ptr::Null)),
+            }
+        })?;
+        let mut more = Vec::new();
+        if !direction.1.is_null() {
+            while more.len() < PATTERN_MORE_REFERENCES {
+                let Some(k) = (0..PATTERN_DIRECTION_GAP).find(|&k| !reader.zeros(reader.p, k + 1))
+                else {
+                    break;
+                };
+                let reference = reader
+                    .tagged_class_at(reader.p + k)
+                    .is_some_and(|class| class.ends_with("Ref_w"));
+                if !reference {
+                    break;
+                }
                 reader.skip(k);
-                Ok((first, reader.ptr(None)?))
+                more.push(V::from(reader.ptr(None)?));
             }
-            None => Ok((first, Ptr::Null)),
         }
-    });
-    let mut more = Vec::new();
-    if direction
-        .as_ref()
-        .is_ok_and(|(_, second)| !second.is_null())
-    {
-        while more.len() < PATTERN_MORE_REFERENCES {
-            let Some(k) = (0..PATTERN_DIRECTION_GAP).find(|&k| !reader.zeros(reader.p, k + 1))
-            else {
-                break;
-            };
-            let reference = reader
-                .tagged_class_at(reader.p + k)
-                .is_some_and(|class| class.ends_with("Ref_w"));
-            if !reference {
-                break;
-            }
-            reader.skip(k);
-            more.push(V::from(reader.ptr(None)?));
-        }
-    }
+        Ok((direction, more))
+    })();
     reader.st.mate = outer;
-    let (direction, second) = direction?;
+    let ((direction, second), more) = result?;
     Ok(V::map([
         ("count", V::from(count)),
         ("spacing", V::from(spacing)),
@@ -8911,10 +8912,11 @@ fn fill_direction_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     if !values.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let length = (values[3] * values[3] + values[4] * values[4] + values[5] * values[5]).sqrt();
-    if (length - 1.0).abs() > FILL_DIRECTION_UNIT_TOLERANCE {
-        return None;
-    }
+    // `|sqrt(s) - 1| <= tol` corresponds to `|s - 1| <= 2 * tol` to first order.
+    crate::axis_tail::unit_direction_within(
+        [values[3], values[4], values[5]],
+        2.0 * FILL_DIRECTION_UNIT_TOLERANCE,
+    )?;
     let from = at + 4 + 48;
     (from..from + FILL_DIRECTION_TAIL)
         .find(|&q| objat(r, q))

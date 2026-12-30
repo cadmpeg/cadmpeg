@@ -22,7 +22,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts as _, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::Exactness;
 
 use crate::layout::{
@@ -183,20 +183,15 @@ fn give_up_carrier(
     error: CodecError,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let stream = owner.source_stream();
-    let part = Part::at(
-        "sldprt",
-        PROPERTY_CARRIER_PART,
-        0,
-        owner.stored_payload(),
-        [ArenaClass::Model],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    owner.give_up_digest_part(
+        ctx,
+        PROPERTY_CARRIER_PART,
+        ArenaClass::Model,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 fn canonical_decimal(text: &str) -> Option<u32> {

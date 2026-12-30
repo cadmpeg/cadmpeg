@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as COMPOUND_FILE_MAGIC,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    MAGIC as COMPOUND_FILE_MAGIC,
 };
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
@@ -234,6 +235,24 @@ impl<'a> Section<'a> {
             Self::Block(block) => block.section.source_stream(),
             Self::Compound(stream) => &stream.path,
         }
+    }
+
+    pub(crate) fn give_up_digest_part(
+        self,
+        ctx: &DecodeContext<'_>,
+        kind: &'static str,
+        arena: ArenaClass,
+        cause: Cause,
+        error: CodecError,
+        given_up: &mut Vec<GivenUpPart>,
+    ) -> Result<(), CodecError> {
+        let stream = self.source_stream();
+        let part = Part::at("sldprt", kind, 0, self.stored_payload(), [arena])
+            .named(stream.as_str())
+            .in_stream(stream.clone())
+            .digest_only();
+        given_up.push(ctx.give_up_part(part, cause, error)?);
+        Ok(())
     }
 
     pub(crate) fn ordinal(self) -> usize {
@@ -456,58 +475,101 @@ enum ForkedBlock {
     Skip,
 }
 
-fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
-    let bytes = root.window();
-    let (frame, payload_start, payload_end) = read_block_frame(bytes, off)?;
-    if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
-        return Some(ForkedBlock::Skip);
+struct InflatedBlock {
+    offset: usize,
+    frame: BlockFrame,
+    payload_end: usize,
+    section: Option<String>,
+    payload: Vec<u8>,
+}
+
+impl InflatedBlock {
+    fn into_raw_block(self, extracted: crate::parasolid::ExtractedStreams) -> RawBlock {
+        let family = if extracted.streams.is_empty() {
+            payload_family(&self.payload)
+        } else {
+            PayloadFamily::Parasolid
+        };
+        RawBlock {
+            offset: self.offset,
+            type_id: self.frame.type_id,
+            comp_sz: self.frame.comp_sz,
+            preamble_len: index_from_u32(self.frame.pre_sz),
+            section: self.section,
+            family,
+            payload: self.payload,
+            ps_streams: extracted.streams,
+            ps_probe_capped: extracted.probe_capped,
+        }
     }
-    let abs_start = root.start().checked_add(payload_start)?;
-    let abs_end = root.start().checked_add(payload_end)?;
-    let payload_view = root.child(abs_start, abs_end)?;
-    let inflated = match inflate_deflate_owned(
+}
+
+fn inflate_native_block_payload(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    off: usize,
+) -> Result<Option<InflatedBlock>, CodecError> {
+    let bytes = root.window();
+    let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
+        return Ok(None);
+    };
+    if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
+        return Ok(None);
+    }
+    let Some(abs_start) = root.start().checked_add(payload_start) else {
+        return Ok(None);
+    };
+    let Some(abs_end) = root.start().checked_add(payload_end) else {
+        return Ok(None);
+    };
+    let Some(payload_view) = root.child(abs_start, abs_end) else {
+        return Ok(None);
+    };
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(CodecError::ResourceLimit(_)) => return None,
-        Err(_) => return Some(ForkedBlock::Skip),
+    ))?
+    else {
+        return Ok(None);
     };
     if inflated.len() != index_from_u32(frame.uncomp_sz) || crc32fast::hash(&inflated) != frame.crc
     {
-        return Some(ForkedBlock::Skip);
+        return Ok(None);
     }
-    let preamble_len = index_from_u32(frame.pre_sz);
     let preamble = bytes
         .get(off + block_hdr::LEN..payload_start)
         .unwrap_or(&[]);
-    let section = nibble_swap_name(preamble);
+    Ok(Some(InflatedBlock {
+        offset: off,
+        frame,
+        payload_end,
+        section: nibble_swap_name(preamble),
+        payload: inflated,
+    }))
+}
+
+fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
+    let block = match inflate_native_block_payload(ctx, root, off) {
+        Ok(Some(block)) => block,
+        Ok(None) => return Some(ForkedBlock::Skip),
+        Err(CodecError::ResourceLimit(_)) => return None,
+        Err(_) => return Some(ForkedBlock::Skip),
+    };
     let extracted = ctx
         .run_part(|| {
-            crate::parasolid::extract_streams_in_section(&inflated, section.as_deref(), ctx)
+            crate::parasolid::extract_streams_in_section(
+                &block.payload,
+                block.section.as_deref(),
+                ctx,
+            )
         })
         .ok()?
         .ok()?;
     if !extracted.unread.is_empty() {
         return None;
     }
-    let family = if extracted.streams.is_empty() {
-        payload_family(&inflated)
-    } else {
-        PayloadFamily::Parasolid
-    };
-    Some(ForkedBlock::Ready(RawBlock {
-        offset: off,
-        type_id: frame.type_id,
-        comp_sz: frame.comp_sz,
-        preamble_len,
-        section,
-        family,
-        payload: inflated,
-        ps_streams: extracted.streams,
-        ps_probe_capped: extracted.probe_capped,
-    }))
+    Some(ForkedBlock::Ready(block.into_raw_block(extracted)))
 }
 
 fn record_unadmitted_frame(
@@ -749,6 +811,59 @@ fn give_up_wrapped_member(
     )
 }
 
+fn open_compound_stream_payload(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    entry: &CompoundStreamEntry,
+    configuration_bodies: bool,
+) -> Result<Result<(Vec<u8>, StreamPayload), CodecError>, CodecError> {
+    ctx.run_part(|| {
+        let view = snapshot.open(ctx, entry)?;
+        ctx.retain_bytes(
+            u64_from_index(view.window().len()),
+            "retain SolidWorks CFB stream",
+        )?;
+        Ok((
+            view.window().to_vec(),
+            decode_stream_payload(ctx, entry.path(), view, configuration_bodies)?,
+        ))
+    })
+}
+
+fn split_stream_payload(
+    content: StreamPayload,
+) -> Result<(Option<Vec<u8>>, Option<u32>), Range<usize>> {
+    match content {
+        StreamPayload::Stored => Ok((None, None)),
+        StreamPayload::Decoded {
+            bytes,
+            count_mismatch,
+        } => Ok((Some(bytes), count_mismatch)),
+        StreamPayload::Unreadable(span) => Err(span),
+    }
+}
+
+fn compound_stream_record(
+    path: cadmpeg_ir::StreamName,
+    directory_id: u32,
+    start_sector: u32,
+    payload: Vec<u8>,
+    decoded_payload: Option<Vec<u8>>,
+    count_mismatch: Option<u32>,
+    extracted: crate::parasolid::ExtractedStreams,
+) -> CompoundStream {
+    CompoundStream {
+        path,
+        directory_id,
+        start_sector,
+        payload,
+        decoded_payload,
+        ps_streams: extracted.streams,
+        ps_probe_capped: extracted.probe_capped,
+        count_mismatch,
+    }
+}
+
 fn compound_stream(
     ctx: &DecodeContext<'_>,
     path: &str,
@@ -759,13 +874,9 @@ fn compound_stream(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<CompoundStream, CodecError> {
     let stream = compound_stream_name(path, directory_id);
-    let (decoded_bytes, count_mismatch) = match content {
-        StreamPayload::Stored => (None, None),
-        StreamPayload::Decoded {
-            bytes,
-            count_mismatch,
-        } => (Some(bytes), count_mismatch),
-        StreamPayload::Unreadable(span) => {
+    let (decoded_bytes, count_mismatch) = match split_stream_payload(content) {
+        Ok(parts) => parts,
+        Err(span) => {
             given_up.push(give_up_wrapped_member(
                 ctx,
                 &bytes,
@@ -773,16 +884,15 @@ fn compound_stream(
                 &stream,
                 Some(path),
             )?);
-            return Ok(CompoundStream {
-                path: stream,
+            return Ok(compound_stream_record(
+                stream,
                 directory_id,
                 start_sector,
-                payload: bytes,
-                decoded_payload: None,
-                ps_streams: Vec::new(),
-                ps_probe_capped: false,
-                count_mismatch: None,
-            });
+                bytes,
+                None,
+                None,
+                crate::parasolid::ExtractedStreams::of(Vec::new(), false),
+            ));
         }
     };
     let semantic_payload = decoded_bytes.as_deref().unwrap_or(&bytes);
@@ -792,16 +902,15 @@ fn compound_stream(
         .digest_only();
     let extracted =
         extract_streams_for_owner(ctx, semantic_payload, &stream, Some(path), part, given_up)?;
-    Ok(CompoundStream {
-        path: stream,
+    Ok(compound_stream_record(
+        stream,
         directory_id,
         start_sector,
-        payload: bytes,
-        decoded_payload: decoded_bytes,
-        ps_streams: extracted.streams,
-        ps_probe_capped: extracted.probe_capped,
+        bytes,
+        decoded_bytes,
         count_mismatch,
-    })
+        extracted,
+    ))
 }
 
 fn compound_stream_name(path: &str, directory_id: u32) -> cadmpeg_ir::StreamName {
@@ -876,30 +985,11 @@ fn compound_streams_with_workers(
     let workers = max_workers.min(stream_entries.len());
     let start_serial = if workers > 1 && stream_entries.len() >= 4 {
         let forked = ctx.fork_prefix(workers, &stream_entries, |fork_ctx, &entry| {
-            let opened = fork_ctx
-                .run_part(|| {
-                    let view = snapshot.open(fork_ctx, entry)?;
-                    fork_ctx.retain_bytes(
-                        u64_from_index(view.window().len()),
-                        "retain SolidWorks CFB stream",
-                    )?;
-                    Ok((
-                        view.window().to_vec(),
-                        decode_stream_payload(fork_ctx, entry.path(), view, configuration_bodies)?,
-                    ))
-                })
-                .ok()?;
-            let Ok((payload, content)) = opened else {
-                return None;
-            };
-            let (decoded_bytes, count_mismatch) = match content {
-                StreamPayload::Stored => (None, None),
-                StreamPayload::Decoded {
-                    bytes,
-                    count_mismatch,
-                } => (Some(bytes), count_mismatch),
-                StreamPayload::Unreadable(_) => return None,
-            };
+            let (payload, content) =
+                open_compound_stream_payload(fork_ctx, &snapshot, entry, configuration_bodies)
+                    .ok()?
+                    .ok()?;
+            let (decoded_bytes, count_mismatch) = split_stream_payload(content).ok()?;
             let path = entry.path();
             let directory_id = entry.id().directory_id();
             let semantic_payload = decoded_bytes.as_deref().unwrap_or(&payload);
@@ -916,16 +1006,15 @@ fn compound_streams_with_workers(
             if !extracted.unread.is_empty() {
                 return None;
             }
-            Some(CompoundStream {
-                path: compound_stream_name(path, directory_id),
+            Some(compound_stream_record(
+                compound_stream_name(path, directory_id),
                 directory_id,
-                start_sector: entry.start_sector(),
+                entry.start_sector(),
                 payload,
-                decoded_payload: decoded_bytes,
-                ps_streams: extracted.streams,
-                ps_probe_capped: extracted.probe_capped,
+                decoded_bytes,
                 count_mismatch,
-            })
+                extracted,
+            ))
         });
         let count = forked.len();
         compound.streams.extend(forked);
@@ -934,17 +1023,7 @@ fn compound_streams_with_workers(
         0
     };
     for &entry in &stream_entries[start_serial..] {
-        let opened = ctx.run_part(|| {
-            let view = snapshot.open(ctx, entry)?;
-            ctx.retain_bytes(
-                u64_from_index(view.window().len()),
-                "retain SolidWorks CFB stream",
-            )?;
-            Ok((
-                view.window().to_vec(),
-                decode_stream_payload(ctx, entry.path(), view, configuration_bodies)?,
-            ))
-        })?;
+        let opened = open_compound_stream_payload(ctx, &snapshot, entry, configuration_bodies)?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
         let (payload, content) = match opened {
@@ -1086,7 +1165,15 @@ fn decode_wrapped_payload(
     } else {
         match frames.pop() {
             Some(only) => only,
-            None => return Ok(StreamPayload::Stored),
+            None => {
+                if payload
+                    .get(frame_at..)
+                    .is_some_and(|rest| !rest.iter().all(|&byte| byte == 0))
+                {
+                    return Ok(StreamPayload::Unreadable(0..payload.len()));
+                }
+                return Ok(StreamPayload::Stored);
+            }
         }
     };
     Ok(StreamPayload::Decoded {
@@ -1171,94 +1258,42 @@ fn read_block_frame(bytes: &[u8], off: usize) -> Option<(BlockFrame, usize, usiz
     ))
 }
 
-fn block_from_inflated(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    off: usize,
-    frame: &BlockFrame,
-    inflated: Vec<u8>,
-    given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<RawBlock>, CodecError> {
-    if inflated.len() != index_from_u32(frame.uncomp_sz) {
-        return Ok(None);
-    }
-    if crc32fast::hash(&inflated) != frame.crc {
-        return Ok(None);
-    }
-
-    let payload_start = off + block_hdr::LEN + index_from_u32(frame.pre_sz);
-    let preamble = bytes
-        .get(off + block_hdr::LEN..payload_start)
-        .unwrap_or(&[]);
-    let section = nibble_swap_name(preamble);
-    let payload_end = payload_start + index_from_u32(frame.comp_sz);
-    let mut part = Part::at(
-        "sldprt",
-        PARASOLID_STREAMS_PART,
-        u64_from_index(off),
-        bytes.get(off..payload_end).unwrap_or_default(),
-        SECTION_HOLDS,
-    )
-    .digest_only();
-    if let Some(name) = &section {
-        part = part.named(name.as_str());
-    }
-    let stream = section
-        .as_ref()
-        .and_then(|name| cadmpeg_ir::StreamName::try_from(name.clone()).ok())
-        .unwrap_or_else(|| cadmpeg_ir::stream_name!("block@").with_suffix(off));
-    let extracted =
-        extract_streams_for_owner(ctx, &inflated, &stream, section.as_deref(), part, given_up)?;
-    let family = if extracted.streams.is_empty() {
-        payload_family(&inflated)
-    } else {
-        PayloadFamily::Parasolid
-    };
-
-    Ok(Some(RawBlock {
-        offset: off,
-        type_id: frame.type_id,
-        comp_sz: frame.comp_sz,
-        preamble_len: index_from_u32(frame.pre_sz),
-        section,
-        family,
-        payload: inflated,
-        ps_streams: extracted.streams,
-        ps_probe_capped: extracted.probe_capped,
-    }))
-}
-
 fn try_block(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     off: usize,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<RawBlock>, CodecError> {
-    let bytes = root.window();
-    let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
+    let Some(block) = inflate_native_block_payload(ctx, root, off)? else {
         return Ok(None);
     };
-    if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
-        return Ok(None);
+    let mut part = Part::at(
+        "sldprt",
+        PARASOLID_STREAMS_PART,
+        u64_from_index(block.offset),
+        root.window()
+            .get(block.offset..block.payload_end)
+            .unwrap_or_default(),
+        SECTION_HOLDS,
+    )
+    .digest_only();
+    if let Some(name) = &block.section {
+        part = part.named(name.as_str());
     }
-    let Some(abs_start) = root.start().checked_add(payload_start) else {
-        return Ok(None);
-    };
-    let Some(abs_end) = root.start().checked_add(payload_end) else {
-        return Ok(None);
-    };
-    let Some(payload_view) = root.child(abs_start, abs_end) else {
-        return Ok(None);
-    };
-    let Some(inflated) = readable(inflate_deflate_owned(
+    let stream = block
+        .section
+        .as_ref()
+        .and_then(|name| cadmpeg_ir::StreamName::try_from(name.clone()).ok())
+        .unwrap_or_else(|| cadmpeg_ir::stream_name!("block@").with_suffix(block.offset));
+    let extracted = extract_streams_for_owner(
         ctx,
-        payload_view,
-        ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ))?
-    else {
-        return Ok(None);
-    };
-    block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
+        &block.payload,
+        &stream,
+        block.section.as_deref(),
+        part,
+        given_up,
+    )?;
+    Ok(Some(block.into_raw_block(extracted)))
 }
 
 fn try_cache_cell(bytes: &[u8], off: usize) -> Option<CacheCell> {
@@ -1611,16 +1646,8 @@ pub(crate) fn select_active_parasolid_site<'a>(
     let mut selected = None;
     for section in scan.sections() {
         let name = section.name().unwrap_or("");
-        let section_is_partition = (contains_ascii_case_insensitive(name, "partition")
-            && !contains_ascii_case_insensitive(name, "ghost")
-            && !contains_ascii_case_insensitive(name, "deltas")
-            && !contains_ascii_case_insensitive(name, "resolvedfeatures"))
-            || scan.is_configuration_body(name);
-        let section_is_admissible = !contains_ascii_case_insensitive(name, "ghost")
-            && !contains_ascii_case_insensitive(name, "deltas")
-            && !contains_ascii_case_insensitive(name, "resolvedfeatures")
-            && !is_stock_bodies_section(name)
-            && virtual_component_key(name).is_none();
+        let section_is_admissible = is_admissible_body_section(name);
+        let section_is_partition = is_partition_section(name) || scan.is_configuration_body(name);
         let sole_body_stream = section
             .ps_streams()
             .iter()
@@ -1656,13 +1683,16 @@ pub(crate) fn select_active_parasolid_site<'a>(
     selected
 }
 
-pub(crate) fn is_partition_section(name: &str) -> bool {
-    contains_ascii_case_insensitive(name, "partition")
-        && !contains_ascii_case_insensitive(name, "ghost")
+fn is_admissible_body_section(name: &str) -> bool {
+    !contains_ascii_case_insensitive(name, "ghost")
         && !contains_ascii_case_insensitive(name, "deltas")
         && !contains_ascii_case_insensitive(name, "resolvedfeatures")
         && !is_stock_bodies_section(name)
         && virtual_component_key(name).is_none()
+}
+
+pub(crate) fn is_partition_section(name: &str) -> bool {
+    contains_ascii_case_insensitive(name, "partition") && is_admissible_body_section(name)
 }
 
 pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) -> Vec<&'s str> {
@@ -1794,7 +1824,6 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
 const EMBEDDED_PREFIX: &str = "ImportedComp/";
 const EMBEDDED_EXTENSIONS: [&str; 2] = [".sldprt", ".sldasm"];
 
-/// Whether a section is a complete embedded document (`sldprt.md` §11.4).
 /// The name suffix of a compound stream in the nested payload wrapper (spec §1).
 const WRAPPED_NAME_SUFFIX: &str = "__ZLB";
 
@@ -1809,15 +1838,19 @@ pub(crate) fn unwrapped_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Whether a section is a complete embedded document (`sldprt.md` §11.4).
 pub(crate) fn is_embedded_document(name: &str) -> bool {
-    let name = unwrapped_name(name);
+    let name = unwrapped_name(name).replace('\\', "/");
+    let has_prefix = name
+        .get(..EMBEDDED_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(EMBEDDED_PREFIX));
     let ends_with = |suffix: &str| {
         name.len()
             .checked_sub(suffix.len())
             .and_then(|start| name.get(start..))
             .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
     };
-    name.starts_with(EMBEDDED_PREFIX)
+    has_prefix
         || EMBEDDED_EXTENSIONS
             .iter()
             .any(|extension| ends_with(extension))

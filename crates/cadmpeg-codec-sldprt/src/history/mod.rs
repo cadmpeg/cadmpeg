@@ -26,7 +26,7 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -80,23 +80,18 @@ fn report_unread(
     given_up: &mut Vec<GivenUpPart>,
     (cause, why): (Cause, &str),
 ) -> Result<(), CodecError> {
-    let stream = section.source_stream();
-    let part = Part::at(
-        "sldprt",
-        HISTORY_MEMBER_PART,
-        0,
-        section.stored_payload(),
-        [ArenaClass::Design],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let error = CodecError::malformed(format_args!(
         "Keywords member {}: {why}; no configuration or feature of the history is read",
-        stream.as_str()
+        section.source_stream().as_str()
     ));
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    section.give_up_digest_part(
+        ctx,
+        HISTORY_MEMBER_PART,
+        ArenaClass::Design,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 // resource-cap: MAX_APPLICATION_LEVELS = 2

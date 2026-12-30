@@ -1513,37 +1513,25 @@ fn untouched_local_body_streams<'a>(
     let mut untouched = Vec::new();
     let mut unresolved = 0usize;
     let mut unframed = 0usize;
-    for section in scan.sections() {
-        let name = section.name().unwrap_or("");
-        if !is_local_bodies_section(name) || configuration_index(name) != Some(configuration) {
-            continue;
-        }
-        let streams: Vec<_> = section
-            .ps_streams()
-            .iter()
-            .filter(|stream| !crate::parasolid::is_body_stream(&stream.header))
-            .collect();
-        if streams.is_empty() {
-            continue;
-        }
-        let Some(entries) = local_bodies_entries(section.payload()) else {
-            unframed += streams.len();
+    let mut last: Option<(String, Option<BTreeMap<usize, LocalBodyEntry>>)> = None;
+    for (site_key, stream) in local_body_streams(scan, configuration) {
+        let section_key = stream.section.site_key();
+        let entries = match &mut last {
+            Some((key, entries)) if *key == section_key => entries.as_ref(),
+            _ => {
+                let parsed = local_bodies_entries(stream.section.payload());
+                last = Some((section_key, parsed));
+                last.as_ref().and_then(|(_, entries)| entries.as_ref())
+            }
+        };
+        let Some(entries) = entries else {
+            unframed += 1;
             continue;
         };
-        for stream in streams {
-            match entries.get(&stream.offset).map(|entry| entry.flag) {
-                Some(0) => untouched.push((
-                    format!("{}+{}", section.site_key(), stream.offset),
-                    ActiveParasolidSite {
-                        section,
-                        payload: &stream.payload,
-                        offset: stream.offset,
-                        header: &stream.header,
-                    },
-                )),
-                Some(1) => {}
-                Some(_) | None => unresolved += 1,
-            }
+        match entries.get(&stream.offset).map(|entry| entry.flag) {
+            Some(0) => untouched.push((site_key, stream)),
+            Some(1) => {}
+            Some(_) | None => unresolved += 1,
         }
     }
     (untouched, unresolved, unframed)
@@ -2983,7 +2971,8 @@ fn build_ir(
     let mut overlapped_active = true;
     let mut pmi_losses = Vec::new();
     let mut referenced_annotations = Annotations::default();
-    let native_annotations = if ctx.wants_native("sldprt") {
+    let wants_native = ctx.wants_native("sldprt");
+    let native_annotations = if wants_native {
         &mut annotations
     } else {
         &mut referenced_annotations
@@ -3067,43 +3056,35 @@ fn build_ir(
     };
     let rollback = (part && modeling)
         .then(|| crate::rollback::read(scan, &mark_owners, &stored_marks, &mut pmi_losses));
-    let mut supplemental_config_lanes = if overlapped_active {
-        if let Some(stage2) = overlapped
-            .stage2
-            .take()
-            .filter(|stage2| ctx.accept_trace(&stage2.trace))
-        {
-            let native_annotations = if ctx.wants_native("sldprt") {
-                &mut annotations
-            } else {
-                &mut referenced_annotations
-            };
-            native_annotations.append(stage2.annotations)?;
-            stage2.supplemental_config_lanes
+    let mut supplemental_config_lanes = {
+        let native_annotations = if wants_native {
+            &mut annotations
         } else {
-            overlapped_active = false;
-            let native_annotations = if ctx.wants_native("sldprt") {
-                &mut annotations
+            &mut referenced_annotations
+        };
+        if overlapped_active {
+            if let Some(stage2) = overlapped
+                .stage2
+                .take()
+                .filter(|stage2| ctx.accept_trace(&stage2.trace))
+            {
+                native_annotations.append(stage2.annotations)?;
+                stage2.supplemental_config_lanes
             } else {
-                &mut referenced_annotations
-            };
+                overlapped_active = false;
+                crate::resolved_features::assembly::supplemental_config_lanes(
+                    ctx,
+                    scan,
+                    native_annotations,
+                )?
+            }
+        } else {
             crate::resolved_features::assembly::supplemental_config_lanes(
                 ctx,
                 scan,
                 native_annotations,
             )?
         }
-    } else {
-        let native_annotations = if ctx.wants_native("sldprt") {
-            &mut annotations
-        } else {
-            &mut referenced_annotations
-        };
-        crate::resolved_features::assembly::supplemental_config_lanes(
-            ctx,
-            scan,
-            native_annotations,
-        )?
     };
     if modeling {
         exact_profiles.loose_parameters =
@@ -3195,7 +3176,7 @@ fn build_ir(
         &exact_profiles,
         linear,
     )?;
-    let native_annotations = if ctx.wants_native("sldprt") {
+    let native_annotations = if wants_native {
         &mut annotations
     } else {
         &mut referenced_annotations
@@ -3787,49 +3768,37 @@ fn build_ir(
         )));
         }
     }
-    for unresolved in push.unresolved {
-        let hex = unresolved
-            .packed_hex
-            .as_deref()
-            .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
-        let message = format!(
-            "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
-            unresolved.owner_class,
-            unresolved.identity,
-            unresolved.appearance_index,
-            unresolved.reason,
-            unresolved.source_offset,
-        );
-        pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
-        retain_unresolved_appearance(
-            &mut ir,
-            &unresolved,
-            &mut appearance_ids,
-            &mut binding_ids,
-            &mut push.display_appearances,
-        );
-    }
-    for unresolved in &native_appearance_plan.unresolved_details {
-        let hex = unresolved
-            .packed_hex
-            .as_deref()
-            .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
-        let message = format!(
-            "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
-            unresolved.owner_class,
-            unresolved.identity,
-            unresolved.appearance_index,
-            unresolved.reason,
-            unresolved.source_offset,
-        );
-        pmi_losses.push(SldprtLossCode::NativeAppearanceScopeUnresolved.note(message));
-        retain_unresolved_appearance(
-            &mut ir,
-            unresolved,
-            &mut appearance_ids,
-            &mut binding_ids,
-            &mut push.display_appearances,
-        );
+    for (items, code) in [
+        (
+            push.unresolved.as_slice(),
+            SldprtLossCode::AppearanceAssignmentUnresolved,
+        ),
+        (
+            native_appearance_plan.unresolved_details.as_slice(),
+            SldprtLossCode::NativeAppearanceScopeUnresolved,
+        ),
+    ] {
+        for unresolved in items {
+            let hex = unresolved
+                .packed_hex
+                .as_deref()
+                .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
+            pmi_losses.push(code.note(format!(
+                "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
+                unresolved.owner_class,
+                unresolved.identity,
+                unresolved.appearance_index,
+                unresolved.reason,
+                unresolved.source_offset,
+            )));
+            retain_unresolved_appearance(
+                &mut ir,
+                unresolved,
+                &mut appearance_ids,
+                &mut binding_ids,
+                &mut push.display_appearances,
+            );
+        }
     }
     for assumed in &native_appearance_plan.assumed {
         pmi_losses.push(
@@ -4205,16 +4174,16 @@ fn has_profile_input(
     scan: &ContainerScan<'_>,
     histories: &[crate::records::FeatureHistory],
 ) -> Result<bool, CodecError> {
+    let has_history = histories
+        .iter()
+        .any(|h| !h.features.is_empty() || !h.configurations.is_empty());
     for section in scan.sections().filter(|section| {
         section
             .name()
             .is_some_and(|name| contains_ascii_case_insensitive(name, "resolvedfeatures"))
     }) {
         for stream in section.ps_streams() {
-            if histories
-                .iter()
-                .any(|h| !h.features.is_empty() || !h.configurations.is_empty())
-            {
+            if has_history {
                 return Ok(true);
             }
             let source = section.source_stream();
@@ -4694,12 +4663,25 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         .filter(|edge| edge.curve().is_some_and(|curve| points.contains(curve)))
         .map(|edge| &edge.id)
         .collect();
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::new(&decoded.regions, &decoded.shells);
+    let sheet_bodies: HashSet<_> = decoded
+        .bodies
+        .iter()
+        .filter(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+        .map(|body| &body.id)
+        .collect();
     let mut uses = std::collections::BTreeMap::new();
     for coedge in &decoded.coedges {
         if point_edges.contains(&coedge.edge) {
             continue;
         }
         if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
+            if owners
+                .of_shell(shell)
+                .is_some_and(|body| sheet_bodies.contains(body))
+            {
+                continue;
+            }
             *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
         }
     }

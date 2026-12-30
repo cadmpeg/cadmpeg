@@ -1330,15 +1330,24 @@ pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     }
     let root = r.counter;
     r.bump_counter()?;
+    let prev_root = r.st.part.root;
+    let prev_header = r.st.part.header;
     r.st.part.root = Some(root);
     r.st.part.header = true;
-    let word = r.u32()?;
-    let header = r.ptr(Some(&["moHeader_c"]))?;
-    Ok(V::map([
-        ("root", V::from(root)),
-        ("word", V::from(word)),
-        ("header", V::from(header)),
-    ]))
+    let result = (|| {
+        let word = r.u32()?;
+        let header = r.ptr(Some(&["moHeader_c"]))?;
+        Ok(V::map([
+            ("root", V::from(root)),
+            ("word", V::from(word)),
+            ("header", V::from(header)),
+        ]))
+    })();
+    if result.is_err() {
+        r.st.part.root = prev_root;
+        r.st.part.header = prev_header;
+    }
+    result
 }
 
 const FAVORITE_ITEMS: u16 = 4096;
