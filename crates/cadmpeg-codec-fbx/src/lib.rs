@@ -21,7 +21,10 @@ mod binary;
 mod decode;
 mod detect;
 mod dialect;
+mod layers;
 mod loss;
+mod materials;
+mod nurbs;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::dialect::DialectLayers;
@@ -82,3 +85,5 @@ impl CodecBackend for FbxCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod wave1_tests;
