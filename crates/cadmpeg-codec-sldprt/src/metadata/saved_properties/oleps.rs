@@ -367,14 +367,17 @@ pub(super) fn append_summary(
                 continue;
             }
         };
-        let mut pid_counts = BTreeMap::<u32, usize>::new();
+        let mut pid_repeats = BTreeMap::<u32, bool>::new();
         for slot in slots.iter() {
             if is_user_pid(slot.id) {
-                *pid_counts.entry(slot.id).or_default() += 1;
+                pid_repeats
+                    .entry(slot.id)
+                    .and_modify(|repeated| *repeated = true)
+                    .or_insert(false);
             }
         }
-        for (&pid, &count) in &pid_counts {
-            if count > 1 {
+        for (&pid, &repeated) in &pid_repeats {
+            if repeated {
                 note_loss(
                     losses,
                     format!("Summary stream {stream_name} repeats PID {pid}."),
@@ -382,7 +385,7 @@ pub(super) fn append_summary(
             }
         }
         for slot in slots.iter() {
-            if !is_user_pid(slot.id) || pid_counts.get(&slot.id).copied().unwrap_or(0) > 1 {
+            if !is_user_pid(slot.id) || pid_repeats.get(&slot.id) == Some(&true) {
                 continue;
             }
             let Some((_, name)) = table.iter().find(|(pid, _)| *pid == slot.id) else {

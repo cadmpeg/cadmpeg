@@ -380,6 +380,7 @@ pub(super) enum Operation {
     Intersect,
     Mirror,
     TreeNode(TreeNode),
+    ClassStep(super::feature_history::class_steps::ClassStep),
     Helix(Helix),
     CurveEquation {
         frame: Option<CoordinateFrame>,
@@ -551,6 +552,7 @@ impl Operation {
             | Self::BoundaryBlend
             | Self::Intersect
             | Self::Mirror
+            | Self::ClassStep(_)
             | Self::TreeNode(_)
             | Self::Native { .. } => {}
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source bodies that the body groups of a paste object select.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -189,6 +190,7 @@ fn placement(
 }
 
 const ZERO_RUN: usize = 10;
+const NODE_ENTITY_DELTA: usize = size_of::<u32>() + 2 * GUID_CODE_UNITS + 3;
 
 /// A view after the indexed header and the ten zero bytes of a record.
 fn after_header(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(&[u8], View<'_>)> {
@@ -214,11 +216,16 @@ fn locator_placement(
         2 => 0,
         3 => 1,
         5 => {
-            zeros(&mut view, wide::PREFIX_WORD - wide::ZERO_RUN_28 - ZERO_RUN)?;
-            view.skip(wide::ZERO_RUN_13 - wide::PREFIX_WORD)?;
             zeros(
                 &mut view,
-                wide::NONZERO_RECORD_REFERENCE - wide::ZERO_RUN_13,
+                wide::PREFIX_WORD
+                    .checked_sub(wide::ZERO_RUN_28)?
+                    .checked_sub(ZERO_RUN)?,
+            )?;
+            view.skip(wide::ZERO_RUN_13.checked_sub(wide::PREFIX_WORD)?)?;
+            zeros(
+                &mut view,
+                wide::NONZERO_RECORD_REFERENCE.checked_sub(wide::ZERO_RUN_13)?,
             )?;
             1
         }
@@ -249,7 +256,7 @@ fn locator_placement(
 fn node_entity(bytes: &[u8], node: PrimaryRecordFrame) -> Option<Located<u64>> {
     let value = node_references(bytes, node)?.entity;
     let guid_at = node.start.checked_add(node_prefix::GUID_CODE_UNIT_COUNT)?;
-    let at = guid_at.checked_add(size_of::<u32>() + 2 * GUID_CODE_UNITS + 3)?;
+    let at = guid_at.checked_add(NODE_ENTITY_DELTA)?;
     (View::u64_le_at(bytes, at)? == value).then(|| Located {
         value,
         offset: u64_from_index(at),
@@ -257,7 +264,10 @@ fn node_entity(bytes: &[u8], node: PrimaryRecordFrame) -> Option<Located<u64>> {
 }
 
 fn node_source(bytes: &[u8], node: PrimaryRecordFrame) -> Option<DesignPasteSource> {
-    let guid_at = node.start.checked_add(node_prefix::GUID_CODE_UNIT_COUNT)? + size_of::<u32>();
+    let guid_at = node
+        .start
+        .checked_add(node_prefix::GUID_CODE_UNIT_COUNT)?
+        .checked_add(size_of::<u32>())?;
     Some(DesignPasteSource {
         entity_suffix: node_references(bytes, node)?.entity,
         node_guid_offset: u64_from_index(guid_at),
@@ -267,15 +277,16 @@ fn node_source(bytes: &[u8], node: PrimaryRecordFrame) -> Option<DesignPasteSour
 /// The one member of a body group, and the offset after its reference.
 fn only_member(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(u64, usize)> {
     let bytes = bytes.get(..frame.member_end)?;
-    let prologue_at = frame.start.checked_add(header::ZERO_RUN_9)? + size_of::<u64>();
-    if bytes.get(frame.start + header::ZERO_RUN_9..prologue_at)? != [0; 8] {
+    let zero_start = frame.start.checked_add(header::ZERO_RUN_9)?;
+    let prologue_at = zero_start.checked_add(size_of::<u64>())?;
+    if bytes.get(zero_start..prologue_at)? != [0; 8] {
         return None;
     }
     let count_at = payload_prologue(bytes, prologue_at, frame.member_end)?;
     if View::u32_le_at(bytes, count_at)? != 1 {
         return None;
     }
-    let mut cursor = count_at + size_of::<u32>();
+    let mut cursor = count_at.checked_add(size_of::<u32>())?;
     let (member, _) = take_reference(bytes, &mut cursor)?.into_local()?;
     Some((member, cursor))
 }

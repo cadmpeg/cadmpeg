@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values of base-body objects read by the archive walk.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -116,7 +117,10 @@ pub(crate) fn recover(
         .collect::<Vec<_>>();
     let mut name_counts = std::collections::HashMap::<&str, usize>::new();
     for feature in &features {
-        *name_counts.entry(feature.name.as_str()).or_default() += 1;
+        let count = name_counts.entry(feature.name.as_str()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     let lane_objects = lanes
         .iter()
@@ -142,9 +146,9 @@ pub(crate) fn recover(
             };
             let direct = lane.classes.iter().any(|class| {
                 class.name == "moBaseBody_c"
-                    && class
-                        .offset
-                        .checked_add(u64_from_index(mfc_new_class_header::LEN + class.name.len()))
+                    && u64_from_index(mfc_new_class_header::LEN)
+                        .checked_add(u64_from_index(class.name.len()))
+                        .and_then(|len| class.offset.checked_add(len))
                         == Some(name.offset)
             });
             let Some(span) = objects.span(feature) else {

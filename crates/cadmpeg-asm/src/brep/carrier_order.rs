@@ -27,7 +27,7 @@ use super::geometry::{
     record_reversed, reverse_procedural_curve_definition, wrapper_reversed,
 };
 use super::predecode::{PreDecoded, PreDecodedCurve, PreDecodedSurface};
-use super::topology::intcurve_recovery::{recover_cacheless_intcurve, EdgeUseContext};
+use super::topology::intcurve_recovery::{recover_cacheless_intcurve_with_blends, EdgeUseContext};
 use super::{count_kind, stats, Carriers, ProceduralCurveSource, Stats};
 use crate::fast_hash::FastMap;
 use crate::ids::{brep_id, IdFormat};
@@ -335,15 +335,35 @@ impl CarrierReader<'_, '_> {
         curve_geo: &mut FastMap<i64, CurveGeometry>,
         stats: &mut Stats,
     ) -> Result<Recovery, CodecError> {
+        self.keep_recovered_curve_with_blends(
+            (index, record),
+            surface,
+            |_| None,
+            uses,
+            curve_geo,
+            stats,
+        )
+    }
+
+    pub(super) fn keep_recovered_curve_with_blends<'s, 'b>(
+        &self,
+        (index, record): (i64, &Record),
+        surface: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+        blend: impl Fn(i64) -> Option<&'b crate::nurbs::proc_surface::DecodedProceduralSurface>,
+        uses: &[EdgeUseContext],
+        curve_geo: &mut FastMap<i64, CurveGeometry>,
+        stats: &mut Stats,
+    ) -> Result<Recovery, CodecError> {
         let embedded = self
             .decodes
             .cacheless_curve_supports(self.ctx, &record.tokens)
             .transpose()?;
-        let recovered = recover_cacheless_intcurve(
+        let recovered = recover_cacheless_intcurve_with_blends(
             self.ctx,
             record_reversed(record),
             embedded.as_ref(),
             surface,
+            blend,
             uses,
         )?;
         let Some(recovered) = recovered else {

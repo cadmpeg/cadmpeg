@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard model-space datum planes stored in `ActDatums`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod boundary_planes;
 pub(crate) mod plane_frames;
 
@@ -153,8 +155,9 @@ pub(crate) fn planes_and_frames(
             && row.boundary_type == crate::surface::BoundaryType::Code01
             && row.next_surface == 0
     }) {
-        let row_end = rows
-            .get(index + 1)
+        let row_end = index
+            .checked_add(1)
+            .and_then(|next| rows.get(next))
             .map_or(*frame_end, |(next, _)| (*frame_end).min(next.offset));
         if let Some(plane) = positional_plane(payload, row, row_end, losses) {
             planes.push(plane);
@@ -431,7 +434,7 @@ pub(crate) fn named_plane(
         let outline = find(payload, marker, 0)?;
         let id_marker = b"\xe0\x01geom_id\0";
         let id_at = cadmpeg_core::bytes::rfind_in(payload, id_marker, 0, outline)?;
-        let id_start = id_at + id_marker.len();
+        let id_start = id_at.checked_add(id_marker.len())?;
         let feature_marker = b"feat_id\0";
         let feature_at = cadmpeg_core::bytes::rfind_in(payload, feature_marker, 0, outline)?;
         let feature_field_start = feature_at.checked_sub(2)?;
@@ -443,7 +446,7 @@ pub(crate) fn named_plane(
             .unwrap_or(outline);
         let (id, id_end) = named_row_identifier(payload, id_start, packed)?;
         (id_end <= feature_field_start).then_some(())?;
-        let feature_start = feature_at + feature_marker.len();
+        let feature_start = feature_at.checked_add(feature_marker.len())?;
         let (feature_id, feature_end) = named_row_identifier(payload, feature_start, packed)?;
         (feature_end <= outline_field_start).then_some(())?;
         Some((outline, id, feature_id))

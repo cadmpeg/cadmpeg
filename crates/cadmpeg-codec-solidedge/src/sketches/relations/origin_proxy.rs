@@ -39,6 +39,8 @@ use crate::slots::{typed_one_slot, unit_axis};
 use crate::units::MM_PER_M;
 
 const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
+const PROFILE_CLASS: &str = "CLSID_JProfile";
+const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
 const HEADER_OFFSET: usize = 16;
 const EXTENDED_HEADER_OFFSET: usize = 20;
@@ -571,6 +573,28 @@ pub(super) fn resolve_projected_curve(
     }
 }
 
+fn profile_set_point_2d(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    bytes: &[u8],
+) -> Option<(f64, f64)> {
+    let (hdr_off, profile_id) = slotted_source_id(bytes, CSYS_PROXY_HEADER)?;
+    let set_id = View::u32_le_at(bytes, hdr_off.checked_add(HEADER_BYTES)?)?;
+    cluster.object_of_class(types, set_id, PROFILE_SET_CLASS)?;
+    cluster.object_of_class(types, profile_id, PROFILE_CLASS)?;
+    let line = find_marker_after(bytes, &G2D_LINE_MARKER);
+    let circle = find_marker_after(bytes, &G2D_CIRCLE_MARKER);
+    let arc = find_marker_after(bytes, &G2D_ARC_MARKER);
+    let point = find_marker_after(bytes, &G2D_POINT_MARKER);
+    match (line, circle, arc, point) {
+        (MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)) => {
+            let [u, v] = View::finite_f64s_le_at::<2>(bytes, at)?;
+            Some((u * MM_PER_M, v * MM_PER_M))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn resolve_projected_point(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -579,6 +603,20 @@ pub(super) fn resolve_projected_point(
     selector: u32,
 ) -> Option<OriginPoint> {
     let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
+    if let Some(coords) = profile_set_point_2d(cluster, types, proxy.bytes) {
+        if selector != SEL_CSYS_ORIGIN {
+            return None;
+        }
+        let pt_3d = world_point_from_sketch(frame, coords)?;
+        return Some(OriginPoint {
+            u: coords.0,
+            v: coords.1,
+            operand: model_operand(Witness {
+                point: Some(pt_3d),
+                ..Witness::default()
+            }),
+        });
+    }
     match projected_curve_2d(proxy.bytes, false)? {
         ProjectedCurve2d::Line { start, end } => {
             let (u, v) = match selector {

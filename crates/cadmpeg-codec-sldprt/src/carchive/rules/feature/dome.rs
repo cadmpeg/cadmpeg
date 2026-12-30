@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Features framed by a mark record after a fixed lead (`moDome_c`, `moPPGordonFeature_c`,
 //! `moRib_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{feature, framed_tail_from, isclass, FRAME_REACH, GORDON_FRAME_REACH, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
@@ -12,11 +13,11 @@ const DOME_LEAD: usize = 58;
 pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
     let mut n = feature(r, class)?;
     let lead = r.slice(r.p, DOME_LEAD).to_vec();
-    if !isclass(r, r.p + DOME_LEAD, PMARK)? {
-        return Err(bad(format!(
-            "{class}: no mark record at +{}",
-            r.p + DOME_LEAD
-        )));
+    let mark_at =
+        r.p.checked_add(DOME_LEAD)
+            .ok_or_else(|| bad(format!("{class}: no mark record at +{}", r.p)))?;
+    if !isclass(r, mark_at, PMARK)? {
+        return Err(bad(format!("{class}: no mark record at +{mark_at}")));
     }
     r.skip(DOME_LEAD);
     let mark = r.ptr(Some(PMARK))?;

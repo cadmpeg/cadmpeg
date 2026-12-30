@@ -2,7 +2,13 @@
 use super::decode;
 use crate::loss::CreoLossCode;
 use crate::test_support::build_prt;
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_test_support::EditableDecodeResult;
 
 /// A part that holds only metadata has no native records, so this checks the
@@ -140,6 +146,594 @@ fn a_mass_record_gives_no_raw_attribute_and_a_stored_result_gives_one_note() {
     }
 }
 
+/// The symbol sets of a `LargeText` section, written with a label at the first
+/// use of a field and with its number at each later use.
+struct Symbols {
+    bytes: Vec<u8>,
+    fields: Vec<&'static str>,
+    older: bool,
+}
+
+struct Symbol<'a> {
+    name: &'a str,
+    class: i32,
+    attributes: i32,
+    kind: u8,
+    value: &'a [u8],
+    unit: Option<i32>,
+    description: &'a [u8],
+}
+
+const TYPED: i32 = 0x0820;
+const PROGRAM: i32 = 0x007a_d800;
+
+fn text<'a>(name: &'a str, value: &'a [u8]) -> Symbol<'a> {
+    Symbol {
+        name,
+        class: 39,
+        attributes: TYPED,
+        kind: 0x33,
+        value,
+        unit: None,
+        description: b"\xe1",
+    }
+}
+
+fn compact(value: Option<i32>) -> Vec<u8> {
+    let Some(value) = value else {
+        return vec![0xf6];
+    };
+    let mut bytes = if value < 0 { vec![0xf5] } else { Vec::new() };
+    let [a, b, c, d] = value.unsigned_abs().to_be_bytes();
+    match value.unsigned_abs() {
+        0..=0x7f => bytes.push(d),
+        0x80..=0x3fff => bytes.extend_from_slice(&[0x80 | c, d]),
+        _ => bytes.extend_from_slice(&[0xeb, a, b, c, d]),
+    }
+    bytes
+}
+
+fn real(value: f64) -> Vec<u8> {
+    let mut bytes = vec![0xed];
+    bytes.extend_from_slice(&value.to_be_bytes());
+    bytes
+}
+
+impl Symbols {
+    fn new(older: bool, sets: u8) -> Self {
+        let mut symbols = Self {
+            bytes: Vec::new(),
+            fields: Vec::new(),
+            older,
+        };
+        symbols.put(0, "Sld_LargeText", b"\xe3");
+        if older {
+            symbols.put(0, "relsymdata", b"\xe3");
+            symbols.array("relsym_set_arr", sets);
+        } else {
+            symbols.put(0, "rsd_main_tbl", b"\xe3");
+            symbols.put(1, "size", &[sets]);
+        }
+        symbols
+    }
+
+    fn put(&mut self, kind: u8, name: &'static str, payload: &[u8]) {
+        if let Some(index) = self.fields.iter().position(|field| *field == name) {
+            self.bytes
+                .extend_from_slice(&[0xf7, u8::try_from(index + 1).unwrap()]);
+        } else {
+            self.fields.push(name);
+            self.bytes.extend_from_slice(&[0xe0, kind]);
+            self.bytes.extend_from_slice(name.as_bytes());
+            self.bytes.push(0);
+        }
+        self.bytes.extend_from_slice(payload);
+    }
+
+    fn array(&mut self, name: &'static str, count: u8) {
+        let index = self
+            .fields
+            .iter()
+            .position(|field| *field == name)
+            .unwrap_or(self.fields.len());
+        let number = u8::try_from(index + 1).unwrap();
+        self.put(0, name, &[0xf8, count, 0xf7, number, 0xfb]);
+    }
+
+    fn set(&mut self, owner: Option<i32>, kind: i32, table: &'static str, rows: &[Symbol<'_>]) {
+        let container = if self.older {
+            "relsym_set_arr"
+        } else {
+            "p_set"
+        };
+        self.put(0, container, b"\xe3");
+        self.put(1, "id", &compact(owner));
+        self.put(1, "set_type", &compact(Some(kind)));
+        self.put(10, "set_name", b"\xe1");
+        self.put(1, "ui_order_fixed", b"\0");
+        self.array(table, u8::try_from(rows.len()).unwrap());
+        for row in rows {
+            self.row(table, row);
+        }
+    }
+
+    fn row(&mut self, table: &'static str, row: &Symbol<'_>) {
+        let (kind, value) = match row.kind {
+            0x32 => (2, "value(d_val)"),
+            0x33 => (10, "value(s_val)"),
+            0x34 => (1, "value(i_val)"),
+            0x35 => (5, "value(l_val)"),
+            _ => (0, "value(NO_val)"),
+        };
+        self.put(0, table, b"\xe3");
+        let mut name = row.name.as_bytes().to_vec();
+        name.push(0);
+        self.put(10, "name", &name);
+        self.put(1, "sym_class", &compact(Some(row.class)));
+        self.put(1, "attr", &compact(Some(row.attributes)));
+        self.put(0, "value", b"\xe3");
+        self.put(1, "type", &[row.kind]);
+        self.put(kind, value, row.value);
+        self.put(0, "bak_val", b"\xe1");
+        self.put(10, "description", row.description);
+        if row.unit.is_some() {
+            self.put(0, "sym_rstr", b"\xe3");
+            self.put(1, "unit_id", &compact(row.unit));
+        } else {
+            self.put(0, "sym_rstr", b"\xe1");
+        }
+        self.put(0, "sym_bak_rstr", b"\xe1");
+    }
+
+    fn relation(&mut self, owner: Option<i32>, kind: i32, slot: u8) {
+        self.put(0, "relset_code_tree", b"\xe3");
+        self.put(1, "own_id", &compact(owner));
+        self.put(1, "own_type", &compact(Some(kind)));
+        self.put(1, "sym_id", &[slot]);
+        self.put(0, "relset_bak_code_tree", b"\xe1");
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        let end = if self.older {
+            "restrict_table"
+        } else {
+            "rsd_shared_tbl"
+        };
+        self.put(0, end, b"\xe1");
+        self.bytes
+    }
+}
+
+fn symbols(older: bool, rows: &[Symbol<'_>]) -> EditableDecodeResult {
+    let mut table = Symbols::new(older, 1);
+    table.set(None, 2, "symtbl", rows);
+    decode_symbols(table)
+}
+
+fn decode_symbols(table: Symbols) -> EditableDecodeResult {
+    decode(build_prt(
+        "metadata",
+        &[
+            ("LargeText", table.finish()),
+            ("MdlStatus", b"Future Feature id 40\0".to_vec()),
+            ("NeuPrtSld", neutral(0x33, b"item\0", b"")),
+        ],
+    ))
+}
+
+fn stored_parameters(decoded: &EditableDecodeResult) -> Vec<&DesignParameter> {
+    decoded
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            parameter
+                .id
+                .as_str()
+                .starts_with("creo:metadata:parameter#")
+        })
+        .collect()
+}
+
+fn names(decoded: &EditableDecodeResult) -> Vec<&str> {
+    stored_parameters(decoded)
+        .into_iter()
+        .filter_map(|parameter| Some(parameter.name.as_ref()?.as_str()))
+        .collect()
+}
+
+fn notes(decoded: &EditableDecodeResult, code: CreoLossCode) -> Vec<&LossNote> {
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .collect()
+}
+
+fn number(value: f64) -> Option<ParameterValue> {
+    FiniteReal::new(value).map(ParameterValue::Number)
+}
+
+fn literal(node: Option<Node<cadmpeg_ir::design::dimension::ParameterRef>>) -> ParameterDefinition {
+    ParameterDefinition::Expression(Expression::Neutral(Neutral(node.expect("finite literal"))))
+}
+
+#[test]
+fn part_symbols_are_design_parameters_at_their_stored_places() {
+    for older in [false, true] {
+        let decoded = symbols(
+            older,
+            &[
+                text("PART_NUMBER", b"A-100\0"),
+                Symbol {
+                    kind: 0x34,
+                    ..text("COUNT", b"\xf5\x07")
+                },
+                Symbol {
+                    kind: 0x35,
+                    ..text("RELEASED", b"\x01")
+                },
+                Symbol {
+                    kind: 0x32,
+                    ..text("RATIO", &real(-2.5))
+                },
+                Symbol {
+                    kind: 0x3a,
+                    ..text("LATER", b"\xe2")
+                },
+            ],
+        );
+        assert_valid(&decoded);
+        let found = stored_parameters(&decoded)
+            .into_iter()
+            .map(|parameter| {
+                assert_eq!(parameter.owner, None);
+                assert_eq!(parameter.unit, None);
+                (
+                    parameter.name.as_ref().unwrap().as_str(),
+                    parameter.position,
+                    parameter.kind.clone(),
+                    parameter.value.clone(),
+                    parameter.definition.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                (
+                    "PART_NUMBER",
+                    Some(0),
+                    Some(ValueKind::Text),
+                    Some(ParameterValue::Text("A-100".into())),
+                    literal(Some(Node::Text("A-100".into()))),
+                ),
+                (
+                    "COUNT",
+                    Some(1),
+                    Some(ValueKind::Integer),
+                    Some(ParameterValue::Integer(-7)),
+                    literal(Node::literal(-7.0, Unit::default())),
+                ),
+                (
+                    "RELEASED",
+                    Some(2),
+                    Some(ValueKind::Boolean),
+                    Some(ParameterValue::Boolean(true)),
+                    literal(Some(Node::Boolean(true))),
+                ),
+                (
+                    "RATIO",
+                    Some(3),
+                    Some(ValueKind::Quantity(Quantity::REAL)),
+                    number(-2.5),
+                    literal(Node::literal(-2.5, Unit::default())),
+                ),
+                ("LATER", Some(4), None, None, ParameterDefinition::Unset),
+            ]
+        );
+        assert!(notes(&decoded, CreoLossCode::MetadataParameterOriginAssumed).is_empty());
+        assert!(notes(&decoded, CreoLossCode::MetadataParameterUnitAssumed).is_empty());
+    }
+}
+
+#[test]
+fn a_program_symbol_is_told_by_its_table_class_or_attribute_and_not_by_its_name() {
+    let mut table = Symbols::new(false, 2);
+    table.set(
+        None,
+        2,
+        "symtbl",
+        &[
+            text("PTC_NOTED_BY_HAND", b"kept\0"),
+            Symbol {
+                attributes: PROGRAM,
+                ..text("CHECKED", b"no\0")
+            },
+            Symbol {
+                class: 60,
+                ..text("SOURCE", b"no\0")
+            },
+        ],
+    );
+    table.set(None, 2, "alt_symtbl", &[text("COMMON", b"no\0")]);
+    let decoded = decode_symbols(table);
+    assert_valid(&decoded);
+    assert_eq!(names(&decoded), ["PTC_NOTED_BY_HAND"]);
+    assert_eq!(
+        notes(&decoded, CreoLossCode::MetadataParameterOriginAssumed).len(),
+        1
+    );
+}
+
+#[test]
+fn a_symbol_with_no_name_or_a_repeated_name_is_no_parameter() {
+    let decoded = symbols(
+        false,
+        &[
+            text("", b"orphan\0"),
+            text("", b"\0"),
+            text("REVISION", b"D\0"),
+            text("REVISION", b"E\0"),
+        ],
+    );
+    assert_valid(&decoded);
+    assert_eq!(names(&decoded), ["REVISION"]);
+    assert_eq!(
+        stored_parameters(&decoded)[0].value,
+        Some(ParameterValue::Text("D".into()))
+    );
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 2);
+}
+
+#[test]
+fn a_feature_symbol_keeps_its_feature_and_needs_one_that_the_model_holds() {
+    let mut table = Symbols::new(false, 3);
+    for owner in [Some(40), Some(77), None] {
+        table.set(
+            owner,
+            3,
+            "symtbl",
+            &[Symbol {
+                attributes: PROGRAM,
+                ..text("THREAD_SERIES", b"ISO\0")
+            }],
+        );
+    }
+    let decoded = decode_symbols(table);
+    assert_valid(&decoded);
+    let [parameter] = stored_parameters(&decoded)[..] else {
+        panic!("one owned parameter");
+    };
+    assert!(matches!(
+        &parameter.owner,
+        Some(ParameterOwner::Feature(feature)) if feature.as_str() == "creo:model:feature#40"
+    ));
+    assert_eq!(parameter.position, None);
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 2);
+}
+
+#[test]
+fn unit_identifiers_convert_only_the_inch_and_the_millimetre() {
+    for (identifier, symbol, scale) in [(0, UnitSymbol::In, 25.4), (8, UnitSymbol::Mm, 1.0)] {
+        let decoded = symbols(
+            false,
+            &[Symbol {
+                kind: 0x32,
+                unit: Some(identifier),
+                ..text("PITCH", &real(1.25))
+            }],
+        );
+        assert_valid(&decoded);
+        let parameter = stored_parameters(&decoded)[0];
+        assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+        assert_eq!(parameter.unit, Some(symbol.into()));
+        assert_eq!(parameter.value, number(1.25 * scale));
+        assert_eq!(
+            parameter.definition,
+            literal(Node::literal(1.25, symbol.into()))
+        );
+        assert_eq!(
+            notes(&decoded, CreoLossCode::MetadataParameterUnitAssumed).len(),
+            1
+        );
+        assert!(notes(&decoded, CreoLossCode::MetadataUnitUnresolved).is_empty());
+    }
+    let decoded = symbols(
+        false,
+        &[Symbol {
+            kind: 0x32,
+            unit: Some(64),
+            ..text("SIZE", &real(1.25))
+        }],
+    );
+    assert_valid(&decoded);
+    let parameter = stored_parameters(&decoded)[0];
+    assert_eq!((&parameter.kind, &parameter.unit), (&None, &None));
+    assert_eq!(parameter.value, number(1.25));
+    assert_eq!(
+        parameter.definition,
+        ParameterDefinition::Expression(Expression::unread(ExpressionDialect::Creo))
+    );
+    assert_eq!(
+        notes(&decoded, CreoLossCode::MetadataUnitUnresolved).len(),
+        1
+    );
+    assert!(notes(&decoded, CreoLossCode::MetadataParameterUnitAssumed).is_empty());
+}
+
+#[test]
+fn a_symbol_that_a_relation_names_is_not_a_typed_literal() {
+    for (kind, slot, literals) in [(2, 1, [true, false]), (8, 1, [true, true])] {
+        let mut table = Symbols::new(true, 1);
+        let value = real(2.0);
+        let rows = ["WIDTH", "ARC"].map(|name| Symbol {
+            kind: 0x32,
+            ..text(name, &value)
+        });
+        table.set(None, 2, "symtbl", &rows);
+        table.relation(None, kind, slot);
+        let decoded = decode_symbols(table);
+        assert_valid(&decoded);
+        let parameters = stored_parameters(&decoded);
+        assert_eq!(
+            parameters
+                .iter()
+                .map(|parameter| matches!(
+                    parameter.definition,
+                    ParameterDefinition::Expression(Expression::Neutral(_))
+                ))
+                .collect::<Vec<_>>(),
+            literals
+        );
+        assert!(parameters
+            .iter()
+            .all(|parameter| parameter.value == number(2.0)));
+    }
+}
+
+#[test]
+fn text_that_does_not_decode_leaves_a_parameter_without_a_value() {
+    let decoded = symbols(false, &[text("NOTE", b"\xff\xfe\0")]);
+    assert_valid(&decoded);
+    let parameter = stored_parameters(&decoded)[0];
+    assert_eq!(parameter.kind, Some(ValueKind::Text));
+    assert_eq!(parameter.value, None);
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 1);
+}
+
+#[test]
+fn a_description_that_does_not_decode_is_reported_and_an_empty_one_is_not() {
+    for (description, comment, noted) in [
+        (&b"Outer width\0"[..], Some("Outer width"), 0),
+        (b"\0", None, 0),
+        (b"\xe1", None, 0),
+        (b"\xff\xfe\0", None, 1),
+    ] {
+        let decoded = symbols(
+            false,
+            &[Symbol {
+                description,
+                ..text("WIDTH", b"40\0")
+            }],
+        );
+        assert_valid(&decoded);
+        let found = stored_parameters(&decoded);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].comment.as_deref(), comment);
+        assert_eq!(found[0].value, Some(ParameterValue::Text("40".into())));
+        assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), noted);
+    }
+}
+
+#[test]
+fn several_symbol_sets_of_the_part_state_no_common_order() {
+    let mut table = Symbols::new(false, 2);
+    table.set(None, 2, "symtbl", &[text("FIRST", b"1\0")]);
+    table.set(None, 2, "symtbl", &[text("SECOND", b"2\0")]);
+    let decoded = decode_symbols(table);
+    assert_valid(&decoded);
+    assert_eq!(names(&decoded), ["FIRST", "SECOND"]);
+    assert!(stored_parameters(&decoded)
+        .iter()
+        .all(|parameter| parameter.position.is_none()));
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 1);
+}
+
+#[test]
+fn incomplete_symbol_sets_use_the_neutral_table() {
+    let mut table = Symbols::new(false, 2);
+    table.set(None, 2, "symtbl", &[text("REVISION", b"D\0")]);
+    let decoded = decode(build_prt(
+        "metadata",
+        &[
+            ("LargeText", table.finish()),
+            ("NeuPrtSld", neutral(0x33, b"item\0", b"")),
+        ],
+    ));
+    assert_valid(&decoded);
+    assert_eq!(names(&decoded), ["PART_NUMBER"]);
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 1);
+}
+
+#[test]
+fn neutral_rows_are_parameters_and_a_number_needs_a_known_unit_name() {
+    for (unit, kind, value, unresolved) in [
+        (
+            &b"MM"[..],
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
+            2.0,
+            false,
+        ),
+        (
+            b"INCH",
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
+            50.8,
+            false,
+        ),
+        (b"custom", None, 2.0, true),
+        (b"", None, 2.0, true),
+    ] {
+        let decoded = decode(build_prt(
+            "metadata",
+            &[("NeuPrtSld", neutral(0x32, &real(2.0), unit))],
+        ));
+        assert_valid(&decoded);
+        let parameter = stored_parameters(&decoded)[0];
+        assert_eq!(parameter.kind, kind);
+        assert_eq!(parameter.value, number(value));
+        assert_eq!(
+            !notes(&decoded, CreoLossCode::MetadataUnitUnresolved).is_empty(),
+            unresolved
+        );
+    }
+    let decoded = decode(build_prt(
+        "metadata",
+        &[("NeuPrtSld", neutral(0x34, b"\xf5\x07", b""))],
+    ));
+    assert_valid(&decoded);
+    assert_eq!(
+        stored_parameters(&decoded)[0].value,
+        Some(ParameterValue::Integer(-7))
+    );
+    let mut broken = neutral(0x33, b"item\0", b"");
+    broken.pop();
+    let decoded = decode(build_prt("metadata", &[("NeuPrtSld", broken)]));
+    assert!(stored_parameters(&decoded).is_empty());
+    assert!(!notes(&decoded, CreoLossCode::MetadataUnread).is_empty());
+}
+
+pub(super) fn nist_ctc_01_states_the_parameters_of_its_author(decoded: &EditableDecodeResult) {
+    let found = stored_parameters(decoded)
+        .into_iter()
+        .map(|parameter| {
+            assert_eq!(parameter.owner, None);
+            let Some(ParameterValue::Text(value)) = &parameter.value else {
+                panic!("a text parameter: {parameter:#?}");
+            };
+            (
+                parameter.name.as_ref().unwrap().as_str(),
+                parameter.position,
+                value.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            ("PART_NUMBER", Some(4), "NIST PMI CTC 01 ASME1"),
+            ("REVISION", Some(5), "D"),
+            (
+                "DESCRIPTION",
+                Some(6),
+                "NIST PMI test model downloaded from http://go.usa.gov/mGVm"
+            ),
+        ]
+    );
+}
+
 #[test]
 fn an_incomplete_unit_record_does_not_enable_a_density_conversion() {
     let mut bytes = basic(2.0, 1, b"MM", b"steel");
@@ -170,15 +764,6 @@ fn an_incomplete_unit_record_does_not_enable_a_density_conversion() {
         .losses
         .iter()
         .any(|loss| loss.code == CreoLossCode::MetadataUnread.kind()));
-}
-
-fn notes(decoded: &EditableDecodeResult, code: CreoLossCode) -> Vec<&LossNote> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .collect()
 }
 
 #[test]

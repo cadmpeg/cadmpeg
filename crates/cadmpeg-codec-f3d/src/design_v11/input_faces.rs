@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face witnesses in the input state after stored base geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{insert_unique, DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
@@ -449,9 +451,15 @@ fn resolve_pick_indexed(
         return false;
     };
     let body_filter: FastSet<&str> = bodies.iter().map(BodyId::as_str).collect();
-    let mut considered = 0usize;
-    let mut skipped = 0usize;
-    let mut matching = 0usize;
+    let bump = |count: &mut usize| {
+        debug_assert!(*count < usize::MAX);
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
+    };
+    let mut considered = 0_usize;
+    let mut skipped = 0_usize;
+    let mut matching = 0_usize;
     let mut matched = None;
     for face in &state.faces {
         let Some(body) = state
@@ -460,12 +468,12 @@ fn resolve_pick_indexed(
         else {
             continue;
         };
-        considered += 1;
+        bump(&mut considered);
         if body
             .transform
             .is_some_and(|transform| transform != cadmpeg_ir::transform::Transform::identity())
         {
-            skipped += 1;
+            bump(&mut skipped);
             continue;
         }
         let matches = state
@@ -478,7 +486,7 @@ fn resolve_pick_indexed(
                 same_surface(witness, flat.as_deref().unwrap_or(solved), tolerances)
             });
         if matches {
-            matching += 1;
+            bump(&mut matching);
             matched = Some(face.id.clone());
         }
     }

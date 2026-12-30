@@ -2,6 +2,8 @@
 //! Native ZIP envelope regeneration: retained signature tokens where the
 //! source envelope is proved, synthesized tokens otherwise.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -256,11 +258,13 @@ pub(super) fn build(
             continue;
         };
         let frame = super::block(payload, name, time_date)?;
-        let end = u32::try_from(LOCAL_TOKEN_LEN + frame.len())
-            .ok()
+        let end = LOCAL_TOKEN_LEN
+            .checked_add(frame.len())
+            .and_then(|total| u32::try_from(total).ok())
             .and_then(|framed| length.checked_add(framed));
-        let directory = u32::try_from(central::LEN + name.len())
-            .ok()
+        let directory = central::LEN
+            .checked_add(name.len())
+            .and_then(|total| u32::try_from(total).ok())
             .and_then(|entry| central_size.checked_add(entry));
         let (Some(end), Some(directory)) = (end, directory) else {
             dropped.push(name.clone());
@@ -342,7 +346,13 @@ pub(super) fn build(
         directory.extend(&frame[..local::LEN]);
         directory.extend(attributes);
         directory.extend(relative.to_le_bytes());
-        directory.extend(&frame[local::LEN..local::LEN + name.len()]);
+        let name_end = local::LEN.checked_add(name.len()).ok_or_else(|| {
+            CodecError::Malformed("SLDPRT local block name length overflow".into())
+        })?;
+        let name_bytes = frame
+            .get(local::LEN..name_end)
+            .ok_or_else(|| CodecError::Malformed("SLDPRT local block frame is truncated".into()))?;
+        directory.extend(name_bytes);
         central_entries.push(directory);
         written.entry(name).or_default().push((time_date, payload));
     }
@@ -382,7 +392,15 @@ pub(super) fn build(
                     output.extend(bytes);
                     length = end;
                 }
-                _ => omitted_envelope_bytes += range.len(),
+                _ => {
+                    omitted_envelope_bytes = omitted_envelope_bytes
+                        .checked_add(range.len())
+                        .ok_or_else(|| {
+                            CodecError::Malformed(
+                                "SLDPRT omitted envelope byte count overflow".into(),
+                            )
+                        })?;
+                }
             }
         }
     }
@@ -390,10 +408,13 @@ pub(super) fn build(
     for directory in central_entries {
         output.extend(directory);
     }
-    debug_assert_eq!(usize::try_from(length), Ok(central_start - outer::LEN));
     debug_assert_eq!(
-        usize::try_from(central_size),
-        Ok(output.len() - central_start)
+        usize::try_from(length).ok(),
+        central_start.checked_sub(outer::LEN)
+    );
+    debug_assert_eq!(
+        usize::try_from(central_size).ok(),
+        output.len().checked_sub(central_start)
     );
     let central_offset = length;
     output.extend(root);

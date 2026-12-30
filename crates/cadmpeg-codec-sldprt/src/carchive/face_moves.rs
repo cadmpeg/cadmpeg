@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The faces and the motion that a face move (`moMoveFace_c`) holds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reader::{Reader, Trace, WalkedEntity};
 use crate::layout::{face_move_frame_tail as frame_tail, face_move_lead as move_lead};
 
@@ -38,7 +40,9 @@ pub(super) fn moves(reader: &Reader<'_>) -> Vec<FaceMove> {
     read.filter(|(_, object)| &*object.class == FACE_MOVE_CLASS)
         .filter_map(|(index, object)| {
             let end = *reader.ends.get(&object.at)?;
-            let nested = reader.trace.get(index + 1..)?;
+            let nested = index
+                .checked_add(1_usize)
+                .and_then(|start| reader.trace.get(start..))?;
             let inside = nested.partition_point(|object| object.at < end);
             face_move(reader, nested.get(..inside)?, end)
         })
@@ -79,11 +83,11 @@ fn face_move(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<FaceMo
 /// at `at`.
 fn lead(reader: &Reader<'_>, at: usize) -> Option<(u32, u32, usize)> {
     let from = at.checked_sub(move_lead::LEN)?;
-    let motion = reader.pu32(from + move_lead::MOTION).ok()?;
-    let gap = reader.pu16(from + move_lead::ZERO).ok()?;
-    let reversed = reader.pu32(from + move_lead::REVERSED).ok()?;
-    let one = reader.pu32(from + move_lead::ONE).ok()?;
-    let count = reader.pu16(from + move_lead::FACE_COUNT).ok()?;
+    let motion = reader.pu32(from.checked_add(move_lead::MOTION)?).ok()?;
+    let gap = reader.pu16(from.checked_add(move_lead::ZERO)?).ok()?;
+    let reversed = reader.pu32(from.checked_add(move_lead::REVERSED)?).ok()?;
+    let one = reader.pu32(from.checked_add(move_lead::ONE)?).ok()?;
+    let count = reader.pu16(from.checked_add(move_lead::FACE_COUNT)?).ok()?;
     let fits =
         gap == move_lead::ZERO_VALUE && reversed <= 1 && one == move_lead::ONE_VALUE && count > 0;
     fits.then_some((motion, reversed, usize::from(count)))
@@ -96,26 +100,25 @@ fn translation(reader: &Reader<'_>, from: usize, end: usize) -> Option<[f64; 3]>
     let last = bytes
         .windows(frame_tail::END_VALUE.len())
         .rposition(|window| window == frame_tail::END_VALUE)?;
-    let rotation = (from + last).checked_sub(frame_tail::END)?;
+    let rotation = from.checked_add(last)?.checked_sub(frame_tail::END)?;
     for (index, row) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         .concat()
         .into_iter()
         .enumerate()
     {
-        if reader
-            .pf64(rotation + frame_tail::ROTATION + 8 * index)
-            .ok()?
-            .total_cmp(&row)
-            .is_ne()
-        {
+        let at = rotation
+            .checked_add(frame_tail::ROTATION)?
+            .checked_add(8_usize.checked_mul(index)?)?;
+        if reader.pf64(at).ok()?.total_cmp(&row).is_ne() {
             return None;
         }
     }
     let mut delta = [0.0; 3];
     for (index, value) in delta.iter_mut().enumerate() {
-        let read = reader
-            .pf64(rotation + frame_tail::TRANSLATION + 8 * index)
-            .ok()?;
+        let at = rotation
+            .checked_add(frame_tail::TRANSLATION)?
+            .checked_add(8_usize.checked_mul(index)?)?;
+        let read = reader.pf64(at).ok()?;
         *value = Some(read).filter(|value| value.is_finite())?;
     }
     delta.iter().any(|value| value.abs() > 0.0).then_some(delta)

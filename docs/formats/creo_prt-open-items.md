@@ -1486,6 +1486,27 @@ incomplete (`feature.recognized-incomplete`).
 quilt, thickness, draft angle, neutral plane, or radius) and comparing the
 feature definition fields.
 
+### SP-4076. Stored class for shared identifiers, references, and endpoints
+
+**Question.** Which stored fields state authored construction class for a
+shared external identifier, a reference row, or a synthesized endpoint?
+
+**Known.** A `segtab_ptr` row stores construction class in the `c0 80` or
+`c1 00` wrapper before `type`; a plain type states real geometry. Complete rows
+can share `ext_id`. Type-25 and centered type-47 rows can have plain types.
+Reference-line carriers can lack a finite endpoint extent. Section endpoints
+are shared through `pointid` records and have no separate type wrapper. The
+reader retains the stored class for shared identifiers and reference rows.
+It assumes construction for synthesized endpoints incident only to rows stated
+as construction. Neutral projection assumes class from outline membership
+only where the stored class is unread. Each
+applied assumption reports `feature.section-construction-inferred`.
+
+**Need.** Save a section with a centerline, a bounded construction line, a real
+line that shares an endpoint with it, and a free point. Toggle construction
+class independently for each entity. Copy the section and compare the type
+wrappers, external identifiers, endpoint records, and reference-line fields.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding
@@ -2255,6 +2276,23 @@ it again without a calculation. Compare `revnum`, `vrevnum`, and each `attr` wit
 the stored geometry revision, and compare the units of each measure with
 `unit_arr`.
 
+### PP-4072. Origin, unit identifier, and name of a `LargeText` symbol
+
+**Question.** Which bits of `attr` state that the program made a symbol? Which
+unit does each `unit_id` name? Where is the name of a symbol whose `name` is
+empty?
+
+**Known.** `creo_prt.md` §8.12 separates the parameters of the part by table,
+`sym_class` 39, and the bits `0x00088000` of `attr`. It reads `unit_id` 0 as inch and
+8 as millimetre: these are the readings that agree with the thread text of a hole
+table, where the pitch and the diameter occur as numbers and in the thread name. A
+symbol with an empty name can hold text, and the decoder leaves it out.
+
+**Need.** Save one part before and after each of these changes, and compare the
+symbol rows: add a parameter, designate it, set its unit to each available unit,
+and add a parameter through a hole table. A table in the file that names the unit
+identifiers or the empty names also answers its part of the question.
+
 ### PP-4065. Other `#UGC:2` intervening tokens and model-kind suffixes
 
 **Question.** What do `#UGC:2` intervening decimal tokens outside `800` and
@@ -2500,3 +2538,27 @@ of a scalar extent, but unresolved or competing links do not select a row.
 filled scalar, and raw-type-05 body. Change one parameter at a time and retain
 complete row bounds. Establish chart agreement and independent edge placement
 for each production before unifying scalar lanes or classifying divided bodies.
+
+### DE-4497. Designated-area reference entries outside the sketch-loop grammar
+
+**Question.** Which operands do other reference types in a class-`1242` list state?
+
+**Known.** A positional feature list has a counted name array. Type `180` with attribute `00` names a loop and type `62` with attribute `08` names a curve. Both repeat the source feature and entity identifier. Other entries can occur between the loop and curve entries. Their operand roles remain unread.
+
+**Need.** Save a designated area with one loop, then change only its support face, then only the loop count. Compare the reference entries.
+
+### DE-4498. Operands of class-only surface splits and ribs
+
+**Question.** Which fields state the region boundary, the dividing-tool role, and the rib wall and growth?
+
+**Known.** Class `962` relates a new surface to an earlier surface with a state-`00` class-`214` entry. A type-`3` reference names a sketch but stores no tool-role tag. Class `1266` has the same surface relation. Class `920` owns rib surfaces and a section; no read field states its thickness, side or growth.
+
+**Need.** Save a face division, a separate surface region, and a rib. Change only the tool, then only the kept side for the splits; change only thickness, side, and growth for the rib. Compare rows and reference lists.
+
+### DE-4499. Cosmetic-thread extent and nonmetric symbol units
+
+**Question.** Which fields state a cosmetic thread's length, hand, standard, and symbol units outside a metric millimetre model?
+
+**Known.** Class `1070` owns one boundary-type-`01` cylinder. Its feature symbol set has real `MAJOR_DIAMETER`, `MINOR_DIAMETER` and `PITCH` values and logical `METRIC`. Surface references can include datum planes with nonzero attributes. Their start and limit roles have no read tag.
+
+**Need.** Save a cosmetic thread, then change only its length, hand, standard, start plane and model units in separate saves. Compare symbol sets and references.

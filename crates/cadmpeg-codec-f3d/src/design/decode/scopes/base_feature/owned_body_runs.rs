@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     inline_body_reference_entry, read_base_feature_entry_at, typed_body_run_entry,
@@ -42,10 +43,13 @@ pub(super) fn decode(
             BodyRunForm::Inline51 => TYPED_LOCAL_REFERENCE_LEN,
             BodyRunForm::Fixed15 => fixed_row::LEN,
         };
-        let Some(count) = rows.counted(u64_from_index(owner.body_count), 2 * width) else {
+        let Some(double_width) = 2_usize.checked_mul(width) else {
             return Ok(None);
         };
-        let mut cursor = 0;
+        let Some(count) = rows.counted(u64_from_index(owner.body_count), double_width) else {
+            return Ok(None);
+        };
+        let mut cursor = 0_usize;
         let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
             let mut entries = ctx.alloc_filled_bounded(
                 count,
@@ -67,7 +71,11 @@ pub(super) fn decode(
                 let Some(mut decoded) = decoded else {
                     return Ok(None);
                 };
-                decoded.offset += u64_from_index(rows.position());
+                let Some(offset) = decoded.offset.checked_add(u64_from_index(rows.position()))
+                else {
+                    return Ok(None);
+                };
+                decoded.offset = offset;
                 *entry = decoded;
             }
             Ok(Some(entries))
@@ -78,10 +86,13 @@ pub(super) fn decode(
         let Some(bodies) = run()? else {
             return Ok(None);
         };
+        let Some(end) = rows.position().checked_add(cursor) else {
+            return Ok(None);
+        };
         Ok(Some(OwnedBodyRuns {
             parameter_bodies,
             bodies,
-            end: rows.position() + cursor,
+            end,
             typed: form != BodyRunForm::Fixed15,
         }))
     };
@@ -111,7 +122,7 @@ fn frame<'a>(
     let references = usize::try_from(scope.reference_count_offset()).ok()?;
     let mut frame = stream.child(start, paired)?.child(start, references)?;
     frame.skip(prefix::ZERO_RUN_8)?;
-    if frame.take(prefix::BODY_COUNT_MARKER - prefix::ZERO_RUN_8)? != [0; 8]
+    if frame.take(prefix::BODY_COUNT_MARKER.checked_sub(prefix::ZERO_RUN_8)?)? != [0; 8]
         || frame.u8()? != 1
         || usize::try_from(frame.u32_le()?).ok()? != body_count.checked_mul(2)?
     {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local geometry from source-selected outer `DataBloc` fields.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -42,7 +44,7 @@ pub(super) fn integer(entity: &CatiaEntityRecord, schema_index: u32) -> Option<i
         value_header(payload, 0x1cc0)?;
         let value = match payload.u8()? {
             0x80 => payload.i32_le()?,
-            code @ 0x81..=0xd0 => i32::from(code - 0x81),
+            code @ 0x81..=0xd0 => i32::from(code.checked_sub(0x81)?),
             _ => return None,
         };
         (payload.u8()? == 0xfe).then_some(value)
@@ -113,7 +115,7 @@ fn selected<T>(
                 if let Some([size, 0x84]) = inline.array::<2>() {
                     if (0xe8..=0xef).contains(&size) {
                         inline
-                            .skip(usize::from(size - 0xe7))
+                            .skip(usize::from(size.checked_sub(0xe7).ok_or(MalformedField)?))
                             .ok_or(MalformedField)?;
                         payload = inline;
                         field_start = false;
@@ -159,7 +161,7 @@ fn compact_counter(payload: &mut View<'_>) -> Option<()> {
 
 fn packet<const N: usize>(payload: &mut View<'_>, value_type: u16, layout: u8) -> Option<[f64; N]> {
     value_header(payload, value_type)?;
-    if payload.u8()? != 0x80 + layout || payload.u8()? != 0x81 {
+    if payload.u8()? != 0x80_u8.checked_add(layout)? || payload.u8()? != 0x81 {
         return None;
     }
     let mut values = [0.0; N];

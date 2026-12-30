@@ -171,20 +171,29 @@ pub(super) fn attribute(
             .colon(IdentityKey::encode_segment(property.name)),
     );
     let tag = format!("{}:{}", statement.family, property.kind);
-    let text = statement
+    let mut text = 0_usize;
+    for value in &statement.values {
+        if let AttributeValue::String(s) | AttributeValue::Reference(s) = value {
+            text = text
+                .checked_add(s.len())
+                .ok_or_else(|| CodecError::malformed("saved property text length overflow"))?;
+        }
+    }
+    let records = statement
         .values
-        .iter()
-        .map(|value| match value {
-            AttributeValue::String(text) | AttributeValue::Reference(text) => text.len(),
-            _ => 0,
-        })
-        .sum::<usize>();
-    let records =
-        size_of::<SourceAttribute>() + statement.values.len() * size_of::<AttributeValue>();
-    ctx.retain_bytes(
-        u64_from_index(id.as_str().len() + tag.len() + statement.name.len() + text + records),
-        "retain saved property",
-    )?;
+        .len()
+        .checked_mul(size_of::<AttributeValue>())
+        .and_then(|values| size_of::<SourceAttribute>().checked_add(values))
+        .ok_or_else(|| CodecError::malformed("saved property record size overflow"))?;
+    let total = id
+        .as_str()
+        .len()
+        .checked_add(tag.len())
+        .and_then(|n| n.checked_add(statement.name.len()))
+        .and_then(|n| n.checked_add(text))
+        .and_then(|n| n.checked_add(records))
+        .ok_or_else(|| CodecError::malformed("saved property total size overflow"))?;
+    ctx.retain_bytes(u64_from_index(total), "retain saved property")?;
     ctx.charge_entities(1, "admit saved property")?;
     crate::annotations::note(
         annotations,

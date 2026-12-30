@@ -236,7 +236,7 @@ pub(super) fn stored_scale(
     let text = stored.trim();
     let (sign, number) =
         if let Some((_, rest)) = crate::history::literals::strip_dimension_sign(text) {
-            (&text[..text.len() - rest.len()], rest)
+            (text.strip_suffix(rest).unwrap_or(""), rest)
         } else {
             ("", text)
         };

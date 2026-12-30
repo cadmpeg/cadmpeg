@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::chamfer_specification::chamfer_specification;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
@@ -217,24 +218,25 @@ fn set_list(
         3 => DesignChamferCornerType::Blend,
         _ => return None,
     };
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     cursor = zero_run_end(frame, cursor, zero_bytes)?;
     let flag = match *frame.get(cursor)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    cursor += 1;
+    cursor = cursor.checked_add(1)?;
     let entry_count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    if usize::try_from(entry_count).ok()? > frame.len() / ENTRY_LEN {
+    cursor = cursor.checked_add(4)?;
+    if usize::try_from(entry_count).ok()? > frame.len().checked_div(ENTRY_LEN)? {
         return None;
     }
     let mut entry_sets = Vec::new();
     let mut entry_keys = Vec::new();
     let mut previous_key = 0;
     for _ in 0..entry_count {
-        let [set_number, 0] = *frame.get(cursor + 8..cursor + ENTRY_LEN)? else {
+        let [set_number, 0] = *frame.get(cursor.checked_add(8)?..cursor.checked_add(ENTRY_LEN)?)?
+        else {
             return None;
         };
         let key = View::u64_le_at(frame, cursor)?;
@@ -244,7 +246,7 @@ fn set_list(
         previous_key = key;
         entry_keys.push(key);
         entry_sets.push(u32::from(set_number));
-        cursor += ENTRY_LEN;
+        cursor = cursor.checked_add(ENTRY_LEN)?;
     }
     let mut view = View::over_retained(frame);
     view.seek(cursor)?;
@@ -322,7 +324,7 @@ fn chamfer_set(
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.seek(start.checked_add(head::ZERO_RUN_10)?)?;
     let mut members = Members(view);
-    members.zeros(head::TANGENT_CHAIN - head::ZERO_RUN_10)?;
+    members.zeros(head::TANGENT_CHAIN.checked_sub(head::ZERO_RUN_10)?)?;
     let tangent_chain = members.flag()?;
     let distance_reversed = if layout.reversal_byte {
         Some(members.flag()?)

@@ -47,6 +47,9 @@ pub(crate) fn single_side(side: f64) -> Result<bool, String> {
     }
 }
 
+/// The bytes of a slot before its identifier (§6.1).
+pub(crate) const SLOT_HEADER_LEN: usize = 8;
+
 pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
     View::u32_le_at(bytes, at) == Some(TAG_ONE)
         && at

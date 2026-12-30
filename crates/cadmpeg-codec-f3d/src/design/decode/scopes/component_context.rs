@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The component whose feature list names a record: the paired record names an
 //! owner collection, and the context before that collection names the component.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -74,9 +75,10 @@ pub(super) fn context_owner(
     .find_map(|(width, tail)| {
         let typed = width == TYPED_LOCAL_REFERENCE_LEN;
         let at = paired
-            .checked_sub(2 * width)
+            .checked_sub(2_usize.checked_mul(width)?)
             .filter(|at| *at > context_at)?;
-        local_reference_target(bytes, at + width, typed).filter(|companion| *companion != 0)?;
+        local_reference_target(bytes, at.checked_add(width)?, typed)
+            .filter(|companion| *companion != 0)?;
         let collection = local_reference_target(bytes, at, typed)?;
         is(collection, OWNER_TYPE).then_some((collection, tail))
     })?;

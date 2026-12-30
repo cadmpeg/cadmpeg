@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container IR bootstrap and model-entity assembly.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -875,7 +876,8 @@ pub(in super::super) fn build_ir(
             &mut ir,
             &mut transfer_losses,
             |ir, losses| {
-                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
+                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)?;
+                super::super::metadata::transfer_parameters(ctx, scan, ir, losses)
             },
         )?;
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;

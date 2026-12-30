@@ -1,5 +1,7 @@
 //! The patch of a spatial sketch's records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::design_read::DesignRead;
 use crate::resolved_features::markers::marker_spatial_coordinate_offset;
@@ -54,18 +56,26 @@ pub(super) fn patch_spatial_sketch(
     stage_spatial_sketch(read, id, native, &mut writes)?;
     for (lane, offset, coordinates) in writes {
         let payload = &mut native.feature_input_lanes[lane].native_payload;
-        write_coordinates(payload, offset, coordinates);
+        write_coordinates(payload, offset, coordinates)?;
     }
     Ok(())
 }
 
-fn write_coordinates(payload: &mut [u8], offset: usize, coordinates: [f64; 3]) {
-    for (slot, value) in payload[offset..offset + 24]
-        .chunks_exact_mut(8)
-        .zip(coordinates)
-    {
-        slot.copy_from_slice(&value.to_le_bytes());
+fn write_coordinates(
+    payload: &mut [u8],
+    offset: usize,
+    coordinates: [f64; 3],
+) -> Result<(), CodecError> {
+    let end = offset
+        .checked_add(24)
+        .ok_or_else(|| CodecError::Malformed("spatial sketch coordinate offset overflow".into()))?;
+    let slot = payload.get_mut(offset..end).ok_or_else(|| {
+        CodecError::Malformed("spatial sketch coordinate field exceeds lane payload".into())
+    })?;
+    for (chunk, value) in slot.chunks_exact_mut(8).zip(coordinates) {
+        chunk.copy_from_slice(&value.to_le_bytes());
     }
+    Ok(())
 }
 
 fn stage_spatial_sketch(
@@ -196,7 +206,12 @@ fn stage_spatial_sketch(
                 | SpatialSketchGeometryDefinition::UnreadSpline
         )
     });
-    if entities.len() != line_entities.len() + point_entities.len() + arcs.count() {
+    if line_entities
+        .len()
+        .checked_add(point_entities.len())
+        .and_then(|count| count.checked_add(arcs.count()))
+        .is_none_or(|total| entities.len() != total)
+    {
         return Err(cadmpeg_core::CodecError::NotImplemented(format!(
             "SLDPRT spatial sketch {} supports retained point and line geometry only",
             sketch.id.as_str()
@@ -210,31 +225,33 @@ fn stage_spatial_sketch(
     if native_line_entities.is_empty() {
         return Ok(());
     }
-    let candidates = native
-        .feature_input_lanes
-        .iter()
-        .enumerate()
-        .filter(|(_, lane)| sketch.native_ref.as_deref().is_none_or(|id| id == lane.id))
-        .filter_map(|(lane_index, lane)| {
-            let span = FeatureObjects::new(&native.feature_histories, lane).span(record)?;
-            let object_start = span.start;
-            let offsets = spatial_vertex_offsets(&lane.native_payload[span]);
-            if native_line_entities
-                .len()
-                .checked_mul(2)
-                .is_none_or(|expected| offsets.len() != expected)
-            {
-                return None;
-            }
-            Some((
-                lane_index,
-                offsets
-                    .into_iter()
-                    .map(|offset| object_start + offset)
-                    .collect::<Vec<_>>(),
-            ))
-        })
-        .collect::<Vec<_>>();
+    let mut candidates = Vec::new();
+    for (lane_index, lane) in native.feature_input_lanes.iter().enumerate() {
+        if sketch.native_ref.as_deref().is_some_and(|id| id != lane.id) {
+            continue;
+        }
+        let Some(span) = FeatureObjects::new(&native.feature_histories, lane).span(record) else {
+            continue;
+        };
+        let object_start = span.start;
+        let offsets = spatial_vertex_offsets(&lane.native_payload[span]);
+        if native_line_entities
+            .len()
+            .checked_mul(2)
+            .is_none_or(|expected| offsets.len() != expected)
+        {
+            continue;
+        }
+        let absolute = offsets
+            .into_iter()
+            .map(|offset| {
+                object_start.checked_add(offset).ok_or_else(|| {
+                    CodecError::Malformed("spatial sketch vertex offset overflow".into())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        candidates.push((lane_index, absolute));
+    }
     let [(lane_index, offsets)] = candidates.as_slice() else {
         return Err(cadmpeg_core::CodecError::NotImplemented(format!(
             "SLDPRT spatial sketch {} does not resolve to one feature object with two vertices per line",
@@ -260,7 +277,12 @@ fn stage_spatial_sketch(
 }
 
 fn spatial_vertex_coordinate_offset(payload: &[u8], offset: usize) -> Result<usize, CodecError> {
-    let bytes = payload.get(offset..offset + 69).ok_or_else(|| {
+    let end = offset.checked_add(69).ok_or_else(|| {
+        cadmpeg_core::CodecError::Malformed(
+            "SLDPRT spatial vertex record offset overflows address space".into(),
+        )
+    })?;
+    let bytes = payload.get(offset..end).ok_or_else(|| {
         cadmpeg_core::CodecError::Malformed(
             "SLDPRT spatial vertex record lies outside its feature-input lane".into(),
         )
@@ -272,7 +294,11 @@ fn spatial_vertex_coordinate_offset(payload: &[u8], offset: usize) -> Result<usi
             "SLDPRT spatial vertex record changed shape".into(),
         ));
     }
-    Ok(offset + 45)
+    offset.checked_add(45).ok_or_else(|| {
+        cadmpeg_core::CodecError::Malformed(
+            "SLDPRT spatial vertex coordinate offset overflows address space".into(),
+        )
+    })
 }
 
 fn spatial_point_native_coordinates(point: Point3) -> Result<[f64; 3], cadmpeg_core::CodecError> {

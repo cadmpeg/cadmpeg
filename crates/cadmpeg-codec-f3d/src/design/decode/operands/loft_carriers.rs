@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy loft body carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::construction_groups::take_record_reference;
 use super::face_sources::OperandHeaderIndex;
@@ -94,54 +95,58 @@ pub(super) fn parse_loft_legacy_body_carrier(
     .into_iter()
     .find(|&length| pair_matches(length))?;
     let three_flags = frame_length == legacy_loft_three::LEN;
-    let common = start
-        + if three_flags {
-            legacy_loft_three::COMMON_PREFIX
-        } else if frame_length == legacy_loft_tail::LEN {
-            legacy_loft_tail::COMMON_PREFIX
-        } else {
-            legacy_loft::INDEXED_HEADER
-        };
+    let common = start.checked_add(if three_flags {
+        legacy_loft_three::COMMON_PREFIX
+    } else if frame_length == legacy_loft_tail::LEN {
+        legacy_loft_tail::COMMON_PREFIX
+    } else {
+        legacy_loft::INDEXED_HEADER
+    })?;
+    let owner_scope_at = common.checked_add(legacy_loft::OWNER_SCOPE_RECORD_INDEX)?;
+    let member_count_at = common.checked_add(legacy_loft::MEMBER_COUNT)?;
     if indexed_record_header_at(bytes, common)
         .is_none_or(|parsed| parsed.record_index != header.record_index)
-        || bytes.get(common + legacy_loft::ZERO_RUN_10..common + legacy_loft::PRESENCE)? != [0; 10]
-        || bytes.get(common + legacy_loft::PRESENCE)? != &1
-        || View::u32_le_at(bytes, common + legacy_loft::OWNER_SCOPE_RECORD_INDEX)?
-            != scope.record_index
-        || bytes.get(common + legacy_loft::ZERO_RUN_6..common + legacy_loft::MEMBER_COUNT)?
-            != [0; 6]
-        || View::u32_le_at(bytes, common + legacy_loft::MEMBER_COUNT)? != 1
+        || bytes.get(
+            common.checked_add(legacy_loft::ZERO_RUN_10)?
+                ..common.checked_add(legacy_loft::PRESENCE)?,
+        )? != [0; 10]
+        || bytes.get(common.checked_add(legacy_loft::PRESENCE)?)? != &1
+        || View::u32_le_at(bytes, owner_scope_at)? != scope.record_index
+        || bytes.get(common.checked_add(legacy_loft::ZERO_RUN_6)?..member_count_at)? != [0; 6]
+        || View::u32_le_at(bytes, member_count_at)? != 1
     {
         return None;
     }
     let mut cursor = common.checked_add(legacy_loft::MEMBER_REFERENCE)?;
     let member_offset = cursor;
     let (member, _) = take_record_reference(bytes, &mut cursor)?;
-    if cursor != common.checked_add(legacy_loft::OPAQUE_INDEX)? {
+    let opaque_index_at = common.checked_add(legacy_loft::OPAQUE_INDEX)?;
+    if cursor != opaque_index_at {
         return None;
     }
     let opaque_index = u8::try_from(View::u32_le_at(bytes, cursor)?)
         .ok()
         .and_then(std::num::NonZeroU8::new)?;
-    let opaque_scalar = cadmpeg_ir::scalar::FiniteReal::new(View::f64_le_at(
-        bytes,
-        common + legacy_loft::OPAQUE_SCALAR,
-    )?)?;
-    let repeated_opaque_index =
-        View::u32_le_at(bytes, common + legacy_loft::REPEATED_OPAQUE_INDEX)?;
+    let opaque_scalar_at = common.checked_add(legacy_loft::OPAQUE_SCALAR)?;
+    let opaque_scalar =
+        cadmpeg_ir::scalar::FiniteReal::new(View::f64_le_at(bytes, opaque_scalar_at)?)?;
+    let repeated_opaque_index_at = common.checked_add(legacy_loft::REPEATED_OPAQUE_INDEX)?;
+    let repeated_opaque_index = View::u32_le_at(bytes, repeated_opaque_index_at)?;
     if repeated_opaque_index != u32::from(opaque_index.get()) {
         return None;
     }
-    cursor = common.checked_add(legacy_loft::NEXT_NEXT_REFERENCE)?;
+    let next_next_reference_at = common.checked_add(legacy_loft::NEXT_NEXT_REFERENCE)?;
+    cursor = next_next_reference_at;
     let (next_next_record_index, _) = take_record_reference(bytes, &mut cursor)?;
-    if next_next_record_index != header.record_index.checked_add(2)?
-        || cursor != common.checked_add(legacy_loft::FLAGS)?
-    {
+    let flags_at = common.checked_add(legacy_loft::FLAGS)?;
+    if next_next_record_index != header.record_index.checked_add(2)? || cursor != flags_at {
         return None;
     }
     let (next_offset, tail_zero, tail_reference) = if three_flags {
-        if bytes.get(start + legacy_loft_three::FLAGS..start + legacy_loft_three::NEXT_REFERENCE)?
-            != [1, 0, 0]
+        if bytes.get(
+            start.checked_add(legacy_loft_three::FLAGS)?
+                ..start.checked_add(legacy_loft_three::NEXT_REFERENCE)?,
+        )? != [1, 0, 0]
         {
             return None;
         }
@@ -151,7 +156,7 @@ pub(super) fn parse_loft_legacy_body_carrier(
             Some(legacy_loft_three::TRAILING_SCOPE_REFERENCE),
         )
     } else {
-        if bytes.get(common + legacy_loft::FLAGS..common + legacy_loft::NEXT_REFERENCE)? != [0, 0] {
+        if bytes.get(flags_at..common.checked_add(legacy_loft::NEXT_REFERENCE)?)? != [0, 0] {
             return None;
         }
         (
@@ -195,23 +200,18 @@ pub(super) fn parse_loft_legacy_body_carrier(
         record_index: header.record_index,
         byte_offset: header.byte_offset,
         class_tag: header.class_tag.clone(),
-        owner_scope_record_index_offset: u64::try_from(
-            common + legacy_loft::OWNER_SCOPE_RECORD_INDEX,
-        )
-        .ok()?,
+        owner_scope_record_index_offset: u64::try_from(owner_scope_at).ok()?,
         member,
         member_offset: u64::try_from(member_offset).ok()?,
-        member_count_offset: u64::try_from(common + legacy_loft::MEMBER_COUNT).ok()?,
+        member_count_offset: u64::try_from(member_count_at).ok()?,
         opaque_index,
-        opaque_index_offset: u64::try_from(common + legacy_loft::OPAQUE_INDEX).ok()?,
+        opaque_index_offset: u64::try_from(opaque_index_at).ok()?,
         opaque_scalar,
-        opaque_scalar_offset: u64::try_from(common + legacy_loft::OPAQUE_SCALAR).ok()?,
-        repeated_opaque_index_offset: u64::try_from(common + legacy_loft::REPEATED_OPAQUE_INDEX)
-            .ok()?,
+        opaque_scalar_offset: u64::try_from(opaque_scalar_at).ok()?,
+        repeated_opaque_index_offset: u64::try_from(repeated_opaque_index_at).ok()?,
         next_next_record_index,
-        next_next_reference_offset: u64::try_from(common + legacy_loft::NEXT_NEXT_REFERENCE)
-            .ok()?,
-        flags_offset: u64::try_from(common + legacy_loft::FLAGS).ok()?,
+        next_next_reference_offset: u64::try_from(next_next_reference_at).ok()?,
+        flags_offset: u64::try_from(flags_at).ok()?,
         next_record_index,
         next_reference_offset: u64::try_from(next_offset).ok()?,
         trailing_scope_reference_offset,

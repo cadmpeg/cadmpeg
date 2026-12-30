@@ -4,6 +4,8 @@
 //! records in Fusion's creation order after the roster, the `SketchesRoot`
 //! node, and the sketch collection that lists the sketches.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod dimensions;
 
 use std::collections::HashMap;
@@ -278,22 +280,40 @@ pub(super) fn write(
     Ok(())
 }
 
+fn preceding_identities(sketches: &[PlannedSketch<'_>], sketch: usize) -> Result<u64, CodecError> {
+    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
+    sketches
+        .get(..sketch)
+        .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?
+        .iter()
+        .try_fold(0_u64, |sum, item| {
+            let points = u64::try_from(item.points.len()).map_err(|_| overflow())?;
+            let curves = u64::try_from(item.curves.len()).map_err(|_| overflow())?;
+            sum.checked_add(1)
+                .and_then(|next| next.checked_add(points))
+                .and_then(|next| next.checked_add(curves))
+                .ok_or_else(overflow)
+        })
+}
+
 pub(in crate::writer::generate::design) fn curve_identity(
     sketches: &[PlannedSketch<'_>],
     sketch: usize,
     curve: usize,
 ) -> Result<u64, CodecError> {
+    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
     let planned = sketches
         .get(sketch)
         .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?;
-    let before = sketches[..sketch]
-        .iter()
-        .map(|item| 1 + item.points.len() + item.curves.len())
-        .sum::<usize>();
-    u64::try_from(before + 1 + planned.points.len() + curve)
-        .ok()
-        .and_then(|offset| FIRST_IDENTITY.checked_add(offset))
-        .ok_or_else(|| CodecError::NotImplemented("sketch identity overflow".into()))
+    let before = preceding_identities(sketches, sketch)?;
+    let points = u64::try_from(planned.points.len()).map_err(|_| overflow())?;
+    let curve = u64::try_from(curve).map_err(|_| overflow())?;
+    FIRST_IDENTITY
+        .checked_add(before)
+        .and_then(|next| next.checked_add(1))
+        .and_then(|next| next.checked_add(points))
+        .and_then(|next| next.checked_add(curve))
+        .ok_or_else(overflow)
 }
 
 pub(super) fn point_identity(
@@ -301,16 +321,14 @@ pub(super) fn point_identity(
     sketch: usize,
     point: usize,
 ) -> Result<u64, CodecError> {
-    let before = sketches
-        .get(..sketch)
-        .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?
-        .iter()
-        .map(|item| 1 + item.points.len() + item.curves.len())
-        .sum::<usize>();
-    u64::try_from(before + 1 + point)
-        .ok()
-        .and_then(|offset| FIRST_IDENTITY.checked_add(offset))
-        .ok_or_else(|| CodecError::NotImplemented("sketch identity overflow".into()))
+    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
+    let before = preceding_identities(sketches, sketch)?;
+    let point = u64::try_from(point).map_err(|_| overflow())?;
+    FIRST_IDENTITY
+        .checked_add(before)
+        .and_then(|next| next.checked_add(1))
+        .and_then(|next| next.checked_add(point))
+        .ok_or_else(overflow)
 }
 
 /// The relation record class: only a tangency with an endpoint branch uses the
@@ -385,10 +403,12 @@ impl Item<'_> {
         }
         self.container(out)?;
         self.frame(out)?;
-        let mut next = || {
+        let mut next = || -> Result<u64, CodecError> {
             let value = identity;
-            identity += 1;
-            value
+            identity = identity
+                .checked_add(1)
+                .ok_or_else(|| CodecError::NotImplemented("sketch identity overflow".into()))?;
+            Ok(value)
         };
         let [record, companion] = self.records.origin;
         self.point(
@@ -397,7 +417,7 @@ impl Item<'_> {
                 record,
                 companion,
                 at: [0.0, 0.0],
-                identity: next(),
+                identity: next()?,
                 origin: true,
             },
             &[],
@@ -427,14 +447,14 @@ impl Item<'_> {
                     record: *record,
                     companion: *companion,
                     at: *at,
-                    identity: next(),
+                    identity: next()?,
                     origin: false,
                 },
                 &curves[index],
             )?;
         }
         for (curve, record) in self.planned.curves.iter().zip(&self.records.curves) {
-            self.curve(out, curve, *record, next())?;
+            self.curve(out, curve, *record, next()?)?;
         }
         let ordinals = self.relations(out)?;
         self.scope(out)?;
@@ -554,7 +574,9 @@ impl Item<'_> {
 
     fn entity(&self) -> Result<u64, CodecError> {
         Ok(match self.planned.support {
-            Support::Origin(plane) => u64::from(ORIGIN_PLANES + plane.ordinal()),
+            Support::Origin(plane) => u64::from(ORIGIN_PLANES)
+                .checked_add(u64::from(plane.ordinal()))
+                .ok_or_else(|| CodecError::NotImplemented("origin plane record overflow".into()))?,
             Support::Construction(index) => u64::from(self.plane(index)?.1.entity),
         })
     }
@@ -649,14 +671,15 @@ impl Item<'_> {
                 _ => None,
             };
             let row = relation_row(relation.kind);
-            let members = ascending
-                .iter()
-                .map(|member| {
-                    let ordinal = named.entry(*member).or_insert(0);
-                    *ordinal += 1;
-                    (*member, *ordinal - 1)
-                })
-                .collect::<Vec<_>>();
+            let mut members = Vec::with_capacity(ascending.len());
+            for member in &ascending {
+                let slot = named.entry(*member).or_insert(0_u32);
+                let current = *slot;
+                *slot = current.checked_add(1).ok_or_else(|| {
+                    CodecError::NotImplemented("relation ordinal overflow".into())
+                })?;
+                members.push((*member, current));
+            }
             out.sketch_relation(&SketchRelationShape {
                 class: &self.ctx.class(row.guid)?,
                 record: *record,
@@ -684,6 +707,10 @@ impl Item<'_> {
         for owner in &owners {
             out.reference(*owner);
         }
+        let reference_count = owners
+            .len()
+            .checked_add(2)
+            .ok_or_else(|| CodecError::NotImplemented("Design run exceeds u32".into()))?;
         out.byte(1)
             .u32(0)
             .reference(records.container)
@@ -693,7 +720,7 @@ impl Item<'_> {
             .u32(0)
             .lp_utf16(NULL_GUID)?
             .zeros(3)
-            .u32(count(2 + owners.len())?)
+            .u32(count(reference_count)?)
             .reference(records.path)
             .reference(records.placement);
         for owner in &owners {

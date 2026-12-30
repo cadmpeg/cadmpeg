@@ -32554,7 +32554,7 @@ anchor = "two limit owners, owner-local ordinals 4 and 5, at offsets 530 and 541
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_frames.rs"
-contains = "let run = start + 526;"
+contains = "let run = start.checked_add(526)?;"
 note = "The run starts at scope offset 526."
 
 [[record]]

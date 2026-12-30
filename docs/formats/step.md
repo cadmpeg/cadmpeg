@@ -4715,3 +4715,149 @@ PMI targets) into the `step` native `design_recipes` arena.
 - Standalone AP242 validation registers `design_recipe_separation` to validate
   received Part 21 bytes directly against the declared edition without a source
   sidecar.
+
+### Configuration control, effectivity, and governance links
+
+The reader decodes AP242 product revisions, configuration items/designs,
+serial-numbered effectivities, occurrence transforms, revision-scoped bore
+tolerances, document and executed-inspection bindings, scoped security
+classifications, delivery manifests and `SIGNATURE;` byte ranges, interface
+connector version graphs, person qualification assignments, scoped approvals,
+and risk consequences into the `step` native `configuration_control` arena.
+
+- Product, version, view, configuration, occurrence, and physical item
+  identities remain strictly distinct. Supplied release statuses are carried
+  verbatim without fabricating approvals.
+- Explicit serial-number resolution picks a single revision when exactly one
+  effectivity interval matches, preserves every definition when no selection is
+  made, and reports `configuration.effectivity-ambiguous` or
+  `configuration.missing-target` on overlapping intervals, removed effectivity
+  references, or unknown revision targets without silently choosing the latest
+  revision.
+- Occurrence-scoped edits update only the target occurrence transform without
+  moving siblings or reassigning revision-bound documents, inspections, or
+  approvals.
+- Security classifications preserve occurrence-specific versus product-wide
+  scopes and keep omitted responsible roles visible via
+  `configuration.missing-responsible-role` (and scope narrowing via
+  `configuration.scope-lost`).
+- Delivery package verification checks only caller-supplied member bytes,
+  retains expected digests when files change or go missing
+  (`configuration.delivery-unverified`), preserves source `SIGNATURE;` byte
+  ranges, and keeps caller trust verdicts `indeterminate` rather than marking
+  edited derivatives verified.
+- Interface connector `design`, `planned`, and `realized` versions validate
+  directed links and the same-product constraint even under identical port
+  labels and positions (`configuration.interface-product-mismatch`).
+- E4 qualification assignments stay separate from signers and report exchanged
+  or dangling person links (`configuration.qualification-changed`,
+  `configuration.missing-target`) without matching by display label.
+- Approval assignments preserve role, decision, actor, date, and exact target
+  action, flagging `ACTION_METHOD` substituted for `EXECUTED_ACTION` via
+  `configuration.approval-wrong-target-type`.
+- Risk consequences preserve formation-specific versus product-wide scopes,
+  keep derived dispositions `pending`, and never widen scope when an owner is
+  dropped (`configuration.risk-scope-violation`,
+  `configuration.missing-responsible-role`).
+- Exporting earlier targets that lack applied configuration assignments or E4
+  governance links emits `configuration.schema-unavailable`, decoding them
+  under an earlier declared schema emits `configuration.schema-mismatch`, and
+  `StepWriteOptions::configuration_control_policy` set to
+  `ConfigurationControlExportPolicy::RefuseLossy` refuses lossy export.
+- Standalone AP242 validation registers
+  `configuration_control_and_effectivity` to validate received Part 21 bytes
+  directly against the declared edition without a source sidecar.
+
+### Assembly constraints, kinematic joint frames, and motion
+
+The reader decodes AP242 assembly mating constraints
+(`ASSEMBLY_GEOMETRIC_CONSTRAINT`,
+`SURFACE_DISTANCE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`PARALLEL_ASSEMBLY_CONSTRAINT`, `PERPENDICULAR_ASSEMBLY_CONSTRAINT`,
+`COAXIAL_ASSEMBLY_CONSTRAINT`, `INCIDENCE_ASSEMBLY_CONSTRAINT`,
+`ANGLE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION`,
+`FIXED_CONSTITUENT_ASSEMBLY_CONSTRAINT`), kinematic structures and links
+(`KINEMATIC_LINK`, `KINEMATIC_JOINT`, `REVOLUTE_PAIR*`, `PRISMATIC_PAIR*`,
+`CYLINDRICAL_PAIR*`, `SPHERICAL_PAIR*`, `PLANAR_PAIR*`, `UNIVERSAL_PAIR*`,
+`SCREW_PAIR*`, `GEAR_PAIR*`, `RACK_AND_PINION_PAIR*`,
+`LOW_ORDER_KINEMATIC_PAIR_WITH_MOTION_COUPLING`, `HIGH_ORDER_KINEMATIC_PAIR`,
+`FULLY_CONSTRAINED_PAIR`, `KINEMATIC_LOOP`), named/sampled poses
+(`MECHANISM_STATE_REPRESENTATION`), and time-indexed motion trajectories
+(`LINK_MOTION_RELATIONSHIP`, `INTERPOLATED_CONFIGURATION_SEQUENCE`) into the
+`step` native `kinematics` arena (populated only when material kinematic,
+constraint, pose, motion, or actuation entities are present).
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 or XML physical record order. No general constraint solver is required.
+- Joint attachment frames (`pair_placement_in_first_link`,
+  `pair_placement_in_second_link`), positive sense, explicit units (degrees,
+  radians, mm, m, inches), travel limits, couplings, contact geometry, and
+  closed loops are preserved alongside reference configuration values kept
+  strictly separate from sampled/named poses.
+- Editing an occurrence placement preserves joint definitions and sampled poses
+  separately. Missing joint endpoints (`kinematics.missing-endpoint`), unknown
+  or incompatible units (`kinematics.unknown-unit`), and unsupported couplings
+  (`kinematics.unsupported-coupling`) report the exact affected path and
+  restriction while keeping unambiguous static occurrence placements usable.
+- ISO 10303-4442 Domain Model XML actuation validation distinguishes
+  `Dm1To2` (`Name` optional on `ActuatedPair`), `Dm3To4` (`Name` required
+  before axis elements), and `Dm5` (`ActuatedDirection` with
+  `ActuationAlongOrAroundAxis`, `Direction`, `Name`), rejects invalid axes such
+  as `Ux` in all families, keeps `Absent` distinct from explicit `unactuated`,
+  never infers axes from record order, and flags rotation/translation swaps via
+  `kinematics.actuation-semantic-mismatch` even when XML schema validation
+  passes.
+- Additional loss codes cover `kinematics.unsupported-actuation`,
+  `kinematics.motion-unrepresentable`, `kinematics.loop-unresolved`,
+  `kinematics.constraint-incomplete`, `kinematics.schema-unavailable`, and
+  `kinematics.schema-mismatch`.
+- Exporting kinematics to older targets lacking AP242 kinematics (`AP203`,
+  `AP214`) emits `kinematics.schema-unavailable` naming every unrepresentable
+  link; `StepWriteOptions::kinematics_policy` set to
+  `KinematicsExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `kinematic_and_assembly_constraints` to
+  validate received Part 21 bytes directly against declared AP242 editions
+  without a source sidecar.
+
+### Electrical wire harness exchange
+
+The reader decodes AP242 electrical wire harness structures (reused connector
+definitions and placed occurrences with local frames and occurrence paths,
+per-occurrence contact/pin instances, physical route nodes and segments such as
+shared trunks and straight branches, ordered wire route sequences, separately
+stored supplied cut lengths, and groupings for bundles, harness assemblies,
+sleeves, protections, clamps, and clips) into the `step` native `harness` arena
+(populated only when explicit harness entities or `cadmpeg.harness.v1:`
+metadata items are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  each wire's ordered `route_segment_ids` traversal sequence and duplicate
+  contact local IDs so ambiguity can be diagnosed explicitly.
+- Reordering connector occurrences leaves all wire endpoint associations and
+  canonical decode results intact.
+- Moving a wire branch endpoint along its last straight segment updates the
+  segment geometry and computed geometric route length while preserving the
+  separately stored supplied cut length (`supplied_cut_length_mm`) without
+  overwriting or conflating the two values. Valid positive slack is preserved;
+  a supplied cut length shorter than the computed route length emits
+  `harness.route-cut-length-diverged`.
+- Missing contact/pin endpoints emit `harness.unresolved-pin` and duplicate
+  contact local IDs emit `harness.duplicate-pin-id`, naming the exact affected
+  wire and endpoint while leaving unaffected wires resolved and usable.
+- Additional loss codes cover `harness.segment-missing`,
+  `harness.grouping-unrepresentable`, `harness.mapping-unsupported`,
+  `harness.schema-unavailable`, and `harness.schema-mismatch`.
+- Physical geometry, wire list, connectivity, and grouping are compared
+  independently so changes in one dimension do not mask equality or edits in
+  another.
+- A standalone AP242 Domain Model XML harness profile (`harness_xml.rs`)
+  explicitly declares and validates the ISO/TS 10303-4442 schema version
+  independently of the Part 21 profile.
+- Exporting harness records to older targets lacking AP242 harness support
+  (`AP203`, `AP214`) emits `harness.schema-unavailable` and
+  `harness.mapping-unsupported` notes naming every affected wire and route
+  segment; `StepWriteOptions::harness_policy` set to
+  `HarnessExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `electrical_wire_harness` to validate
+  received Part 21 bytes directly against declared AP242 editions without a
+  source sidecar.

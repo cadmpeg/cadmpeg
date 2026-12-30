@@ -3,6 +3,8 @@
 //! in the order the profile records store them (f3d.md §3.1, "Side-face
 //! walk", "Walk of a loop of lines" and "Profile with circular holes").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::regions::{Arrangement, FaceUse};
@@ -56,7 +58,6 @@ const ARC_ENDS_MEET: &str = "an arc of its profile has coincident ends";
 /// the curve written last; a loop that holds an arc takes the same rule,
 /// which f3d-open-items.md DR-883 leaves open.
 fn walk(mut entries: Vec<LoopEntry>, hole: bool) -> Vec<LoopEntry> {
-    let count = entries.len();
     let Some((position, last)) = entries
         .iter()
         .enumerate()
@@ -65,12 +66,14 @@ fn walk(mut entries: Vec<LoopEntry>, hole: bool) -> Vec<LoopEntry> {
     else {
         return entries;
     };
-    let first = match (hole, last.reversed) {
-        (false, false) | (true, true) => position,
-        (false, true) => (position + 1) % count,
-        (true, false) => (position + count - 1) % count,
-    };
-    entries.rotate_left(first);
+    entries.rotate_left(position);
+    if entries.len() > 1 {
+        match (hole, last.reversed) {
+            (false, false) | (true, true) => {}
+            (false, true) => entries.rotate_left(1),
+            (true, false) => entries.rotate_right(1),
+        }
+    }
     entries
 }
 

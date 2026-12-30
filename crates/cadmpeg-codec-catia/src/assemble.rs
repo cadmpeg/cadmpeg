@@ -5,6 +5,8 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 
@@ -580,18 +582,29 @@ pub(crate) struct TypedCounts {
 
 impl TypedCounts {
     pub(crate) fn record(&mut self, g: &SurfaceGeometry) {
-        match g {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => self.plane += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => self.cylinder += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => self.cone += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => self.sphere += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => self.torus += 1,
-            _ => {}
+        let slot = match g {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => &mut self.plane,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => &mut self.cylinder,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => &mut self.cone,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => &mut self.sphere,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => &mut self.torus,
+            _ => return,
+        };
+        if let Some(next) = slot.checked_add(1) {
+            *slot = next;
         }
     }
 
     pub(crate) fn total(&self) -> usize {
-        self.plane + self.cylinder + self.cone + self.sphere + self.torus
+        [
+            self.plane,
+            self.cylinder,
+            self.cone,
+            self.sphere,
+            self.torus,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -758,12 +771,16 @@ pub(crate) fn build_geometry_report(
             scan.census.fbb_face_rows, scan.census.fbb_runs,
         )));
     }
-    let withheld_face_rows = scan.census.fbb_face_rows
-        - scan
-            .census
-            .fbb_face_rows
-            .min(report_counts.admitted_standard_face_rows);
-    if topology_failure.is_none() && scan.census.fbb_runs > 1 && withheld_face_rows > 0 {
+    let withheld_face_rows = scan
+        .census
+        .fbb_face_rows
+        .checked_sub(report_counts.admitted_standard_face_rows)
+        .filter(|&count| count > 0);
+    if let (None, true, Some(withheld_face_rows)) = (
+        topology_failure,
+        scan.census.fbb_runs > 1,
+        withheld_face_rows,
+    ) {
         losses.push(CatiaLossCode::TopologyFbbRowsWithheld.note(format!(
             "{withheld_face_rows} candidate FBB face row(s) in {} marker group(s) were not \
              admitted to the standard topology population; only {} row(s) have a source-closed \
@@ -784,8 +801,8 @@ pub(crate) fn build_geometry_report(
         .total()
         .checked_add(plane_faces)
         .and_then(|decoded| analytic_record_count.checked_sub(decoded))
-        .unwrap_or(0);
-    if invalid_analytic > 0 {
+        .filter(|&count| count > 0);
+    if let Some(invalid_analytic) = invalid_analytic {
         losses.push(CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
             "{invalid_analytic} analytic surface record(s) had a non-finite or out-of-range \
              inline payload and were not decoded."
@@ -886,7 +903,10 @@ pub(crate) fn preserve_raw_payload(
     id: UnknownId,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     unknowns.push(retained_payload(ctx, annotations, scan, variant, id)?);
-    Ok(unknowns.len() - 1)
+    unknowns
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA unknown payload list is empty"))
 }
 
 pub(crate) fn link_payload_carriers(

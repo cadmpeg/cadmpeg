@@ -293,8 +293,8 @@ pub(crate) struct DisplayNumber {
 
 /// Half a unit in the last place of a number shown with `places` decimal places.
 pub(crate) fn half_unit(places: u32) -> Option<f64> {
-    let places = i32::try_from(places).ok()?;
-    Some(0.5 * 10f64.powi(-places))
+    let places = i32::try_from(places).ok()?.checked_neg()?;
+    Some(0.5 * 10f64.powi(places))
 }
 
 impl DisplayNumber {

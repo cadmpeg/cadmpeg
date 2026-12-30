@@ -1,4 +1,5 @@
 //! Sketch profile projection from marker and compact records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly::is_supplemental_config_lane;
 use super::bindings::history_metadata_ids;
@@ -304,6 +305,18 @@ impl ExactProfiles {
     ) -> Option<crate::carchive::reader::MeshSource> {
         sole::sole_in(&self.walks.get(lane)?.mesh_sources, |held| held.0 == object)
             .map(|held| held.1)
+    }
+
+    /// The parts of a structural member in `span` of the lane `lane`, in stream order.
+    pub(crate) fn member_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        let parts = self.slice(lane, |walk| &walk.member_parts);
+        let [first, last] =
+            [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
+        parts.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn lines(
@@ -919,6 +932,17 @@ impl ExactProfiles {
         let projections = self.slice(lane, |walk| &walk.projections);
         let index = projections.binary_search_by_key(&at, |projection| projection.at);
         projections.get(index.ok()?)
+    }
+
+    /// The one profile feature whose sketch the profile feature `name` reuses, in each of `lanes`
+    /// that states one.
+    pub(crate) fn reused_profile(&self, lanes: &[FeatureInputLane], name: &str) -> Option<&str> {
+        let stated = lanes.iter().flat_map(|lane| {
+            let reused = self.slice(&lane.id, |walk| &walk.reused_profiles).iter();
+            reused.filter(|(reuse, _)| reuse == name)
+        });
+        let bases = stated.map(|(_, base)| base.as_str());
+        sole::sole(bases.collect::<std::collections::BTreeSet<_>>())
     }
 
     /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
@@ -1644,10 +1668,13 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let end = objects.get(object_index + 1).map_or(
-                u64_from_index(lane.native_payload.len()),
-                |(offset, _, _)| *offset,
-            );
+            let end = object_index
+                .checked_add(1)
+                .and_then(|next| objects.get(next))
+                .map_or(
+                    u64_from_index(lane.native_payload.len()),
+                    |(offset, _, _)| *offset,
+                );
             let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
                 continue;
             };
@@ -1909,9 +1936,15 @@ fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
         return CompactLoop::Rejected;
     }
     let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
-        segments[index + 1..].iter().any(|&(c, d)| {
-            opposite(side(a, b, c).0, side(a, b, d).0) && opposite(side(c, d, a).0, side(c, d, b).0)
-        })
+        index
+            .checked_add(1)
+            .and_then(|next| segments.get(next..))
+            .is_some_and(|rest| {
+                rest.iter().any(|&(c, d)| {
+                    opposite(side(a, b, c).0, side(a, b, d).0)
+                        && opposite(side(c, d, a).0, side(c, d, b).0)
+                })
+            })
     });
     if crossing {
         CompactLoop::Crossing
@@ -2657,8 +2690,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Role::Sketch(Some(sketch))
                 }
             };
-            let end = objects
-                .get(object_index + 1)
+            let end = object_index
+                .checked_add(1)
+                .and_then(|next| objects.get(next))
                 .map_or(u64_from_index(lane.native_payload.len()), |(offset, _)| {
                     *offset
                 });
@@ -4115,7 +4149,15 @@ fn draw_rectangle(
         let Some(index) = sole(matching) else {
             continue;
         };
-        if let Ok(geometry) = line_geometry(endpoint, corners[(index + 2) % corners.len()]) {
+        let Some(opposite) = index
+            .checked_add(2)
+            .and_then(|n| n.checked_rem(corners.len()))
+            .and_then(|i| corners.get(i))
+            .copied()
+        else {
+            continue;
+        };
+        if let Ok(geometry) = line_geometry(endpoint, opposite) {
             entity.geometry = geometry;
         }
     }
@@ -4123,7 +4165,15 @@ fn draw_rectangle(
         let Ok(entity_id) = SketchEntityId::mint(format!("{id_prefix}:rectangle:{index}")) else {
             continue;
         };
-        let Ok(geometry) = line_geometry(*start, corners[(index + 1) % corners.len()]) else {
+        let Some(end) = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(corners.len()))
+            .and_then(|i| corners.get(i))
+            .copied()
+        else {
+            continue;
+        };
+        let Ok(geometry) = line_geometry(*start, end) else {
             continue;
         };
         projected.push(SketchEntity::new(entity_id, sketch.clone(), geometry));
@@ -4211,7 +4261,9 @@ fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, ske
 fn names_sketch(message: &str, sketch: &str) -> bool {
     message.match_indices(sketch).any(|(at, _)| {
         let before = message.get(..at).and_then(|head| head.chars().next_back());
-        let after = message.get(at + sketch.len()..);
+        let after = at
+            .checked_add(sketch.len())
+            .and_then(|end| message.get(end..));
         !before.is_some_and(continues_identity) && !after.is_some_and(name_continues)
     })
 }
@@ -4326,13 +4378,18 @@ pub(crate) fn project_sketch_block_profiles(
                 if explicit_children.as_ref().is_some_and(Option::is_none) {
                     continue;
                 }
+                let Some(after_profile) = profile_position.checked_add(1) else {
+                    continue;
+                };
                 let end = objects
                     .iter()
                     .enumerate()
-                    .skip(profile_position + 1)
+                    .skip(after_profile)
                     .find(|(_, (_, feature))| !is_sketch_block_object(feature))
                     .map_or(objects.len(), |(index, _)| index);
-                let intervening = &objects[profile_position + 1..end];
+                let Some(intervening) = objects.get(after_profile..end) else {
+                    continue;
+                };
                 if !super::component_paths::profile_owns_intervening_sketch_blocks(
                     native_profile,
                     intervening.iter().map(|(_, feature)| *feature),
@@ -5118,7 +5175,11 @@ fn legacy_config_hex_sketch(
         .enumerate()
     {
         let start = vertices[index];
-        let end = vertices[(index + 1) % vertices.len()];
+        let end = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(vertices.len()))
+            .and_then(|i| vertices.get(i))
+            .copied()?;
         let id = entity_id("profile", index)?;
         outer_profile.push(SketchEntityUse {
             entity: id.clone(),
@@ -5168,18 +5229,20 @@ fn legacy_config_collinear_sketch(
             return None;
         };
         let negative_offset = usize::try_from(negative_curve.offset()).ok()?;
-        if lane
-            .native_payload
-            .get(negative_offset + 56..negative_offset + 58)
+        if negative_offset
+            .checked_add(56)
+            .zip(negative_offset.checked_add(58))
+            .and_then(|(s, e)| lane.native_payload.get(s..e))
             != Some(&[0x1e, 0x00])
-            || lane
-                .native_payload
-                .get(negative_offset + 66..negative_offset + 74)
+            || negative_offset
+                .checked_add(66)
+                .zip(negative_offset.checked_add(74))
+                .and_then(|(s, e)| lane.native_payload.get(s..e))
                 != Some(&0.0f64.to_le_bytes())
         {
             return None;
         }
-        let negative_u = View::f64_le_at(&lane.native_payload, negative_offset + 58)?;
+        let negative_u = View::f64_le_at(&lane.native_payload, negative_offset.checked_add(58)?)?;
         if !negative_u.is_finite() || negative_u >= 0.0 {
             return None;
         }

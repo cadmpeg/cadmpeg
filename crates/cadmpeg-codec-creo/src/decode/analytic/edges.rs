@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge parameter ranges for lines, NURBS, and conics.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
@@ -783,7 +785,7 @@ fn lifted_angle(
     angular_tolerance: f64,
     angle_eps: f64,
 ) -> Option<f64> {
-    let base = bounds[0] + (theta - bounds[0]).rem_euclid(std::f64::consts::TAU);
+    let base = bounds[0] + f64::rem_euclid(theta - bounds[0], std::f64::consts::TAU);
     let mut selected: Option<f64> = None;
     for angle in [
         base - std::f64::consts::TAU,
@@ -821,7 +823,7 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
     let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
         return None;
     };
-    let positive_span = (last_angle - first_angle).rem_euclid(std::f64::consts::TAU);
+    let positive_span = f64::rem_euclid(last_angle - first_angle, std::f64::consts::TAU);
     (positive_span > tolerances.angle_eps
         && positive_span < std::f64::consts::TAU - tolerances.angle_eps)
         .then_some(())?;

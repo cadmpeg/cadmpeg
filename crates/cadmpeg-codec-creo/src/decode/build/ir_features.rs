@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-tree emission, dimension parameters, and expression coverage.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,23 +88,29 @@ fn listings(features: &FeatureScan) -> Vec<Listing<'_>> {
             operations.push(operation);
         }
     }
-    let mut followers = vec![Vec::new(); operations.len() + 1];
-    let mut reached = 0;
+    let mut leading = Vec::new();
+    let mut after: Vec<Vec<&FeatureRow>> = operations.iter().map(|_| Vec::new()).collect();
+    let mut reached: Option<usize> = None;
     let mut seen = BTreeSet::new();
     for row in &features.rows {
         if !seen.insert(row.feature_id) {
             continue;
         }
         match places.get(&row.feature_id) {
-            Some(place) => reached = reached.max(place + 1),
-            None => followers[reached].push(row),
+            Some(&place) => {
+                reached = Some(reached.map_or(place, |current| current.max(place)));
+            }
+            None => match reached {
+                None => leading.push(row),
+                Some(place) => after[place].push(row),
+            },
         }
     }
-    let mut operations = operations.into_iter();
     let mut listings = Vec::new();
-    for rows in followers {
+    listings.extend(leading.into_iter().map(Listing::Row));
+    for (operation, rows) in operations.into_iter().zip(after) {
+        listings.push(Listing::Operation(operation));
         listings.extend(rows.into_iter().map(Listing::Row));
-        listings.extend(operations.next().map(Listing::Operation));
     }
     listings
 }
@@ -150,7 +157,7 @@ pub(super) fn emit_model_features(
         admitted_ids.insert(id.clone());
         source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
     }
-    let mut geometry_generator_feature_count = 0;
+    let mut geometry_generator_feature_count = 0_usize;
     let mut refreshed = 0;
     let mut positions = BTreeMap::new();
     for generator in geometry_generator_features(scan) {
@@ -199,7 +206,11 @@ pub(super) fn emit_model_features(
         };
         admitted_ids.insert(id.clone());
         source_carriers.admit_feature(FeatureRecord::new(id, operation));
-        geometry_generator_feature_count += 1;
+        geometry_generator_feature_count = geometry_generator_feature_count
+            .checked_add(1_usize)
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("geometry generator feature count overflows")
+            })?;
     }
     if refreshed < source_carriers.features().len() {
         if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), refreshed)
@@ -234,7 +245,7 @@ pub(super) fn emit_model_features(
             Listing::Row(_) => {}
         }
         if FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), before)
-            || position + 1 == listing_count
+            || position.checked_add(1_usize) == Some(listing_count)
         {
             refreshed = 0;
         }
@@ -690,12 +701,23 @@ pub(super) fn finish_feature_transfers(
             .iter()
             .filter_map(|definition| definition.dimensions.as_ref())
             .flat_map(|table| &table.rows)
-            .fold((0usize, 0usize), |(decoded, resolved), dimension| {
-                (
-                    decoded + 1,
-                    resolved + usize::from(dimension.value.resolved().is_some()),
-                )
-            });
+            .try_fold(
+                (0_usize, 0_usize),
+                |(decoded, resolved), dimension| -> Result<_, cadmpeg_core::CodecError> {
+                    Ok((
+                        decoded.checked_add(1_usize).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("decoded dimension count overflows")
+                        })?,
+                        resolved
+                            .checked_add(usize::from(dimension.value.resolved().is_some()))
+                            .ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "resolved dimension count overflows",
+                                )
+                            })?,
+                    ))
+                },
+            )?;
         coverage.record(
             crate::coverage::DECODED_FEATURE_DIMENSION_COUNT,
             decoded_dimension_count,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain placement construction members by semantic type registration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;

@@ -1279,3 +1279,181 @@ pub(super) fn check_design_recipe_separation(
         }
     }
 }
+
+/// Edition-scoped standalone validation for configuration control,
+/// serial-number effectivity, scoped access classifications, delivery
+/// integrity, interface connector version links, person qualifications,
+/// approval target scopes, and risk consequences (`#5567`).
+pub(super) fn check_configuration_control_and_effectivity(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "configuration_control_and_effectivity";
+    let decoded = crate::reader::configuration_control::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "CONFIGURATION_CONTROL",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no configuration-control instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.has_e4_governance_links() && edition != Ap242Edition::E4 {
+            out.emit(
+                rule,
+                format!("CONFIGURATION_CONTROL({})", record.scope),
+                RuleOutcome::Fail,
+                format!(
+                    "E4 governance links are not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("CONFIGURATION_CONTROL({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} version(s), {} effectivity(ies), {} occurrence(s), {} classification(s), {} interface link(s), {} qualification(s), {} approval(s), {} risk(s) pass {}",
+                    record.versions.len(),
+                    record.effectivities.len(),
+                    record.occurrences.len(),
+                    record.security_classifications.len(),
+                    record.interface_links.len(),
+                    record.qualification_assignments.len(),
+                    record.approvals.len(),
+                    record.risk_assessments.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    record.scope.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 assembly constraints,
+/// kinematic links, joint frames, units, couplings, loops, poses, and motion (`#5568`).
+pub(super) fn check_kinematic_and_assembly_constraints(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "kinematic_and_assembly_constraints";
+    let decoded = crate::reader::kinematics::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "KINEMATICS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no kinematic or assembly constraint instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("KINEMATICS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} link(s), {} joint(s), {} loop(s), {} constraint(s), {} pose(s), {} motion(s), {} actuation(s) pass {}",
+                    record.links.len(),
+                    record.joints.len(),
+                    record.loops.len(),
+                    record.constraints.len(),
+                    record.poses.len(),
+                    record.motions.len(),
+                    record.xml_actuations.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 electrical wire harness
+/// definitions, connector occurrences, contact/pin resolution, route segments,
+/// supplied cut lengths, and groupings (`#5573`).
+pub(super) fn check_electrical_wire_harness(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "electrical_wire_harness";
+    let decoded = crate::reader::harness::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ELECTRICAL_WIRE_HARNESS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no electrical wire harness instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("HARNESS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} connector def(s), {} occurrence(s), {} node(s), {} segment(s), {} wire(s), {} grouping(s) pass {}",
+                    record.connector_definitions.len(),
+                    record.connector_occurrences.len(),
+                    record.route_nodes.len(),
+                    record.route_segments.len(),
+                    record.wires.len(),
+                    record.groupings.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}

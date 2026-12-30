@@ -11,9 +11,12 @@
 //! holds every component inside it.
 
 use std::collections::BTreeSet;
+use std::f64::consts::TAU;
 
+use crate::design::dimension::Dimension;
 use crate::design::feature::Feature;
-use crate::design::ops::shared::{Joint, JointConnector};
+use crate::design::ops::joint::turn_within;
+use crate::design::ops::shared::{AxisLimits, DriveAxis, Joint, JointConnector, JointKind};
 use crate::design::selection::OccurrencePath;
 use crate::document::CadIr;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
@@ -22,6 +25,10 @@ use crate::products::{sole, InstanceState, Occurrence, Placements};
 use crate::queries::design::DesignRecords;
 use crate::queries::presence::Presence;
 use crate::transform::Transform;
+
+/// The largest deviation from a rotation in a placement that a source states
+/// with six digits.
+pub const ROTATION_TOLERANCE: f64 = 1e-5;
 
 /// What a path from the definition that owns a joint reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +181,61 @@ impl<'ir> JointSides<'ir> {
         };
         let placed = self.records.occurrences.get(component.as_str()).copied()?;
         InstanceState::placement(&self.chain(placed)?, 0)
+    }
+
+    /// The place of the second frame of `sides` in the first, without the
+    /// scale of their components. `None` where the document does not place
+    /// both, or where a placement mirrors or shears one.
+    #[must_use]
+    pub fn apart(&self, sides: &[JointSide<'ir>; 2]) -> Option<Transform> {
+        let placed = |side: &JointSide<'ir>| {
+            let placed = self.placement(side.component)?.compose(side.frame).ok()?;
+            Some(Transform::from(placed.scaled_rigid(ROTATION_TOLERANCE)?.0))
+        };
+        let first = placed(&sides[0])?.try_inverse_affine().ok()?;
+        first.compose(placed(&sides[1])?).ok()
+    }
+
+    /// The coordinate `freedom` of a joint where the document places its
+    /// components, in radians or millimetres. A rotation is the turn that the
+    /// limits of the joint hold where one is there. `None` where the joint has
+    /// no such coordinate there: its frames are not placed, or it leaves
+    /// another rotation, too.
+    #[must_use]
+    pub fn coordinate(&self, feature: &Feature, joint: &Joint, freedom: DriveAxis) -> Option<f64> {
+        let JointKind::Motion {
+            motion,
+            axes: None,
+            limits,
+            ..
+        } = &joint.kind
+        else {
+            return None;
+        };
+        if motion.leaves(freedom) != Some(true)
+            || freedom.is_rotation() && motion.sole(true) != Some(freedom)
+        {
+            return None;
+        }
+        let meeting = joint.meeting(|id| self.records.occurrences.get(id.as_str())?.transform)?;
+        let apart = self.apart(&self.of(feature, joint)?)?;
+        let met = meeting.first.try_inverse_affine().ok()?;
+        let met = met.compose(apart).ok()?.compose(meeting.second).ok()?;
+        let coordinate = freedom.coordinate(&met);
+        let within = limits.iter().find_map(|limits| match limits {
+            AxisLimits::Rotation { axis, limits, .. }
+                if freedom == (DriveAxis::Rotation { axis: *axis }) =>
+            {
+                let limits = limits.as_ref()?;
+                let bounds = [&limits.min, &limits.max].map(|bound| match bound {
+                    Some(Dimension::Literal(bound)) => Some(bound.get()),
+                    _ => None,
+                });
+                Some(turn_within(coordinate, bounds, TAU))
+            }
+            _ => None,
+        });
+        Some(within.unwrap_or(coordinate))
     }
 
     /// The occurrences from a definition that no occurrence places down to

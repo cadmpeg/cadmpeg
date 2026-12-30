@@ -3,6 +3,8 @@
 //! states it: the profile feature it consumes, the template it starts, and the
 //! side of its thickness (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -129,7 +131,11 @@ fn lane_reading(
 
 fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
     let last = window.len().checked_sub(CLOSING_BLOCK)?;
-    let first = last.max(OBJECT_SLACK) - OBJECT_SLACK;
+    let first = if last >= OBJECT_SLACK {
+        last.checked_sub(OBJECT_SLACK)?
+    } else {
+        0
+    };
     let mut found = None;
     for at in first..=last {
         if let Some(words) = words_at(window, at) {
@@ -146,21 +152,26 @@ fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
 /// are `0` or `1`, u32 `1` twice, five zero bytes, an f64 gap, a u16 `0`, an
 /// f64 gap, and sixteen zero bytes.
 fn words_at(window: &[u8], at: usize) -> Option<(u32, u32)> {
-    let word = |index: usize| View::u32_le_at(window, at + index * 4);
+    let word = |index: usize| {
+        index
+            .checked_mul(4)
+            .and_then(|offset| at.checked_add(offset))
+            .and_then(|pos| View::u32_le_at(window, pos))
+    };
     let (first, second) = (word(0)?, word(1)?);
     (first <= 1
         && second <= 1
         && word(2)? == 1
         && word(3)? == 1
-        && zeros(window, at + FLAGS_END, ZERO_RUN)
-        && zeros(window, at + GAP_MIDDLE, 2)
-        && zeros(window, at + GAP_END, CLOSING_ZEROS))
+        && zeros(window, at.checked_add(FLAGS_END)?, ZERO_RUN)
+        && zeros(window, at.checked_add(GAP_MIDDLE)?, 2)
+        && zeros(window, at.checked_add(GAP_END)?, CLOSING_ZEROS))
     .then_some((first, second))
 }
 
 fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
-    bytes
-        .get(at..at + len)
+    at.checked_add(len)
+        .and_then(|end| bytes.get(at..end))
         .is_some_and(|run| run.iter().all(|&byte| byte == 0))
 }
 
