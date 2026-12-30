@@ -533,7 +533,9 @@ macro_rules! declare_topology {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            pub(crate) fn identities(&self) -> Vec<&str> {
+            /// The identity of every record of every geometry arena.
+            #[must_use]
+            pub fn identities(&self) -> Vec<&str> {
                 let mut ids = Vec::new();
                 $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
                 ids

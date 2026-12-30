@@ -711,14 +711,7 @@ pub(super) fn push_brep_transfer_note(
                 .loss()
             }),
     );
-    let held: BTreeSet<&str> = geometry
-        .surfaces
-        .iter()
-        .map(|record| record.id.as_str())
-        .chain(geometry.curves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.bodies.iter().map(|record| record.id.as_str()))
-        .chain(geometry.topology_and_pcurve_ids())
-        .collect();
+    let held: BTreeSet<&str> = geometry.identities().into_iter().collect();
     losses.extend(diagnostics.gated_faces.iter().map(|(face, dropped)| {
         GivenUpRecord::new(
             face.clone(),
