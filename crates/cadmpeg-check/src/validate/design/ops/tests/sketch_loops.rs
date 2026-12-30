@@ -243,21 +243,29 @@ fn a_stated_loop_boundary_names_curves_of_its_sketch() {
 
 #[test]
 fn a_left_handed_sketch_resolved_frame_is_rejected() {
-    let mut ir = sketched();
-    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        panic!("expected a placed sketch");
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    let with_z = |z: Vector3| {
+        let mut ir = sketched();
+        ir.design.sketches[0].plane = SketchPlane::Placed(Box::new(Construction {
+            resolved: Some(FrameValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: UnitVector3::Y_AXIS,
+                z_axis: UnitVector3::new(z).unwrap(),
+            }),
+            ..unsolved_construction()
+        }));
+        ir
     };
-    plane.resolved = Some(cadmpeg_ir::design::construction::FrameValue {
-        origin: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
-            .unwrap(),
-        x_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
-            .unwrap(),
-        y_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
-            .unwrap(),
-        z_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
-            0.0, 0.0, -1.0,
-        ))
-        .unwrap(),
-    });
-    assert_finding(&ir, "design.sketch-resolved-frame-axes-not-orthonormal");
+    assert_no_finding(
+        &with_z(Vector3::new(0.0, 0.0, 1.0)),
+        "design.sketch-resolved-frame-axes-not-orthonormal",
+    );
+    assert_finding(
+        &with_z(Vector3::new(0.0, 0.0, -1.0)),
+        "design.sketch-resolved-frame-axes-not-orthonormal",
+    );
 }
