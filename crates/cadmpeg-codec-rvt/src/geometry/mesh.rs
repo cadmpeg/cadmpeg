@@ -51,17 +51,33 @@ pub(crate) fn emit_polymesh(
     losses: &mut Vec<LossNote>,
 ) -> Option<MeshEmitOutcome> {
     let elem_id = ctx.elem_id;
-    let mesh_obj = graph.objects.get(mesh_idx)?;
-    let topo_ptr = mesh_obj
+    let Some(mesh_obj) = graph.objects.get(mesh_idx) else {
+        losses.push(RvtLossCode::MeshUnsupported.note(format!(
+            "element {elem_id}: GPolyMesh object {mesh_idx} is missing"
+        )));
+        return None;
+    };
+    let Some(topo_ptr) = mesh_obj
         .field("m_pFacetedTopology")
-        .and_then(FieldValue::as_ptr)?;
+        .and_then(FieldValue::as_ptr)
+    else {
+        losses.push(RvtLossCode::MeshUnsupported.note(format!(
+            "element {elem_id}: GPolyMesh lacks m_pFacetedTopology pointer"
+        )));
+        return None;
+    };
     let Some(topo_idx) = graph.follow(mesh_idx, topo_ptr) else {
         losses.push(RvtLossCode::MeshUnsupported.note(format!(
             "element {elem_id}: GPolyMesh has dangling m_pFacetedTopology pointer"
         )));
         return None;
     };
-    let topo_obj = graph.objects.get(topo_idx)?;
+    let Some(topo_obj) = graph.objects.get(topo_idx) else {
+        losses.push(RvtLossCode::MeshUnsupported.note(format!(
+            "element {elem_id}: GPolyMesh topology object {topo_idx} is missing"
+        )));
+        return None;
+    };
     let Some((points, triangles, tri_facet_idx)) = read_points_and_facets(topo_obj) else {
         losses.push(RvtLossCode::MeshUnsupported.note(format!(
             "element {elem_id}: {} lacks valid point or facet arrays",
@@ -187,19 +203,26 @@ fn build_tessellation_mesh(
 
     match normals_flag {
         0 if normals.len() == points.len() && normals.iter().all(Option::is_some) => {
-            let shaded = points
-                .into_iter()
-                .zip(normals)
-                .filter_map(|(position, n)| {
+            let shaded: Option<Vec<ShadedVertex>> = points
+                .iter()
+                .zip(&normals)
+                .map(|(&position, n)| {
                     Some(ShadedVertex {
                         position,
-                        normal: n?,
+                        normal: (*n)?,
                     })
                 })
                 .collect();
-            TessellationMesh::ShadedList {
-                vertices: shaded,
-                triangles,
+            if let Some(vertices) = shaded {
+                TessellationMesh::ShadedList {
+                    vertices,
+                    triangles,
+                }
+            } else {
+                TessellationMesh::List {
+                    vertices: points,
+                    triangles,
+                }
             }
         }
         1 => {

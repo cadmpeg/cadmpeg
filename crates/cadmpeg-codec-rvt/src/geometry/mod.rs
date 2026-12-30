@@ -90,6 +90,11 @@ pub(crate) fn decode_element_geometry(
         return out;
     }
     let collected = traversal::collect_model_items_with_categories(graph, ctx.gstyle_categories);
+    for (node_idx, reason) in &collected.dropped_nodes {
+        losses.push(RvtLossCode::RecordMalformed.note(format!(
+            "element {elem_id}: graphics node {node_idx} {reason}"
+        )));
+    }
     stats.cut_branches_skipped += collected.skipped_cut_branches;
     stats.view_branches_skipped += collected.skipped_view_branches;
     stats.detail_branches_skipped += collected.skipped_detail_branches;

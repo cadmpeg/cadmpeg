@@ -43,6 +43,7 @@ pub(crate) struct CollectedGeometry {
     pub(crate) skipped_detail_branches: usize,
     pub(crate) skipped_helper_nodes: usize,
     pub(crate) skipped_forbidden_instances: usize,
+    pub(crate) dropped_nodes: Vec<(usize, &'static str)>,
 }
 
 impl CollectedGeometry {
@@ -266,7 +267,14 @@ fn walk_node(
     visits: &mut usize,
     out: &mut CollectedGeometry,
 ) {
-    if depth >= MAX_TRAVERSAL_DEPTH || *visits >= MAX_TRAVERSAL_VISITS {
+    if depth >= MAX_TRAVERSAL_DEPTH {
+        out.dropped_nodes
+            .push((node_idx, "exceeded traversal depth limit"));
+        return;
+    }
+    if *visits >= MAX_TRAVERSAL_VISITS {
+        out.dropped_nodes
+            .push((node_idx, "exceeded traversal visit limit"));
         return;
     }
     if !visited.insert(node_idx) {
@@ -291,7 +299,43 @@ fn walk_node(
             }
             if let Some(sub) = obj.field("m_subNodes").and_then(FieldValue::as_array) {
                 for item in sub {
-                    if let Some(ptr) = item.as_ptr() {
+                    let Some(ptr) = item.as_ptr() else {
+                        out.dropped_nodes
+                            .push((node_idx, "contains non-pointer m_subNodes entry"));
+                        continue;
+                    };
+                    if ptr.is_null() {
+                        continue;
+                    }
+                    if let Some(child) = graph.follow(node_idx, ptr) {
+                        walk_node(
+                            graph,
+                            child,
+                            depth + 1,
+                            gstyle_categories,
+                            visited,
+                            visits,
+                            out,
+                        );
+                    } else {
+                        out.dropped_nodes
+                            .push((node_idx, "has dangling m_subNodes pointer"));
+                    }
+                }
+            }
+        }
+        "GFilter" => match evaluate_filter(graph, node_idx, obj) {
+            FilterOutcome::Keep => {
+                if let Some(sub) = obj.field("m_subNodes").and_then(FieldValue::as_array) {
+                    for item in sub {
+                        let Some(ptr) = item.as_ptr() else {
+                            out.dropped_nodes
+                                .push((node_idx, "contains non-pointer m_subNodes entry"));
+                            continue;
+                        };
+                        if ptr.is_null() {
+                            continue;
+                        }
                         if let Some(child) = graph.follow(node_idx, ptr) {
                             walk_node(
                                 graph,
@@ -302,27 +346,9 @@ fn walk_node(
                                 visits,
                                 out,
                             );
-                        }
-                    }
-                }
-            }
-        }
-        "GFilter" => match evaluate_filter(graph, node_idx, obj) {
-            FilterOutcome::Keep => {
-                if let Some(sub) = obj.field("m_subNodes").and_then(FieldValue::as_array) {
-                    for item in sub {
-                        if let Some(ptr) = item.as_ptr() {
-                            if let Some(child) = graph.follow(node_idx, ptr) {
-                                walk_node(
-                                    graph,
-                                    child,
-                                    depth + 1,
-                                    gstyle_categories,
-                                    visited,
-                                    visits,
-                                    out,
-                                );
-                            }
+                        } else {
+                            out.dropped_nodes
+                                .push((node_idx, "has dangling m_subNodes pointer"));
                         }
                     }
                 }
@@ -380,6 +406,9 @@ fn evaluate_filter(graph: &ObjectGraph, filter_idx: usize, obj: &GraphObject) ->
         let Some(ptr) = cond_val.as_ptr() else {
             continue;
         };
+        if ptr.is_null() {
+            continue;
+        }
         let Some(cond_idx) = graph.follow(filter_idx, ptr) else {
             continue;
         };

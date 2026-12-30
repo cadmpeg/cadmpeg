@@ -50,23 +50,44 @@ pub(crate) fn emit_wire_body(
 
     for &cidx in curve_indices {
         let Some(cobj) = graph.objects.get(cidx) else {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {}: curve object {cidx} is missing",
+                alloc.elem_id
+            )));
             continue;
         };
         let cls = cobj.class_name.as_ref();
         if cls == "GPolyLine" {
-            emit_polyline_edges(alloc, cobj, ir, &mut wire_edges);
+            emit_polyline_edges(alloc, cobj, ir, losses, &mut wire_edges);
             continue;
         }
         if cls == "GPolyCurve" {
             if let Some(sub) = cobj.field("m_oGCurves").and_then(FieldValue::as_array) {
                 for item in sub {
                     let Some(ptr) = item.as_ptr() else {
+                        losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                            "element {}: GPolyCurve contains a non-pointer entry",
+                            alloc.elem_id
+                        )));
                         continue;
                     };
+                    if ptr.is_null() {
+                        continue;
+                    }
                     if let Some(sidx) = graph.follow(cidx, ptr) {
                         emit_single_curve_edge(alloc, graph, sidx, ir, losses, &mut wire_edges);
+                    } else {
+                        losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                            "element {}: GPolyCurve has dangling sub-curve token {}",
+                            alloc.elem_id, ptr.token
+                        )));
                     }
                 }
+            } else {
+                losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                    "element {}: GPolyCurve lacks m_oGCurves array",
+                    alloc.elem_id
+                )));
             }
             continue;
         }
@@ -75,15 +96,31 @@ pub(crate) fn emit_wire_body(
 
     for &pidx in point_indices {
         let Some(pobj) = graph.objects.get(pidx) else {
+            losses.push(RvtLossCode::RecordMalformed.note(format!(
+                "element {}: GPoint object {pidx} is missing",
+                alloc.elem_id
+            )));
             continue;
         };
         let Some(pt_ft) = pobj.field("m_coord").and_then(FieldValue::as_point3_ft) else {
+            losses.push(RvtLossCode::RecordMalformed.note(format!(
+                "element {}: GPoint object {pidx} lacks m_coord",
+                alloc.elem_id
+            )));
             continue;
         };
         if !pt_ft.iter().all(|c| c.is_finite()) {
+            losses.push(RvtLossCode::RecordMalformed.note(format!(
+                "element {}: GPoint object {pidx} has non-finite coordinates",
+                alloc.elem_id
+            )));
             continue;
         }
         let Some(fp) = FinitePoint3::new(space::point_ft_to_mm(pt_ft)) else {
+            losses.push(RvtLossCode::RecordMalformed.note(format!(
+                "element {}: GPoint object {pidx} overflows millimetre range",
+                alloc.elem_id
+            )));
             continue;
         };
         let pid = ids::point_id(alloc.doc, alloc.elem_id, *alloc.next_point);
@@ -103,7 +140,7 @@ pub(crate) fn emit_wire_body(
     let shell_ord = *alloc.next_shell;
     *alloc.next_shell += 1;
     let shell_id = ids::shell_id(alloc.doc, alloc.elem_id, shell_ord);
-    ir.geometry.push_wire_body(
+    let pushed = ir.geometry.push_wire_body(
         WireBodyIds {
             body: body_id.clone(),
             region: region_id,
@@ -111,7 +148,14 @@ pub(crate) fn emit_wire_body(
         },
         wire_edges,
         free_vertices,
-    )?;
+    );
+    if pushed.is_none() {
+        losses.push(RvtLossCode::CurveUnsupported.note(format!(
+            "element {}: wire body rejected by IR builder",
+            alloc.elem_id
+        )));
+    }
+    pushed?;
     Some(body_id)
 }
 
@@ -126,6 +170,10 @@ fn emit_single_curve_edge(
     let elem_id = alloc.elem_id;
     let doc = alloc.doc;
     let Some(cobj) = graph.objects.get(cidx) else {
+        losses.push(
+            RvtLossCode::CurveUnsupported
+                .note(format!("element {elem_id}: curve object {cidx} is missing")),
+        );
         return;
     };
     let parsed = match curves::parse_curve(cobj) {
@@ -228,24 +276,46 @@ fn emit_polyline_edges(
     alloc: &mut WireAlloc<'_>,
     obj: &crate::reader::GraphObject,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
     wire_edges: &mut Vec<EdgeId>,
 ) {
     let doc = alloc.doc;
     let elem_id = alloc.elem_id;
     let Some(coords) = obj.field("m_coord").and_then(FieldValue::as_array) else {
+        losses.push(
+            RvtLossCode::CurveUnsupported
+                .note(format!("element {elem_id}: GPolyLine lacks m_coord array")),
+        );
         return;
     };
-    let pts: Vec<[f64; 3]> = coords
-        .iter()
-        .filter_map(FieldValue::as_point3_ft)
-        .filter(|p| p.iter().all(|c| c.is_finite()))
-        .collect();
+    let mut pts: Vec<[f64; 3]> = Vec::with_capacity(coords.len());
+    for v in coords {
+        let Some(p) = v.as_point3_ft() else {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine contains malformed coordinate"
+            )));
+            return;
+        };
+        if !p.iter().all(|c| c.is_finite()) {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine contains non-finite coordinate"
+            )));
+            return;
+        }
+        pts.push(p);
+    }
     if pts.len() < 2 {
+        losses.push(RvtLossCode::CurveUnsupported.note(format!(
+            "element {elem_id}: GPolyLine has fewer than two vertices"
+        )));
         return;
     }
     let mut verts = Vec::with_capacity(pts.len());
     for p in &pts {
         let Some(fp) = FinitePoint3::new(space::point_ft_to_mm(*p)) else {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine vertex overflows millimetre range"
+            )));
             return;
         };
         let pid = ids::point_id(doc, elem_id, *alloc.next_point);
@@ -263,15 +333,27 @@ fn emit_polyline_edges(
         let dy = b[1] - a[1];
         let dz = b[2] - a[2];
         let len_ft = libm::sqrt(dx * dx + dy * dy + dz * dz);
-        if !len_ft.is_finite() || len_ft <= MIN_SEG_LEN_FT {
+        if !len_ft.is_finite() {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine segment {i} has non-finite length"
+            )));
+            continue;
+        }
+        if len_ft <= MIN_SEG_LEN_FT {
             continue;
         }
         let Some(dir) = space::unit_dir([dx, dy, dz]) else {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine segment {i} has degenerate direction"
+            )));
             continue;
         };
         let Ok(line) =
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(space::point_ft_to_mm(a), dir)
         else {
+            losses.push(RvtLossCode::CurveUnsupported.note(format!(
+                "element {elem_id}: GPolyLine segment {i} failed LineCurve construction"
+            )));
             continue;
         };
         let len_mm = len_ft * space::FEET_TO_MM;

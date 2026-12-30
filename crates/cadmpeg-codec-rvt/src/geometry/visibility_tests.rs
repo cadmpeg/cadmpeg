@@ -1046,3 +1046,296 @@ fn byte_level_empty_and_unchainable_loops_report_loss_and_open_solid() {
         );
     }
 }
+
+fn decode_closed_box(
+    elem_id: u64,
+    empty_edge0_uvs: bool,
+    edge0_shift_ft: f64,
+) -> (
+    CadIr,
+    GeometryStats,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::test_support::{desc, SchemaBuilder};
+
+    type BoxFaceDef = ([f64; 3], [f64; 3], [f64; 3], [usize; 4]);
+    let mut sb = SchemaBuilder::new(true);
+    let g_elem = sb.add_class("GElement", 0, &[("m_subNodes", desc(14, 0x51), None)]);
+    let g_geom = sb.add_class(
+        "Geometry",
+        0,
+        &[
+            ("m_pFaces", desc(14, 0x51), None),
+            ("m_pEdges", desc(14, 0x51), None),
+        ],
+    );
+    let g_face = sb.add_class(
+        "Face",
+        0,
+        &[
+            ("m_faceFlags_v9", desc(4, 0), None),
+            ("m_renderStyleId", desc(11, 0), None),
+            ("m_pSurf", desc(14, 0x01), None),
+            ("m_pFirstLoop", desc(14, 0x01), None),
+        ],
+    );
+    let g_plane = sb.add_class_fixed_fields(
+        "Plane",
+        0,
+        &[
+            ("m_orientFlag", desc(1, 0), None, None),
+            ("m_origin", desc(7, 0x10), Some(3), None),
+            ("m_xVec", desc(7, 0x10), Some(3), None),
+            ("m_yVec", desc(7, 0x10), Some(3), None),
+        ],
+    );
+    let g_loop = sb.add_class_fixed_fields(
+        "EdgeLoop",
+        0,
+        &[
+            ("m_next", desc(14, 0x03), None, None),
+            ("m_nextLoop", desc(14, 0x03), None, None),
+            ("m_pFace", desc(14, 0x03), None, None),
+        ],
+    );
+    let g_uv = sb.add_class_nested_f64_2x2("UVPair", "uv");
+    let g_edge = sb.add_class_fixed_fields(
+        "Edge",
+        0,
+        &[
+            ("m_pFace", desc(14, 0x13), Some(2), None),
+            ("m_next", desc(14, 0x13), Some(2), None),
+            ("m_firstAndLastEdgePnts", desc(14, 0x50), None, Some(g_uv)),
+        ],
+    );
+    let schema_bytes = sb.finish();
+
+    let verts: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [2.0, 0.0, 1.0],
+        [2.0, 1.0, 1.0],
+        [0.0, 1.0, 1.0],
+    ];
+    let face_defs: [BoxFaceDef; 6] = [
+        (
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0, 3, 2, 1],
+        ),
+        (
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [4, 5, 6, 7],
+        ),
+        (
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0, 1, 5, 4],
+        ),
+        (
+            [2.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1, 2, 6, 5],
+        ),
+        (
+            [2.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [2, 3, 7, 6],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [3, 0, 4, 7],
+        ),
+    ];
+    let proj = |orig: [f64; 3], xv: [f64; 3], yv: [f64; 3], p: [f64; 3]| -> [f64; 2] {
+        let d = [p[0] - orig[0], p[1] - orig[1], p[2] - orig[2]];
+        [
+            d[0] * xv[0] + d[1] * xv[1] + d[2] * xv[2],
+            d[0] * yv[0] + d[1] * yv[1] + d[2] * yv[2],
+        ]
+    };
+
+    let mut edge_by_verts = std::collections::BTreeMap::<(usize, usize), usize>::new();
+    let mut p_edges: Vec<(usize, usize, usize, usize, u32)> = Vec::new();
+    let mut face_edge_slots: Vec<Vec<(usize, usize)>> = vec![Vec::new(); 6];
+    for (fi, &(_, _, _, cs)) in face_defs.iter().enumerate() {
+        for k in 0..4 {
+            let a = cs[k];
+            let b = cs[(k + 1) % 4];
+            let key = (a.min(b), a.max(b));
+            if let Some(&ei) = edge_by_verts.get(&key) {
+                p_edges[ei].3 = fi;
+                face_edge_slots[fi].push((ei, 1));
+            } else {
+                let ei = p_edges.len();
+                edge_by_verts.insert(key, ei);
+                p_edges.push((a, b, fi, usize::MAX, 40 + u32::try_from(ei).unwrap()));
+                face_edge_slots[fi].push((ei, 0));
+            }
+        }
+    }
+    let mut p_next = vec![[0_u32; 2]; p_edges.len()];
+    for (fi, list) in face_edge_slots.iter().enumerate() {
+        let l_tok = 30 + u32::try_from(fi).unwrap();
+        for pos in 0..list.len() {
+            let (ei, side) = list[pos];
+            let nxt = if pos + 1 < list.len() {
+                p_edges[list[pos + 1].0].4
+            } else {
+                l_tok
+            };
+            p_next[ei][side] = nxt;
+        }
+    }
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&g_elem.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    push_ptr(&mut body, 1, g_geom);
+    body.extend_from_slice(&6_u32.to_le_bytes());
+    for fi in 0..6_u32 {
+        push_ptr(&mut body, 10 + fi, g_face);
+    }
+    body.extend_from_slice(&u32::try_from(p_edges.len()).unwrap().to_le_bytes());
+    for e in &p_edges {
+        push_ptr(&mut body, e.4, g_edge);
+    }
+    for fi in 0..6_u32 {
+        body.extend_from_slice(&4_i32.to_le_bytes());
+        body.extend_from_slice(&(-1_i64).to_le_bytes());
+        push_ptr(&mut body, 20 + fi, g_plane);
+        push_ptr(&mut body, 30 + fi, g_loop);
+    }
+    for (ei, &(a, b, f0, f1, _)) in p_edges.iter().enumerate() {
+        push_backref(&mut body, 10 + u32::try_from(f0).unwrap());
+        push_backref(&mut body, 10 + u32::try_from(f1).unwrap());
+        push_backref(&mut body, p_next[ei][0]);
+        push_backref(&mut body, p_next[ei][1]);
+        if ei == 0 && empty_edge0_uvs {
+            body.extend_from_slice(&0_u32.to_le_bytes());
+            continue;
+        }
+        let mut pa = verts[a];
+        let mut pb = verts[b];
+        if ei == 0 && edge0_shift_ft != 0.0 {
+            pa[1] += edge0_shift_ft;
+            pb[1] += edge0_shift_ft;
+        }
+        let (o0, x0, y0, _) = face_defs[f0];
+        let (o1, x1, y1, _) = face_defs[f1];
+        let ua0 = proj(o0, x0, y0, pa);
+        let ua1 = proj(o1, x1, y1, pa);
+        let ub0 = proj(o0, x0, y0, pb);
+        let ub1 = proj(o1, x1, y1, pb);
+        body.extend_from_slice(&2_u32.to_le_bytes());
+        push_f64s(
+            &mut body,
+            &[
+                ua0[0], ua0[1], ua1[0], ua1[1], ub0[0], ub0[1], ub1[0], ub1[1],
+            ],
+        );
+    }
+    for fi in 0..6_usize {
+        let (orig, xv, yv, _) = face_defs[fi];
+        body.push(1);
+        push_f64s(&mut body, &orig);
+        push_f64s(&mut body, &xv);
+        push_f64s(&mut body, &yv);
+        push_backref(&mut body, p_edges[face_edge_slots[fi][0].0].4);
+        push_backref(&mut body, 0);
+        push_backref(&mut body, 10 + u32::try_from(fi).unwrap());
+    }
+
+    let graph = decode_synthetic_graph(&schema_bytes, &body);
+    let mut ir = CadIr::empty();
+    let mut stats = GeometryStats::default();
+    let mut losses = Vec::new();
+    let def = ids::inplace_definition_id(DocKey::Main, elem_id);
+    let out = decode_element_geometry(
+        &ElementGeomCtx {
+            doc: DocKey::Main,
+            elem_id,
+            owner_class: "FamilySymbol",
+            owner_def: &def,
+            gstyle_categories: None,
+        },
+        &graph,
+        &mut ir,
+        &mut stats,
+        &mut losses,
+    );
+    assert_eq!(out.bodies.len(), 1);
+    let root_id = ids::root_definition_id();
+    let occ_id = ids::occurrence_id(DocKey::Main, elem_id, 0);
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Assembly);
+    root.occurrences.push(occ_id.clone());
+    let mut pd = ProductDefinition::new(def.clone(), Storage::Embedded);
+    pd.kind = Some(ProductDefinitionKind::Part);
+    pd.bodies.push(out.bodies[0].clone());
+    ir.model.product_definitions.push(root);
+    ir.model.product_definitions.push(pd);
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occ_id, def, None));
+    crate::decode::sort_and_dedup_ir(&mut ir);
+    let rep = cadmpeg_check::validate::validate_neutral(&ir).expect("validate");
+    assert!(rep.findings.is_empty(), "findings: {:?}", rep.findings);
+    (ir, stats, losses)
+}
+
+#[test]
+fn byte_level_unreadable_shared_edge_fails_loops_and_opens_solid() {
+    let (ok_ir, ok_stats, ok_losses) = decode_closed_box(7200, false, 0.0);
+    assert_eq!(ok_ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(ok_stats.faces, 6);
+    assert_eq!(ok_stats.edges, 12);
+    assert_eq!(ok_stats.laminar_edges, 0);
+    assert!(ok_losses.is_empty(), "unexpected losses: {ok_losses:?}");
+
+    let (bad_ir, bad_stats, bad_losses) = decode_closed_box(7201, true, 0.0);
+    assert_eq!(
+        bad_ir.geometry.bodies[0].kind,
+        BodyKind::Sheet,
+        "box with unreadable shared edge must not count as closed"
+    );
+    assert_eq!(bad_stats.faces, 4);
+    assert!(bad_stats.laminar_edges > 0);
+    assert!(
+        bad_losses
+            .iter()
+            .any(|l| RvtLossCode::SolidMalformed.matches(l)),
+        "expected SolidMalformed, got {bad_losses:?}"
+    );
+}
+
+#[test]
+fn byte_level_loop_with_gap_reports_loss_and_opens_solid() {
+    // Shift one shared edge identically on both incident faces by 0.01 ft
+    // (~3 mm) so its edges remain paired yet neither incident loop closes.
+    let (ir, stats, losses) = decode_closed_box(7202, false, 0.01);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        BodyKind::Sheet,
+        "box with open loop gap must not count as closed"
+    );
+    assert_eq!(stats.faces, 4);
+    assert!(stats.laminar_edges > 0);
+    assert!(
+        losses
+            .iter()
+            .any(|l| RvtLossCode::SolidMalformed.matches(l)),
+        "expected SolidMalformed, got {losses:?}"
+    );
+}
