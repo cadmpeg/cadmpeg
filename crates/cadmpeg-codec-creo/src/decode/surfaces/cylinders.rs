@@ -656,16 +656,13 @@ fn unique_support_tangent_cylinder_frame(
         if dot(axis, normal).abs() > EPS_CYLINDER_GEOMETRY {
             return None;
         }
-        let mut axis_indices = (0..3).filter(|index| {
+        let axis_indices = (0..3).filter(|index| {
             normal[*index].abs() > 1.0 - EPS_CYLINDER_GEOMETRY
                 && (0..3)
                     .filter(|other| *other != *index)
                     .all(|other| normal[other].abs() <= EPS_CYLINDER_GEOMETRY)
         });
-        let axis_index = axis_indices.next()?;
-        if axis_indices.next().is_some() {
-            return None;
-        }
+        let axis_index = exactly_one(axis_indices)?;
         let plane_offset = dot(normal, plane.origin);
         let candidates = || {
             [

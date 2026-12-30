@@ -667,7 +667,7 @@ fn decode_second_coordinate_lane(
         return ieee7(data, offset, 0x3f);
     }
     if head == 0xa4 {
-        return ieee7_dict(data, offset, DICT_A4_HEAD);
+        return ieee7_dict(data, offset, 0xbf2b_u16.checked_add(u16::from(head))?);
     }
     if matches!(head, 0x5c | 0x5e..=0xa3 | 0xa5..=0xdf) {
         return ieee7_dict(data, offset, dict_head(head)?);
@@ -1483,11 +1483,7 @@ fn decode_support_frame_productions(
         }
         return Ok(None);
     }
-    let mut variants = variants.into_iter();
-    Ok(match (variants.next(), variants.next()) {
-        (Some(variant), None) => Some(variant),
-        _ => None,
-    })
+    Ok(cadmpeg_core::decode::exactly_one(variants.into_iter()))
 }
 
 // resource-cap: MAX_PLANE_SUPPORT_LANE_VARIANTS = 4
@@ -3060,7 +3056,7 @@ pub(crate) fn decode(data: &[u8], offset: usize) -> Option<(f64, usize)> {
         0x71 => ieee8(data, offset, 0x3f),
         0x2d => ieee8(data, offset, 0xc0),
         0x6a => ieee7(data, offset, 0x40),
-        0x5e => ieee7_with_prefix(data, offset, 0x3f, 0xd3),
+        0x5e => ieee7_dict(data, offset, positive_dict_head(0x5e)?),
         0xa3 => ieee7(data, offset, 0xc0),
         0xb9 | 0xd1 | 0xd3 | 0xde | 0xdf | 0xaf | 0xb0 | 0xb1 | 0xbf => ieee7(data, offset, 0xbf),
         0x41 | 0x4b | 0x66 | 0x67 | 0x68 | 0x77 | 0x82..=0x8f => ieee7(data, offset, 0x3f),

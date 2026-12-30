@@ -1229,7 +1229,7 @@ fn radius_binding_contradicts(
     else {
         return false;
     };
-    let scalars = definition
+    let scalar_lanes = definition
         .variables
         .iter()
         .filter(|variables| variables.is_complete())
@@ -1238,14 +1238,19 @@ fn radius_binding_contradicts(
             row.variable_type == crate::feature::definitions::VariableType::Radius
                 && row.key == radius_id
         })
-        .filter_map(|row| row.value.value());
+        .map(|row| row.value);
+    let reconciled_scalar = match crate::feature::definitions::reconcile_scalar_rows(scalar_lanes) {
+        Ok(value) => value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Err(()) => return true,
+    };
     let radial_relations = definition
         .relations
         .iter()
         .flat_map(|relations| &relations.rows)
         .filter(|row| row.bound_radius() == Some(radius_id))
         .filter_map(|row| radius_of(row.dimension_id?));
-    scalars
+    reconciled_scalar
+        .into_iter()
         .chain(radial_relations)
         .any(|stated| linear_binding_contradicts(bound, [0.0; 2], [stated, 0.0], None))
 }

@@ -916,6 +916,20 @@ pub(in super::super) fn arcs_intersect(
     if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
     }
+    let accepts = |point: FinitePoint2| {
+        point_on_profile_arc([point.u, point.v], first, tolerance)
+            && point_on_profile_arc([point.u, point.v], second, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    if let Some(touch) = cadmpeg_ir::numeric::planar::circle_touch(
+        center,
+        radius,
+        other_center,
+        other_radius,
+        tolerance,
+    ) {
+        return accepts(touch);
+    }
     cadmpeg_ir::numeric::planar::circle_intersections(center, radius, other_center, other_radius)
         .is_some_and(|points| {
             points.into_iter().flatten().any(|point| {

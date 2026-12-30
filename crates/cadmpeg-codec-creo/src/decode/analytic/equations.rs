@@ -1564,14 +1564,21 @@ pub(in crate::decode) fn intersect_plane_with_circle(
     );
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
     let distance = dot(plane_normal, relative) / sine;
-    let Some(parameters) = line_circle_intersections(
+    let contact = EPS_PLANE_CIRCLE_PARALLEL * radius;
+    let parameters = match cadmpeg_ir::numeric::planar::line_circle_contacts(
         Point2::new(distance, 0.0),
         Point2::new(distance, radius),
         Point2::new(0.0, 0.0),
         radius,
-    )
-    .map(|hits| hits.map(|(parameter, _)| parameter.get())) else {
-        return Vec::new();
+        contact,
+    ) {
+        cadmpeg_ir::numeric::planar::LineCircleContacts::None => return Vec::new(),
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Touch(parameter, _) => {
+            [parameter.get(), parameter.get()]
+        }
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Crossings(hits) => {
+            hits.map(|(parameter, _)| parameter.get())
+        }
     };
     let nearest: [f64; 3] =
         std::array::from_fn(|index| center[index] + distance * radial_direction[index]);
@@ -1993,5 +2000,19 @@ mod tests {
             super::solve_planes(&small_offset).is_none(),
             "plane off by 1e-4 mm at 1e6 mm scale must be rejected"
         );
+    }
+
+    #[test]
+    fn intersect_plane_with_circle_treats_both_sides_of_tangent_as_touch() {
+        let radius = cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius");
+        for x in [1.0 + 1.0e-12, 1.0 - 1.0e-12] {
+            let plane = PlaneEquation {
+                origin: [x, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            };
+            let points =
+                super::intersect_plane_with_circle(plane, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius);
+            assert_eq!(points.len(), 1, "x={x}: {points:?}");
+        }
     }
 }

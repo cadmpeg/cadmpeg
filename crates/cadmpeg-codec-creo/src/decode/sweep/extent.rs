@@ -895,12 +895,9 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
                     .abs()
                     >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
-            let Some(family) = axial_families.next() else {
+            let Some(family) = exactly_one(axial_families) else {
                 return Ok(None);
             };
-            if axial_families.next().is_some() {
-                return Ok(None);
-            }
             return Ok(rectilinear_extent_from_section_plane(
                 family,
                 section_plane.origin,
@@ -917,12 +914,9 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
             rectilinear_family_extent(family, start_reversed, station_tolerance)?;
         Some((direction.map(|component| component * length), length))
     });
-    let Some((vector, length)) = candidates.next() else {
+    let Some((vector, length)) = exactly_one(candidates) else {
         return Ok(None);
     };
-    if candidates.next().is_some() {
-        return Ok(None);
-    }
     let Some(direction) = normalize(vector) else {
         return Ok(None);
     };

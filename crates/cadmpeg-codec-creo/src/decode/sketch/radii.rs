@@ -609,11 +609,39 @@ pub(in crate::decode) fn trim_segment_id(
     definition: &crate::feature::definitions::FeatureDefinition,
     row: &crate::feature::definitions::FeatureTrimEntity,
 ) -> Option<u32> {
-    crate::feature::definitions::resolve_trim_segment_id(
-        definition.trim_entities.as_ref()?,
-        definition.segments.as_ref(),
-        row,
-    )
+    let trim_table = definition.trim_entities.as_ref()?;
+    trim_table.has_complete_bucket_frame().then_some(())?;
+    let trim_ids = trim_table.unique_external_ids()?;
+    let Some(segment_table) = definition.segments.as_ref() else {
+        return Some(row.external_id);
+    };
+    trim_ids.contains(&row.external_id).then_some(())?;
+    if segment_table.unique_segment(row.external_id).is_some() {
+        return Some(row.external_id);
+    }
+    segment_table.is_complete().then_some(())?;
+    if segment_table.rows.contains_id(row.external_id) {
+        return None;
+    }
+    let ordinary = || {
+        segment_table
+            .rows
+            .ordinary()
+            .map(|segment| segment.external_id)
+    };
+    let segment_ids = ordinary().collect::<BTreeSet<_>>();
+    let unmatched_segment =
+        cadmpeg_core::decode::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = cadmpeg_core::decode::exactly_one(
+        trim_table
+            .rows
+            .iter()
+            .filter(|trim| !segment_ids.contains(&trim.external_id)),
+    );
+    match (unmatched_segment, unmatched_row) {
+        (Some(segment_id), Some(unmatched)) if std::ptr::eq(unmatched, row) => Some(segment_id),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

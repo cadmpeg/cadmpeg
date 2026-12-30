@@ -473,3 +473,47 @@ fn positional_variable_table_handles_extra_bytes_on_row_zero_and_missing_uvar_id
         .expect("damaged variable table keeps earlier row");
     assert_eq!(table.rows.len(), 1);
 }
+
+#[test]
+fn unresolved_variable_guess_end_keeps_two_byte_e2_trailing_int() {
+    // 0xee (unresolved guess), then three compact ints: 0x01, 0x00, 0x80 0xe2 (226), then 0xe2.
+    let payload = [0xee, 0x01, 0x00, 0x80, 0xe2, 0xe2];
+    assert_eq!(
+        super::unresolved_variable_guess_end(&payload, 0, payload.len()),
+        Some(1)
+    );
+}
+
+#[test]
+fn feature_skamps_keeps_positional_rows_when_prototype_field_is_null() {
+    let payload = b"skamp_ptr\0\xf8\x02\xf7\x42\xfb\xe2\
+        \xe0\x01id\0\xf6\xe0\x01type\0\x02\xe0\x01flags\0\x00\xe0\x01status\0\x00\
+        \xe0\x01items\0\xf8\x01\xf7\x43\
+        \xe0\x01ent_id\0\x05\xe0\x01sense\0\x01\xf1\xf7\x43\xe2\
+        \xf3\xf7\x42\xe2\
+        \x0a\x02\x00\x00\xf8\x01\xf7\x43\xfb\xe2\x0b\x01\xf3\xf7\x42\xe2";
+    let (rows, _) = super::feature_skamps(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, 10);
+    assert_eq!(rows[0].items.len(), 1);
+    assert_eq!(rows[0].items[0].entity_id, 11);
+}
+
+#[test]
+fn feature_relation_triples_skips_empty_prototype_and_zero_declared_count() {
+    let empty_proto = b"triples_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        rel_id\0\xf6eqn_id\0\xf6skamp_id\0\xf6\xf1\xf7\x42\xe2";
+    assert!(
+        super::feature_relation_triples(empty_proto, 0, empty_proto.len())
+            .0
+            .is_empty()
+    );
+
+    let zero_count = b"triples_ptr\0\xf8\x00\xf7\x42\xfb\xe2\
+        rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2";
+    assert!(
+        super::feature_relation_triples(zero_count, 0, zero_count.len())
+            .0
+            .is_empty()
+    );
+}

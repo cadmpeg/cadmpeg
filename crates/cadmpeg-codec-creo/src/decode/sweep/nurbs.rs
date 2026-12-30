@@ -477,6 +477,8 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
 
 type RationalArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
 
+const RATIONAL_ARC_ANGLE_STEP: f64 = 0.01;
+
 fn rational_arc_u_profile(u_bounds: [f64; 2], max_angle_step: f64) -> Option<RationalArcProfile> {
     let [u0, u1] = u_bounds;
     let sweep = u1 - u0;
@@ -543,9 +545,8 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
-    const FILLET_ANGLE_STEP: f64 = 0.01;
-
-    let Some((u_knots, u_profile)) = rational_arc_u_profile(carrier.u_bounds, FILLET_ANGLE_STEP)
+    let Some((u_knots, u_profile)) =
+        rational_arc_u_profile(carrier.u_bounds, RATIONAL_ARC_ANGLE_STEP)
     else {
         return Ok(None);
     };
@@ -800,9 +801,8 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
 ) -> Result<Option<NurbsSurface>, CodecError> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
-
-    let Some((u_knots, u_profile)) = rational_arc_u_profile(u_bounds, REVOLUTION_ANGLE_STEP) else {
+    let Some((u_knots, u_profile)) = rational_arc_u_profile(u_bounds, RATIONAL_ARC_ANGLE_STEP)
+    else {
         return Ok(None);
     };
     let u_count = u_profile.len();

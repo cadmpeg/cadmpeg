@@ -154,3 +154,19 @@ fn line_arc_intersect_treats_both_sides_of_tangent_as_touch() {
         );
     }
 }
+
+#[test]
+fn arcs_intersect_treats_both_sides_of_tangent_as_touch() {
+    let first = ([0.0, 0.0], 1.0, -0.5, 1.0);
+    for center_x in [2.0 + 1.0e-12, 2.0 - 1.0e-12] {
+        let second = ([center_x, 0.0], 1.0, std::f64::consts::PI - 0.5, 1.0);
+        assert!(
+            super::arcs_intersect(first, second, 1.0e-9, [None, None]),
+            "expected tangent hit at center_x={center_x}"
+        );
+        assert!(
+            !super::arcs_intersect(first, second, 1.0e-9, [Some([1.0, 0.0]), None]),
+            "expected permitted tangent contact to be ignored at center_x={center_x}"
+        );
+    }
+}

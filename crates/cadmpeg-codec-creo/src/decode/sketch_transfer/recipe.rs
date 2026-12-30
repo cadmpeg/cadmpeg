@@ -166,17 +166,14 @@ pub(in super::super) fn feature_is_first_material_operation(
         {
             continue;
         }
-        let mut transforms = scan
+        let transforms = scan
             .features
             .section_transforms
             .iter()
             .filter(|transform| transform.feature_id == Some(candidate));
-        let Some(transform) = transforms.next() else {
+        let Some(transform) = exactly_one(transforms) else {
             continue;
         };
-        if transforms.next().is_some() {
-            continue;
-        }
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {

@@ -1073,7 +1073,10 @@ fn scalar_equality_values_for_components(
         })
         .collect::<BTreeMap<_, _>>();
 
-    let mut resolved = BTreeMap::new();
+    let mut resolved = value_by_variable
+        .iter()
+        .filter_map(|(&variable, value)| matches!(value, Err(())).then_some((variable, Err(()))))
+        .collect::<BTreeMap<_, _>>();
     for component in components {
         let mut has_error = false;
         let mut values = Vec::new();

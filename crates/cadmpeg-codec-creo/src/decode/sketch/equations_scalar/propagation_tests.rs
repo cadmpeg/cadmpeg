@@ -693,3 +693,19 @@ fn undefined_row_beside_value_is_ambiguous_in_all_three_scalar_readers() {
         crate::decode::sketch::radii::section_radii_with_coordinates(&source, &BTreeMap::new());
     assert!(!radii.contains_key(&42));
 }
+
+#[test]
+fn equation_scalar_value_rejects_ambiguous_unequated_variable() {
+    let source = definition(
+        &equation_body(&[(1, 2, &[2, 3])]),
+        vec![
+            row(3, 42, Some(13.25)),
+            row(3, 42, None),
+            row(3, 43, Some(5.0)),
+            row(3, 44, None),
+        ],
+    );
+    let equalities = super::section_equation_scalar_equality_values(&source);
+    let row0 = &source.variables.as_ref().expect("variables").rows[0];
+    assert_eq!(super::equation_scalar_value(&equalities, row0), Err(()));
+}

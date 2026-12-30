@@ -1137,6 +1137,14 @@ impl SourceUnitCarriers {
     }
 }
 
+/// Index all visible faces by their numeric identity; repeated IDs map to `None`.
+pub(super) fn visible_face_index(ir: &CadIr) -> BTreeMap<u32, Option<&Face>> {
+    cadmpeg_core::decode::unique_btree_index(ir.geometry.faces.iter().filter_map(|face| {
+        let number = crate::identity::numbered_identity(face.id.as_str(), "creo:visibgeom:face#")?;
+        Some((number, face))
+    }))
+}
+
 /// The only visible face `number`.
 pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
     exactly_one(ir.geometry.faces.iter().filter(|face| {

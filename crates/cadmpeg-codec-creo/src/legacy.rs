@@ -874,14 +874,11 @@ impl Persistence {
                 .iter()
                 .filter(|object| object.name == "unit_arr"),
         );
-        let mut arrays = self
+        let arrays = self
             .objects
             .iter()
             .filter(|object| object.name == "unit_arr" && object.payload.is_complete());
-        let array = arrays.next()?;
-        if arrays.next().is_some() {
-            return None;
-        }
+        let array = exactly_one(arrays)?;
         let first = *tree.elements(array)?.first()?;
         let unit_type = self.unique_integer_scalar(first.offset, "unit_type")?;
         if unit_type != LEGACY_LENGTH_UNIT_TYPE

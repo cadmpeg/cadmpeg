@@ -600,8 +600,10 @@ fn round_replay_short_scalar(body: &[u8], start: usize, end: usize) -> Option<us
 fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usize> {
     let head = *body.get(offset)?;
     let next = match head {
-        0x19 | 0x28 | 0x32 | 0x37 | 0x41 => offset.checked_add(8)?,
-        0x31 | 0x4f | 0x90 | 0xd5 | 0xd7 => offset.checked_add(7)?,
+        0x19..=0x4a if scalar::grouped_ieee_width(head).is_some() => {
+            offset.checked_add(scalar::grouped_ieee_width(head)?)?
+        }
+        0x4f | 0x90 | 0xd5 | 0xd7 => offset.checked_add(7)?,
         0x18 => scalar::cache_index(body, offset.checked_add(1)?)?.1,
         _ => scalar::decode(body, offset)
             .map(|(_, scalar_end)| scalar_end)

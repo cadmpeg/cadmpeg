@@ -161,11 +161,11 @@ fn read_legacy_basic_text<'a>(
     )?;
     let tree = crate::legacy::ObjectTree::new(&persistence.objects);
     let mut material_name = None;
-    let mut mat_rows = persistence
+    let mat_rows = persistence
         .string_values
         .iter()
         .filter(|row| row.parent == Some(root.offset) && row.name == "mat_name_ptr");
-    if let (Some(row), None) = (mat_rows.next(), mat_rows.next()) {
+    if let Some(row) = exactly_one(mat_rows) {
         if let Some(value) = row.payload.scalar() {
             match value {
                 crate::legacy::StringValue::Null => {}

@@ -1193,15 +1193,22 @@ fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -
 
 fn unresolved_variable_guess_end(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let start = offset.checked_add(1)?;
-    let delimiter = payload
-        .get(start..end)?
-        .iter()
-        .position(|&byte| byte == 0xe2)
-        .and_then(|relative| start.checked_add(relative))?;
-    let suffixes = (start..delimiter).filter(|&trailing_start| {
-        variable_row_trailing_fields(payload, trailing_start, delimiter).is_some()
-    });
-    cadmpeg_core::decode::exactly_one(suffixes)
+    let mut cursor = start;
+    while cursor < end {
+        if payload[cursor] == 0xe2 {
+            let delimiter = cursor;
+            let suffixes = (start..delimiter).filter(|&trailing_start| {
+                variable_row_trailing_fields(payload, trailing_start, delimiter).is_some()
+            });
+            return cadmpeg_core::decode::exactly_one(suffixes);
+        }
+        let (_, next) = psb::compact_int(payload, cursor)?;
+        if next <= cursor || next > end {
+            return None;
+        }
+        cursor = next;
+    }
+    None
 }
 
 fn decode_variable_scalar(
@@ -1687,10 +1694,12 @@ pub(crate) fn equation_table(
         return None;
     }
     let table = find_bytes(payload, b"eqtn_arr\0", start, end)?;
-    let mut cursor = table.checked_add(b"eqtn_arr\0".len())?;
-    if payload.get(cursor) == Some(&0xf2) {
-        cursor = cursor.checked_add(1)?;
-    }
+    let mut view =
+        View::over_retained(payload).child(table.checked_add(b"eqtn_arr\0".len())?, end)?;
+    psb::skip_wrapper(&mut view, &[0xf2], &[])?;
+    let mut cursor = table
+        .checked_add(b"eqtn_arr\0".len())?
+        .checked_add(view.read_len())?;
     let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
     let entity_ref = entity_ref.map(|(value, _)| value);
     if !bytes_at(payload, cursor, &[psb::token::ARRAY_CLOSE, 0xe2]) {
@@ -3149,10 +3158,10 @@ fn trim_vertex_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
 
 fn positional_trim_vertex_table(
     payload: &[u8],
-    range: (usize, usize),
+    start: usize,
+    end: usize,
     classes: TrimTableClasses,
 ) -> Option<FeatureTrimVertexTable> {
-    let (start, end) = range;
     let TrimTableClasses {
         table: table_class,
         entry: entry_class,
@@ -3238,45 +3247,6 @@ pub(crate) fn reconcile_scalar_rows(
         Err(())
     } else {
         Ok(first)
-    }
-}
-
-pub(crate) fn resolve_trim_segment_id(
-    trim_table: &FeatureTrimEntityTable,
-    segment_table: Option<&FeatureSegmentTable>,
-    row: &FeatureTrimEntity,
-) -> Option<u32> {
-    trim_table.has_complete_bucket_frame().then_some(())?;
-    let trim_ids = trim_table.unique_external_ids()?;
-    let Some(segment_table) = segment_table else {
-        return Some(row.external_id);
-    };
-    trim_ids.contains(&row.external_id).then_some(())?;
-    if segment_table.unique_segment(row.external_id).is_some() {
-        return Some(row.external_id);
-    }
-    segment_table.is_complete().then_some(())?;
-    if segment_table.rows.contains_id(row.external_id) {
-        return None;
-    }
-    let ordinary = || {
-        segment_table
-            .rows
-            .ordinary()
-            .map(|segment| segment.external_id)
-    };
-    let segment_ids = ordinary().collect::<BTreeSet<_>>();
-    let unmatched_segment =
-        cadmpeg_core::decode::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = cadmpeg_core::decode::exactly_one(
-        trim_table
-            .rows
-            .iter()
-            .filter(|trim| !segment_ids.contains(&trim.external_id)),
-    );
-    match (unmatched_segment, unmatched_row) {
-        (Some(segment_id), Some(unmatched)) if std::ptr::eq(unmatched, row) => Some(segment_id),
-        _ => None,
     }
 }
 
@@ -3831,13 +3801,10 @@ fn dimension_reference_table(
     end: usize,
 ) -> Option<FeatureDimensionReferenceTable> {
     let table = find_bytes(payload, b"dim_ref\0", start, end)?;
-    let mut cursor = table.checked_add(b"dim_ref\0".len())?;
-    while payload
-        .get(cursor)
-        .is_some_and(|byte| matches!(byte, 0xf1..=0xf3))
-    {
-        cursor = cursor.checked_add(1)?;
-    }
+    let after_label = table.checked_add(b"dim_ref\0".len())?;
+    let mut view = View::over_retained(payload).child(after_label, end)?;
+    psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x04, 0x05])?;
+    let cursor = after_label.checked_add(view.read_len())?;
     let (declared_count, entity_ref_info, mut cursor) =
         array_count_and_entity_ref(payload, cursor)?;
     let (entity_ref, reference_bytes) = match entity_ref_info {
@@ -4043,13 +4010,10 @@ fn dimension_table(
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureDimensionTable> {
     let table = find_bytes(payload, b"dimtab_ptr\0", start, end)?;
-    let mut cursor = table.checked_add(b"dimtab_ptr\0".len())?;
-    while payload
-        .get(cursor)
-        .is_some_and(|byte| matches!(byte, 0xf1..=0xf3))
-    {
-        cursor = cursor.checked_add(1)?;
-    }
+    let after_label = table.checked_add(b"dimtab_ptr\0".len())?;
+    let mut view = View::over_retained(payload).child(after_label, end)?;
+    psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x04, 0x05])?;
+    let cursor = after_label.checked_add(view.read_len())?;
     let (declared_count, entity_ref_info, cursor) = array_count_and_entity_ref(payload, cursor)?;
     let (entity_ref, reference_bytes) = match entity_ref_info {
         Some((value, bytes)) => (Some(value), Some(bytes)),
@@ -4280,29 +4244,32 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     if item_cursor != prototype_end {
         return (Vec::new(), None);
     }
-    let Some(prototype) = (|| {
-        Some(FeatureSkamp {
-            id: named_solver_int(payload, b"id\0", cursor, prototype_end)?,
-            kind: named_solver_int(payload, b"type\0", cursor, prototype_end)?,
-            flags: named_solver_int(payload, b"flags\0", cursor, prototype_end)?,
-            status: named_solver_int(payload, b"status\0", cursor, prototype_end)?,
+    let mut rows = Vec::new();
+    if let (Some(id), Some(kind), Some(flags), Some(status)) = (
+        named_solver_int(payload, b"id\0", cursor, prototype_end),
+        named_solver_int(payload, b"type\0", cursor, prototype_end),
+        named_solver_int(payload, b"flags\0", cursor, prototype_end),
+        named_solver_int(payload, b"status\0", cursor, prototype_end),
+    ) {
+        rows.push(FeatureSkamp {
+            id,
+            kind,
+            flags,
+            status,
             items: prototype_items,
             offset: cursor,
-        })
-    })() else {
-        return (Vec::new(), None);
-    };
-    let mut rows = Vec::new();
-    rows.push(prototype);
+        });
+    }
     let Some(class_close_len) = class_encoding.len().checked_add(2) else {
-        return (Vec::new(), None);
+        return (rows, None);
     };
     let Some(after_prototype) = prototype_end.checked_add(class_close_len) else {
-        return (Vec::new(), None);
+        return (rows, None);
     };
     cursor = after_prototype;
     let mut rows_end = cursor;
-    'rows: while rows.len() < index_from_u32(declared_count) {
+    let mut seen_rows = 1_usize;
+    'rows: while seen_rows < index_from_u32(declared_count) {
         let row_offset = cursor;
         let Some([id, kind, flags, status]) = skamp_row_head(payload, &mut cursor) else {
             break;
@@ -4381,6 +4348,7 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
             items,
             offset: row_offset,
         });
+        seen_rows = seen_rows.saturating_add(1);
         rows_end = cursor;
     }
     (rows, Some(rows_end))
@@ -4770,14 +4738,19 @@ fn feature_relation_triples(
     };
     cursor = after_sep;
     let mut rows = Vec::new();
-    rows.push(prototype);
+    let has_prototype_field = prototype.relation_id.is_some()
+        || prototype.equation_id.is_some()
+        || prototype.skamp_id.is_some();
+    if declared_count > 0 && has_prototype_field {
+        rows.push(prototype);
+    }
     let mut rows_end = cursor;
-    while rows.len() < index_from_u32(declared_count) {
+    let mut seen_rows = usize::from(declared_count > 0);
+    while seen_rows < index_from_u32(declared_count) {
         let Some(row) = relation_triple(payload, &mut cursor) else {
             break;
         };
-        let terminal_named_boundary = rows
-            .len()
+        let terminal_named_boundary = seen_rows
             .checked_add(1)
             .is_some_and(|next_len| next_len == index_from_u32(declared_count))
             && payload.get(cursor).is_some_and(|byte| *byte >= 0xe0);
@@ -4791,6 +4764,7 @@ fn feature_relation_triples(
             cursor = next;
         }
         rows.push(row);
+        seen_rows = seen_rows.saturating_add(1);
         rows_end = cursor;
     }
     (rows, Some(rows_end))
@@ -6139,14 +6113,7 @@ fn saved_spline_parameter(
         }
     }
     if matches!(prefix, 0x6d | 0x85 | 0x93 | 0x9e) {
-        // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-        let second = prefix.wrapping_sub(0x8b);
-        return scalar::ieee7_with_prefix(
-            payload,
-            offset,
-            if second >= 0x80 { 0x3f } else { 0x40 },
-            second,
-        );
+        return scalar::ieee7_dict(payload, offset, scalar::positive_dict_head(prefix)?);
     }
     if prefix == 0x2d {
         return scalar::ieee8(payload, offset, 0x40);
@@ -6504,7 +6471,7 @@ fn definitions_in_ranges(
         let trim_vertices = match trim_vertex_table(payload, start, end) {
             Some(table) => Some(table),
             None if positional => replay_trim_vertex_classes
-                .and_then(|classes| positional_trim_vertex_table(payload, (start, end), classes)),
+                .and_then(|classes| positional_trim_vertex_table(payload, start, end, classes)),
             None => None,
         };
         if !positional {

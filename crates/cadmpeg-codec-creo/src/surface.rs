@@ -2828,14 +2828,11 @@ fn frame_bound_outline_plane_in(
         return None;
     }
     let normal_components: [f64; 3] = Vector3::from(normal).into();
-    let mut axes = normal_components
+    let axes = normal_components
         .iter()
         .enumerate()
         .filter_map(|(axis, value)| (value.abs() > EPS_AXIS_COMPONENT_NONZERO).then_some(axis));
-    let axis = axes.next()?;
-    if axes.next().is_some() {
-        return None;
-    }
+    let axis = exactly_one(axes)?;
     let held_slot = 4_usize.checked_add(axis)?;
     let shortened_held_coordinate = record.scalar_tokens.len() == 10
         && record.scalar_tokens[..8]
@@ -6656,8 +6653,9 @@ fn decode_surface_contour_envelope_scalar(
     cache: &scalar::ScalarCache,
 ) -> Option<(Option<f64>, usize)> {
     if payload.get(offset) == Some(&0x34) {
-        let (value, next) = scalar::grouped_lattice_literal(payload, offset)?;
-        Some((Some(value), next))
+        let width = scalar::grouped_ieee_width(0x34)?;
+        let end = offset.checked_add(width)?;
+        (end <= payload.len()).then_some((None, end))
     } else {
         scalar::decode_in_surface_row_lane(payload, offset, cache)
             .map(|(value, next)| (Some(value), next))
@@ -8405,12 +8403,9 @@ fn plane_frame(slots: &[Option<f64>]) -> PlaneFrame {
         .filter(|(first, second)| {
             scalar::valid_equal_scale_orthogonal_directions(supports[*first], supports[*second])
         });
-    let Some((first_index, second_index)) = pairs.next() else {
+    let Some((first_index, second_index)) = exactly_one(pairs) else {
         return PlaneFrame::without_directions(origin);
     };
-    if pairs.next().is_some() {
-        return PlaneFrame::without_directions(origin);
-    }
     let first = supports[first_index];
     let second = supports[second_index];
     let u_axis = plane_unit_direction(first, magnitudes[first_index]);

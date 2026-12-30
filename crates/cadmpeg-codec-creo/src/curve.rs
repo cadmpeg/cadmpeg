@@ -7504,7 +7504,7 @@ fn two_chart_scalar_run(
         TwoChartScalarMode::Legacy => {}
     }
     if slot.is_multiple_of(4) && body.get(cursor) == Some(&0x53) {
-        let (value, end) = scalar::ieee7_with_prefix(body, cursor, 0x3f, 0xc5)?;
+        let (value, end) = scalar::ieee7_dict(body, cursor, scalar::positive_dict_head(0x53)?)?;
         return Some((value, 1, end));
     }
     if slot.is_multiple_of(2) && body.get(cursor) == Some(&0x32) {
@@ -7730,15 +7730,11 @@ fn two_chart_scalar_frames<'a>(
                     prefix.type_byte,
                 ))?;
                 let parse = |candidate: &'_ [u8]| {
-                    let mut candidates = counts
+                    let candidates = counts
                         .iter()
                         .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
-                    let first = candidates.next();
-                    if candidates.next().is_some() {
-                        None
-                    } else {
-                        first.map(|count| (0, count, candidate.len()))
-                    }
+                    cadmpeg_core::decode::exactly_one(candidates)
+                        .map(|count| (0, count, candidate.len()))
                 };
                 parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
             })
