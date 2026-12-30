@@ -143,5 +143,14 @@ fn line_arc_intersect_treats_both_sides_of_tangent_as_touch() {
             super::line_arc_intersect([[-2.0, y], [2.0, y]], arc, 1.0e-9, [None, None]),
             "expected tangent hit at y={y}"
         );
+        assert!(
+            !super::line_arc_intersect(
+                [[-2.0, y], [2.0, y]],
+                arc,
+                1.0e-9,
+                [Some([0.0, 1.0]), None]
+            ),
+            "expected permitted tangent endpoint to be ignored at y={y}"
+        );
     }
 }

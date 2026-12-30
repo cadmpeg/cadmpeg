@@ -823,17 +823,29 @@ fn only_polygons_with_finite_boxes_beyond_every_tolerance_are_apart() {
 
 #[test]
 fn segment_arc_crosses_treats_both_sides_of_tangent_as_touch() {
-    let arc = CircularArc {
+    let half_arc = CircularArc {
         circle: ([0.0, 0.0], 1.0),
         endpoints: [[1.0, 0.0], [-1.0, 0.0]],
         midpoint: [0.0, 1.0],
-        orientation: 1.0,
         span: std::f64::consts::PI,
+    };
+    let quarter_arc = CircularArc {
+        circle: ([0.0, 0.0], 1.0),
+        endpoints: [[1.0, 0.0], [0.0, 1.0]],
+        midpoint: [
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ],
+        span: std::f64::consts::FRAC_PI_2,
     };
     for y in [1.0 + 1.0e-12, 1.0 - 1.0e-12] {
         assert!(
-            segment_arc_crosses([-2.0, y], [2.0, y], &arc),
+            segment_arc_crosses([-2.0, y], [2.0, y], &half_arc),
             "expected touch crossing at y={y}"
+        );
+        assert!(
+            !segment_arc_crosses([-2.0, y], [2.0, y], &quarter_arc),
+            "expected tangent at shared endpoint to be ignored at y={y}"
         );
     }
 }

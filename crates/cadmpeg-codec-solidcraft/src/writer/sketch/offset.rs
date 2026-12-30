@@ -569,7 +569,7 @@ mod tests {
     fn a_near_tangent_inside_and_outside_is_one_point() {
         for x in [5.0 + 1.0e-12, 5.0 - 1.0e-12] {
             let points = intersections(circle(0.0), line(x));
-            assert_eq!(points.len(), 1, "x={x}: {points:?}");
+            assert_eq!(points.len(), 1, "x={x}");
         }
     }
 }
