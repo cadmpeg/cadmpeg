@@ -456,6 +456,11 @@ pub(super) fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_
     crate::validate::record_error(findings, Check::Design, entity, message);
 }
 
+/// Records that `entity` names `target`, which is not where the design needs it.
+fn missing_record(findings: &mut Vec<Finding>, entity: &str, target: &str, message: Ruled<'_>) {
+    crate::validate::record_missing(findings, Check::Design, entity, target, message);
+}
+
 fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
     crate::validate::record_warning(findings, Check::Design, entity, message);
 }

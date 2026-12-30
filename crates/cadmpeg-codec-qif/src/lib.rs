@@ -16,6 +16,8 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#quality-information-framework-qif)).
 //! <!-- /generated: capability qif -->
 
+mod brep_lower;
+mod brep_xml;
 mod container;
 mod decode;
 mod dialect;
@@ -23,9 +25,11 @@ mod encode;
 mod ids;
 mod loss;
 mod model;
+mod pmi_lower;
 mod validate;
 mod xml;
 mod xml_exchange;
+mod xml_util;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -99,6 +103,8 @@ impl EncoderBackend for QifCodec {
     }
 }
 
+#[cfg(test)]
+mod brep_pmi_tests;
 #[cfg(test)]
 mod exchange_tests;
 #[cfg(test)]

@@ -158,6 +158,10 @@ impl<'a, T: CountedValue> BorrowedValues<'a, T> {
 
 impl<'de, T: CountedValue + Deserialize<'de>> Deserialize<'de> for CountedValues<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |values| Self::new(values).ok(),
+            "values must be nonempty and finite",
+        )
     }
 }

@@ -508,9 +508,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     for corner in &mut corners {
         for coordinate in corner {
             if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-                let next = cursor.checked_add(7_usize)?;
-                body.get(cursor..next)?;
-                cursor = next;
+                cadmpeg_core::bytes::take_at(body, &mut cursor, 7_usize)?;
                 continue;
             }
             let (value, next) =

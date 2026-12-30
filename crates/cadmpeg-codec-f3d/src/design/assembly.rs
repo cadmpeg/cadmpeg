@@ -368,21 +368,28 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
         .count()
 }
 
+/// What the joint-placed loss of a document is about: the root of that document.
+/// A member that joins an archive moves the subject with its other ids, so the
+/// loss of the member is about another root than the loss of the host.
+const JOINT_PLACED_ROOT: &str = "f3d:model:product-definition#root";
+
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (joint_placed != 0).then(|| {
         F3dLossCode::JointPlacedOccurrenceUnsolved.note(format!(
             "{joint_placed} inserted-design occurrence(s) store the identity and are placed by their joints; the joint-solved pose is not computed, so they are placed at the identity."
-        ))
+        )).about(JOINT_PLACED_ROOT).with_tally(joint_placed)
     })
 }
 
 fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize> {
-    if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind() {
+    if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind()
+        || !note.is_about(JOINT_PLACED_ROOT)
+    {
         return None;
     }
-    note.message.split(' ').next()?.parse().ok()
+    note.tally()
 }
 
 pub(crate) fn release_joint_placed(

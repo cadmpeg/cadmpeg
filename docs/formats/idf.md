@@ -76,3 +76,12 @@ IDF 3.0 introduces a leading `owner` record (`MCAD`, `ECAD`, or `UNOWNED`) in ou
 - **`.ELECTRICAL` / `.MECHANICAL`:**
   - Header record: `package_name  part_number  units  component_height`
   - Body records: Outline loop vertex records (`loop_label  X  Y  included_angle`) and optional IDF 3.0 property records (`PROP  name  value`).
+
+## 6. Solid B-rep extrusion lowering
+
+Positive-thickness `.BOARD_OUTLINE`, `.PANEL_OUTLINE`, and `.OTHER_OUTLINE` sections, plus positive-height `.ELECTRICAL` and `.MECHANICAL` library footprints, are lowered into closed, orientable, 2-manifold exact analytic CADIR B-rep solids (`BodyKind::Solid`) spanning `z = 0..thickness` (or `0..height`) in canonical millimeters alongside their 2D sketches:
+
+- Top, bottom, and straight-edge side faces use exact `PlaneSurface` carriers; circular-arc side faces (convex and concave), full-circle outer boundaries, circular cutouts, and cylindrical drilled-hole bores use exact `CylinderSurface` carriers.
+- Every coedge carries an exact 2D `Pcurve` (`LinePcurve` or `CirclePcurve`) referencing its owning face's support surface, with matched involutive `radial_next` twin pairs (one `Forward` and one `Reversed` coedge per edge).
+- Qualifying `.DRILLED_HOLES` that lie strictly inside a board/panel outer loop and strictly clear all cutouts and other holes are incorporated as inner clockwise circular loops on the top and bottom faces connected by cylindrical bore faces.
+- Zero-thickness outlines, open/degenerate/self-intersecting/overlapping loops, and non-qualifying holes remain sketch-only and emit `idf/body.extrusion-pending`.
