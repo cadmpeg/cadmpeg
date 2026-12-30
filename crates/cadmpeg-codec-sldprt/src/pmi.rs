@@ -1290,8 +1290,7 @@ fn parse_string<'a>(
     parse: Parse<'_>,
 ) -> Option<SpannedValue<'a>> {
     let data_offset = *cursor;
-    let end = cursor.checked_add(len)?;
-    let value = bytes.get(*cursor..end)?;
+    let value = cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
     let kind = if parse.shape == Shape::Skip {
         ValueKind::Opaque
     } else {
@@ -1300,7 +1299,6 @@ fn parse_string<'a>(
         }
         std::str::from_utf8(value).map_or(ValueKind::Opaque, ValueKind::String)
     };
-    *cursor = end;
     Some(SpannedValue {
         kind,
         start,

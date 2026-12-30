@@ -83,7 +83,8 @@ pub fn scrub_with_policy(
                 let end = offset
                     .checked_add(chunk.window().len())
                     .ok_or_else(|| CodecError::malformed("scrub stream chunk offset overflow"))?;
-                output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
+                cadmpeg_core::bytes::overwrite(&mut output, chunk.start(), &patched[offset..end])
+                    .map_err(|_| CodecError::malformed("scrub stream chunk offset overflow"))?;
                 offset = end;
             }
             continue;

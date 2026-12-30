@@ -342,12 +342,12 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
                 .checked_sub(self.filled)
                 .ok_or_else(|| malformed("IGES card remaining width underflows"))?;
             let (taken, left) = rest.split_at(rest.len().min(room));
-            let end = self
+            cadmpeg_core::bytes::overwrite(&mut self.columns, self.filled, taken)
+                .map_err(|_| malformed("IGES card column offset overflows"))?;
+            self.filled = self
                 .filled
                 .checked_add(taken.len())
                 .ok_or_else(|| malformed("IGES card column offset overflows"))?;
-            self.columns[self.filled..end].copy_from_slice(taken);
-            self.filled = end;
             rest = left;
         }
         Ok(())

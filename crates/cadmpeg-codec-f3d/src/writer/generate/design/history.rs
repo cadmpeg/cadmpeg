@@ -268,7 +268,9 @@ pub(in crate::writer::generate) fn with_header(
         return Err(malformed());
     }
     let mut out = stream.to_vec();
-    out[FLAGS..FLAGS_END].copy_from_slice(&flags.to_le_bytes());
-    out[scale_start..scale_end].copy_from_slice(&scale.to_le_bytes());
+    cadmpeg_core::bytes::overwrite(&mut out, FLAGS, &flags.to_le_bytes())
+        .map_err(|_| malformed())?;
+    cadmpeg_core::bytes::overwrite(&mut out, scale_start, &scale.to_le_bytes())
+        .map_err(|_| malformed())?;
     Ok(out)
 }

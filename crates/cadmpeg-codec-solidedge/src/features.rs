@@ -535,7 +535,8 @@ fn names_navigator(bytes: &[u8]) -> bool {
         .and_then(|()| word(bytes, &mut at))
         .is_some_and(|length| {
             usize::try_from(length).is_ok_and(|length| length == NAVIGATOR_NAME.len())
-                && bytes.get(at..at + NAVIGATOR_NAME.len()) == Some(NAVIGATOR_NAME)
+                && cadmpeg_core::bytes::take_at(bytes, &mut at, NAVIGATOR_NAME.len())
+                    == Some(NAVIGATOR_NAME)
         })
 }
 

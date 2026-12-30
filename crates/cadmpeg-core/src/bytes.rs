@@ -277,6 +277,12 @@ pub fn splice(source: &[u8], edits: &mut [Splice<'_>]) -> Result<Vec<u8>, Splice
 
 /// Apply source-relative UTF-8 replacements via [`splice`].
 pub fn splice_str(source: &str, edits: &mut [Splice<'_>]) -> Result<String, SpliceError> {
+    if edits
+        .iter()
+        .any(|edit| edit.range.start > edit.range.end || edit.range.end > source.len())
+    {
+        return Err(SpliceError::OutOfBounds);
+    }
     if edits.iter().any(|edit| {
         !source.is_char_boundary(edit.range.start) || !source.is_char_boundary(edit.range.end)
     }) {
@@ -375,5 +381,13 @@ mod tests {
             with: Cow::Borrowed(b""),
         }];
         assert_eq!(splice(b"ab", &mut oob), Err(SpliceError::OutOfBounds));
+        let mut past_end = [Splice {
+            range: 0..10,
+            with: Cow::Borrowed(b"x"),
+        }];
+        assert_eq!(
+            splice_str("ab", &mut past_end),
+            Err(SpliceError::OutOfBounds)
+        );
     }
 }

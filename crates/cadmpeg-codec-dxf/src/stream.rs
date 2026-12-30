@@ -176,17 +176,20 @@ fn detect_binary_encoding(bytes: &[u8]) -> Option<DxfEncoding> {
 fn read_binary_code_slice(bytes: &[u8], pos: &mut usize, encoding: DxfEncoding) -> Option<i32> {
     match encoding {
         DxfEncoding::Binary2Byte => {
-            let code = View::i16_le_at(bytes, *pos)?;
-            *pos = pos.checked_add(2)?;
-            Some(i32::from(code))
+            let raw = cadmpeg_core::bytes::take_at(bytes, pos, 2)?;
+            Some(i32::from(
+                cadmpeg_core::bytes::assemble_u16_le(raw.try_into().ok()?).cast_signed(),
+            ))
         }
         DxfEncoding::Binary1Byte => {
-            let b0 = *bytes.get(*pos)?;
-            *pos = pos.checked_add(1)?;
+            let &[b0] = cadmpeg_core::bytes::take_at(bytes, pos, 1)? else {
+                return None;
+            };
             if b0 == 0xFF {
-                let code = View::i16_le_at(bytes, *pos)?;
-                *pos = pos.checked_add(2)?;
-                Some(i32::from(code))
+                let raw = cadmpeg_core::bytes::take_at(bytes, pos, 2)?;
+                Some(i32::from(
+                    cadmpeg_core::bytes::assemble_u16_le(raw.try_into().ok()?).cast_signed(),
+                ))
             } else {
                 Some(i32::from(b0))
             }

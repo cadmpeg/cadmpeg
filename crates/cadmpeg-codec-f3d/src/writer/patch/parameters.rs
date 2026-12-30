@@ -166,12 +166,6 @@ impl Parameters {
                 continue;
             }
             edits.sort_unstable_by_key(|edit| edit.frame.start);
-            if edits
-                .windows(2)
-                .any(|pair| pair[0].frame.end > pair[1].frame.start)
-            {
-                continue;
-            }
             if edits.iter().any(Replacement::resizes) {
                 if let Some(name) = scan
                     .paired_meta(&entry.name)

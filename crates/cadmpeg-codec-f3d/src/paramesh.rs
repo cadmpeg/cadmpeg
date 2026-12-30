@@ -1184,10 +1184,8 @@ fn inflate_stream_inner(
                     .ok_or_else(|| {
                         CodecError::malformed("paramesh split stream offset overflows")
                     })?;
-                let end = start.checked_add(4).ok_or_else(|| {
-                    CodecError::malformed("paramesh split stream offset overflows")
-                })?;
-                bytes[start..end].copy_from_slice(value);
+                cadmpeg_core::bytes::overwrite(&mut bytes, start, value)
+                    .map_err(|_| CodecError::malformed("paramesh split stream offset overflows"))?;
             }
         }
         let mut descriptor = vec![

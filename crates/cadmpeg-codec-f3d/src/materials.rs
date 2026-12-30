@@ -207,10 +207,8 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
             .checked_mul(8)
             .and_then(|delta| offset.checked_add(delta))
             .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        let end = at
-            .checked_add(8)
-            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        out[at..end].copy_from_slice(&value.to_le_bytes());
+        cadmpeg_core::bytes::overwrite(out, at, &value.to_le_bytes())
+            .map_err(|_| CodecError::Malformed("Protein color offset overflow".into()))?;
     }
     Ok(())
 }
