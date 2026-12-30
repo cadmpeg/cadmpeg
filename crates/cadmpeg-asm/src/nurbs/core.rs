@@ -3,6 +3,8 @@
 //! choice of the block that is the solved shape itself, and the payload offsets
 //! of the values that an edit of the stored bytes writes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{collect_poles, is_periodic, BsplineMarker, KnotLayout, ReadPoles3};
 use crate::nurbs::toks::{self, Cur, LexedPayload, Lookup};
@@ -34,7 +36,7 @@ pub(super) fn surface_block(toks: &[Token], marker_pos: usize) -> Option<(NurbsS
 
 fn located_surface_block(toks: &[Token], marker_pos: usize) -> Option<SurfaceBlock> {
     let marker = toks::marker_at(toks, marker_pos)?;
-    let mut cur = Cur::at(toks, marker_pos + 1);
+    let mut cur = Cur::at(toks, marker_pos.checked_add(1)?);
 
     let degrees = cur.pos();
     let degree_u = cur.take_long()?;
@@ -121,7 +123,7 @@ pub(super) fn located_curve<T>(
     finish: impl FnOnce(&mut Cur<'_>, CurveHeader) -> Option<T>,
 ) -> Option<CurveBlock<T>> {
     let marker = toks::marker_at(toks, marker_pos)?;
-    let mut cur = Cur::at(toks, marker_pos + 1);
+    let mut cur = Cur::at(toks, marker_pos.checked_add(1)?);
     let degree_position = cur.pos();
     let degree = cur.take_long()?;
     if !(1..=20).contains(&degree) {
@@ -196,7 +198,9 @@ impl<'a> Opening<'a> {
         }
         let revision = matches!(fields.first(), Some(Token::Long(revision)) if *revision > 0);
         let form = matches!(fields.get(usize::from(revision)), Some(Token::Enum(_)));
-        let next = 2 + usize::from(revision) + usize::from(form);
+        let next = 2_usize
+            .checked_add(usize::from(revision))?
+            .checked_add(usize::from(form))?;
         Some(Self {
             name: name.as_str(),
             revision,
@@ -492,14 +496,17 @@ pub struct SurfacePatchLayout {
 
 impl SurfacePatchLayout {
     fn new(payload: &LexedPayload, scope_start: usize, block: SurfaceBlock) -> Option<Self> {
-        let value = |position: usize| payload.value_offset(scope_start + position);
+        let value = |position: usize| payload.value_offset(scope_start.checked_add(position)?);
         let [u_knots, v_knots] = &block.knots;
         Some(Self {
             controls: DoubleRun::new(payload, scope_start, &block.controls)?,
             u_knots: payload.knot_layout(scope_start, u_knots)?,
             v_knots: payload.knot_layout(scope_start, v_knots)?,
-            periodic_value_offsets: [value(block.closures)?, value(block.closures + 1)?],
-            degree_value_offsets: [value(block.degrees)?, value(block.degrees + 1)?],
+            periodic_value_offsets: [
+                value(block.closures)?,
+                value(block.closures.checked_add(1)?)?,
+            ],
+            degree_value_offsets: [value(block.degrees)?, value(block.degrees.checked_add(1)?)?],
             surface: block.surface,
         })
     }
@@ -516,7 +523,8 @@ impl SurfacePatchLayout {
 }
 
 struct DoubleRun {
-    start: usize,
+    first_value: usize,
+    end: usize,
     count: usize,
 }
 
@@ -524,20 +532,67 @@ impl DoubleRun {
     const DOUBLE_LEN: usize = 9;
 
     fn new(payload: &LexedPayload, scope_start: usize, tokens: &Range<usize>) -> Option<Self> {
+        let start = payload.offset(scope_start.checked_add(tokens.start)?)?;
+        let count = tokens.len();
+        let end = start.checked_add(count.checked_mul(Self::DOUBLE_LEN)?)?;
+        let first_value = if count == 0 {
+            start
+        } else {
+            start.checked_add(1)?
+        };
         Some(Self {
-            start: payload.offset(scope_start + tokens.start)?,
-            count: tokens.len(),
+            first_value,
+            end,
+            count,
         })
     }
 
     fn end(&self) -> usize {
-        self.start + self.count * Self::DOUBLE_LEN
+        self.end
     }
 
     fn value_offsets(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        (0..self.count).map(|ordinal| self.start + ordinal * Self::DOUBLE_LEN + 1)
+        StrideOffsets::new(self.first_value, self.count, Self::DOUBLE_LEN)
     }
 }
+
+pub(super) struct StrideOffsets {
+    next: usize,
+    remaining: usize,
+    stride: usize,
+}
+
+impl StrideOffsets {
+    pub(super) fn new(first: usize, count: usize, stride: usize) -> Self {
+        Self {
+            next: first,
+            remaining: count,
+            stride,
+        }
+    }
+}
+
+impl Iterator for StrideOffsets {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let current = self.next;
+        self.remaining = self.remaining.checked_sub(1)?;
+        if self.remaining > 0 {
+            self.next = self.next.checked_add(self.stride)?;
+        }
+        Some(current)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl ExactSizeIterator for StrideOffsets {}
 
 /// Lay out a block of the scope that holds the solved shape of a record.
 /// `build` takes the payload, the start of the scope, its tokens and the
@@ -607,11 +662,12 @@ impl CurvePatchLayout {
         scope_start: usize,
         block: CurveBlock<NurbsCurve>,
     ) -> Option<Self> {
+        let degree_index = scope_start.checked_add(block.degree)?;
         Some(Self {
             controls: DoubleRun::new(payload, scope_start, &block.controls)?,
             knots: payload.knot_layout(scope_start, &block.knots)?,
-            periodic_value_offset: payload.value_offset(scope_start + block.degree + 1)?,
-            degree_value_offset: payload.value_offset(scope_start + block.degree)?,
+            periodic_value_offset: payload.value_offset(degree_index.checked_add(1)?)?,
+            degree_value_offset: payload.value_offset(degree_index)?,
             curve: block.curve,
         })
     }

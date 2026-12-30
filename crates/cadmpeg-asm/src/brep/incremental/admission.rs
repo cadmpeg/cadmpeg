@@ -2,6 +2,8 @@
 //! Layer A: `O(Δ)` whole-table admission (`SlotAdmissionTracker`) and complete
 //! unknown/withheld tracking (`PassthroughUnknownTracker`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -259,7 +261,7 @@ impl SlotAdmissionTracker {
                     for &target in entry.nonneg_refs.iter() {
                         self.inc_ref_count(target);
                         if !self.is_slot_present(target) {
-                            self.dangling_refs += 1;
+                            self.add_dangling_refs(1);
                         }
                     }
                 }
@@ -391,7 +393,7 @@ impl SlotAdmissionTracker {
                     None => self.is_slot_present(target),
                 };
                 if !target_live_before {
-                    self.dangling_refs -= 1;
+                    self.sub_dangling_refs(1);
                 }
             }
             self.index_mismatch_slots.remove(slot);
@@ -403,10 +405,11 @@ impl SlotAdmissionTracker {
             let live_before = was_live[&slot];
             let now_unresolved = unresolved_flags.get(&slot).copied().unwrap_or(false);
             let live_after = new_opt.is_some() || now_unresolved;
+            let refs = self.ref_count(slot);
             if live_before && !live_after {
-                self.dangling_refs += self.ref_count(slot);
+                self.add_dangling_refs(refs);
             } else if !live_before && live_after {
-                self.dangling_refs -= self.ref_count(slot);
+                self.sub_dangling_refs(refs);
             }
         }
 
@@ -443,7 +446,7 @@ impl SlotAdmissionTracker {
             for &target in new_entry.nonneg_refs.iter() {
                 self.inc_ref_count(target);
                 if !self.is_slot_present(target) {
-                    self.dangling_refs += 1;
+                    self.add_dangling_refs(1);
                 }
             }
         }
@@ -459,23 +462,42 @@ impl SlotAdmissionTracker {
         self.ref_counts.get(slot).copied().unwrap_or(0)
     }
 
+    #[inline]
+    fn add_dangling_refs(&mut self, count: usize) {
+        if let Some(next) = self.dangling_refs.checked_add(count) {
+            self.dangling_refs = next;
+        }
+    }
+
+    #[inline]
+    fn sub_dangling_refs(&mut self, count: usize) {
+        if let Some(next) = self.dangling_refs.checked_sub(count) {
+            self.dangling_refs = next;
+        }
+    }
+
     fn inc_ref_count(&mut self, slot: i64) {
         if let Some(entry) = self.ref_counts.get_mut_dense(slot) {
-            *entry += 1;
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
             return;
         }
-        let next = self.ref_count(slot) + 1;
-        self.ref_counts.insert(slot, next);
+        if let Some(next) = self.ref_count(slot).checked_add(1) {
+            self.ref_counts.insert(slot, next);
+        }
     }
 
     fn dec_ref_count(&mut self, slot: i64) {
         let cur = self.ref_count(slot);
         if cur <= 1 {
             self.ref_counts.remove(slot);
-        } else if let Some(entry) = self.ref_counts.get_mut_dense(slot) {
-            *entry -= 1;
-        } else {
-            self.ref_counts.insert(slot, cur - 1);
+        } else if let Some(next) = cur.checked_sub(1) {
+            if let Some(entry) = self.ref_counts.get_mut_dense(slot) {
+                *entry = next;
+            } else {
+                self.ref_counts.insert(slot, next);
+            }
         }
     }
 
@@ -545,10 +567,11 @@ fn collect_record_nonneg_refs(record: &Record) -> Arc<[i64]> {
 /// `{ ref <nonneg Long>` or `{ <nonneg Long> }`.
 fn geometry_subtype_refs_in_tokens(tokens: &[Token]) -> Vec<usize> {
     let mut refs = Vec::new();
-    let mut i = 0_usize;
-    while i < tokens.len() {
-        if matches!(tokens[i], Token::SubtypeOpen) {
-            match (tokens.get(i + 1), tokens.get(i + 2)) {
+    let mut iter = tokens.iter();
+    while let Some(token) = iter.next() {
+        if matches!(token, Token::SubtypeOpen) {
+            let slice = iter.as_slice();
+            match (slice.first(), slice.get(1)) {
                 (Some(Token::Ident(name)), Some(Token::Long(index))) if name == "ref" => {
                     if let Ok(idx) = usize::try_from(*index) {
                         refs.push(idx);
@@ -562,7 +585,6 @@ fn geometry_subtype_refs_in_tokens(tokens: &[Token]) -> Vec<usize> {
                 _ => {}
             }
         }
-        i += 1;
     }
     refs
 }

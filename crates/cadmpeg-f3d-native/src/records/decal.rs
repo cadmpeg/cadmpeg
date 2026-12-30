@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decal assets and images, the canvas records beside them, and the record header they share.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -295,9 +296,15 @@ impl DesignDecalAsset {
         let units = u32::try_from(name.encode_utf16().count())
             .map_err(|_| "asset_name UTF-16 count must fit u32")?;
         let primary_frame_length = u64_from_index(layout.asset_frame_length());
-        let length = primary_frame_length
-            + u64_from_index(crate::layout::design_decal_image_name_prefix::LEN)
-            + 2 * u64::from(units);
+        let length = u64::from(units)
+            .checked_mul(2)
+            .and_then(|name_bytes| {
+                name_bytes.checked_add(u64_from_index(
+                    crate::layout::design_decal_image_name_prefix::LEN,
+                ))
+            })
+            .and_then(|name_frame| primary_frame_length.checked_add(name_frame))
+            .ok_or("asset_name length overflows")?;
         byte_offset
             .checked_add(length)
             .ok_or("asset_byte_offset and asset_name must leave a complete name record")?;
@@ -326,24 +333,36 @@ impl DesignDecalAsset {
         self.primary_frame_length
     }
     pub fn name_frame_length(&self) -> u64 {
-        u64_from_index(crate::layout::design_decal_image_name_prefix::LEN)
-            + 2 * u64_from_index(self.name.encode_utf16().count())
+        let prefix = u64_from_index(crate::layout::design_decal_image_name_prefix::LEN);
+        u64_from_index(self.name.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| prefix.checked_add(len))
+            .unwrap_or(prefix)
     }
     fn name_record_index(&self) -> u32 {
-        self.record_index + 1
+        self.record_index
+            .checked_add(1)
+            .unwrap_or(self.record_index)
     }
     fn name_byte_offset(&self) -> u64 {
-        self.byte_offset + self.primary_frame_length
+        self.byte_offset
+            .checked_add(self.primary_frame_length)
+            .unwrap_or(self.byte_offset)
     }
     fn entity_reference_offset(&self) -> u64 {
-        self.byte_offset
-            + u64_from_index(
-                crate::layout::design_decal_image_asset_record::DESIGN_ENTITY_SUFFIX_REFERENCE,
-            )
-            + 1
+        u64_from_index(
+            crate::layout::design_decal_image_asset_record::DESIGN_ENTITY_SUFFIX_REFERENCE,
+        )
+        .checked_add(1)
+        .and_then(|delta| self.byte_offset.checked_add(delta))
+        .unwrap_or(self.byte_offset)
     }
     fn name_offset(&self) -> u64 {
-        self.name_byte_offset() + u64_from_index(crate::layout::design_decal_image_name_prefix::LEN)
+        let base = self.name_byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::design_decal_image_name_prefix::LEN,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -406,13 +425,22 @@ impl DesignDecalImage {
         self.layout
     }
     fn asset_reference_offset(&self) -> u64 {
-        self.scope.offset + u64_from_index(self.layout.asset_reference()) + 1
+        u64_from_index(self.layout.asset_reference())
+            .checked_add(1)
+            .and_then(|delta| self.scope.offset.checked_add(delta))
+            .unwrap_or(self.scope.offset)
     }
     fn scope_code_offset(&self) -> u64 {
-        self.scope.offset + u64_from_index(self.layout.scope_code())
+        self.scope
+            .offset
+            .checked_add(u64_from_index(self.layout.scope_code()))
+            .unwrap_or(self.scope.offset)
     }
     fn target_group_reference_offset(&self) -> u64 {
-        self.scope.offset + u64_from_index(self.layout.target_group_reference()) + 1
+        u64_from_index(self.layout.target_group_reference())
+            .checked_add(1)
+            .and_then(|delta| self.scope.offset.checked_add(delta))
+            .unwrap_or(self.scope.offset)
     }
 }
 
@@ -501,9 +529,9 @@ impl Serialize for DesignDecalImage {
 impl TryFrom<DesignDecalImageWire> for DesignDecalImage {
     type Error = String;
     fn try_from(wire: DesignDecalImageWire) -> Result<Self, Self::Error> {
-        let scope_offset = wire
-            .asset_reference_offset
-            .checked_sub(u64_from_index(wire.scope_layout.asset_reference()) + 1)
+        let scope_offset = u64_from_index(wire.scope_layout.asset_reference())
+            .checked_add(1)
+            .and_then(|delta| wire.asset_reference_offset.checked_sub(delta))
             .ok_or("asset_reference_offset precedes the Decal scope prefix")?;
         let asset = DesignDecalAsset::new(
             wire.scope_layout,
