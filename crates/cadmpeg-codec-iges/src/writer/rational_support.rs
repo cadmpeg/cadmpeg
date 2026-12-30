@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::bezier::binomial;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand, RING_BAND_SLACK};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
@@ -35,8 +35,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
-
-const ONE_HEIGHT: f64 = 1e-9 * TAU;
 
 /// The number of times the writer halves a piece of a rational image whose
 /// Bernstein weights are not all positive.
@@ -71,6 +69,7 @@ pub(super) fn rational_analytic_supports<'ir>(
     let mut splits = Vec::new();
     let mut jumps = Vec::new();
     let mut refused = Vec::new();
+    let mut assumed_losses = Vec::new();
     for (surface, form) in forms {
         let Some(restated) = restated_support(ctx, &ends, &index, surface, &form) else {
             continue;
@@ -89,6 +88,7 @@ pub(super) fn rational_analytic_supports<'ir>(
         copies.extend(restated.copies);
         splits.extend(restated.splits);
         jumps.extend(restated.jumps);
+        assumed_losses.extend(restated.losses);
     }
     if let Some(unwritten) = Unwritten::together(refused) {
         return Err(unwritten);
@@ -123,7 +123,8 @@ pub(super) fn rational_analytic_supports<'ir>(
             pcurve.geometry = PcurveGeometry::Nurbs { nurbs };
         }
     }
-    let losses = model_space_boundaries(&mut restated, &model_space);
+    let mut losses = model_space_boundaries(&mut restated, &model_space);
+    losses.extend(assumed_losses);
     let mut cuts = SeamCuts::default();
     let pairs = splits
         .iter()
@@ -233,7 +234,7 @@ pub(super) fn face_sides(
     form: &RevolvedForm,
     sense: Sense,
     loops: &[LoopSpan],
-) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
+) -> Option<(Vec<Point2>, [Vec<f64>; 2], bool)> {
     let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
     for (position, span) in loops.iter().enumerate() {
         let (around, turn) = match span.winding {
@@ -251,6 +252,7 @@ pub(super) fn face_sides(
     }
     let mut shifts = vec![Point2::new(0.0, 0.0); loops.len()];
     let mut reach: [Vec<f64>; 2] = Default::default();
+    let mut band_assumed = false;
     for (axis, (lowers, uppers)) in sides.into_iter().enumerate() {
         let periodic = axis == 0 || v_periodic(form);
         let poles = if periodic { Vec::new() } else { poles(form) };
@@ -260,17 +262,19 @@ pub(super) fn face_sides(
                 let [_, low] = loops[*lower].extent[axis];
                 let [high, _] = loops[*upper].extent[axis];
                 if periodic {
-                    let RingBand::Above { turns, .. } =
-                        ring_band([low, high], [Some(true), Some(false)], TAU, ONE_HEIGHT)
-                    else {
-                        return None;
-                    };
-                    let shift = turns * TAU;
-                    let shifted = &mut shifts[*upper];
-                    if axis == 0 {
-                        shifted.u += shift;
-                    } else {
-                        shifted.v += shift;
+                    match ring_band([low, high], [Some(true), Some(false)], TAU, RING_BAND_SLACK) {
+                        RingBand::Above { turns, .. } => {
+                            let shift = turns * TAU;
+                            let shifted = &mut shifts[*upper];
+                            if axis == 0 {
+                                shifted.u += shift;
+                            } else {
+                                shifted.v += shift;
+                            }
+                        }
+                        RingBand::SameSide | RingBand::Undecided => {
+                            band_assumed = true;
+                        }
                     }
                 } else if high <= low {
                     return None;
@@ -301,7 +305,7 @@ pub(super) fn face_sides(
             _ => return None,
         }
     }
-    Some((shifts, reach))
+    Some((shifts, reach, band_assumed))
 }
 
 /// The direction in which a closed loop runs about a period when it travels
@@ -340,6 +344,7 @@ struct Restated {
     copies: Vec<FaceCopy>,
     splits: Vec<FaceSplit>,
     jumps: Vec<[(String, CurveEnd); 2]>,
+    losses: Vec<LossNote>,
 }
 
 struct FaceCopy {
@@ -802,6 +807,7 @@ fn restated_support(
     let mut copies = Vec::new();
     let mut splits = Vec::new();
     let mut jumps = Vec::new();
+    let mut losses = Vec::new();
     let mut whole = false;
     let mut images_of_faces = Vec::new();
     let extent_of = |loops: &[LoopImages], reach: &[Vec<f64>; 2], axis: usize| {
@@ -830,8 +836,14 @@ fn restated_support(
         }
         let one_turn = |mut loops: Vec<LoopImages>| {
             let spans = loops.iter().map(LoopImages::span).collect::<Vec<_>>();
-            let (shifts, reach) = face_sides(form, face.sense, &spans)
-                .unwrap_or_else(|| (vec![Point2::new(0.0, 0.0); loops.len()], Default::default()));
+            let (shifts, reach, band_assumed) = face_sides(form, face.sense, &spans)
+                .unwrap_or_else(|| {
+                    (
+                        vec![Point2::new(0.0, 0.0); loops.len()],
+                        Default::default(),
+                        true,
+                    )
+                });
             for (images, shift) in loops.iter_mut().zip(shifts) {
                 images.shift(shift);
             }
@@ -848,10 +860,19 @@ fn restated_support(
                     ));
                 }
             }
-            Ok((loops, reach))
+            Ok((loops, reach, band_assumed))
         };
         match face_images(ends, index, face, form)?.and_then(one_turn) {
-            Ok((loops, reach)) => images_of_faces.push((face, loops, reach)),
+            Ok((loops, reach, band_assumed)) => {
+                if band_assumed && v_periodic(form) {
+                    losses.push(IgesLossCode::WriterTorusBandAssumed.note(format!(
+                        "torus face {} of support {surface} has an undecided ring band; \
+                         keeping the stated band",
+                        face.id
+                    )));
+                }
+                images_of_faces.push((face, loops, reach));
+            }
             Err(reason) => {
                 if !circular {
                     for height in edge_heights(ctx, index, face, form)? {
@@ -1103,6 +1124,7 @@ fn restated_support(
         copies,
         splits,
         jumps,
+        losses,
     }))
 }
 

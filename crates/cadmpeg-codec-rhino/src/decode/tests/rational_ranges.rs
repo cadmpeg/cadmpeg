@@ -113,3 +113,78 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
         assert!(end.distance(placed) < 1.0e-12, "{end:?}");
     });
 }
+
+#[test]
+fn scaling_instance_stretches_edge_vertex_and_face_tolerances() {
+    use cadmpeg_ir::scalar::PositiveLength;
+
+    let scan = super::scan_with_objects(&[]);
+    with_expand(&scan, |expand| {
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("transaction");
+        let before = ModelCheckpoint::capture(context.session.document());
+        let geometry = &mut context.ir_mut().geometry;
+        let point_id: cadmpeg_ir::ids::PointId = "rhino:object:point#p0".try_into().expect("id");
+        let vertex_id: cadmpeg_ir::ids::VertexId = "rhino:object:vertex#v0".try_into().expect("id");
+        let surface_id: cadmpeg_ir::ids::SurfaceId =
+            "rhino:object:surface#s0".try_into().expect("id");
+        let tol = PositiveLength::new(0.01);
+        geometry.points.push(cadmpeg_ir::topology::Point::new(
+            point_id.clone(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("pt"),
+            None,
+        ));
+        geometry.vertices.push(cadmpeg_ir::topology::Vertex {
+            tolerance: tol,
+            ..cadmpeg_ir::topology::Vertex::new(vertex_id, point_id)
+        });
+        geometry.edges.push(Edge {
+            tolerance: tol,
+            ..Edge::new(
+                "rhino:object:edge#e0".try_into().expect("id"),
+                EdgeCarrier::unbounded(None),
+            )
+        });
+        geometry.surfaces.push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("plane"),
+                ),
+            ),
+        ));
+        geometry.faces.push(cadmpeg_ir::topology::Face {
+            tolerance: tol,
+            ..cadmpeg_ir::topology::Face::new(
+                "rhino:object:face#f0".try_into().expect("id"),
+                "rhino:object:shell#sh0".try_into().expect("id"),
+                surface_id,
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+            )
+        });
+        let scale = Transform::affine([
+            [10.0, 0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0, 0.0],
+            [0.0, 0.0, 10.0, 0.0],
+        ])
+        .expect("scale");
+        context
+            .transform_new_entities(&before, scale)
+            .expect("transform");
+        let geometry = &context.session.document().geometry;
+        let expected = 0.1;
+        for actual in [
+            geometry.edges[0].tolerance.expect("edge tol").get(),
+            geometry.vertices[0].tolerance.expect("vertex tol").get(),
+            geometry.faces[0].tolerance.expect("face tol").get(),
+        ] {
+            assert!((actual - expected).abs() < 1.0e-12, "{actual}");
+        }
+    });
+}

@@ -46,6 +46,8 @@ struct Tolerance<'a> {
     text: Option<&'a [u8]>,
     flags: frame::Flags<'a>,
     all_around: Option<bool>,
+    text_left: Option<(&'a [u8], usize)>,
+    text_right: Option<(&'a [u8], usize)>,
     text_below: Option<(&'a [u8], usize)>,
     invalid_decoration: bool,
     invalid_datums: [bool; 2],
@@ -425,39 +427,60 @@ fn transfer_tolerances(
         if tolerance.invalid_decoration && !semantics.is_empty() {
             unresolved.push(pmi_record(&first_key));
         }
-        if let Some((text, offset)) = tolerance.text_below.filter(|(text, _)| !text.is_empty()) {
-            match std::str::from_utf8(text) {
-                Ok(text) if !semantics.is_empty() => {
-                    let id = PmiId::try_from(format!("creo:annotation:pmi#{first_key}:text-below"))
-                        .map_err(|_| CodecError::malformed("invalid Creo frame-text identity"))?;
-                    ctx.charge_entities(1, "Creo geometric tolerance text")?;
-                    super::native::annotate(
-                        annotations,
-                        &id,
-                        "NeuPrtSld",
-                        cadmpeg_core::decode::u64_from_index(offset),
-                        "geometric tolerance frame text",
-                        Exactness::Derived,
-                    )?;
-                    ir.model.pmi.push(PmiAnnotation {
-                        unstated: None,
-                        id,
-                        name: None,
-                        visible: None,
-                        targets: target_faces.into_iter().map(Into::into).collect(),
-                        definition: PmiDefinition::Presentation(
-                            cadmpeg_ir::pmi::Presentation::new(
-                                Some(text.to_owned()),
-                                None,
-                                semantics,
+        for (field, suffix, role) in [
+            (
+                tolerance.text_left,
+                "text-left",
+                "geometric tolerance left text",
+            ),
+            (
+                tolerance.text_right,
+                "text-right",
+                "geometric tolerance right text",
+            ),
+            (
+                tolerance.text_below,
+                "text-below",
+                "geometric tolerance frame text",
+            ),
+        ] {
+            if let Some((text, offset)) = field.filter(|(text, _)| !text.is_empty()) {
+                match std::str::from_utf8(text) {
+                    Ok(text) if !semantics.is_empty() => {
+                        let id =
+                            PmiId::try_from(format!("creo:annotation:pmi#{first_key}:{suffix}"))
+                                .map_err(|_| {
+                                    CodecError::malformed("invalid Creo frame-text identity")
+                                })?;
+                        ctx.charge_entities(1, role)?;
+                        super::native::annotate(
+                            annotations,
+                            &id,
+                            "NeuPrtSld",
+                            cadmpeg_core::decode::u64_from_index(offset),
+                            role,
+                            Exactness::Derived,
+                        )?;
+                        ir.model.pmi.push(PmiAnnotation {
+                            unstated: None,
+                            id,
+                            name: None,
+                            visible: None,
+                            targets: target_faces.iter().cloned().map(Into::into).collect(),
+                            definition: PmiDefinition::Presentation(
+                                cadmpeg_ir::pmi::Presentation::new(
+                                    Some(text.to_owned()),
+                                    None,
+                                    semantics.clone(),
+                                ),
                             ),
-                        ),
-                        native_ref: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    });
+                            native_ref: None,
+                            native_options: NativeOptions::new(),
+                            source_settings: NativeOptions::new(),
+                        });
+                    }
+                    _ => unformed.push(pmi_record(format_args!("{first_key}:{suffix}"))),
                 }
-                _ => unformed.push(pmi_record(format_args!("{first_key}:text-below"))),
             }
         }
     }
@@ -616,6 +639,20 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
                 tolerance.all_around = Some(value);
             }
         }
+        (b"PTC_GTOL_TEXT_ON_LEFT", Value::Text(value)) => {
+            if let Some((previous, _)) = tolerance.text_left {
+                tolerance.duplicate |= previous != value;
+            } else {
+                tolerance.text_left = Some((value, attribute.offset));
+            }
+        }
+        (b"PTC_GTOL_TEXT_ON_RIGHT", Value::Text(value)) => {
+            if let Some((previous, _)) = tolerance.text_right {
+                tolerance.duplicate |= previous != value;
+            } else {
+                tolerance.text_right = Some((value, attribute.offset));
+            }
+        }
         (b"PTC_GTOL_TEXT_BELOW", Value::Text(value)) => {
             if let Some((previous, _)) = tolerance.text_below {
                 tolerance.duplicate |= previous != value;
@@ -623,7 +660,13 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
                 tolerance.text_below = Some((value, attribute.offset));
             }
         }
-        (b"PTC_GTOL_ALLAROUND_SYMBOL" | b"PTC_GTOL_TEXT_BELOW", _) => {
+        (
+            b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_ON_LEFT"
+            | b"PTC_GTOL_TEXT_ON_RIGHT"
+            | b"PTC_GTOL_TEXT_BELOW",
+            _,
+        ) => {
             tolerance.invalid_decoration = true;
         }
         (b"PTC_GTOL_TYPE", Value::Text(value)) => {
@@ -699,6 +742,8 @@ fn handled_gtol_field(name: &[u8]) -> bool {
             | b"PTC_GTOL_1_TOL_STRING"
             | b"PTC_GTOL_2_TOL_STRING"
             | b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_ON_LEFT"
+            | b"PTC_GTOL_TEXT_ON_RIGHT"
             | b"PTC_GTOL_TEXT_BELOW"
     ) || frame::flag(name)
         || datum_field(name).is_some()

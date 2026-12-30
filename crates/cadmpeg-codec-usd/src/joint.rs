@@ -14,6 +14,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
@@ -73,6 +74,39 @@ pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
         FrameAxis::Y | FrameAxis::Z => {
             Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
         }
+    }
+}
+
+/// The travel of a pinion at the place of its rack, in millimetres per radian,
+/// that rounding gives where the two axes meet or are parallel.
+const ON_THE_AXIS: f64 = 1e-3;
+
+/// Where a rack is beside its pinion.
+///
+/// `PhysX` turns the ratio of a rack-and-pinion joint around where the pinion,
+/// at the place of the slide, moves against the axis of the slide.
+pub(crate) struct Beside {
+    /// The travel along the slide of a point of the pinion at the place of the
+    /// slide, in millimetres per radian.
+    pub(crate) travel: f64,
+    /// The direction across both axes in which that travel grows. Its length is
+    /// the sine of the angle between them.
+    pub(crate) across: Vector3,
+}
+
+impl Beside {
+    /// Each line is a point and a direction, that of the hinge first.
+    pub(crate) fn of(hinge: (Point3, Vector3), slide: (Point3, Vector3)) -> Self {
+        let arm = slide.0.vector_from(hinge.0);
+        Self {
+            travel: hinge.1.cross(arm).dot(slide.1),
+            across: slide.1.cross(hinge.1),
+        }
+    }
+
+    /// Whether `PhysX` turns the ratio around.
+    pub(crate) fn turns_back(&self) -> bool {
+        self.travel < -ON_THE_AXIS
     }
 }
 

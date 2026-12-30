@@ -98,23 +98,24 @@ fn group(
     slots: Vec<i64>,
 ) -> DesignConstructionOperandGroup {
     let mut group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: GROUP.into(),
-        scope_record_index: 80,
         scope_reference_ordinal: 4,
-        record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
         role_offset: 953,
         paired_class_tag: "318".to_owned().try_into().unwrap(),
         paired_byte_offset: 1000,
+        ..crate::design::test_support::operand_group_draft(
+            GROUP.into(),
+            80,
+            90,
+            vec![cadmpeg_f3d_native::records::identity::Located {
+                value: 201,
+                offset: 926,
+            }],
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+        )
     })
     .unwrap();
     group.selected = Some(DesignGroupSelection {

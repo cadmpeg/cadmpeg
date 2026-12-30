@@ -27,11 +27,11 @@ fn decode_keeps_nonplane_single_parent_relations_native_and_transfers_the_bounde
             loss.code != IgesLossCode::EntityNotProjected.kind()
                 || !loss.message.contains("IGES entity type 402 form 9")
         }));
-        let association = result.ir().native.namespace_any("iges").unwrap().arenas()
-            ["associativities"]
-            .iter()
-            .find(|value| value.fields().unwrap()["kind"] == "single_parent")
-            .expect("generic single-parent association");
+        let association = record_where(
+            iges_arena(&result, "associativities"),
+            "kind",
+            "single_parent",
+        );
         assert_eq!(
             association.fields().unwrap()["parent"],
             "iges:entity:directory#1"
@@ -58,11 +58,11 @@ fn decode_rejects_label_display_without_leader() {
         .find(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .unwrap();
     assert_eq!(source_tag(loss), Some("directory_entry:D5"));
-    let label_display = result.ir().native.namespace_any("iges").unwrap().arenas()
-        ["associativities"]
-        .iter()
-        .find(|associativity| associativity.fields().unwrap()["kind"] == "label_display")
-        .unwrap();
+    let label_display = record_where(
+        iges_arena(&result, "associativities"),
+        "kind",
+        "label_display",
+    );
     assert!(label_display.fields().unwrap()["placements"][0]["leader"].is_null());
 }
 
@@ -91,10 +91,7 @@ fn decode_rejects_a_non_geometry_flow_join_target() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-    let flow = result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"]
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "flow")
-        .unwrap();
+    let flow = record_where(iges_arena(&result, "associativities"), "kind", "flow");
     assert!(flow.fields().unwrap()["joins"][0].is_null());
 }
 

@@ -17,7 +17,8 @@ use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::history::literals::parse_point3_mm;
 use crate::history::literals::{
-    parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
+    parse_dimension_display_length, parse_dimension_display_length_in, valid_direction,
+    valid_plane_frame, DisplayNumber,
 };
 use crate::history::project::{source_lookup_key, unique_source_bindings};
 use crate::records::{classify, principal_plane_with_siblings};
@@ -401,13 +402,7 @@ pub(super) fn reference_planes(
 }
 
 fn displayed_offset_distance(text: &str, unit: Option<UnitSymbol>) -> Option<Length> {
-    let (Some(shown), Some(unit)) = (DisplayNumber::of(text), unit) else {
-        return parse_dimension_display_length(text);
-    };
-    let (factor, quantity) = unit.canonical();
-    (quantity == Quantity::LENGTH)
-        .then(|| Length::new(shown.number * factor))
-        .flatten()
+    parse_dimension_display_length_in(text, unit)
 }
 
 /// The distance the `D1` parameter object of the reference plane whose object

@@ -40,6 +40,7 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultOwnerAmbiguous,
     MetadataDefaultAliasAmbiguous,
     MetadataDefaultValueUnsupported,
+    MetadataSummaryUnsupported,
     MetadataMassPropertiesNotCompared,
     MetadataConfigurationPropertyOwnerAmbiguous,
     MetadataConfigurationPropertyCarrierUnsupported,
@@ -390,6 +391,7 @@ pub(crate) enum SldprtLossCode {
     WriterHistoryRegenerationRefused,
     WriterExtrudeReversalConfigurationCleared,
     SourcePropertyKeyBlank,
+    SourcePropertyKeyDuplicate,
     AssemblyStructureNotTransferred,
     AssemblyMatesNotTransferred,
     AssemblyMateUnread,
@@ -583,6 +585,9 @@ pub(crate) enum SldprtLossCode {
     DesignHelixFrameAssumed,
     /// The side and the merge of a thicken are read by the plates of a stored solid.
     DesignThickenWordsAssumed,
+    /// Domes that set none of their closing option bytes, which the decoder
+    /// takes as a convex cap of the default form.
+    DesignDomeFormAssumed,
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
@@ -966,12 +971,14 @@ impl SldprtLossCode {
                 "writer.extrude-reversal-configuration-cleared"
             }
             Self::SourcePropertyKeyBlank => "source.property-key-blank",
+            Self::SourcePropertyKeyDuplicate => "source.property-key-duplicate",
             Self::MetadataPartRootUnsupported => "metadata.part-root-unsupported",
             Self::MetadataConfigurationManagerOpaque => "metadata.configuration-manager-opaque",
             Self::MetadataDefaultCarrierUnsupported => "metadata.default-carrier-unsupported",
             Self::MetadataDefaultOwnerAmbiguous => "metadata.default-owner-ambiguous",
             Self::MetadataDefaultAliasAmbiguous => "metadata.default-alias-ambiguous",
             Self::MetadataDefaultValueUnsupported => "metadata.default-value-unsupported",
+            Self::MetadataSummaryUnsupported => "metadata.summary-unsupported",
             Self::MetadataMassPropertiesNotCompared => "metadata.mass-properties-not-compared",
             Self::MetadataConfigurationPropertyOwnerAmbiguous => {
                 "metadata.configuration-property-owner-ambiguous"
@@ -1126,6 +1133,7 @@ impl SldprtLossCode {
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
+            Self::DesignDomeFormAssumed => "design.dome-form-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignSketchPatternCenterAssumed => "design.sketch-pattern-center-assumed",
@@ -1448,6 +1456,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed
             | Self::DialectLayerCollision
             | Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -1457,7 +1466,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => Severity::Warning,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1556,6 +1566,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignThickenWordsAssumed
+            | Self::DesignDomeFormAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignSketchPatternCenterAssumed
@@ -1703,6 +1714,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::DialectLayerCollision => LossTaxonomy::DecodeDiagnostic,
             Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -1712,7 +1724,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
@@ -1845,6 +1858,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignThickenWordsAssumed
+            | Self::DesignDomeFormAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignSketchPatternCenterAssumed
@@ -2179,6 +2193,7 @@ mod tests {
                 "metadata.default-owner-ambiguous",
                 "metadata.default-alias-ambiguous",
                 "metadata.default-value-unsupported",
+                "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
@@ -2452,6 +2467,7 @@ mod tests {
                 "writer.history-regeneration-refused",
                 "writer.extrude-reversal-configuration-cleared",
                 "source.property-key-blank",
+                "source.property-key-duplicate",
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",
@@ -2580,6 +2596,7 @@ mod tests {
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.thicken-words-assumed",
+                "design.dome-form-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
                 "design.sketch-pattern-center-assumed",

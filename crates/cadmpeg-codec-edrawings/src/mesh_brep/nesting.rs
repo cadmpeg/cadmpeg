@@ -17,7 +17,7 @@ use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
-    PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
+    THIN_COMPONENT_FACTOR,
 };
 use cadmpeg_ir::math::array::{cross, dot, sub};
 use cadmpeg_ir::math::Point3;
@@ -33,6 +33,7 @@ pub(super) struct Component {
     bbox: [V3; 2],
     pub(super) depth: usize,
     pub(super) parent: Option<usize>,
+    unnested: bool,
 }
 
 impl Component {
@@ -40,24 +41,26 @@ impl Component {
         self.closed && self.volume.abs() < MIN_REVERSAL_VOLUME_MM3
     }
 
-    fn thin_void(&self) -> bool {
-        self.closed
-            && !self.depth.is_multiple_of(2)
-            && self.volume.abs() < THIN_COMPONENT_FACTOR * PLANE_DISTANCE_TOLERANCE_MM * self.area
-    }
-
     fn solid(&self) -> bool {
         self.closed && !self.zero_volume()
     }
 
-    fn wrong_sign(&self) -> bool {
-        self.solid() && !self.thin_void() && (self.volume > 0.0) != self.depth.is_multiple_of(2)
+    fn wrong_sign(&self, plane_tol: f64) -> bool {
+        let thin_void = !self.depth.is_multiple_of(2)
+            && self.volume.abs() < THIN_COMPONENT_FACTOR * plane_tol * self.area;
+        self.solid()
+            && !self.unnested
+            && !thin_void
+            && (self.volume > 0.0) != self.depth.is_multiple_of(2)
     }
 }
 
 pub(super) struct Nesting {
     pub(super) component_of: Vec<u32>,
     pub(super) components: Vec<Component>,
+    plane_tol: f64,
+    bbox_slack: f64,
+    pub(super) budget_exhausted: usize,
 }
 
 pub(super) struct Rewrite {
@@ -90,6 +93,7 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
                 bbox: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                 depth: 0,
                 parent: None,
+                unnested: false,
             });
         }
         let index_u32 = *slot;
@@ -132,6 +136,9 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
     Ok(Nesting {
         component_of,
         components: list,
+        plane_tol: mesh.plane_tolerance(),
+        bbox_slack: NESTING_BBOX_SLACK_MM.max(mesh.tolerance),
+        budget_exhausted: 0,
     })
 }
 
@@ -150,10 +157,6 @@ fn canonical_tri([mut a, mut b, mut c]: [u32; 3]) -> ([u32; 3], bool) {
         even = !even;
     }
     ([a, b, c], even)
-}
-
-fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
-    bbox_encloses(inner, outer, NESTING_BBOX_SLACK_MM)
 }
 
 const BOX_TREE_LEAF: usize = 4;
@@ -267,13 +270,14 @@ impl BoxTree {
         &self,
         components: &[Component],
         bbox: [V3; 2],
+        bbox_slack: f64,
         found: &mut Vec<usize>,
     ) -> Result<(), MeshBrepError> {
         found.clear();
         let mut pending = vec![0];
         while let Some(index) = pending.pop() {
             let node = self.nodes.slot(index)?;
-            if !box_within(bbox, node.bbox) {
+            if !bbox_encloses(bbox, node.bbox, bbox_slack) {
                 continue;
             }
             if let Some(children) = node.children {
@@ -281,7 +285,7 @@ impl BoxTree {
                 continue;
             }
             for &component in self.order.get(node.members.clone()).into_iter().flatten() {
-                if box_within(bbox, components.slot(component)?.bbox) {
+                if bbox_encloses(bbox, components.slot(component)?.bbox, bbox_slack) {
                     found.push(component);
                 }
             }
@@ -377,9 +381,10 @@ impl Nesting {
             };
             let inner_box = self.components.slot(inner)?.bbox;
             let inner_volume = self.components.slot(inner)?.volume.abs();
-            boxes.containing(&self.components, inner_box, &mut outers)?;
+            boxes.containing(&self.components, inner_box, self.bbox_slack, &mut outers)?;
             outers.sort_unstable();
             let (mut depth, mut parent, mut parent_volume) = (0_usize, None, f64::INFINITY);
+            let mut exhausted = false;
             for &outer in &outers {
                 let candidate = self.components.slot(outer)?;
                 let volume = candidate.volume.abs();
@@ -395,10 +400,12 @@ impl Nesting {
                 let outer_tris = solid_tris
                     .get(start..end)
                     .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
-                let enclosed = if budget == 0 {
-                    true
-                } else {
-                    Self::inside(mesh, probe, outer_tris, &mut budget).unwrap_or(true)
+                let Some(enclosed) = (budget > 0)
+                    .then(|| Self::inside(mesh, probe, outer_tris, &mut budget))
+                    .flatten()
+                else {
+                    exhausted = true;
+                    break;
                 };
                 if enclosed {
                     depth = depth
@@ -411,8 +418,18 @@ impl Nesting {
                 }
             }
             let component = self.components.slot_mut(inner)?;
-            component.depth = depth;
-            component.parent = parent;
+            if exhausted {
+                self.budget_exhausted = self
+                    .budget_exhausted
+                    .checked_add(1)
+                    .ok_or(MeshBrepError::Internal("exhausted nesting count overflow"))?;
+                component.depth = 0;
+                component.parent = None;
+                component.unnested = true;
+            } else {
+                component.depth = depth;
+                component.parent = parent;
+            }
         }
         Ok(())
     }
@@ -422,7 +439,7 @@ impl Nesting {
             .components
             .iter()
             .any(|c| c.volume.abs() < MIN_REVERSAL_VOLUME_MM3);
-        let has_wrong = self.components.iter().any(Component::wrong_sign);
+        let has_wrong = self.components.iter().any(|c| c.wrong_sign(self.plane_tol));
         if !has_zero && !has_wrong {
             return Ok(None);
         }
@@ -493,7 +510,11 @@ impl Nesting {
             tris: Vec::with_capacity(kept_cap),
             old_of_new: Vec::with_capacity(kept_cap),
             deduped_double_sided,
-            reversed_components: self.components.iter().filter(|c| c.wrong_sign()).count(),
+            reversed_components: self
+                .components
+                .iter()
+                .filter(|c| c.wrong_sign(self.plane_tol))
+                .count(),
         };
         for (t, &component) in self.component_of.iter().enumerate() {
             if has_zero && *drop_tri.slot(t)? {
@@ -501,9 +522,11 @@ impl Nesting {
             }
             let c = self.components.slot(to_usize(component)?)?;
             let [a, b, d] = *mesh.tris.slot(t)?;
-            rewrite
-                .tris
-                .push(if c.wrong_sign() { [a, d, b] } else { [a, b, d] });
+            rewrite.tris.push(if c.wrong_sign(self.plane_tol) {
+                [a, d, b]
+            } else {
+                [a, b, d]
+            });
             rewrite.old_of_new.push(to_u32(t)?);
         }
         Ok(Some(rewrite))

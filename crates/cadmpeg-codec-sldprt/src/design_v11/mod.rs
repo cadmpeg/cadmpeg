@@ -532,7 +532,7 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    (form_padding, part_version),
+                    (form_padding, part_version, length),
                     witnessed,
                     &mut votes,
                 )?,
@@ -545,7 +545,7 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        (form_padding, part_version),
+        (form_padding, part_version, length),
         witnessed,
         &mut votes,
     )?;

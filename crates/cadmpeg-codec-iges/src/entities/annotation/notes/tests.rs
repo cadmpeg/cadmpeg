@@ -1197,11 +1197,7 @@ fn centerlines_and_section_lines_draw_one_segment_for_each_point_pair() {
         );
         assert_eq!(option(annotation, "iges:line_form"), Some(integer(form)));
         assert!(result.ir().geometry.edges.is_empty());
-        assert!(
-            result.report().losses.is_empty(),
-            "{:#?}",
-            result.report().losses
-        );
+        crate::test_support::assert_lossless(&result);
         let validation = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1232,11 +1228,7 @@ fn a_symbol_draws_the_segments_of_its_centerline() {
             [[1.0, 1.0, 2.0], [5.0, 1.0, 2.0]]
         ]
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);

@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_checked, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -400,7 +400,10 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => {
+            let (text, assumed) = utf16le_checked(bytes);
+            Some((Cow::Owned(text), assumed))
+        }
         _ => None,
     }
 }

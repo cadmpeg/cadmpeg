@@ -85,9 +85,7 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 fn only<T: PartialEq>(values: impl IntoIterator<Item = T>) -> Option<T> {
-    let mut values = values.into_iter();
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
+    cadmpeg_core::agreement::unanimous(values)
 }
 
 impl Sheet {

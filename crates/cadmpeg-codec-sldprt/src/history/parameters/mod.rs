@@ -427,12 +427,14 @@ pub(crate) fn format_native_scalar(
     expression: Option<&str>,
 ) -> Option<String> {
     if let Some(display) = expression.and_then(dimension_display) {
+        let trimmed =
+            expression.map(|value| crate::history::literals::strip_dimension_count(value.trim()));
         let prefix = match display {
-            DimensionDisplay::Diameter => expression
-                .filter(|value| value.trim().starts_with("&lt;MOD-DIAM&gt;"))
+            DimensionDisplay::Diameter => trimmed
+                .filter(|value| value.starts_with("&lt;MOD-DIAM&gt;"))
                 .map_or("<MOD-DIAM>", |_| "&lt;MOD-DIAM&gt;"),
-            DimensionDisplay::Radius => expression
-                .filter(|value| value.trim().starts_with("&lt;MOD-RHO&gt;"))
+            DimensionDisplay::Radius => trimmed
+                .filter(|value| value.starts_with("&lt;MOD-RHO&gt;"))
                 .map_or("<MOD-RHO>", |_| "&lt;MOD-RHO&gt;"),
         };
         Some(format!(

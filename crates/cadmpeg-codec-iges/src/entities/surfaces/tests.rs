@@ -966,11 +966,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
 
     let tabulated = decode(composite_tabulated_cylinder_file());
     assert_eq!(tabulated.ir().geometry.procedural_surfaces.len(), 1);
-    assert!(
-        tabulated.report().losses.is_empty(),
-        "{:#?}",
-        tabulated.report().losses
-    );
+    crate::test_support::assert_lossless(&tabulated);
     assert!(cadmpeg_check::validate::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
