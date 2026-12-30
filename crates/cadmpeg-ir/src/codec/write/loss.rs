@@ -281,7 +281,8 @@ impl ExportLossCode {
     }
 }
 
-fn sorted_unique_ids<I, S>(ids: I) -> Option<Vec<String>>
+/// Sorted, deduplicated list of ids, or `None` when `ids` is empty.
+pub fn sorted_unique_ids<I, S>(ids: I) -> Option<Vec<String>>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,

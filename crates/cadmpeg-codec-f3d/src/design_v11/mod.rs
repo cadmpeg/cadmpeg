@@ -869,6 +869,13 @@ pub(crate) fn project(
                 let component = *components.get(&sketch.owner)?;
                 Some((sketch.id.clone(), component.clone()))
             }));
+        read.sketch_owner_components = scope_sketches
+            .records
+            .iter()
+            .map(|sketch| &sketch.owner)
+            .chain(scope_sketches.spatial.iter().map(|sketch| &sketch.owner))
+            .filter_map(|owner| Some((owner.clone(), (*components.get(owner)?).clone())))
+            .collect();
         let body_projected = body::project(
             ctx,
             &mut projected.features,
@@ -1078,6 +1085,7 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    head_working: &projection.head_working,
                     placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,

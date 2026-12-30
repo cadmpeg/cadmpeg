@@ -429,11 +429,21 @@ fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
 
 pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
-    let colour = r.u32()?;
-    r.u32()?;
-    r.u32()?;
-    r.cstring()?;
-    let material = r.cstring()?;
+    let (colour, material_range, end) =
+        crate::framed_string::visual_head(r.b, r.p).ok_or_else(|| {
+            let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
+            if lead_at.is_none_or(|lead_at| {
+                r.eq(lead_at, &STRING_MARKER)
+                    || crate::framed_string::text_range(r.b, lead_at)
+                        .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
+            }) {
+                Stop::End(r.p)
+            } else {
+                bad(format!("visual properties head at +{}", r.p))
+            }
+        })?;
+    let material = r.retained_utf16(material_range, "retain SLDPRT visual material")?;
+    r.p = end;
     f64s(r, 6)?;
     if r.u32()? != 0 {
         f64s(r, 2)?;
@@ -524,9 +534,10 @@ pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
 }
 
 pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
+    use crate::layout::units_length_unit_block as block;
     let class = r.last_class().ok_or_else(|| bad("unit without a class"))?;
     let kind = r.u32()?;
-    r.skip(58);
+    r.skip(block::UNIT_CODE - std::mem::size_of::<u32>());
     match &*class {
         "moAngleUserUnits_c" | "moUnitSysUnits_c" | "moForceUnits_c" | "moPowerUnits_c"
         | "moEnergyUnits_c" | "moTimeUnits_c" => {
@@ -1161,15 +1172,25 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
-    r.skip(16);
+    r.skip(crate::layout::equation_token_words::LEN);
     Ok(())
 }
 
 /// `moRelOperator_c`, `moRelValue_c` and `moRelComment_c`: a counted string
 /// and four u32.
 pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
-    let text = r.cstring()?;
-    r.skip(16);
+    let (range, _, end) = crate::equation::token_body_at(r.b, r.p).ok_or_else(|| {
+        if r.p >= r.len()
+            || r.eq(r.p, &STRING_MARKER)
+            || crate::framed_string::text_range(r.b, r.p).is_some()
+        {
+            Stop::End(r.p)
+        } else {
+            bad(format!("relation word token at +{}", r.p))
+        }
+    })?;
+    let text = r.retained_utf16(range, "retain SLDPRT relation token")?;
+    r.p = end;
     Ok(V::Str(text))
 }
 
@@ -1387,4 +1408,75 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.expect_bytes(&[1, 0, 0, 0], "")?;
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{visual_body, wordtoken};
+    use crate::carchive::reader::Stop;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn visual_body_decodes_unpaired_surrogate_lossily() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0x1122_3344_u32.to_le_bytes()); // colour
+        bytes.extend_from_slice(&[0; 8]); // two u32 words
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]); // leading CString
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x02, b'A', 0x00, 0x00, 0xd8]);
+        bytes.extend_from_slice(&[0; 48]); // six f64
+        bytes.extend_from_slice(&[0; 24]); // flag 0 + 20 bytes
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 12]); // u32 0, u32 0, v < 12000 u32 0
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 8]); // two u32
+        bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+        bytes.extend_from_slice(&[0; 20]);
+        read_with(&bytes, Some(10_000), |r| {
+            let value = visual_body(r).expect("lossy visual material");
+            assert_eq!(value.get("material").as_str(), Some("A\u{fffd}"));
+        });
+    }
+
+    #[test]
+    fn visual_body_returns_end_on_cut_or_missing_string() {
+        for bytes in [
+            &[][..],
+            &[0; 12][..],
+            &[
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x02, b'A', 0x00,
+            ][..],
+            &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x00][..],
+            &[
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x02,
+                b'A', 0x00,
+            ][..],
+        ] {
+            read_with(bytes, Some(10_000), |r| {
+                assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn wordtoken_decodes_unpaired_surrogate_lossily() {
+        let mut bytes = vec![0xff, 0xfe, 0xff, 0x02, b'A', 0x00, 0x00, 0xd8];
+        bytes.extend_from_slice(&[0; 16]);
+        read_with(&bytes, None, |r| {
+            let value = wordtoken(r).expect("lossy relation token");
+            assert_eq!(value.as_str(), Some("A\u{fffd}"));
+        });
+    }
+
+    #[test]
+    fn wordtoken_returns_end_on_cut_or_missing_string() {
+        for bytes in [
+            &[][..],
+            &[0xff, 0xfe, 0xff, 0x02, b'A', 0x00][..],
+            &[0xff, 0xfe, 0xff, 0x01, b'A', 0x00, 0x00, 0x00][..],
+        ] {
+            read_with(bytes, None, |r| {
+                assert_eq!(wordtoken(r), Err(Stop::End(0)), "{bytes:?}");
+            });
+        }
+    }
 }

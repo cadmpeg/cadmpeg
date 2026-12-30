@@ -216,6 +216,29 @@ impl NativeConvertError {
     }
 }
 
+/// Validates a codec's own native namespace, turning a load or validation
+/// [`NativeConvertError`] into one `NativeLinks` finding while keeping resource
+/// limits as errors.
+///
+/// # Errors
+///
+/// Returns [`cadmpeg_core::CodecError::ResourceLimit`] when `validate` hits a
+/// resource limit.
+pub fn validate_own_native(
+    namespace: Option<&NativeNamespace>,
+    rule: RuleName,
+    summary: &str,
+    validate: impl FnOnce(&NativeNamespace) -> Result<Vec<Finding>, NativeConvertError>,
+) -> Result<Vec<Finding>, cadmpeg_core::CodecError> {
+    let Some(namespace) = namespace else {
+        return Ok(Vec::new());
+    };
+    match validate(namespace) {
+        Ok(findings) => Ok(findings),
+        Err(error) => Ok(vec![error.into_finding(rule, summary)?]),
+    }
+}
+
 /// Schema descriptor for a native record's identity and open field map.
 #[derive(Serialize)]
 #[cfg(feature = "schema")]
