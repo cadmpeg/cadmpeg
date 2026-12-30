@@ -336,8 +336,29 @@ pub(crate) fn legacy_part(
             _ => None,
         })
         .collect();
+    // When a linked group's referenced anchor has no kernel record of its own,
+    // use the unique sibling in the same group that holds a record.
+    let has_record = |id: u32| shapes.iter().any(|s| s.id == id && s.record.is_some());
+    let mut owners: HashMap<u32, Option<u32>> = HashMap::new();
+    for shape in &shapes {
+        if shape.record.is_some() {
+            if let Some(&anchor) = sources.get(&shape.id) {
+                if !has_record(anchor) {
+                    owners
+                        .entry(anchor)
+                        .and_modify(|owner| *owner = None)
+                        .or_insert(Some(shape.id));
+                }
+            }
+        }
+    }
+    let owner_of = |anchor: u32| owners.get(&anchor).copied().flatten();
     for shape in shapes.iter_mut().filter(|shape| shape.record.is_none()) {
-        shape.source = sources.get(&shape.id).copied();
+        shape.source = owner_of(shape.id).or_else(|| {
+            sources
+                .get(&shape.id)
+                .map(|&anchor| owner_of(anchor).unwrap_or(anchor))
+        });
     }
     shapes
 }

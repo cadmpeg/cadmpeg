@@ -248,10 +248,13 @@ pub(super) struct WitnessReachState {
     initialized: bool,
 }
 
+#[cfg(test)]
 pub(super) struct ReachSyncResult {
     pub(super) gained_nodes: Vec<NodeId>,
     pub(super) lost_nodes: Vec<NodeId>,
+    #[allow(dead_code)]
     pub(super) removed_while_reached: Vec<(ArenaKind, OrderKey)>,
+    #[allow(dead_code)]
     pub(super) upserted_rows: Vec<(ArenaKind, OrderKey, NodeId)>,
 }
 
@@ -440,6 +443,7 @@ impl WitnessReachState {
     /// Applies `out`'s dirty manifest (or seeds all arenas on first call) to
     /// [`WitnessReachGraph`] in `O(Δ)`, then computes reachability for
     /// `selected_bodies ∪ unkeyed live_bodies`.
+    #[cfg(test)]
     pub(super) fn sync_and_reach(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -447,8 +451,31 @@ impl WitnessReachState {
         selected_bodies: &[BodyId],
         skip_manifest: bool,
     ) -> Result<ReachSyncResult, CodecError> {
-        let mut removed_while_reached = Vec::new();
-        let mut upserted_rows = Vec::new();
+        let mut scratch = RetentionScratch::default();
+        self.sync_and_reach_into(ctx, out, selected_bodies, skip_manifest, &mut scratch)?;
+        Ok(ReachSyncResult {
+            gained_nodes: scratch.gained_nodes,
+            lost_nodes: scratch.lost_nodes,
+            removed_while_reached: scratch.removed_while_reached,
+            upserted_rows: scratch.upserted_rows,
+        })
+    }
+
+    /// Reuses `scratch` buffers across wave steps to avoid per-step allocations.
+    /// Returns `true` when this call performed a `full_seed`.
+    pub(super) fn sync_and_reach_into(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+        selected_bodies: &[BodyId],
+        skip_manifest: bool,
+        scratch: &mut RetentionScratch,
+    ) -> Result<bool, CodecError> {
+        scratch.removed_while_reached.clear();
+        scratch.upserted_rows.clear();
+        scratch.gained_nodes.clear();
+        scratch.lost_nodes.clear();
+        scratch.seeds.clear();
         let full_seed = !self.initialized;
 
         if full_seed {
@@ -482,9 +509,9 @@ impl WitnessReachState {
             self.row_bindings.reserve(total_rows);
             self.node_to_rows.reserve(node_cap);
             self.node_meta.reserve(node_cap);
-            upserted_rows.reserve(total_rows);
+            scratch.upserted_rows.reserve(total_rows);
             for kind in RETENTION_ARENAS {
-                self.seed_arena(ctx, out, kind, &mut upserted_rows)?;
+                self.seed_arena(ctx, out, kind, &mut scratch.upserted_rows)?;
             }
             self.initialized = true;
         } else if !skip_manifest {
@@ -495,7 +522,7 @@ impl WitnessReachState {
                 for &key in dirty.removed() {
                     if let Some(old_node) = self.unbind_row(kind, key) {
                         if self.graph.is_reached(old_node) {
-                            removed_while_reached.push((kind, key));
+                            scratch.removed_while_reached.push((kind, key));
                         }
                     }
                 }
@@ -505,9 +532,9 @@ impl WitnessReachState {
                         out,
                         kind,
                         key,
-                        &mut removed_while_reached,
+                        &mut scratch.removed_while_reached,
                     )? {
-                        upserted_rows.push((kind, key, node));
+                        scratch.upserted_rows.push((kind, key, node));
                     }
                 }
             }
@@ -518,26 +545,20 @@ impl WitnessReachState {
             .len()
             .checked_add(self.live_bodies.len())
             .ok_or_else(|| CodecError::malformed("F3D retention seed capacity overflow"))?;
-        let mut seeds = Vec::with_capacity(seed_cap);
+        scratch.seeds.reserve(seed_cap);
         for body in selected_bodies {
-            seeds.push(self.graph.intern(body.as_str())?);
+            scratch.seeds.push(self.graph.intern(body.as_str())?);
         }
         for &(_, node) in self.live_bodies.values() {
             if !self.is_keyed_body(node) {
-                seeds.push(node);
+                scratch.seeds.push(node);
             }
         }
 
-        let update = self.graph.reach(&seeds)?;
-        let gained_nodes = update.gained.to_vec();
-        let lost_nodes = update.lost.to_vec();
-
-        Ok(ReachSyncResult {
-            gained_nodes,
-            lost_nodes,
-            removed_while_reached,
-            upserted_rows,
-        })
+        let update = self.graph.reach(&scratch.seeds)?;
+        scratch.gained_nodes.extend_from_slice(update.gained);
+        scratch.lost_nodes.extend_from_slice(update.lost);
+        Ok(full_seed)
     }
 
     fn seed_arena(
@@ -682,7 +703,8 @@ impl WitnessReachState {
     }
 
     fn unbind_row(&mut self, kind: ArenaKind, key: OrderKey) -> Option<NodeId> {
-        let bound = self.row_bindings.remove(&PackedRowKey::new(kind, key))?;
+        let packed = PackedRowKey::new(kind, key);
+        let bound = self.row_bindings.remove(&packed)?;
         for &(eid, _) in bound.edges.as_slice() {
             self.graph.remove_edge(eid);
         }
@@ -729,7 +751,11 @@ impl WitnessReachState {
                 };
                 let owner = $owner;
                 let extra_parent: Option<&str> = $extra;
-                let node = self.graph.intern(owner)?;
+                let packed = PackedRowKey::new(kind, key);
+                let node = match self.row_bindings.get(&packed) {
+                    Some(bound) if self.graph.name_matches(bound.key_node, owner) => bound.key_node,
+                    _ => self.graph.intern(owner)?,
+                };
                 self.targets_scratch.clear();
                 collect_target_nodes(ctx, &mut self.graph, owner, $rw, &mut self.targets_scratch)?;
                 let extra_node = match extra_parent {
@@ -740,7 +766,6 @@ impl WitnessReachState {
                     }
                     None => None,
                 };
-                let packed = PackedRowKey::new(kind, key);
                 if let Some(bound) = self.row_bindings.get(&packed) {
                     if bound.key_node == node
                         && bound.extra_parent == extra_node.is_some()
@@ -1200,8 +1225,9 @@ impl WitnessReachState {
         extra_parent: bool,
         edges: SmallEdgeList,
     ) {
+        let packed = PackedRowKey::new(kind, key);
         self.row_bindings.insert(
-            PackedRowKey::new(kind, key),
+            packed,
             BoundRow {
                 key_node: node,
                 extra_parent,
@@ -1249,7 +1275,12 @@ fn collect_dep_edges(
 }
 
 #[derive(Default)]
-struct RetentionScratch {
+pub(super) struct RetentionScratch {
+    removed_while_reached: Vec<(ArenaKind, OrderKey)>,
+    upserted_rows: Vec<(ArenaKind, OrderKey, NodeId)>,
+    gained_nodes: Vec<NodeId>,
+    lost_nodes: Vec<NodeId>,
+    seeds: Vec<NodeId>,
     dirty_prefix: FastSet<(ArenaKind, OrderKey)>,
     removed_prefix: Vec<(ArenaKind, OrderKey)>,
     removed_rows: Vec<(ArenaKind, OrderKey)>,
@@ -1336,6 +1367,11 @@ impl F3dRetentionState {
         self.synced = false;
 
         let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.removed_while_reached.clear();
+        scratch.upserted_rows.clear();
+        scratch.gained_nodes.clear();
+        scratch.lost_nodes.clear();
+        scratch.seeds.clear();
         scratch.dirty_prefix.clear();
         scratch.removed_prefix.clear();
         scratch.removed_rows.clear();
@@ -1363,18 +1399,23 @@ impl F3dRetentionState {
         skip_manifest: bool,
         scratch: &mut RetentionScratch,
     ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
-        let sync = self
-            .reach
-            .sync_and_reach(ctx, out, selected_bodies, skip_manifest)?;
+        let full_seed =
+            self.reach
+                .sync_and_reach_into(ctx, out, selected_bodies, skip_manifest, scratch)?;
         if !self.reach.all_entities_unique() {
+            if full_seed {
+                scratch.upserted_rows = Vec::new();
+            }
             return Ok(None);
         }
 
         let needs_prefix = !prefix.is_empty();
 
         // 1. Remove rows belonging to lost nodes or removed while reached.
-        scratch.removed_rows.extend(sync.removed_while_reached);
-        for &lost_node in &sync.lost_nodes {
+        scratch
+            .removed_rows
+            .extend_from_slice(&scratch.removed_while_reached);
+        for &lost_node in &scratch.lost_nodes {
             scratch
                 .removed_rows
                 .extend_from_slice(self.reach.rows_for_node(lost_node));
@@ -1387,18 +1428,22 @@ impl F3dRetentionState {
         }
 
         // 2. Insert/update rows belonging to gained nodes and reached upserted rows.
-        for &node in &sync.gained_nodes {
+        for &node in &scratch.gained_nodes {
             scratch.gained_set.insert(node);
         }
-        for &gained_node in &sync.gained_nodes {
+        for &gained_node in &scratch.gained_nodes {
             scratch
                 .to_upsert
                 .extend_from_slice(self.reach.rows_for_node(gained_node));
         }
-        for (kind, key, node) in sync.upserted_rows {
+        for &(kind, key, node) in &scratch.upserted_rows {
             if self.reach.is_node_reached(node) && !scratch.gained_set.contains(&node) {
                 scratch.to_upsert.push((kind, key));
             }
+        }
+        if full_seed {
+            // Release full-seed peak capacity so steady-state incremental steps do not retain it.
+            scratch.upserted_rows = Vec::new();
         }
         for &(kind, key) in &scratch.to_upsert {
             self.upsert_retained_row(out, kind, key);
@@ -2086,5 +2131,163 @@ mod tests {
         reach.dec_entity_key(k2, c2, node);
         assert!(reach.all_entities_unique());
         assert!(reach.overflow_entity_counts.is_empty());
+    }
+
+    #[test]
+    fn row_node_cache_stays_consistent_across_rebind_unbind_and_identity_change() {
+        let bytes = vec![b'R'; 128];
+        let b0 = mk_rec(
+            0,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+            ],
+        );
+        let recs = vec![b0];
+        let table = SubtypeTable::from_records(&recs);
+        let changes: Vec<AsmSlotChange> = recs
+            .iter()
+            .map(|r| AsmSlotChange::Upsert {
+                slot: i64::try_from(r.index).unwrap(),
+                record: SlotRecord::from_record(Arc::new(r.clone())),
+            })
+            .collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut engine = AsmIncrementalEngine::new(F3D_FMT, None);
+        let out = engine
+            .apply_step(
+                &ctx,
+                &AsmStepInput {
+                    changes,
+                    bulletin_duplicates: Vec::new(),
+                    bytes: &bytes,
+                    header: None,
+                    token_table: &table,
+                    shared: None,
+                    stream: "row-node-cache",
+                    subtype_defs_mutated: false,
+                    force_whole_decode: None,
+                },
+                1,
+            )
+            .expect("step succeeds");
+        let k0 = out.arenas().bodies().iter().next().expect("body key").0;
+
+        let mut reach = WitnessReachState::new();
+        let packed = PackedRowKey::new(ArenaKind::Faces, k0);
+        let n1 = reach.graph.intern("f3d:brep:face#1").unwrap();
+        let n2 = reach.graph.intern("f3d:brep:face#2").unwrap();
+
+        reach.finish_bind(ArenaKind::Faces, k0, n1, false, SmallEdgeList::Empty);
+        assert_eq!(
+            reach.row_bindings.get(&packed).map(|b| b.key_node),
+            Some(n1)
+        );
+        assert!(reach.graph.name_matches(n1, "f3d:brep:face#1"));
+        assert!(!reach.graph.name_matches(n1, "f3d:brep:face#2"));
+
+        // Unbind clears row_bindings cleanly.
+        assert_eq!(reach.unbind_row(ArenaKind::Faces, k0), Some(n1));
+        assert!(!reach.row_bindings.contains_key(&packed));
+
+        // Rebinding the same PackedRowKey to a new identity updates key_node.
+        reach.finish_bind(ArenaKind::Faces, k0, n2, false, SmallEdgeList::Empty);
+        assert_eq!(
+            reach.row_bindings.get(&packed).map(|b| b.key_node),
+            Some(n2)
+        );
+        assert!(reach.graph.name_matches(n2, "f3d:brep:face#2"));
+
+        // Clear empties row_bindings.
+        reach.clear();
+        assert!(reach.row_bindings.is_empty());
+    }
+
+    #[test]
+    fn retention_scratch_reuses_buffers_across_steps() {
+        let bytes = vec![b'R'; 128];
+        let b0 = mk_rec(
+            0,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+            ],
+        );
+        let r1 = mk_rec(
+            1,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+            ],
+        );
+        let recs = vec![b0, r1];
+        let table = SubtypeTable::from_records(&recs);
+        let changes: Vec<AsmSlotChange> = recs
+            .iter()
+            .map(|r| AsmSlotChange::Upsert {
+                slot: i64::try_from(r.index).unwrap(),
+                record: SlotRecord::from_record(Arc::new(r.clone())),
+            })
+            .collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut engine = AsmIncrementalEngine::new(F3D_FMT, None);
+        let out = engine
+            .apply_step(
+                &ctx,
+                &AsmStepInput {
+                    changes,
+                    bulletin_duplicates: Vec::new(),
+                    bytes: &bytes,
+                    header: None,
+                    token_table: &table,
+                    shared: None,
+                    stream: "scratch-reuse",
+                    subtype_defs_mutated: false,
+                    force_whole_decode: None,
+                },
+                1,
+            )
+            .expect("step succeeds");
+
+        let mut ret = F3dRetentionState::new(Tolerances::default());
+        assert!(ret
+            .retain_and_admit(&ctx, &out, &[], "", Tolerances::default(), false)
+            .unwrap()
+            .is_some());
+        // Full-seed peak `upserted_rows` allocation is released immediately after step 2.
+        assert_eq!(ret.scratch.upserted_rows.capacity(), 0);
+        let cap_gained = ret.scratch.gained_nodes.capacity();
+        let cap_seeds = ret.scratch.seeds.capacity();
+        assert!(cap_gained >= 2 && cap_seeds >= 1);
+
+        // Second step reuses the exact same scratch allocations without shrinking/dropping.
+        assert!(ret
+            .retain_and_admit(&ctx, &out, &[], "", Tolerances::default(), true)
+            .unwrap()
+            .is_some());
+        assert_eq!(ret.scratch.gained_nodes.capacity(), cap_gained);
+        assert_eq!(ret.scratch.seeds.capacity(), cap_seeds);
+        assert!(ret.scratch.upserted_rows.is_empty());
+        assert!(ret.scratch.gained_nodes.is_empty());
+        assert!(ret.scratch.lost_nodes.is_empty());
     }
 }

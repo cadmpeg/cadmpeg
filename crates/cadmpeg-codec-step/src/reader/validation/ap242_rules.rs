@@ -105,6 +105,10 @@ impl Ap242Edition {
         matches!(self, Self::E1 | Self::E2 | Self::E3 | Self::E4)
     }
 
+    pub(crate) const fn supports_additive_manufacturing(self) -> bool {
+        matches!(self, Self::E3 | Self::E4)
+    }
+
     pub(crate) const fn writer_status_note(self) -> &'static str {
         match self {
             Self::E1 | Self::E2 | Self::E3 => "supported writer target",
@@ -562,6 +566,27 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Validates electrical wire harness connector occurrences, contact/pin resolution and duplicate local IDs, physical route segment references, cut-length bounds, and groupings without a source sidecar.",
     },
+    RuleDescriptor {
+        id: "additive_manufacturing_build_setup",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "ADDITIVE_MANUFACTURING_SETUP",
+            "ADDITIVE_MANUFACTURING_SETUP_RELATIONSHIP",
+            "ADDITIVE_MANUFACTURING_BUILD_PLATE_RELATIONSHIP",
+            "ADDITIVE_MANUFACTURING_SETUP_WORKPIECE_RELATIONSHIP",
+            "ADDITIVE_MANUFACTURING_SUPPORT_STRUCTURE_GEOMETRY_RELATIONSHIP",
+            "ADDITIVE_MANUFACTURING_FEATURE",
+        ],
+        dependencies: &[
+            "AXIS2_PLACEMENT_3D",
+            "CARTESIAN_POINT",
+            "DIRECTION",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "REPRESENTATION",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates AP242 Edition 3/4 additive manufacturing build setup legality across E1..E4, placement target resolution, support target ambiguity, shape-role separation, and process-resource separation without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -847,6 +872,12 @@ fn validate_exchange(
         &mut emitter,
     );
     edition_checks::check_electrical_wire_harness(input, exchange, edition, &mut emitter);
+    edition_checks::check_additive_manufacturing_build_setup(
+        input,
+        exchange,
+        edition,
+        &mut emitter,
+    );
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);

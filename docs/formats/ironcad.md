@@ -903,7 +903,7 @@ field. A slot has this form:
 | 2 | `type` | `1` length, `2` angle, `4` number, each an f64; `0x100` and `0x200` an `i32`. The bit `0x8000` marks an array. |
 | 2 | `count` | Value count. |
 | 2 | `flags` | `0` where the values follow. `0x1000` where the slot has no value and no more bytes. |
-| variable | `values` | `count` values. |
+| variable | `values` | `count` values. For array slots (`type & 0x8000`), `count` may be less than or equal to `elements`. |
 
 A formula text is a record name (§5) in a modern table, and a `u8` count with
 that many ASCII bytes in a legacy table. The stored value is the result of the
@@ -1056,9 +1056,11 @@ sense; when both match, it is emitted as an unresolved extrusion or revolution
 with options `ironcad:removes` and `ironcad:thickness` and both verified solids
 as its tool bodies (including when it is the first or only shape of a part,
 unless it removes material at index `0`), settling both streams of the record.
-A linked shape has the profile, the sweep definition, and the kernel record of
-the shape that it repeats, and is typed under the same conditions where that
-shape is typed.
+A linked shape has the profile, the sweep or loft definition, and the kernel record of
+the shape that it repeats, and is typed or verified under the same conditions where that
+shape is typed. In a legacy scene, when the referenced group anchor has no kernel record
+of its own and exactly one sibling in the same group holds a record, that sibling serves
+as the canonical source for the other recordless members of the group.
 
 A closed curve inside an odd number of other closed curves bounds a hole. The
 first typed shape makes a new body. Each later typed shape joins its solid to

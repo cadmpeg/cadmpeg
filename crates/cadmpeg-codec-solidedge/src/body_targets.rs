@@ -243,6 +243,7 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
             | "JMLoftedProtrusionFunction"
+            | "JMMultibodyBooleanFunction"
             | crate::sketches::LOFTED_FLANGE_FUNCTION => BodyEffect::MayMergeOrRemove,
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
@@ -296,9 +297,13 @@ mod tests {
         assert_eq!(super::proofs(&cut_between), [false, true, true, true]);
         cut_between[3].kind = cut_between[2].kind.clone();
         assert_eq!(super::proofs(&cut_between), [false, true, true, false]);
-        let mut cut_first = listed;
+        let mut cut_first = listed.clone();
         cut_first.swap(0, 2);
         assert_eq!(super::proofs(&cut_first), [false; 4]);
+        let mut combine = listed;
+        combine[2].kind =
+            crate::feature_list::Kind::Function(Some("JMMultibodyBooleanFunction".to_owned()));
+        assert_eq!(super::proofs(&combine), [false, true, false, true]);
     }
 
     #[test]
