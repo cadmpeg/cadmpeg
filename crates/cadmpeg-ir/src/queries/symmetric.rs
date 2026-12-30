@@ -858,7 +858,7 @@ impl<'a> StateSources<'a> {
             let Container::Ordered { members, .. } = container else {
                 return None;
             };
-            if let Some(found) = crate::design::anchored::find_entering_state(
+            let hit = crate::design::anchored::walk_back_stateless::<_, _, std::convert::Infallible>(
                 members.get(..index)?.iter(),
                 |member| match self.at(
                     scope_idx,
@@ -869,18 +869,21 @@ impl<'a> StateSources<'a> {
                     StateSourceLookup::Invalid => Some(None),
                     StateSourceLookup::Absent => None,
                 },
-                |member| match member {
-                    Member::Feature(feature) => {
-                        ir.is_stateless(feature, configuration).unwrap_or(false)
-                    }
-                    Member::Container(inner) => {
-                        self.timelines[scope_idx].under(inner).all(|held| {
-                            ir.is_stateless(held.feature, configuration)
-                                .unwrap_or(false)
-                        })
-                    }
+                |member| {
+                    Ok(match member {
+                        Member::Feature(feature) => {
+                            ir.is_stateless(feature, configuration).unwrap_or(false)
+                        }
+                        Member::Container(inner) => {
+                            self.timelines[scope_idx].under(inner).iter().all(|held| {
+                                ir.is_stateless(held.feature, configuration)
+                                    .unwrap_or(false)
+                            })
+                        }
+                    })
                 },
-            ) {
+            );
+            if let Ok(Some(found)) = hit {
                 return found;
             }
         }

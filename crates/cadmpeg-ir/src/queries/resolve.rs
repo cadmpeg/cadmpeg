@@ -92,9 +92,10 @@ impl Design {
                 else {
                     continue;
                 };
+                let checked = in_force.len();
                 crate::design::configuration::try_push_unreplaced_in(
                     &mut in_force,
-                    in_force.len(),
+                    checked,
                     arrangement,
                     || {
                         if arrangement.unstated.is_some() {
@@ -457,9 +458,19 @@ impl CadIr {
         features: impl DoubleEndedIterator<Item = &'f FeatureId>,
         configuration: Option<&ConfigurationId>,
     ) -> Result<Option<&'f FeatureId>, EditError> {
-        crate::design::anchored::last_stateful(features, |feature| {
-            self.is_stateless(feature, configuration)
-        })
+        let mut found = None;
+        crate::design::anchored::walk_back_stateless(
+            features,
+            |_| None::<()>,
+            |feature| {
+                let stateless = self.is_stateless(feature, configuration)?;
+                if !stateless {
+                    found = Some(*feature);
+                }
+                Ok(stateless)
+            },
+        )?;
+        Ok(found)
     }
 
     /// Moves the bodies of the current states of a scope to its unproduced

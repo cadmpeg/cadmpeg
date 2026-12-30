@@ -4,41 +4,27 @@
 use super::refs::Position;
 use super::selection::Anchor;
 
-/// Steps backward through `items`, returning the last item for which
-/// `is_stateless` returns `Ok(false)` (or propagating the first error).
+/// Walks backward through `items`, calling `visit` on each before checking
+/// `is_stateless`; returns the first `Some` result from `visit`, or `None`
+/// once a stateful item is reached or `items` ends.
 ///
 /// # Errors
 ///
 /// Returns the error from `is_stateless`.
-pub fn last_stateful<T, E>(
+pub fn walk_back_stateless<T, R, E>(
     items: impl DoubleEndedIterator<Item = T>,
+    mut visit: impl FnMut(&T) -> Option<R>,
     mut is_stateless: impl FnMut(&T) -> Result<bool, E>,
-) -> Result<Option<T>, E> {
+) -> Result<Option<R>, E> {
     for item in items.rev() {
+        if let Some(found) = visit(&item) {
+            return Ok(Some(found));
+        }
         if !is_stateless(&item)? {
-            return Ok(Some(item));
+            return Ok(None);
         }
     }
     Ok(None)
-}
-
-/// Steps backward through `items`, calling `visit` on each item before testing
-/// whether it is stateless; returns the first non-`None` result from `visit`,
-/// or `None` once a stateful item is reached.
-pub fn find_entering_state<T, R>(
-    items: impl DoubleEndedIterator<Item = T>,
-    mut visit: impl FnMut(&T) -> Option<Option<R>>,
-    mut is_stateless: impl FnMut(&T) -> bool,
-) -> Option<Option<R>> {
-    for item in items.rev() {
-        if let Some(found) = visit(&item) {
-            return Some(found);
-        }
-        if !is_stateless(&item) {
-            return Some(None);
-        }
-    }
-    None
 }
 
 /// The states of a scope that the anchor of one selection can name.
