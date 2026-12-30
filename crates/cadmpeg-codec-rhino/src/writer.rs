@@ -1827,14 +1827,14 @@ fn prepare_write(
         .filter(|mesh| !withheld.contains(mesh.id.as_str()))
     {
         associations += usize::from(mesh.source_object.is_some());
-        let (own_name, own_visible) = match &mesh.of {
-            cadmpeg_ir::tessellation::Meshed::Definition { name, visible, .. } => (
-                name.as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str),
-                *visible,
-            ),
-            _ => (None, None),
+        let own_name = match &mesh.of {
+            cadmpeg_ir::tessellation::Meshed::Definition { name, .. } => name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            _ => None,
         };
+        let own_visible =
+            cadmpeg_ir::display::mesh_display(mesh).and_then(|(_, (_, visible))| visible);
         let written_mesh_name = written_name(own_name);
         let mut style = materials.object_style(
             &mesh.id,

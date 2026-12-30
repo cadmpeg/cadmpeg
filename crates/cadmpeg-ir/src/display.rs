@@ -31,11 +31,12 @@ pub struct Look<'a> {
     pub appearance: Option<&'a Appearance>,
 }
 
-pub(crate) type OwnDisplay = (Option<Color>, Option<bool>);
+/// The colour and visibility stated directly on a record.
+pub type OwnDisplay = (Option<Color>, Option<bool>);
 
-pub(crate) fn mesh_display(
-    mesh: &crate::tessellation::Tessellation,
-) -> Option<(&Identity, OwnDisplay)> {
+/// The owning definition id and directly stated display of a definition mesh.
+#[must_use]
+pub fn mesh_display(mesh: &crate::tessellation::Tessellation) -> Option<(&Identity, OwnDisplay)> {
     let Meshed::Definition {
         definition,
         color,
@@ -48,7 +49,8 @@ pub(crate) fn mesh_display(
     Some((definition.as_ref(), (*color, *visible)))
 }
 
-pub(crate) fn own_display<'m>(
+/// The colour and visibility stated directly on `entity`.
+pub fn own_display<'m>(
     model: &'m crate::document::Model,
     topology: &crate::brep::Topology,
     entity: &AppearanceTarget,
