@@ -850,6 +850,14 @@ fn attr_record_prefix(
     Ok((kind, words))
 }
 
+fn attr_record_tail(r: &mut Reader<'_>) -> Res<(u16, u16)> {
+    let sel = r.u16()?;
+    let mode = r.pu16(r.p)?;
+    r.skip(9);
+    r.f64()?;
+    Ok((sel, mode))
+}
+
 fn rhead(r: &mut Reader<'_>) -> Res<V> {
     let (kind, [la, lb, role, state]) = attr_record_prefix(r, "", "record f32 -1")?;
     r.st.sk.set_plane_3d(false);
@@ -881,10 +889,7 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
             ("plane3d", V::Bool(true)),
         ]));
     }
-    let sel = r.u16()?;
-    let mode = r.pu16(r.p)?;
-    r.skip(9);
-    r.f64()?;
+    let (sel, mode) = attr_record_tail(r)?;
     let w = r.pu16(r.p)?;
     // Before 11000 the endpoint indices, a u32 and the f64 `-1` follow at once; the f64 stands 8
     // bytes on, where the later form holds its endpoint indices and u32.
@@ -1322,9 +1327,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
 fn record(r: &mut Reader<'_>) -> Res<V> {
     let (kind, _) = attr_record_prefix(r, "", "record f32 -1")?;
     r.ptr(None)?;
-    r.u16()?;
-    r.skip(9);
-    r.f64()?;
+    attr_record_tail(r)?;
     let w = r.pu16(r.p)?;
     let tag = if !r.eq(r.p, &[0, 0]) && w < 0x100 {
         // Before 11000 the tag word is here .
@@ -6908,10 +6911,7 @@ fn contour_groups(reader: &mut Reader<'_>, groups: u16) -> Res<Vec<u32>> {
         reader.ptr(Some(&["moOneContour_c"]))?;
         reader.st.core.skbox = true;
         let res = (|| -> Res<()> {
-            let count_ = reader.u16()?;
-            for _ in 0..count_ {
-                reader.ptr(None)?;
-            }
+            super::feature::skip_counted_ptrs(reader, u16::MAX, "contour group box count")?;
             Ok(())
         })();
         reader.st.core.skbox = false;
@@ -8333,9 +8333,7 @@ fn nested_instance_at(r: &Reader<'_>, at: usize) -> Res<bool> {
 fn block_instance(r: &mut Reader<'_>) -> Res<Vec<(&'static str, V)>> {
     attr_record_prefix(r, "sgBlock head zeros", "sgBlock instance f32")?;
     r.ptr(None)?;
-    r.u16()?;
-    r.skip(9);
-    r.f64()?;
+    attr_record_tail(r)?;
     r.expect_zeros(8, "sgBlock instance 8 zero")?;
     let mut axes = Vec::with_capacity(9);
     for _ in 0..9 {

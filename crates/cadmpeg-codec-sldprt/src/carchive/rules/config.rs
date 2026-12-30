@@ -1501,13 +1501,7 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
     r.cstring()?;
     r.expect_bytes(&[0xff; 4], "selection set -1")?;
     let name = r.cstring()?;
-    let k = r.u16()?;
-    if k > FAVORITE_ITEMS {
-        return Err(bad("selection set item count"));
-    }
-    for _ in 0..k {
-        r.ptr(None)?;
-    }
+    skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set item count")?;
     Ok(V::from(name))
 }
 

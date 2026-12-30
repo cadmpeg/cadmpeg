@@ -10,7 +10,7 @@ use super::super::reader::{
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, object_after_zeros,
-    two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
+    skip_counted_ptrs, two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
 use super::refs::{handle_only, handle_only_at, handle_run, handle_run_end, refblock};
 use super::sketch;
@@ -254,10 +254,7 @@ const UP_TO_BODY_REACH: usize = 160;
 /// block and a box of four f64 and u32 `0`.
 pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
+    skip_counted_ptrs(r, u16::MAX, "up-to-body count")?;
     let reach =
         r.p.checked_add(UP_TO_BODY_REACH)
             .ok_or_else(|| bad("up-to-body reach"))?;

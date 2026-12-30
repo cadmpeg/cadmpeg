@@ -538,7 +538,12 @@ fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
     let point = stored::point(bytes, data_head::POINT)?;
     let normal = stored::vector(bytes, data_head::NORMAL)?;
-    ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE && bytes[data_head::FLAG] <= 1)
+    (crate::axis_tail::unit_direction_within(
+        [normal.x, normal.y, normal.z],
+        2.0 * REFERENCE_PLANE_FRAME_TOLERANCE,
+    )
+    .is_some()
+        && bytes[data_head::FLAG] <= 1)
         .then_some((point, normal))
 }
 
@@ -1334,8 +1339,11 @@ fn coordinate_system_line_axes(
                 && (direction.z - repeated.z).abs()
                     <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12;
             (scalar > 0.0
-                && (direction.norm() - 1.0).abs()
-                    <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9
+                && crate::axis_tail::unit_direction_within(
+                    [direction.x, direction.y, direction.z],
+                    2.0 * EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9,
+                )
+                .is_some()
                 && repeated_matches)
                 .then_some((prefix, point, direction))
         })
@@ -2956,10 +2964,10 @@ fn constraint_midplane_frame(
             }
             let distance = finite_f64(payload, body.checked_add(16)?)?;
             let normal = stored::vector(payload, body.checked_add(24)?)?;
-            let squared_norm = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
-            if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
-                return None;
-            }
+            crate::axis_tail::unit_direction_within(
+                [normal.x, normal.y, normal.z],
+                EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9,
+            )?;
             let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
             Some((
                 Point3::new(
