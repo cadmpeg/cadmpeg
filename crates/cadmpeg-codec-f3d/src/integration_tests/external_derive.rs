@@ -310,7 +310,19 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
     let setups = arena("cam_setups");
     let tools = arena("cam_tools");
     let operations = arena("cam_operations");
-    assert_eq!(setups.len(), 1, "derived member setup missing");
+    assert_eq!(
+        setups.len(),
+        1,
+        "derived member setup missing; arenas={:?}; notes={:?}; losses={:?}",
+        namespace.arenas().keys().collect::<Vec<_>>(),
+        result.report().notes,
+        result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| (loss.code.local_code(), loss.message.as_str()))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(tools.len(), 1, "derived member tool missing");
     assert_eq!(operations.len(), 1, "derived member operation missing");
     let operation = &operations[0];
