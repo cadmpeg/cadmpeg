@@ -345,21 +345,16 @@ pub(in super::super) fn extrusion_profile_signed_area(
         };
     }
     let mut scale = 0.0_f64;
-    let mut include = |point: [f64; 2]| {
-        scale = scale
-            .max((point[0] - about.u).abs())
-            .max((point[1] - about.v).abs());
-    };
+    let extent = |point: [f64; 2]| (point[0] - about.u).abs().max((point[1] - about.v).abs());
     for entity in profile {
-        include(entity.start());
-        include(entity.end());
+        scale = scale.max(extent(entity.start())).max(extent(entity.end()));
         match &entity.geometry {
             ProfileGeometry::Arc { radius, .. } | ProfileGeometry::Circle { radius, .. } => {
                 scale = scale.max(radius.get());
             }
             ProfileGeometry::Nurbs { curve } => {
                 for pole in curve.pole_rows().points() {
-                    include([pole.u, pole.v]);
+                    scale = scale.max(extent([pole.u, pole.v]));
                 }
             }
             ProfileGeometry::Line { .. } => {}
