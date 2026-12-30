@@ -596,7 +596,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
         let heads = [Some(3), Some(3)];
         let links = [BTreeSet::new(), BTreeSet::new()];
         let held = [BTreeSet::new(), BTreeSet::new()];
-        let owners = [None, None];
+        let owners = [Some(design.scope.definition.clone()), None];
         let consumed = [Consumed::default(), Consumed::default()];
         let chain = Chain {
             entries: &entries,
