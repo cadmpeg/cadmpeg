@@ -711,12 +711,10 @@ pub(super) fn validate(
     }
     let extents = member_extents(bytes, blocks, anchored_frames);
     candidates.retain(|stride| valid_stride(&extents, cells, limit, *stride));
-    let stride = if candidates.len() == 1 {
-        candidates.first().copied()
-    } else {
-        None
-    };
-    let Some(stride) = stride.filter(|stride| valid_stride(&extents, cells, limit, *stride)) else {
+    let stride = (candidates.len() == 1)
+        .then(|| candidates.first().copied())
+        .flatten();
+    let Some(stride) = stride else {
         cells.clear();
         given_up.push(ctx.give_up_part(
             directory_part(bytes, first_offset),

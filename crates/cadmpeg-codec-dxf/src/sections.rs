@@ -14,7 +14,8 @@ use crate::dialect::{DxfEncoding, DxfVersion};
 use crate::entity_parse::{push_poly_vertex, EntityBuilder, VertexBuilder};
 use crate::loss::DxfLossCode;
 use crate::model::{
-    is_acis_entity, is_supported_entity, BlockRecord, DxfEntity, LayerRecord, LtypeRecord,
+    is_acis_entity, is_supported_entity, AcdsRecord, BlockRecord, DxfEntity, LayerRecord,
+    LtypeRecord,
 };
 use crate::stream::{GroupValue, PairError, PairReader};
 
@@ -39,9 +40,15 @@ const MAX_PARSED_ENTITIES: usize = 262_144;
 /// Upper bound on leading non-ASCII comment bytes retained until `HEADER` resolves codepage.
 // resource-cap: MAX_PENDING_COMMENTS = 2
 const MAX_PENDING_COMMENTS: usize = 256;
-/// Upper bound on ACIS line/header bytes decoded into scratch buffers per scan.
-// resource-cap: MAX_ACIS_SCRATCH_BYTES = 2
-const MAX_ACIS_SCRATCH_BYTES: usize = 64 * 1024;
+/// Upper bound on `ACDSRECORD` entries retained for SAB binding.
+// resource-cap: MAX_ACDS_RECORDS = 2
+const MAX_ACDS_RECORDS: usize = 16_384;
+/// Upper bound on decoded `ASM_Data` SAB bytes retained per `ACDSRECORD`.
+// resource-cap: MAX_ACDS_RECORD_BYTES = 2
+const MAX_ACDS_RECORD_BYTES: usize = 32 * 1024 * 1024;
+/// Upper bound on total decoded `ASM_Data` SAB bytes retained across the document.
+// resource-cap: MAX_ACDS_TOTAL_BYTES = 2
+const MAX_ACDS_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 /// Upper bound on group-pair iterations charged per document scan.
 // resource-cap: MAX_PAIR_WORK = 4
 pub(crate) const MAX_PAIR_WORK: usize = 2_000_000;
@@ -96,6 +103,7 @@ pub(crate) struct DxfDocument {
     pub(crate) acds_schema_count: u64,
     pub(crate) acds_sab_count: u64,
     pub(crate) acds_sab_bytes: u64,
+    pub(crate) acds_records: Vec<AcdsRecord>,
     pub(crate) layers: Vec<LayerRecord>,
     pub(crate) ltypes: Vec<LtypeRecord>,
     pub(crate) blocks: Vec<BlockRecord>,
@@ -126,6 +134,7 @@ impl DxfDocument {
             acds_schema_count: 0,
             acds_sab_count: 0,
             acds_sab_bytes: 0,
+            acds_records: Vec::new(),
             layers: Vec::new(),
             ltypes: Vec::new(),
             blocks: Vec::new(),
@@ -134,10 +143,6 @@ impl DxfDocument {
             codepage_loss_seen: false,
             losses: Vec::new(),
         }
-    }
-
-    pub(crate) fn has_acis(&self) -> bool {
-        self.acis_entity_count > 0 || self.acis_sat_bytes > 0 || self.acds_sab_count > 0
     }
 
     pub(crate) fn has_unsupported_entities(&self) -> bool {
@@ -207,9 +212,9 @@ struct ScanState<'a> {
     active_vertex: Option<VertexBuilder>,
     parsed_entity_count: usize,
     bits: u16,
-    sat_scratch: Vec<u8>,
     acds_prop_name: Option<String>,
-    acds_sab_head: Vec<u8>,
+    acds_active: Option<AcdsRecord>,
+    acds_total_bytes: usize,
 }
 
 const F_HEADER_DONE: u16 = 1 << 0;
@@ -219,10 +224,8 @@ const F_COUNTER_OVERFLOW: u16 = 1 << 3;
 const F_BAD_HEX: u16 = 1 << 4;
 const F_BAD_META: u16 = 1 << 5;
 const F_SECTION_OVERFLOW: u16 = 1 << 6;
-const F_IN_ACIS: u16 = 1 << 7;
-const F_ACIS_HEADER_SEEN: u16 = 1 << 8;
-const F_ACDS_IN_RECORD: u16 = 1 << 9;
-const F_ACDS_SAW_BIN: u16 = 1 << 10;
+const F_ACDS_IN_RECORD: u16 = 1 << 7;
+const F_ACDS_SAW_BIN: u16 = 1 << 8;
 
 impl ScanState<'_> {
     fn new(encoding: DxfEncoding) -> Self {
@@ -240,9 +243,9 @@ impl ScanState<'_> {
             active_vertex: None,
             parsed_entity_count: 0,
             bits: 0,
-            sat_scratch: Vec::new(),
             acds_prop_name: None,
-            acds_sab_head: Vec::new(),
+            acds_active: None,
+            acds_total_bytes: 0,
         }
     }
 
@@ -318,11 +321,24 @@ impl ScanState<'_> {
 
     fn flush_active_entity(&mut self) {
         let in_block = self.section == ActiveSection::Blocks;
-        if let Some(eb) = self.active_entity.take() {
+        if let Some(mut eb) = self.active_entity.take() {
             if eb.was_capped() {
-                self.note_cap("DXF entity coordinate list exceeded maximum tracked item count");
+                self.note_cap("DXF entity data list exceeded maximum tracked item count");
             }
-            self.push_finished_entity(eb.finish(), in_block);
+            if eb.sat_bytes_read > 0 {
+                bump_counter(
+                    &mut self.doc.acis_sat_bytes,
+                    eb.sat_bytes_read,
+                    &mut self.doc.losses,
+                    &mut self.bits,
+                );
+            }
+            if self.doc.acis_sat_version.is_none() {
+                self.doc.acis_sat_version = eb.sat_header_version.take();
+            }
+            if let Some(entity) = eb.finish() {
+                self.push_finished_entity(entity, in_block);
+            }
         }
     }
 
@@ -333,7 +349,26 @@ impl ScanState<'_> {
             if poly.was_capped() {
                 self.note_cap("DXF POLYLINE vertex list exceeded maximum tracked vertex count");
             }
-            self.push_finished_entity(poly.finish(), in_block);
+            if let Some(entity) = poly.finish() {
+                self.push_finished_entity(entity, in_block);
+            }
+        }
+    }
+
+    fn flush_active_acds_record(&mut self) {
+        if let Some(rec) = self.acds_active.take() {
+            if rec.capped {
+                self.note_cap("DXF ACDSDATA ASM_Data payload exceeded maximum tracked byte count");
+            }
+            if !rec.asm_data.is_empty() || rec.entity_handle.is_some() {
+                if self.doc.acds_records.len() < MAX_ACDS_RECORDS {
+                    self.doc.acds_records.push(rec);
+                } else {
+                    self.note_cap(
+                        "DXF ACDSDATA record count exceeded maximum tracked record count",
+                    );
+                }
+            }
         }
     }
 
@@ -359,13 +394,15 @@ impl ScanState<'_> {
         if self.section == ActiveSection::Blocks {
             self.flush_active_block();
         }
+        if self.section == ActiveSection::AcdsData {
+            self.flush_active_acds_record();
+        }
         if self.section == ActiveSection::Header {
             self.set_flag(F_HEADER_DONE, true);
             self.codepage = self.doc.header.text_codepage();
         }
         self.section = ActiveSection::None;
         self.table_kind = TableKind::None;
-        self.set_flag(F_IN_ACIS, false);
         self.set_flag(F_ACDS_IN_RECORD, false);
         self.acds_prop_name = None;
     }
@@ -470,7 +507,6 @@ pub(crate) fn scan(
                     }
                     header_var = None;
                     state.table_kind = TableKind::None;
-                    state.set_flag(F_IN_ACIS, false);
                     state.set_flag(F_ACDS_IN_RECORD, false);
                     state.acds_prop_name = None;
                     continue;
@@ -637,12 +673,10 @@ fn handle_section_marker(state: &mut ScanState<'_>, marker: &str) {
                 );
                 state.active_block = Some(BlockRecord::new());
                 state.set_flag(F_BLOCK_HEADER, true);
-                state.set_flag(F_IN_ACIS, false);
                 return;
             }
             if marker == "ENDBLK" {
                 state.flush_active_block();
-                state.set_flag(F_IN_ACIS, false);
                 return;
             }
             state.set_flag(F_BLOCK_HEADER, false);
@@ -660,6 +694,7 @@ fn handle_section_marker(state: &mut ScanState<'_>, marker: &str) {
             );
         }
         ActiveSection::AcdsData => {
+            state.flush_active_acds_record();
             state.acds_prop_name = None;
             state.set_flag(F_ACDS_SAW_BIN, false);
             if marker == "ACDSSCHEMA" {
@@ -670,8 +705,11 @@ fn handle_section_marker(state: &mut ScanState<'_>, marker: &str) {
                     &mut state.bits,
                 );
                 state.set_flag(F_ACDS_IN_RECORD, false);
+            } else if marker == "ACDSRECORD" {
+                state.acds_active = Some(AcdsRecord::default());
+                state.set_flag(F_ACDS_IN_RECORD, true);
             } else {
-                state.set_flag(F_ACDS_IN_RECORD, marker == "ACDSRECORD");
+                state.set_flag(F_ACDS_IN_RECORD, false);
             }
         }
         ActiveSection::None
@@ -720,20 +758,15 @@ fn handle_entity_marker(state: &mut ScanState<'_>, marker: &str, count_in_entiti
         }
     }
 
-    if is_acis_entity(marker) {
+    let is_acis = is_acis_entity(marker);
+    if is_acis {
         bump_counter(
             &mut state.doc.acis_entity_count,
             1,
             &mut state.doc.losses,
             &mut state.bits,
         );
-        state.set_flag(F_IN_ACIS, true);
-        state.set_flag(F_ACIS_HEADER_SEEN, false);
-        return;
-    }
-    state.set_flag(F_IN_ACIS, false);
-
-    if !is_supported_entity(marker) {
+    } else if !is_supported_entity(marker) {
         if count_in_entities {
             state.record_unsupported(marker);
         }
@@ -896,9 +929,6 @@ fn handle_section_pair(
                 }
             }
         }
-        ActiveSection::Blocks | ActiveSection::Entities if state.flag(F_IN_ACIS) => {
-            handle_acis_pair(state, code, value);
-        }
         ActiveSection::Blocks | ActiveSection::Entities => {
             let cp = state.codepage;
             let mut loss_seen = false;
@@ -927,38 +957,6 @@ fn handle_section_pair(
             handle_acds_pair(state, code, value);
         }
         _ => {}
-    }
-}
-
-fn handle_acis_pair(state: &mut ScanState<'_>, code: i32, value: &GroupValue<'_>) {
-    if !matches!(code, 1 | 3) {
-        return;
-    }
-    let Some(raw) = value.as_raw_str() else {
-        return;
-    };
-    if raw.len() <= MAX_ACIS_SCRATCH_BYTES {
-        state.sat_scratch.clear();
-        acis::decode_obfuscated_sat_line(raw, &mut state.sat_scratch);
-        bump_counter(
-            &mut state.doc.acis_sat_bytes,
-            u64_from_index(state.sat_scratch.len()),
-            &mut state.doc.losses,
-            &mut state.bits,
-        );
-        if code == 1 && !state.flag(F_ACIS_HEADER_SEEN) && state.doc.acis_sat_version.is_none() {
-            state.doc.acis_sat_version = acis::extract_sat_header_version(&state.sat_scratch);
-        }
-        if code == 1 {
-            state.set_flag(F_ACIS_HEADER_SEEN, true);
-        }
-    } else {
-        bump_counter(
-            &mut state.doc.acis_sat_bytes,
-            u64_from_index(raw.len()),
-            &mut state.doc.losses,
-            &mut state.bits,
-        );
     }
 }
 
@@ -996,64 +994,114 @@ fn handle_thumbnail_pair(state: &mut ScanState<'_>, value: &GroupValue<'_>) {
 
 fn handle_acds_pair(state: &mut ScanState<'_>, code: i32, value: &GroupValue<'_>) {
     match code {
+        90 if state.acds_prop_name.is_none() => {
+            if let Some(rec) = state.acds_active.as_mut() {
+                if rec.schema_index.is_none() {
+                    rec.schema_index = value.parse_i64();
+                }
+            }
+        }
         2 => {
             state.acds_prop_name = value.as_trimmed_str().map(str::to_owned);
             state.set_flag(F_ACDS_SAW_BIN, false);
-            state.acds_sab_head.clear();
+        }
+        320 | 350 => {
+            let is_id = state.acds_prop_name.as_deref() == Some("AcDbDs::ID");
+            if let Some(rec) = state.acds_active.as_mut() {
+                if is_id || (code == 320 && rec.entity_handle.is_none()) {
+                    if let Some(s) = value.as_trimmed_str() {
+                        if !s.is_empty() {
+                            rec.entity_handle = Some(s.to_owned());
+                        }
+                    }
+                }
+            }
         }
         310 if state.acds_prop_name.as_deref() == Some("ASM_Data") => {
-            let chunk_len = match value {
-                GroupValue::Bytes(raw) => {
-                    if state.acds_sab_head.len() < 32 {
-                        let take = 32_usize.abs_diff(state.acds_sab_head.len()).min(raw.len());
-                        if let Some(prefix) = raw.get(..take) {
-                            state.acds_sab_head.extend_from_slice(prefix);
+            let remaining_total = MAX_ACDS_TOTAL_BYTES.checked_sub(state.acds_total_bytes);
+            let saw_bin = state.flag(F_ACDS_SAW_BIN);
+            let mut appended = None;
+            let mut hit_cap = false;
+            let mut bad_hex = false;
+            let mut detected_bin = false;
+
+            if let Some(rec) = state.acds_active.as_mut() {
+                let remaining_rec = MAX_ACDS_RECORD_BYTES.checked_sub(rec.asm_data.len());
+                let max_add = remaining_total
+                    .and_then(|t| remaining_rec.map(|r| t.min(r)))
+                    .unwrap_or(0);
+                let prev_len = rec.asm_data.len();
+
+                match value {
+                    GroupValue::Bytes(raw) => {
+                        if raw.len() <= max_add {
+                            rec.asm_data.extend_from_slice(raw);
+                            appended = Some(raw.len());
+                        } else {
+                            rec.capped = true;
+                            hit_cap = true;
                         }
                     }
-                    Some(raw.len())
-                }
-                GroupValue::RawStr(_) => {
-                    let Some(s) = value.as_raw_str() else {
-                        return;
-                    };
-                    let need_head = state.acds_sab_head.len() < 32;
-                    let res = if need_head {
-                        acis::decode_hex_prefix(s, &mut state.acds_sab_head, 32)
-                    } else {
-                        acis::hex_decoded_len(s)
-                    };
-                    match res {
-                        Ok(n) => Some(n),
-                        Err(_) => {
-                            if !state.flag(F_BAD_HEX) {
-                                state.set_flag(F_BAD_HEX, true);
-                                state.doc.losses.push(DxfLossCode::ContainerNoncanonical.note(
-                                    "DXF ACDSDATA ASM_Data code 310 chunk contained invalid hex data",
-                                ));
+                    GroupValue::RawStr(_) => {
+                        let Some(s) = value.as_raw_str() else {
+                            return;
+                        };
+                        match acis::hex_decoded_len(s) {
+                            Ok(n) if n <= max_add => {
+                                let max_buf = prev_len.checked_add(n).unwrap_or(prev_len);
+                                match acis::decode_hex_exact(s, &mut rec.asm_data, max_buf) {
+                                    Ok(decoded) => appended = Some(decoded),
+                                    Err(acis::HexError::CapExceeded) => {
+                                        rec.capped = true;
+                                        hit_cap = true;
+                                    }
+                                    Err(_) => bad_hex = true,
+                                }
                             }
-                            None
+                            Ok(_) => {
+                                rec.capped = true;
+                                hit_cap = true;
+                            }
+                            Err(_) => bad_hex = true,
                         }
                     }
+                    GroupValue::Int(_) | GroupValue::Float(_) => {}
                 }
-                GroupValue::Int(_) | GroupValue::Float(_) => None,
-            };
-            if let Some(n) = chunk_len {
-                bump_counter(
-                    &mut state.doc.acds_sab_bytes,
-                    u64_from_index(n),
-                    &mut state.doc.losses,
-                    &mut state.bits,
-                );
-                if !state.flag(F_ACDS_SAW_BIN) && acis::is_binary_acis_header(&state.acds_sab_head)
-                {
-                    state.set_flag(F_ACDS_SAW_BIN, true);
+
+                if let Some(n) = appended {
+                    state.acds_total_bytes = state
+                        .acds_total_bytes
+                        .checked_add(n)
+                        .unwrap_or(MAX_ACDS_TOTAL_BYTES);
                     bump_counter(
-                        &mut state.doc.acds_sab_count,
-                        1,
+                        &mut state.doc.acds_sab_bytes,
+                        u64_from_index(n),
                         &mut state.doc.losses,
                         &mut state.bits,
                     );
+                    if !saw_bin && acis::is_binary_acis_header(&rec.asm_data) {
+                        detected_bin = true;
+                    }
                 }
+            }
+            if detected_bin {
+                state.set_flag(F_ACDS_SAW_BIN, true);
+                bump_counter(
+                    &mut state.doc.acds_sab_count,
+                    1,
+                    &mut state.doc.losses,
+                    &mut state.bits,
+                );
+            }
+            if bad_hex && !state.flag(F_BAD_HEX) {
+                state.set_flag(F_BAD_HEX, true);
+                state.doc.losses.push(
+                    DxfLossCode::ContainerNoncanonical
+                        .note("DXF ACDSDATA ASM_Data code 310 chunk contained invalid hex data"),
+                );
+            }
+            if hit_cap {
+                state.note_cap("DXF ACDSDATA ASM_Data payload exceeded maximum tracked byte count");
             }
         }
         _ => {}

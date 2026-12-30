@@ -662,7 +662,7 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             },
         );
         let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         assert_eq!(
@@ -680,6 +680,11 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
         assert_eq!(
             layout.first.direction.resolved,
             UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+        );
+        assert!(
+            !stated.lost("the sides of the runs"),
+            "unexpected unread sides loss when generated instances settled sides: {:?}",
+            stated.losses
         );
     }
 }
@@ -704,7 +709,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             .occurrences(&["seed", "a", "b"])
             .stated();
         assert!(!stated.marked && !stated.lost("a direction"));
-        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+        let FeatureOperation::ComponentPattern(ref pattern) = stated.operation else {
             panic!("component pattern");
         };
         let [seed] = picks(&pattern.seeds) else {

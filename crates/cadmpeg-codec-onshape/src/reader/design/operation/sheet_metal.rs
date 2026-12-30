@@ -89,12 +89,10 @@ pub(super) fn project<'a>(
         Some("sheetMetalStart") => {
             source.required_flag("oppositeDirection")?;
             if source.tag("process") == Some("EXTRUDE") {
-                for key in [
-                    "oppositeExtrudeDirection",
-                    "symmetric",
-                    "hasSecondDirection",
-                ] {
-                    source.required_flag(key)?;
+                features::check_symmetric_bound(source.record)?;
+                source.required_flag(features::extrude_reversal_key(source.record))?;
+                if source.tag("endBound") != Some("SYMMETRIC") {
+                    source.required_flag("hasSecondDirection")?;
                 }
             }
         }
@@ -124,20 +122,21 @@ pub(super) fn project<'a>(
                 edges: None,
                 width: None,
                 extent: Some({
-                    let reversed = source.flag("oppositeExtrudeDirection")?;
+                    let reversed = source.flag(features::extrude_reversal_key(source.record))?;
+                    let symmetric = source.symmetric_extrude()?;
+                    source.usage.account(&["symmetric"]);
                     let end = match source.tag("endBound") {
-                        Some("BLIND") => {
+                        Some("BLIND" | "SYMMETRIC") => {
                             cadmpeg_ir::design::ops::shared::Limit::Amount(super::signed_length(
                                 source,
                                 "depth",
-                                source.owned_parameter("AlongDistance"),
+                                source.owned_parameter(features::extrude_depth_role(symmetric)),
                                 false,
                             )?)
                         }
                         Some("THROUGH_ALL") => cadmpeg_ir::design::ops::shared::Limit::ThroughAll,
                         _ => return Err("sheet-metal extrusion bound remains native".into()),
                     };
-                    let symmetric = source.flag("symmetric")?;
                     let second = (!symmetric && source.flag("hasSecondDirection")?).then(|| {
                         super::second_end(
                             source,

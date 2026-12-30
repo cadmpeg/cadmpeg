@@ -13,8 +13,9 @@ use cadmpeg_container::property_set::value::{
     StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY,
-    PID_LOCALE, SUMMARY_INFORMATION as SUMMARY, USER_DEFINED_PROPERTIES as USER_DEFINED,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_CODE_PAGE,
+    PID_DICTIONARY, PID_LOCALE, SUMMARY_INFORMATION as SUMMARY,
+    USER_DEFINED_PROPERTIES as USER_DEFINED,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{attribute_text_checked, stored_guid_text, NonBlankString};
@@ -457,6 +458,9 @@ fn section_properties(
                     "a locale that differs from the first stated locale is not read".into()
                 }),
             }
+            continue;
+        }
+        if !is_user_pid(id) {
             continue;
         }
         let name = names.get(&id);

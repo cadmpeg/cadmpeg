@@ -5,8 +5,8 @@
 //! A caller compares the distance with its own limit: two planes or lines are
 //! the same one where the distance is within it.
 
-use crate::math::Point3;
-use crate::scalar::UnitVector3;
+use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::Sense;
 
 /// Whether `other` runs with or against `direction`, or `None` where the sine
@@ -56,9 +56,57 @@ pub fn lines(
     ))
 }
 
+/// Canonicalize an axis line by choosing a deterministic direction sign (the
+/// first component exceeding `sign_band` in magnitude is positive) and
+/// projecting `origin` onto the plane perpendicular to `direction`.
+#[must_use]
+pub fn canonical_axis_line(
+    origin: Point3,
+    mut direction: UnitVector3,
+    sign_band: f64,
+) -> Option<(FinitePoint3, UnitVector3)> {
+    let raw = <[f64; 3]>::from(*direction.as_raw());
+    if raw
+        .iter()
+        .find(|component| component.abs() > sign_band)
+        .is_some_and(|component| component.is_sign_negative())
+    {
+        direction = direction.negated();
+    }
+    let projected = Point3::from(<[f64; 3]>::from(
+        direction.perpendicular_part(Vector3::from(<[f64; 3]>::from(origin))),
+    ));
+    Some((FinitePoint3::new(projected)?, direction))
+}
+
+/// Infer the single canonical axis line shared by `axes` within
+/// `angular_sine` and `distance_limit`, using `sign_band` for direction sign.
+#[must_use]
+pub fn common_axis_line(
+    axes: impl IntoIterator<Item = (Point3, UnitVector3)>,
+    min_axes: usize,
+    angular_sine: f64,
+    distance_limit: f64,
+    sign_band: f64,
+) -> Option<(FinitePoint3, UnitVector3)> {
+    let mut axes = axes.into_iter();
+    let (first_origin, first_direction) = axes.next()?;
+    let (origin, direction) = canonical_axis_line(first_origin, first_direction, sign_band)?;
+    let mut count = 1usize;
+    for (point, along) in axes {
+        if !lines((origin.get(), direction), (point, along), angular_sine)
+            .is_some_and(|(_, distance)| distance <= distance_limit)
+        {
+            return None;
+        }
+        count = count.checked_add(1)?;
+    }
+    (count >= min_axes).then_some((origin, direction))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{directions, lines, planes};
+    use super::{canonical_axis_line, common_axis_line, directions, lines, planes};
     use crate::math::{Point3, Vector3};
     use crate::scalar::UnitVector3;
     use crate::topology::Sense;
@@ -112,5 +160,27 @@ mod tests {
         };
         assert!(!within(planes(plane, lost, SINE)));
         assert!(!within(lines(plane, lost, SINE)));
+    }
+
+    #[test]
+    fn canonical_axis_line_flips_sign_and_projects_origin() {
+        let dir = UnitVector3::normalized(Vector3::new(-1.0, 0.0, 0.0)).expect("unit");
+        let (origin, unit) = canonical_axis_line(Point3::new(12.0, 3.0, 4.0), dir, 1e-9).unwrap();
+        assert_eq!(origin.get(), Point3::new(0.0, 3.0, 4.0));
+        assert_eq!(unit, UnitVector3::X_AXIS);
+    }
+
+    #[test]
+    fn common_axis_line_enforces_min_axes_and_coaxiality() {
+        let neg_x = UnitVector3::normalized(Vector3::new(-1.0, 0.0, 0.0)).expect("unit");
+        let a = (Point3::new(10.0, 0.0, 0.0), neg_x);
+        let b = (Point3::new(-3.0, 0.0, 0.0), UnitVector3::X_AXIS);
+        let off = (Point3::new(0.0, 1.0, 0.0), UnitVector3::X_AXIS);
+
+        assert_eq!(common_axis_line([a], 2, 1e-9, 1e-6, 1e-9), None);
+        assert_eq!(common_axis_line([a, off], 2, 1e-9, 1e-6, 1e-9), None);
+        let (origin, unit) = common_axis_line([a, b], 2, 1e-9, 1e-6, 1e-9).unwrap();
+        assert_eq!(origin.get(), Point3::new(0.0, 0.0, 0.0));
+        assert_eq!(unit, UnitVector3::X_AXIS);
     }
 }

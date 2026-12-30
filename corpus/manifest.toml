@@ -236,6 +236,18 @@ sha256 = "b8e0e92c0155b4182565493deace3e30b42fe1e45e8424ae4fd1d9bc5ddd8340"
 notes = "Deterministic Assembly container with groups, nested, array, and external occurrences, grounding, and a limited revolute joint with persistent subelement operands."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/couplings.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "26.3.0 revision 20261203"
+generator = "freecad_fcstd/author_couplings_fixture.py"
+license = "CC0-1.0"
+sha256 = "dcfa32c6fe52536f779b755e857fc1c1cc3f8eb58797c86a206b2f27cc51680f"
+notes = "Deterministic assembly whose leader drives a gear, a pulley, a rack, and a nut through gear, belt, rack and pinion, and screw joints. FreeCAD turns the gear by -0.5 and the pulley by 0.5 of the leader, and moves the rack by 10 mm and the nut by -200 mm / 2 pi per radian."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/external_component.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"

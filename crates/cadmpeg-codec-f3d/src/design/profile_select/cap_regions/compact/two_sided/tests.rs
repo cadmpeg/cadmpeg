@@ -151,7 +151,7 @@ fn select_along(
         histories.push(alternate);
     }
     crate::test_support::with_decode_context(|ctx| {
-        let work = ProfileGeometryWork::new();
+        let work = crate::design::geometry::ProfileGeometryWork::new();
         let result = super::super::added_candidate(
             &sketch,
             ScopedExtrudeProfileResolution {

@@ -149,10 +149,14 @@ pub(crate) fn decode_profile_bodies(
                 }
                 Ok(Err(limit)) => limit,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => {
+                Err(error) => {
                     decoded.undecoded = decoded.undecoded.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("Inventor undecoded profile body count overflows")
                     })?;
+                    decoded.bounded.push(
+                        crate::loss::InventorLossCode::FeatureProfileBodyUndecoded
+                            .note(format!("PmDc profile body {token}:{ordinal}: {error}")),
+                    );
                     continue;
                 }
             };

@@ -235,6 +235,7 @@ dependencies = [
 name = "cadmpeg-codec-dxf"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
 ]
@@ -380,6 +381,16 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-mjcf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
  "roxmltree",
 ]
 
@@ -802,6 +813,7 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
  "cadmpeg-codec-kompas",
+ "cadmpeg-codec-mjcf",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
@@ -888,6 +900,16 @@ dependencies = [
  "cadmpeg-ir",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-mechanism"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]

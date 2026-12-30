@@ -29,6 +29,7 @@ use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
+mod body_identifiers;
 mod body_moves;
 mod class_operations;
 mod composite_curves;

@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::ops::picks;
 use super::super::warning;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::container::Container;
@@ -25,7 +26,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
+use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
@@ -224,10 +225,10 @@ fn check_mirror(
     let Some(plane) = &mirror.plane.resolved else {
         return;
     };
-    let Picks::Named(seeds) = &mirror.seeds.picks else {
+    let Some(seeds) = picks::named(&mirror.seeds) else {
         return;
     };
-    for (seed, result) in seeds.as_slice().iter().zip(&mirror.results) {
+    for (seed, result) in seeds.iter().zip(&mirror.results) {
         let (PickTarget::Component, Some(PickContext::Occurrence(path))) =
             (&seed.target, &seed.context)
         else {

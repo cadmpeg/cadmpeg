@@ -17,7 +17,7 @@ use super::bind;
 use super::expr::Kind;
 use super::fields::Fields;
 use super::make;
-use super::operations::{profile, Inputs};
+use super::operations::Inputs;
 use super::sketch;
 
 /// The fields that [`super::Walk`] reads of every feature record.
@@ -72,7 +72,8 @@ impl Inputs<'_> {
     pub(super) fn cell_grid(&self, record: &Value) -> Option<FeatureOperation> {
         let fields = &mut Fields::of(record);
         fields.skip(SHARED);
-        let region = profile(record, fields.take("sketch", |id| self.known_sketch(id))?)?;
+        let sketch = fields.take("sketch", |id| self.known_sketch(id))?;
+        let region = self.decode_profile(record, sketch)?;
         fields.skip(&["profiles"]);
         let cells = self.cells(fields)?;
         let boundary = |value: &Value, inset| {
@@ -190,7 +191,8 @@ impl Inputs<'_> {
     pub(super) fn living_hinge(&self, record: &Value) -> Option<FeatureOperation> {
         let fields = &mut Fields::of(record);
         fields.skip(SHARED);
-        let region = profile(record, fields.take("sketch", |id| self.known_sketch(id))?)?;
+        let sketch = fields.take("sketch", |id| self.known_sketch(id))?;
+        let region = self.decode_profile(record, sketch)?;
         fields.skip(&["profiles"]);
         let boundary = match fields.get("clip") {
             None => HingeBoundary::RunOut,

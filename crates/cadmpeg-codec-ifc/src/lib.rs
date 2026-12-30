@@ -16,9 +16,13 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#industry-foundation-classes-ifc-and-ifczip)).
 //! <!-- /generated: capability ifc -->
 
+mod brep;
+mod clipping;
 mod container;
+mod curves;
 mod decode;
 mod dialect;
+mod geom_math;
 mod geometry;
 mod loss;
 mod parse;

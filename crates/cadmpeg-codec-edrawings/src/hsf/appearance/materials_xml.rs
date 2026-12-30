@@ -81,7 +81,7 @@ pub(super) fn parse(
     };
     let document = match ctx.parse_xml(text, "eDrawings materials.xml") {
         Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => return Ok((MaterialsXml::default(), Some(error.to_string()))),
     };
     let root = document.root_element();
