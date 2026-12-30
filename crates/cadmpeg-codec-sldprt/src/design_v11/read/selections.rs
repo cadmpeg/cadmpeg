@@ -410,6 +410,18 @@ impl Read<'_> {
         self.by_source(record, ExactProfiles::draft)
     }
 
+    /// Whether the closing option bytes of the dome `record` are zero in the lane that holds its
+    /// object.
+    pub(in crate::design_v11) fn plain_dome(&self, record: &records::Feature) -> bool {
+        let Some(feature) = record.source_value() else {
+            return false;
+        };
+        self.object_span(record).is_some_and(|(lane, _)| {
+            let exact = self.objects.witnessed.exact_profiles;
+            exact.plain_dome(&lane.id, feature)
+        })
+    }
+
     /// The closing words of the object of the surface feature `record`.
     pub(in crate::design_v11) fn surface_words(
         &self,

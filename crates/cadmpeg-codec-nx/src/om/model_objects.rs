@@ -21,7 +21,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
 use super::sketch_constraints::{
-    parse_sketch_constraints, GeomEntityKind, ResolvedSketchConstraint,
+    parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
+    ResolvedSketchVertex, SketchConstraintInput,
 };
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
@@ -992,6 +993,7 @@ pub(crate) struct ResolvedSketch {
     pub(crate) entities: Vec<ResolvedSketchEntity>,
     pub(crate) geom_list_decoded: bool,
     pub(crate) unprojected_entity_count: usize,
+    pub(crate) vertices: Vec<ResolvedSketchVertex>,
     pub(crate) constraints: Vec<ResolvedSketchConstraint>,
     pub(crate) constraint_list_decoded: bool,
     pub(crate) unread_constraint_count: usize,
@@ -1148,7 +1150,8 @@ fn parse_sketch_new_sketch(
                             }
                             _ => GeomEntityKind::OtherCurve,
                         };
-                        geom_entities.insert(target, (object_id, kind));
+                        let ent_pos = entities.len();
+                        geom_entities.insert(target, (object_id, kind, ent_pos));
                         entities.push(ResolvedSketchEntity {
                             object_id,
                             source_offset,
@@ -1165,14 +1168,31 @@ fn parse_sketch_new_sketch(
         }
     }
 
+    let geom_entries: BTreeMap<usize, GeomEntityEntry<'_>> = geom_entities
+        .into_iter()
+        .filter_map(|(target, (object_id, kind, ent_pos))| {
+            let curve = &entities.get(ent_pos)?.curve;
+            Some((
+                target,
+                GeomEntityEntry {
+                    object_id,
+                    kind,
+                    curve,
+                },
+            ))
+        })
+        .collect();
     let parsed_constraints = parse_sketch_constraints(
         table,
-        index,
-        bytes,
-        [u, v, w],
-        &reference_entities,
-        &geom_entities,
-        length_scale,
+        &SketchConstraintInput {
+            sketch_index: index,
+            sketch_bytes: bytes,
+            basis: [u, v, w],
+            ref_entities: &reference_entities,
+            geom_entities: &geom_entries,
+            length_scale,
+            tolerances,
+        },
     );
 
     Some(ResolvedSketch {
@@ -1181,6 +1201,7 @@ fn parse_sketch_new_sketch(
         entities,
         geom_list_decoded,
         unprojected_entity_count,
+        vertices: parsed_constraints.vertices,
         constraints: parsed_constraints.constraints,
         constraint_list_decoded: parsed_constraints.list_decoded,
         unread_constraint_count: parsed_constraints.unread_count,

@@ -408,6 +408,24 @@ fn tangent_and_in_place_mates_relate_the_picked_entities() {
 }
 
 #[test]
+fn a_third_entity_does_not_change_what_a_tangent_mate_relates() {
+    let record = record("moMateTangent", "Mate1", None);
+    let round = [0.015, 0.0, 0.004, 0.0, 0.0, 1.0, 0.002];
+    let entities = vec![
+        shaft_plane(),
+        bush_plane(),
+        operand("Bush-1@Top", "cylinder", &round),
+    ];
+    let walked = [mate("moMateTangent", "Mate1", entities)];
+    let joints = joints(&record, Some(&walked));
+    let (_, joint) = only(&joints);
+    assert!(joint
+        .connectors
+        .iter()
+        .all(|connector| matches!(connector, JointConnector::Entity(_))));
+}
+
+#[test]
 fn a_tangent_mate_relates_the_plane_that_a_curved_face_touches() {
     let joints = tangent("cylinder", &[0.015, 0.0, 0.004, 0.0, 0.0, 1.0, 0.002]);
     let (_, joint) = only(&joints);
