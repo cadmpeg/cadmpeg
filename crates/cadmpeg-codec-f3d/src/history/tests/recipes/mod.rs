@@ -10,10 +10,8 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::{
-    construction::{DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame},
-    extrude_selection::DesignOperandRole,
+    construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
 };
 
 mod body_history;
@@ -44,30 +42,24 @@ fn direct_body_fixture() -> (
     let group_id = "f3d:Design/BulkStream.dat:design-construction-operand-group#20";
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: group_id.into(),
-            scope_record_index: 10,
-            scope_reference_ordinal: 0,
-            record_index: 20,
-            byte_offset: 0,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("280".to_owned())
                 .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 21,
-                offset: 0,
-            }],
-            lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
-                .unwrap(),
-            operand_role:
-                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::BODIES_B,
-                ),
-            role_offset: 0,
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
-            paired_byte_offset: 0,
+            ..crate::design::test_support::operand_group_draft(
+                group_id.into(),
+                10,
+                20,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 21,
+                    offset: 0,
+                }],
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+                    DesignOperandRole::BODIES_B,
+                ),
+            )
         },
     )
     .unwrap();

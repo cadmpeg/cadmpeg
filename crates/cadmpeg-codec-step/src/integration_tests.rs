@@ -18,6 +18,7 @@ mod harness;
 mod header_attributes;
 mod item_names;
 mod kinematics;
+mod laminate;
 mod length_units;
 mod locally_refined;
 mod manufacturing_links;

@@ -887,6 +887,9 @@ fn is_property_entity(upper: &str) -> bool {
             | "IFCMATERIAL"
             | "IFCMATERIALLAYERSET"
             | "IFCMATERIALCONSTITUENTSET"
+            | "IFCMATERIALPROFILE"
+            | "IFCMATERIALPROFILESET"
+            | "IFCMATERIALPROFILESETUSAGE"
             | "IFCSTYLEDITEM"
     )
 }

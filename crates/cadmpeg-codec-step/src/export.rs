@@ -108,6 +108,7 @@ mod implicit_outer;
 mod instances;
 mod item_names;
 pub(crate) mod kinematics;
+pub(crate) mod laminate;
 pub(crate) mod locally_refined;
 mod loss_names;
 pub(crate) mod manufacturing;
@@ -190,6 +191,7 @@ pub(crate) fn write_step_outcome_with_workers(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun::new(workers),
@@ -223,6 +225,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun {
@@ -271,6 +274,7 @@ struct OverlayInput<'a> {
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
     additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    laminate: &'a [crate::laminate::StepLaminateRecord],
 }
 
 #[cfg(test)]
@@ -299,6 +303,7 @@ pub(crate) fn write_step_outcome(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -329,6 +334,7 @@ pub(crate) struct StepNativeExportData<'a> {
     pub(crate) harness: &'a [crate::harness::StepHarnessRecord],
     pub(crate) additive_manufacturing:
         &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    pub(crate) laminate: &'a [crate::laminate::StepLaminateRecord],
 }
 
 pub(crate) fn write_step_outcome_overlay_with_native(
@@ -366,6 +372,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
     )
@@ -403,6 +410,7 @@ pub(crate) fn write_step_outcome_overlay_sink_with_native(
             kinematics: native.kinematics,
             harness: native.harness,
             additive_manufacturing: native.additive_manufacturing,
+            laminate: native.laminate,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -450,6 +458,7 @@ pub(crate) fn write_step_member_with_refs(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun {
@@ -559,6 +568,7 @@ fn write_step_outcome_core(
     b.kinematics = overlay.kinematics;
     b.harness = overlay.harness;
     b.additive_manufacturing = overlay.additive_manufacturing;
+    b.laminate = overlay.laminate;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -1044,6 +1054,7 @@ pub(crate) struct Builder<'a> {
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
     additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    laminate: &'a [crate::laminate::StepLaminateRecord],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1696,6 +1707,7 @@ impl<'a> Builder<'a> {
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -2024,6 +2036,12 @@ impl<'a> Builder<'a> {
             let schema = self.schema;
             self.emitter.write_for(None);
             additive_manufacturing::emit_records(&mut self.emitter, records, schema);
+        }
+        if !self.laminate.is_empty() {
+            let records = self.laminate;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            laminate::emit_records(&mut self.emitter, records, schema);
         }
     }
 

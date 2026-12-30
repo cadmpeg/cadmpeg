@@ -44,11 +44,19 @@ fn mixed_number(text: &str) -> Option<f64> {
     Some(whole? + above? / below)
 }
 
+pub(crate) fn strip_dimension_sign(text: &str) -> Option<(DimensionDisplay, &str)> {
+    text.strip_prefix(['\u{2300}', '\u{00d8}'])
+        .map(|rest| (DimensionDisplay::Diameter, rest))
+        .or_else(|| {
+            text.strip_prefix(['R', 'r'])
+                .map(|rest| (DimensionDisplay::Radius, rest))
+        })
+}
+
 pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
-    let (value, display_length) = value
-        .strip_prefix(['R', 'r', '\u{2300}', '\u{00d8}'])
-        .map_or((value, false), |value| (value.trim(), true));
+    let (value, display_length) =
+        strip_dimension_sign(value).map_or((value, false), |(_, value)| (value.trim(), true));
     for (suffix, scale) in [
         ("uin", 25.4e-6),
         ("mil", 0.0254),
@@ -226,8 +234,21 @@ pub(crate) fn parse_dimension_display_length(expression: &str) -> Option<Length>
     number_length_mm(DimensionText::of(expression).number)
 }
 
+pub(crate) fn parse_dimension_display_length_in(
+    expression: &str,
+    unit: Option<UnitSymbol>,
+) -> Option<Length> {
+    let (Some(shown), Some(unit)) = (DisplayNumber::of(expression), unit) else {
+        return parse_dimension_display_length(expression);
+    };
+    let (factor, quantity) = unit.canonical();
+    (quantity == Quantity::LENGTH)
+        .then(|| Length::new(shown.number * factor))
+        .flatten()
+}
+
 pub(crate) struct DimensionText<'a> {
-    mark: Option<DimensionDisplay>,
+    pub(crate) mark: Option<DimensionDisplay>,
     tagged: bool,
     pub(crate) number: &'a str,
 }
@@ -236,13 +257,10 @@ impl<'a> DimensionText<'a> {
     pub(crate) fn of(text: &'a str) -> Self {
         use DimensionDisplay::{Diameter, Radius};
         let text = strip_dimension_count(text.trim());
-        let signed =
-            |signs, mark| Some((Some(mark), false, text.strip_prefix::<[char; 2]>(signs)?));
         let (mark, tagged, number) = strip_diameter_modifier(text)
             .map(|rest| (Some(Diameter), true, rest))
             .or_else(|| strip_radius_modifier(text).map(|rest| (Some(Radius), true, rest)))
-            .or_else(|| signed(['\u{2300}', '\u{00d8}'], Diameter))
-            .or_else(|| signed(['R', 'r'], Radius))
+            .or_else(|| strip_dimension_sign(text).map(|(mark, rest)| (Some(mark), false, rest)))
             .unwrap_or((None, false, text));
         let number = strip_dimension_comment(number.trim());
         let number = if number_length_mm(number).is_some() {
@@ -317,17 +335,17 @@ impl DisplayNumber {
     }
 }
 
-fn strip_dimension_count(expression: &str) -> &str {
+pub(crate) fn dimension_count(expression: &str) -> Option<(u64, &str)> {
     let digit_count = expression.bytes().take_while(u8::is_ascii_digit).count();
     let (count, rest) = expression.split_at(digit_count);
-    if !count.is_empty()
-        && count.parse::<u64>().is_ok_and(|count| count > 0)
-        && rest.starts_with(['X', 'x'])
-    {
-        rest[1..].trim_start()
-    } else {
-        expression
-    }
+    let count = (!count.is_empty())
+        .then(|| count.parse::<u64>().ok())
+        .flatten()?;
+    (count > 0 && rest.starts_with(['X', 'x'])).then(|| (count, rest[1..].trim_start()))
+}
+
+pub(crate) fn strip_dimension_count(expression: &str) -> &str {
+    dimension_count(expression).map_or(expression, |(_, rest)| rest)
 }
 
 fn strip_dimension_fit(text: &str) -> Option<&str> {
@@ -600,8 +618,12 @@ mod literal_tests {
 
 #[cfg(test)]
 mod dimension_text_tests {
-    use super::{dimension_display, parse_dimension_display_length, DimensionText, DisplayNumber};
+    use super::{
+        dimension_display, parse_dimension_display_length, parse_dimension_display_length_in,
+        DimensionText, DisplayNumber,
+    };
     use crate::design_read::parameters::DimensionDisplay::{Diameter, Radius};
+    use cadmpeg_ir::design::units::UnitSymbol;
     use cadmpeg_ir::scalar::Length;
 
     #[test]
@@ -640,5 +662,21 @@ mod dimension_text_tests {
                 "{text}"
             );
         }
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", Some(UnitSymbol::In)),
+            Length::new(12.7)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", Some(UnitSymbol::Mm)),
+            Length::new(0.5)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", None),
+            Length::new(0.5)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5mm", Some(UnitSymbol::In)),
+            Length::new(0.5)
+        );
     }
 }

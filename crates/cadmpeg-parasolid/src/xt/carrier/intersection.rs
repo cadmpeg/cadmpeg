@@ -703,22 +703,7 @@ fn enrich(
         Some(values) => values.support_uv(samples.len()),
         None => [None, None],
     };
-    let ext_support_uv = [
-        chart.ext_support_uv[0]
-            .as_ref()
-            .map(|lane| {
-                SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                    .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-            })
-            .transpose()?,
-        chart.ext_support_uv[1]
-            .as_ref()
-            .map(|lane| {
-                SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                    .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-            })
-            .transpose()?,
-    ];
+    let ext_support_uv = chart.ext_support_uv.clone();
     Ok(IntersectionCurve {
         references: construction.references,
         xmt: construction.xmt,

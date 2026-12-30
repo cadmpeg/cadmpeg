@@ -562,12 +562,10 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
         return None;
     }
     let steps = i32::try_from(key.checked_sub(1)?).ok()?;
-    Some(if !symmetric {
-        steps
-    } else if steps % 2 == 0 {
-        steps / 2
+    Some(if symmetric {
+        super::pattern::alternating(steps)
     } else {
-        (steps / 2).checked_neg()?.checked_sub(1_i32)?
+        steps
     })
 }
 

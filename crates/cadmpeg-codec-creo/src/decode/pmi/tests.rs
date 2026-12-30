@@ -44,6 +44,33 @@ fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
         attribute(b"PTC_GTOL_TEXT_BELOW", Value::Text(b"other")),
     );
     assert_eq!(tolerance.text_below, Some(("A↔B".as_bytes(), 17)));
+    add_attribute(
+        &mut tolerance,
+        attribute(b"PTC_GTOL_TEXT_ON_LEFT", Value::Text(b"3X")),
+    );
+    add_attribute(
+        &mut tolerance,
+        attribute(b"PTC_GTOL_TEXT_ON_LEFT", Value::Text(b"4X")),
+    );
+    assert_eq!(tolerance.text_left, Some((b"3X".as_slice(), 17)));
+    add_attribute(
+        &mut tolerance,
+        attribute(b"PTC_GTOL_TEXT_ON_RIGHT", Value::Text(b"SIM REQT 2")),
+    );
+    assert_eq!(tolerance.text_right, Some((b"SIM REQT 2".as_slice(), 17)));
+    assert!(tolerance.duplicate);
+    let mut bad = Tolerance::default();
+    add_attribute(
+        &mut bad,
+        attribute(b"PTC_GTOL_TEXT_ON_LEFT", Value::Integer(Some(1))),
+    );
+    assert!(bad.invalid_decoration);
+    let mut bad_right = Tolerance::default();
+    add_attribute(
+        &mut bad_right,
+        attribute(b"PTC_GTOL_TEXT_ON_RIGHT", Value::Logical(Some(true))),
+    );
+    assert!(bad_right.invalid_decoration);
 }
 
 #[test]
