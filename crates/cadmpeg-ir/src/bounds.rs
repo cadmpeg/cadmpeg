@@ -45,9 +45,7 @@ pub(crate) fn deserializer(
     text: &str,
 ) -> Result<serde_json::Deserializer<serde_json::de::StrRead<'_>>, serde_json::Error> {
     admit_text(text).map_err(serde::de::Error::custom)?;
-    let mut deserializer = serde_json::Deserializer::from_str(text);
-    deserializer.disable_recursion_limit();
-    Ok(deserializer)
+    Ok(cadmpeg_core::serde_erase::str_deserializer(text))
 }
 
 fn admit_text(text: &str) -> Result<(), String> {
@@ -73,6 +71,28 @@ pub(crate) const fn build_delim_table(comma: bool, line: bool) -> [bool; 256] {
 
 pub(crate) const DEEP_DELIM: [bool; 256] = build_delim_table(false, false);
 
+/// Advances past a JSON string starting at `start` (pointing at `b'"'`),
+/// returning the index after the closing quote or `bytes.len()` if unterminated.
+pub(crate) fn skip_json_string(bytes: &[u8], start: usize) -> usize {
+    let Some(mut pos) = start.checked_add(1) else {
+        return bytes.len();
+    };
+    while pos < bytes.len() {
+        let Some(hit) = memchr::memchr2(b'"', b'\\', &bytes[pos..]) else {
+            return bytes.len();
+        };
+        if bytes[pos + hit] == b'\\' {
+            pos = match pos.checked_add(hit).and_then(|at| at.checked_add(2)) {
+                Some(next) if next < bytes.len() => next,
+                _ => return bytes.len(),
+            };
+        } else {
+            return pos + hit + 1;
+        }
+    }
+    bytes.len()
+}
+
 /// The depth of JSON text (§2.5), read without parsing it.
 #[doc(hidden)]
 pub fn text_depth(text: &str) -> usize {
@@ -89,24 +109,7 @@ pub fn text_depth(text: &str) -> usize {
         }
         match bytes[pos] {
             b'"' => {
-                pos += 1;
-                let mut terminated = false;
-                while let Some(hit) = memchr::memchr2(b'"', b'\\', &bytes[pos..]) {
-                    if bytes[pos + hit] == b'\\' {
-                        pos += hit + 2;
-                        if pos >= bytes.len() {
-                            pos = bytes.len();
-                            break;
-                        }
-                    } else {
-                        pos += hit + 1;
-                        terminated = true;
-                        break;
-                    }
-                }
-                if !terminated {
-                    pos = bytes.len();
-                }
+                pos = skip_json_string(bytes, pos);
             }
             b'{' | b'[' => {
                 depth += 1;

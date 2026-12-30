@@ -114,20 +114,7 @@ impl Pretty {
             match bytes[i] {
                 b'"' => {
                     let start = i;
-                    i += 1;
-                    let mut closed = false;
-                    while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
-                        let hit = i + offset;
-                        if bytes[hit] == b'"' {
-                            i = hit + 1;
-                            closed = true;
-                            break;
-                        }
-                        i = (hit + 2).min(len);
-                    }
-                    if !closed {
-                        i = len;
-                    }
+                    i = crate::bounds::skip_json_string(bytes, i);
                     out.push_str(&compact[start..i]);
                     *max_depth = (*max_depth).max(*depth + 1);
                 }
