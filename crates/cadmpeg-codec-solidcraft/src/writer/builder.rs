@@ -3955,7 +3955,10 @@ mod tests {
                 UnitVector3::X_AXIS,
             )),
         );
-        plane.after = vec![PostStep::Flip(Dimension::Literal(true))];
+        plane.after = vec![PostStep::Translate {
+            axis: cadmpeg_ir::design::construction::FrameAxis::X,
+            distance: Dimension::Literal(Length::new(1.0).unwrap()),
+        }];
         push_plane(&mut ir, plane);
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported steps"));
 
