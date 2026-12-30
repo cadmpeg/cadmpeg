@@ -597,6 +597,9 @@ struct StreamCarriers {
     pending_intersection_supports: Vec<(ProceduralCurveId, usize, u32)>,
     /// The charts that store points alone (`xyz3`).
     point_charts: Vec<StreamPointChart>,
+    /// Charts whose `base_scale` preamble field was the null sentinel and
+    /// defaulted to unit metre chord speed (`1.0`).
+    assumed_base_scale_charts: BTreeSet<CurveId>,
     /// The closed charts that start at another point than the stored one and
     /// keep the chord parameters, on which a trimmed curve is not to be read.
     turned_chord_charts: BTreeSet<CurveId>,
@@ -2243,6 +2246,7 @@ fn emit_intersections(
         chart_fit_tolerances,
         pending_intersection_supports,
         point_charts,
+        assumed_base_scale_charts,
         ..
     } = carriers;
     let surface_positions =
@@ -2289,6 +2293,9 @@ fn emit_intersections(
             None
         };
         if let Some(charted) = charted {
+            if charted.base_scale_assumed {
+                assumed_base_scale_charts.insert(curve_id.clone());
+            }
             if let Some(chart) = &charted.point_chart {
                 point_charts.push(StreamPointChart {
                     curve: curve_id.clone(),
@@ -2541,13 +2548,10 @@ fn set_point_chart_parameters(
         .cloned()
         .collect::<BTreeSet<_>>();
     let charts = in_search_order(std::mem::take(&mut carriers.point_charts), &read);
-    if charts.is_empty() {
-        return Ok(());
-    }
     let mut stated = Vec::new();
     let mut kept = Vec::new();
     let mut unsearched = 0;
-    {
+    if !charts.is_empty() {
         let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
             &state.ir.geometry.surfaces,
         );
@@ -2592,11 +2596,18 @@ fn set_point_chart_parameters(
         }
     }
     kept.extend(restate_charts(&mut state.ir, carriers, stated));
-    let read = kept.iter().filter(|curve| read.contains(curve)).count();
-    if read > 0 {
+    let mut read_assumed: BTreeSet<&CurveId> =
+        kept.iter().filter(|curve| read.contains(*curve)).collect();
+    read_assumed.extend(
+        carriers
+            .assumed_base_scale_charts
+            .iter()
+            .filter(|curve| read.contains(*curve)),
+    );
+    if !read_assumed.is_empty() {
         state.native_facts.push(XtLoss::ChartParametersAssumed {
             stream: pass.si,
-            count: read,
+            count: read_assumed.len(),
             unsearched,
         });
     }

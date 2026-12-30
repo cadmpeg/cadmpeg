@@ -2040,9 +2040,24 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             }
             _ => {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity has unresolved duplicate envelopes".into(),
-                ));
+                let resolving = bound.iter().map(|(index, _)| *index);
+                let resolved = resolving.clone().collect::<HashSet<_>>();
+                let keep = resolving
+                    .max_by_key(|index| scopes[*index].byte_offset())
+                    .unwrap_or(later);
+                let envelope = |index: usize| ScopeEnvelopeFacts {
+                    byte_offset: scopes[index].byte_offset(),
+                    resolves: resolved.contains(&index),
+                    tail: stored_tail(&scopes[index]),
+                };
+                let others = indices.iter().copied().filter(|index| *index != keep);
+                superseded.assumed.push(AssumedScopeEnvelope {
+                    scope: scopes[keep].id.clone(),
+                    record_index: scopes[keep].record_index,
+                    kept: envelope(keep),
+                    others: others.map(envelope).collect(),
+                });
+                keep
             }
         };
         for index in indices {
@@ -2063,6 +2078,24 @@ pub(crate) fn admit_history_bound_scope_variants(
     }
     *scopes = retained;
     Ok(superseded)
+}
+
+fn spell_tail_flags(flags: scope::DesignScopeTailFlags) -> String {
+    let [first, second, third] = flags.stored_state();
+    format!(
+        "state={first}{second}{third}, no-result={}, rolled-back={}",
+        flags.no_result, flags.rolled_back
+    )
+}
+
+fn stored_tail(scope: &DesignParameterScope) -> String {
+    match (scope.tail_flags, scope.companion_suppressed) {
+        (Some(flags), _) => spell_tail_flags(flags),
+        (None, Some(suppressed)) => {
+            format!("companion suppression flag={}", u8::from(suppressed.value))
+        }
+        (None, None) => "none".to_owned(),
+    }
 }
 
 fn flags_only_group(
@@ -2093,20 +2126,8 @@ fn flags_only_group(
             companion,
         )
     };
-    let spell = |flags: scope::DesignScopeTailFlags| {
-        let [first, second, third] = flags.stored_state();
-        format!(
-            "state={first}{second}{third}, no-result={}, rolled-back={}",
-            flags.no_result, flags.rolled_back
-        )
-    };
     let companion =
         |scope: &DesignParameterScope| scope.companion_suppressed.map(|flag| flag.value);
-    let spell_scope = |scope: &DesignParameterScope| match (scope.tail_flags, companion(scope)) {
-        (Some(flags), _) => spell(flags),
-        (None, Some(suppressed)) => format!("companion suppression flag={}", u8::from(suppressed)),
-        (None, None) => "none".to_owned(),
-    };
     let kept_flags = values(
         kept.tail_flags.or(carried.map(|(_, flags)| flags)),
         companion(kept),
@@ -2114,15 +2135,15 @@ fn flags_only_group(
     let kept_clause = match (kept.tail_flags, carried) {
         (Some(_), _) => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, Some((at, flags))) => format!(
             "its later envelope at byte {kept_at} stores no tail state, so the decoder kept {} from the earlier envelope at byte {at}",
-            spell(flags)
+            spell_tail_flags(flags)
         ),
         (None, None) if kept.companion_suppressed.is_some() => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, None) => format!(
             "its later envelope at byte {kept_at} stores no tail state, and no earlier envelope stores it before that byte"
@@ -2133,7 +2154,7 @@ fn flags_only_group(
         .filter(|index| **index != keep)
         .map(|index| &scopes[*index])
         .filter(|scope| values(scope.tail_flags, companion(scope)) != kept_flags)
-        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), spell_scope(scope)))
+        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), stored_tail(scope)))
         .collect::<Vec<_>>();
     let others = if differing.is_empty() {
         String::new()
@@ -2151,10 +2172,29 @@ fn flags_only_group(
     (carried.map(|(_, flags)| flags), note)
 }
 
+/// A record with several envelopes of which the file selects none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssumedScopeEnvelope {
+    pub(crate) scope: String,
+    pub(crate) record_index: u32,
+    pub(crate) kept: ScopeEnvelopeFacts,
+    pub(crate) others: Vec<ScopeEnvelopeFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScopeEnvelopeFacts {
+    pub(crate) byte_offset: u64,
+    /// Whether the envelope resolves to one ASM transition.
+    pub(crate) resolves: bool,
+    /// The tail flags that the envelope stores, as text.
+    pub(crate) tail: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SupersededScopeEnvelopes {
     pub(crate) primary_indexed: usize,
     pub(crate) tail_flags: Vec<String>,
+    pub(crate) assumed: Vec<AssumedScopeEnvelope>,
 }
 
 impl SupersededScopeEnvelopes {
@@ -2164,11 +2204,30 @@ impl SupersededScopeEnvelopes {
             "{} duplicate feature scope envelope(s) differ from the primary-indexed envelope of their record and were not decoded.",
             self.primary_indexed
         )));
-        primary_indexed.into_iter().chain(
-            self.tail_flags
-                .iter()
-                .map(move |note| code.note(note.clone())),
-        )
+        let assumed = self.assumed.iter().map(move |group| {
+            let spell = |envelope: &ScopeEnvelopeFacts| {
+                let transition = if envelope.resolves {
+                    "resolves to one ASM transition"
+                } else {
+                    "does not resolve to one ASM transition"
+                };
+                format!(
+                    "at byte {} ({transition}; tail flags: {})",
+                    envelope.byte_offset, envelope.tail
+                )
+            };
+            let others = group.others.iter().map(spell).collect::<Vec<_>>();
+            code.note(format!(
+                "{} (record {}) has several envelopes, and neither one ASM transition nor one primary record frame selects one. The envelope {} is assumed, with the tail flags that it stores; not decoded: {} (DR-1005).",
+                group.scope,
+                group.record_index,
+                spell(&group.kept),
+                others.join("; ")
+            ))
+        });
+        let tail_flags = self.tail_flags.iter();
+        let tail_flags = tail_flags.map(move |note| code.note(note.clone()));
+        primary_indexed.into_iter().chain(tail_flags).chain(assumed)
     }
 }
 

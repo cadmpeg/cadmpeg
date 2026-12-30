@@ -29,11 +29,7 @@ const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
 ));
 
 fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.id.as_str() == id)
-        .unwrap_or_else(|| panic!("{id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.design.parameters, id, |p| p.id.as_str())
 }
 
 fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {

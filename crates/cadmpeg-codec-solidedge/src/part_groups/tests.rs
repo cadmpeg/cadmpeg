@@ -363,3 +363,51 @@ fn two_groups_that_name_one_carrier_leave_the_order_unread() {
         Err("two groups name the same carrier")
     );
 }
+
+mod work_limit {
+    use super::super::*;
+    use crate::loss::SolidEdgeLossCode;
+    use crate::psm::SpaceMap;
+    use crate::test_support::{cluster_and_map, type_table, Object as StoredObject};
+
+    #[test]
+    fn a_result_scan_requires_enough_work_to_finish() {
+        let mut references = vec![0; 9];
+        references[..4].copy_from_slice(&1_u32.to_le_bytes());
+        references[5..9].copy_from_slice(&17_u32.to_le_bytes());
+        let (bytes, map) = cluster_and_map(&[
+            StoredObject {
+                id: 17,
+                form: 0,
+                flags: 0,
+                body: vec![0; 16],
+            },
+            StoredObject {
+                id: 18,
+                form: 0,
+                flags: 0,
+                body: references,
+            },
+        ]);
+        let maps = [(0, SpaceMap::parse(&map).unwrap())];
+        let types = TypeTable::parse(&type_table(&[GROUP_CLASS], &[])).unwrap();
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+        assert_eq!(
+            result_group(&cluster, &types, &cluster.object(18).unwrap()),
+            Some(17)
+        );
+        let cluster = Cluster::parse_with_work(&bytes, &maps, 1).unwrap();
+        assert_eq!(
+            result_group(&cluster, &types, &cluster.object(18).unwrap()),
+            None
+        );
+        let mut losses = Vec::new();
+        cluster.state_losses(&mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::ObjectReadsCapped.note("").code
+        );
+        assert_eq!(cluster.object(17).unwrap().bytes.len(), 24);
+    }
+}
