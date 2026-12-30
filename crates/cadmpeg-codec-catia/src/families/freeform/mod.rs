@@ -5585,14 +5585,10 @@ mod tests {
 
     #[test]
     fn refused_b2_cone_record_reports_a_loss_note() {
+        use crate::families::freeform::{freeform_surface_carriers_scoped, ScopedCarrierRefusals};
         let mut data = crate::test_support::test_b2::b2_cone_stream();
         data[101..109].copy_from_slice(&2.0_f64.to_le_bytes());
-        let sources = vec![vec![crate::wire::records::SourceExtent::new(
-            0,
-            0,
-            data.len(),
-        )
-        .expect("extent")]];
+        let sources = vec![vec![crate::wire::records::SourceExtent::whole(&data)]];
         let records = crate::wire::records::consolidated_records_in_sources(&data, &sources)
             .expect("consolidated records");
         let mut scoped = ScopedCarrierRefusals::default();
