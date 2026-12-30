@@ -457,6 +457,11 @@ fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities
         ),
         model_surface(32, plane_geometry(upper_plane_origin, normal, u_axis)),
     ];
+    // Provide perpendicular side planes so `feature_plane_equations` resolves and
+    // `extrusion_span` uses only planes 31 and 32.
+    ir.geometry.surfaces.extend(
+        (33..=36).map(|id| model_surface(id, plane_geometry(origin, [0.0, 0.0, 1.0], u_axis))),
+    );
     // Keep the profile unit-scale and non-self-intersecting so `ordered_extrusion_profiles`
     // and `extrusion_brep_side_surface` succeed (`bot.x + sweep.x` rounds to `f64::MAX`),
     // while `origin.x + 0.6 * upper` overflows to infinity on the top edge.
@@ -488,6 +493,14 @@ fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities
     })
     .expect("clean rejection without panic");
     assert_eq!(count, 0);
+    assert!(
+        diagnostics
+            .rejected_extrusion_bodies
+            .iter()
+            .any(|(_, reason)| reason.contains("top edge curve")),
+        "expected top edge curve rejection, got {:?}",
+        diagnostics.rejected_extrusion_bodies
+    );
     assert!(ir.geometry.points.is_empty());
     assert!(ir.geometry.vertices.is_empty());
     assert!(ir.geometry.edges.is_empty());
