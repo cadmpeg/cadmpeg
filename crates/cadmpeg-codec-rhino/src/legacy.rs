@@ -220,7 +220,7 @@ struct V1BrepVertex {
     tolerance: FiniteReal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct V1BrepEdge {
     index: i32,
     curve_3d_index: i32,
@@ -230,7 +230,7 @@ struct V1BrepEdge {
     tolerance: FiniteReal,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct V1BrepTrim {
     index: i32,
     curve_2d_index: i32,
@@ -4334,14 +4334,25 @@ mod tests {
         let first_trim_indices = swapped.loops[0].trim_indices.clone();
         let first_loop_type = swapped.loops[0].loop_type;
         let trim_base = swapped.trims.len();
+        let edge_base = swapped.edges.len();
         let mut second_trims = Vec::new();
         for (i, trim_idx) in first_trim_indices.iter().enumerate() {
             let mut trim = swapped.trims[*trim_idx as usize].clone();
-            let new_idx = i32::try_from(trim_base + i).expect("trim index fits i32");
-            trim.index = new_idx;
+            let new_trim_idx = i32::try_from(trim_base + i).expect("trim index fits i32");
+            let new_edge_idx = i32::try_from(edge_base + i).expect("edge index fits i32");
+            let mut edge = swapped.edges[trim.edge_index as usize].clone();
+            edge.index = new_edge_idx;
+            edge.trim_indices = vec![new_trim_idx];
+            for vertex_idx in edge.vertex_indices {
+                swapped.vertices[vertex_idx as usize]
+                    .edge_indices
+                    .push(new_edge_idx);
+            }
+            swapped.edges.push(edge);
+            trim.index = new_trim_idx;
             trim.loop_index = 1;
-            trim.edge_index = -1;
-            second_trims.push(new_idx);
+            trim.edge_index = new_edge_idx;
+            second_trims.push(new_trim_idx);
             swapped.trims.push(trim);
         }
         swapped.loops.push(super::V1BrepLoop {

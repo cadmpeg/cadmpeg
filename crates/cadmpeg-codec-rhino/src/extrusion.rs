@@ -940,18 +940,6 @@ fn read_v5_mesh_cache(
     Ok(meshes)
 }
 
-fn anonymous_chunk(
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    name: &str,
-) -> Result<Chunk, GeometryError> {
-    Ok(crate::chunks::anonymous_chunk(
-        reader,
-        archive,
-        format!("expected anonymous {name} chunk"),
-    )?)
-}
-
 fn require_unit(value: Vector3, offset: usize, name: &str) -> Result<(), GeometryError> {
     let length = value.norm();
     if (length - 1.0).abs() <= UNIT_TOLERANCE {
