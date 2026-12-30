@@ -7,7 +7,6 @@ use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection,
 };

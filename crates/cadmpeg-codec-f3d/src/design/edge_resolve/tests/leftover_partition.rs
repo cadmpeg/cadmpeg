@@ -8,7 +8,6 @@ use crate::design::edge_resolve::{
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::design::scope_members::Operands;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,

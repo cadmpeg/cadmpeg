@@ -2,9 +2,7 @@
 #![allow(clippy::default_trait_access)]
 
 use super::super::group_edges;
-use super::{
-    fixed_scope, group, group_with_members, identity, recipe_edge_operand, recipe_reference,
-};
+use super::{fixed_scope, group_with_members, identity, recipe_edge_operand, recipe_reference};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::construction::{
@@ -23,7 +21,10 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
                 .raw()
         );
-        json::from_value::<DesignConstructionOperandGroup>(wire).unwrap()
+        json::from_value::<
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+        >(wire)
+        .unwrap()
     };
     let history = crate::test_support::history::history(
         "f3d:test:history".into(),

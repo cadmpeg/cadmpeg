@@ -128,7 +128,7 @@ fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionO
         .try_set_members(
             members
                 .iter()
-                .map(|&value| Located {
+                .map(|&value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })

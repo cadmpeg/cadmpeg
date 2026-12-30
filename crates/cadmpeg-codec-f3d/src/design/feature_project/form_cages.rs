@@ -652,7 +652,6 @@ impl<'scan> FormProjection<'scan> {
             .collect();
         let evidence = native::DesignFormEvidence {
             direct_references: inputs.references.clone(),
-            reference_runs: inputs.reference_runs.clone(),
             lists,
             positions,
             orders,

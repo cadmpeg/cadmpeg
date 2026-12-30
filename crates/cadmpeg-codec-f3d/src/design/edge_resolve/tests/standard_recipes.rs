@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{group, group_with_members, recipe_edge_operand, treatment_edges, GroupEdges};
+use super::{group_with_members, recipe_edge_operand, treatment_edges, GroupEdges};
 
 #[test]
 fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {

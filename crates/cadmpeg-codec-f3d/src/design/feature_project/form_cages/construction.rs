@@ -13,8 +13,6 @@ pub(crate) struct FormInputs {
     pub(crate) parameters: BTreeMap<NonBlankString, String>,
     #[doc = "Ordered direct native references, including repetitions."]
     pub(crate) references: Vec<NativeId>,
-    #[doc = "Alternative direct-reference runs whose order is unresolved."]
-    pub(crate) reference_runs: Vec<Vec<NativeId>>,
     #[doc = "Native lists with their source paths, roles, declared counts, and readable members."]
     pub(crate) lists: Vec<FormNativeList>,
     #[doc = "Native reference slots with their roles and target evidence."]
@@ -547,17 +545,6 @@ impl FormConstruction {
         for (index, state) in inputs.resource_state_evidence.iter().enumerate() {
             if inputs.resource_state_evidence[..index].contains(state) {
                 return Err("duplicate Form resource state evidence");
-            }
-        }
-        for (index, run) in inputs.reference_runs.iter().enumerate() {
-            if !inputs.references.is_empty()
-                || inputs.reference_runs.len() < 2
-                || run.is_empty()
-                || inputs.reference_runs[..index]
-                    .iter()
-                    .any(|other| other.starts_with(run) || run.starts_with(other))
-            {
-                return Err("invalid Form reference runs");
             }
         }
         if observations
