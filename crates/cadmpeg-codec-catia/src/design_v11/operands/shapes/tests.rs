@@ -849,8 +849,8 @@ fn a_line_sweep_with_a_missing_first_guide_does_not_move_the_second_to_its_place
         feature("GSMSweep").one("TypeObject", 30),
         vec![NamedEntity::new(30, "GSMSweepSegment")
             .list("GuideCrv", &[40, OTHER])
-            .property("Mode", Property::Integer(6))
-            .one("DraftDirection", PLANE)],
+            .property("Mode", Property::Integer(4))
+            .one("GuideSurf", SURFACE)],
     );
     let op = operation(result.ir(), USER);
     assert!(op["section"]["value"]["line"].is_null(), "{op}");
