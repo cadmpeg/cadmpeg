@@ -645,9 +645,15 @@ fn resolve_linear_mm_per_unit(
             .map(|s| s.trim().to_ascii_lowercase())
             .as_deref()
         {
-            None | Some("m" | "meter" | "meters" | "metre" | "metres") => 1_000.0,
-            Some("mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") => 1.0,
-            Some("cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres") => 10.0,
+            None | Some("m" | "meter" | "meters" | "metre" | "metres") => {
+                UnitSymbol::M.canonical().0
+            }
+            Some("mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") => {
+                UnitSymbol::Mm.canonical().0
+            }
+            Some("cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres") => {
+                UnitSymbol::Cm.canonical().0
+            }
             _ => return None,
         };
         let mm = factor * si_mm;

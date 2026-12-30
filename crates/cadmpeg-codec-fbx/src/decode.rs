@@ -32,7 +32,7 @@ use crate::{ascii, binary};
 const DEFAULT_UNIT_SCALE_CM: f64 = 1.0;
 
 /// Centimeters to millimeters conversion factor.
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 /// Maximum top-level container entries reported by `inspect`.
 // resource-cap: MAX_INSPECT_ENTRIES = 2
