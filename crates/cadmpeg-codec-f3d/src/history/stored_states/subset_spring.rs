@@ -2593,7 +2593,6 @@ fn apply_member_prefix(
         let id = match note {
             Note::LineEndpointOffCarrier { edge, .. } => edge,
             Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => curve,
-            Note::FramingLoss(_) => continue,
         };
         *id = prefixed_id(prefix, id);
     }

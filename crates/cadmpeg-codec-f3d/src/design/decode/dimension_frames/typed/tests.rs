@@ -353,7 +353,7 @@ fn dimension_class_tag_and_frame_parsers_require_three_digits_without_leading_ze
     }
     assert_eq!(
         Frame {
-            primary_class: *b"256",
+            primary_class: LINEAR_CLASS,
             ..Frame::default()
         }
         .decode()

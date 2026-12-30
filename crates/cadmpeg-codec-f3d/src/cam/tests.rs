@@ -350,7 +350,7 @@ fn conflicting_duplicate_tool_parameter_reports_loss() {
         "identical duplicate tool_diameter must not emit CamParameterConflict, got {identical_losses:?}"
     );
     let (_target, setup_losses) = parse_text(
-        r#"<document><setup id="s1"><Parameters><Parameter name="job_name" value="a" expression="a"/><Parameter name="job_name" value="b" expression="b"/></Parameters><operation id="o1" strategy="face"><Parameters><Parameter name="stepover" value="1" expression="1mm"/><Parameter name="stepover" value="2" expression="2mm"/></Parameters></operation></setup></document>"#,
+        r#"<document><model><docObjects><object id="s1" strategy="setup"><Parameters><Parameter name="job_name" value="a" expression="a"/><Parameter name="job_name" value="b" expression="b"/></Parameters></object><object id="o1" parent="s1" strategy="face"><Parameters><Parameter name="stepover" value="1" expression="1mm"/><Parameter name="stepover" value="2" expression="2mm"/></Parameters></object></docObjects></model></document>"#,
     );
     assert!(
         setup_losses

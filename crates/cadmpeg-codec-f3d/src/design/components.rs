@@ -1090,10 +1090,7 @@ impl<'a> Projector<'a> {
                             .get(carrier.id.as_str())
                             .copied()
                             .or_else(|| {
-                                let rows = self.current_pose(carrier).map_or_else(
-                                    || carrier.pose().rows(),
-                                    |pose| crate::xref::pose_rows(pose.transform),
-                                );
+                                let rows = carrier.pose().rows();
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {

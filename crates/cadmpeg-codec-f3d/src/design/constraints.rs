@@ -806,7 +806,11 @@ fn exact_circular_pattern(
         };
         let per_instance = f64::from(evaluated_count.get());
         let per_gap = per_instance - 1.0;
+        let found_before = candidates.len();
         for seed_index in 0..slots.len() {
+            if seed_index != 0 && candidates.len() > found_before {
+                break;
+            }
             let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
             };

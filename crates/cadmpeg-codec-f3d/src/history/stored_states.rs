@@ -2701,11 +2701,7 @@ impl StateDecoder<'_> {
         });
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let mut notes: Vec<Note> = brep
-            .framing_losses
-            .into_iter()
-            .map(Note::FramingLoss)
-            .collect();
+        let mut notes = Vec::new();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
@@ -2756,11 +2752,7 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes: Vec<Note> = brep
-            .framing_losses
-            .into_iter()
-            .map(Note::FramingLoss)
-            .collect();
+        let mut notes = Vec::new();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
@@ -2810,11 +2802,7 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes: Vec<Note> = brep
-            .framing_losses
-            .into_iter()
-            .map(Note::FramingLoss)
-            .collect();
+        let mut notes = Vec::new();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
@@ -2867,7 +2855,6 @@ fn prefix_note(prefix: &str, note: &mut Note) {
     let id = match note {
         Note::LineEndpointOffCarrier { edge, .. } => edge,
         Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => curve,
-        Note::FramingLoss(_) => return,
     };
     *id = prefixed(prefix, id);
 }
