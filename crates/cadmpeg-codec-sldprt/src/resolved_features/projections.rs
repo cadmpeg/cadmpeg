@@ -238,7 +238,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
                 let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
                     lane_scalars.is_value_only(scalar)
-                        && lane_scalars.keeps_value_only(
+                        && LaneScalars::keeps_value_only(
                             scalar,
                             native_feature,
                             &parameter.name,

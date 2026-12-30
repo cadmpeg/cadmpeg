@@ -280,8 +280,14 @@ fn a_reference_header_with_more_than_64_hops_is_admitted() {
         .expect("reference marker")
         - header::MARKER
         + header::HOP_COUNT;
-    bytes[hop_count..hop_count + 4].copy_from_slice(&65u32.to_le_bytes());
+    bytes
+        .get_mut(hop_count..hop_count + 4)
+        .expect("hop count slice")
+        .copy_from_slice(&65u32.to_le_bytes());
     let references = identity_references(&bytes);
     assert_eq!(references.len(), 1);
-    assert_eq!(references[0].face, Some(identity(44, 2, &[0, 5])));
+    assert_eq!(
+        references.first().and_then(|r| r.face.as_ref()),
+        Some(&identity(44, 2, &[0, 5]))
+    );
 }

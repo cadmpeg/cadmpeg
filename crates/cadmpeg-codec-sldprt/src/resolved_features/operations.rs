@@ -398,9 +398,7 @@ fn lane_operation(
         if !names.has_candidate(record) {
             continue;
         }
-        let Some(name) = names.of(record) else {
-            return None;
-        };
+        let name = names.of(record)?;
         if default_join && inline_operation_fields(lane, name, false).is_none() {
             continue;
         }

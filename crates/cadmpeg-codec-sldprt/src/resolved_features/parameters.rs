@@ -11,7 +11,7 @@ use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScalarUnit {
+pub(crate) enum ScalarUnit {
     Native,
     Length,
     Angle,
@@ -209,7 +209,6 @@ impl<'l, 'f> LaneScalars<'l, 'f> {
     }
 
     pub(crate) fn keeps_value_only(
-        &self,
         scalar: &FeatureInputScalar,
         feature: &crate::records::Feature,
         name: &str,
@@ -361,7 +360,7 @@ pub(crate) fn enrich_parameters<'a>(
                             .unwrap_or(ScalarUnit::Native)
                     };
                     if value_only
-                        && !lane_scalars.keeps_value_only(
+                        && !LaneScalars::keeps_value_only(
                             scalar,
                             feature,
                             name,

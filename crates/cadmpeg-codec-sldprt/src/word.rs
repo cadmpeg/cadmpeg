@@ -137,7 +137,10 @@ pub(crate) fn identity_own_words(class: &str) -> Option<usize> {
         | "moSideFace3IntSurfIdRep_c"
         | "moPenetratedFace3IntSurfIdRep_c"
         | "moExtensionSurfIdRep_c"
-        | "moMacroFeatEdgeIdRep_c" => 3,
+        | "moMacroFeatEdgeIdRep_c" => {
+            const WORDS: usize = crate::layout::three_int_identity_own::LEN / 4;
+            WORDS
+        }
         "moSurfaceIdRep_c" => 0,
         _ => return None,
     })
