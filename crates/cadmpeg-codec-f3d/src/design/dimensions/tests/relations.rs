@@ -1122,7 +1122,6 @@ fn single_curve_annotation_projects_parameterized_offset() {
     let mut draft = frame.into_draft();
     draft.annotation_bytes = measured;
     draft.governing_owner_reference_offset += added;
-    draft.owner_reference_offset += added;
     draft.return_members[0].offset += added;
     let driven_frame = DesignDimensionAnnotationFrame::try_new(draft).unwrap();
     let placement = super::linear::offset_placement(stream);

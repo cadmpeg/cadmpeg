@@ -4373,6 +4373,7 @@ mod tests {
                 "dimension.paired-flag-assumed",
                 "dimension.companion-relation-assumed",
                 "dimension.frame-relation-assumed",
+                "dimension.operands-found-by-size",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",

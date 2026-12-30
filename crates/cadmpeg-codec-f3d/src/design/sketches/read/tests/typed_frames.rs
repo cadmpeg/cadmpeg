@@ -110,7 +110,25 @@ fn dimensions(
     (sketches.constraints, losses)
 }
 
+/// The sketches with the losses that report an assumed frame relation.
 fn sketches(
+    curves: &[SketchCurveIdentity],
+    surfaces: &[SketchSurface],
+    frames: &[DesignDimensionAnnotationFrame],
+    recipes: &[DesignDimensionRecipeRecord],
+) -> (super::super::Sketches, Vec<LossNote>) {
+    let (sketches, mut losses) = read_sketches(curves, surfaces, frames, recipes);
+    losses.retain(|loss| {
+        [
+            F3dLossCode::DimensionCompanionRelationAssumed.kind(),
+            F3dLossCode::DimensionFrameRelationAssumed.kind(),
+        ]
+        .contains(&loss.code)
+    });
+    (sketches, losses)
+}
+
+fn read_sketches(
     curves: &[SketchCurveIdentity],
     surfaces: &[SketchSurface],
     frames: &[DesignDimensionAnnotationFrame],
@@ -152,14 +170,6 @@ fn sketches(
     let mut losses = Vec::new();
     let sketches = crate::test_support::with_decode_context(|ctx| read(ctx, &sources, &mut losses))
         .expect("sketches read");
-    losses.retain(|loss| {
-        [
-            F3dLossCode::DimensionCompanionRelationAssumed.kind(),
-            F3dLossCode::DimensionFrameRelationAssumed.kind(),
-        ]
-        .contains(&loss.code)
-            || loss.code == F3dLossCode::DimensionOperandsFoundBySize.kind()
-    });
     (sketches, losses)
 }
 
@@ -423,7 +433,7 @@ fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
     curves[1].secondary_id = 7;
     let mut annotation = vec![0; 148];
-    annotation[97..105].copy_from_slice(&0.3_f64.to_le_bytes());
+    annotation[97..105].copy_from_slice(&0.2_f64.to_le_bytes());
     annotation[129] = 1;
     annotation[146] = 1;
     let frame = typed_annotation_of(STREAM, annotation);
@@ -602,7 +612,8 @@ fn each_conflict_of_a_typed_frame_charges_its_loss() {
 
 #[test]
 fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
-    let (constraints, losses) = dimensions(&[horizontal(1, 0.0, 2.0)], &[], &[recipe()]);
+    let (read, losses) = read_sketches(&[horizontal(1, 0.0, 2.0)], &[], &[], &[]);
+    let constraints = read.constraints;
     assert!(
         matches!(
             constraints.as_slice(),
