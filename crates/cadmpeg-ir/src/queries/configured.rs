@@ -131,6 +131,16 @@ pub(super) fn configured_statements<'a>(
     statements
 }
 
+/// The prototype that the occurrence `record` has under `statements`.
+pub(super) fn prototype_in_force<'a>(
+    statements: &[(&'a OccurrenceOverride, &'a ProductDefinitionId)],
+    record: &'a Occurrence,
+) -> &'a ProductDefinitionId {
+    statements
+        .first()
+        .map_or(&record.prototype, |(_, prototype)| *prototype)
+}
+
 /// The nested overrides that the occurrence `record` states, in the order in
 /// which they hold: for one path, the first that states a field gives it. The
 /// levels come first, in the order of [`occurrence_overrides`], and then the
@@ -340,9 +350,7 @@ impl CadIr {
                 .collect();
             let own = design.and_then(|design| design.occurrences.get(id));
             let statements = configured_statements(&levels.chain, record);
-            let prototype = statements
-                .first()
-                .map_or(&record.prototype, |(_, prototype)| *prototype);
+            let prototype = prototype_in_force(&statements, record);
             let state = ConfiguredOccurrence {
                 suppressed: entries
                     .iter()

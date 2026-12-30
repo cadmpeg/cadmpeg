@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::configuration::{ArrangementRef, Overrides, ParameterOverride};
+use super::configuration::{ArrangementRef, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
 use super::refs::{ConfigurationRef, Position};
@@ -87,20 +87,6 @@ impl DesignScope {
     pub(crate) fn current_place(&self, at: &Position) -> Result<Option<usize>, SharedPosition> {
         let states = self.current.iter().enumerate();
         at_most_one(states.filter_map(|(place, state)| (&state.at == at).then_some(place)))
-    }
-
-    /// The configuration of its prototype that `occurrence` uses under
-    /// `levels`, nearest first: what the nearest of them states, else its
-    /// `OccurrenceDesign.configuration` (§5.11).
-    pub(crate) fn occurrence_configuration_under<'a>(
-        &'a self,
-        levels: impl IntoIterator<Item = &'a Overrides>,
-        occurrence: &OccurrenceId,
-    ) -> Option<&'a ConfigurationRef> {
-        levels
-            .into_iter()
-            .find_map(|level| level.occurrences.get(occurrence)?.configuration.as_ref())
-            .or_else(|| self.occurrences.get(occurrence)?.configuration.as_ref())
     }
 
     /// The scope of `definition` with no design.

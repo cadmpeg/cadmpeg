@@ -19,7 +19,9 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
-use super::configured::{configured_statements, nested_statements, occurrence_overrides};
+use super::configured::{
+    configured_statements, nested_statements, occurrence_overrides, prototype_in_force,
+};
 use super::EditError;
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
@@ -1163,9 +1165,10 @@ impl PathResolver<'_> {
             return Ok(&record.prototype);
         };
         let chain = self.design.configuration_chain(configuration)?;
-        Ok(configured_statements(&chain, record)
-            .first()
-            .map_or(&record.prototype, |(_, prototype)| *prototype))
+        Ok(prototype_in_force(
+            &configured_statements(&chain, record),
+            record,
+        ))
     }
 
     fn resolve_level(

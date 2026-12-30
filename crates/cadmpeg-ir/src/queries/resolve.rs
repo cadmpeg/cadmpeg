@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use super::configured::{occurrence_overrides, Levels};
+use super::configured::{configured_statements, prototype_in_force, Levels};
 use crate::design::configuration::{
     Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterLookup, ParameterOverride,
 };
@@ -239,9 +239,20 @@ impl CadIr {
         let arranged = self
             .design
             .arrangements_in_force(&scope.definition, active)?;
-        let levels = occurrence_overrides(&arranged, &chain);
-        Ok(scope
-            .occurrence_configuration_under(levels, occurrence)
+        let Some(record) = (self.model.occurrences.iter()).find(|held| &held.id == occurrence)
+        else {
+            return Ok(None);
+        };
+        let statements = configured_statements(&chain, record);
+        Ok(self
+            .design
+            .selected_of(
+                prototype_in_force(&statements, record),
+                &arranged,
+                &statements,
+                record,
+                scope.occurrences.get(occurrence),
+            )
             .cloned())
     }
 
