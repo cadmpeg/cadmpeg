@@ -106,7 +106,8 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     if tail.point.iter().any(|value| value.abs() > 1.0e6) {
         return None;
     }
-    let direction = square_sum_unit_direction(tail.direction)?;
+    let [x, y, z] = tail.direction;
+    let direction = UnitVector3::normalized(Vector3::new(x, y, z))?;
     let (origin, end) = line_segment(tail.origin()?, direction, tail.length)?;
     Some(LineTail {
         origin,

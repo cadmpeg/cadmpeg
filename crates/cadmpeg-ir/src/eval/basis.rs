@@ -7,6 +7,12 @@ use crate::scalar::sum::scaled_ratio_products;
 use crate::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_core::convert::f64_from_index;
 
+/// Active control-pole index range for knot `span` and `degree`.
+#[inline]
+pub(super) fn active_pole_range(span: usize, degree: usize) -> std::ops::RangeInclusive<usize> {
+    (span - degree)..=span
+}
+
 /// The B-splines of one axis that are not zero at a parameter. They blend
 /// stored rows, which can hold a pole of weight zero that a neutral spline
 /// refuses.
@@ -576,6 +582,129 @@ pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f
     }
     level[degree] = left;
     Some(())
+}
+
+/// Normalized local coordinates and quadratic Bernstein products for a clamped
+/// dyadic Bézier knot span.
+#[derive(Debug, Clone, Copy)]
+pub struct ClampedBezierUnit {
+    /// Complement parameter `(high - t) / (high - low)`.
+    pub rem: f64,
+    /// Local parameter `(t - low) / (high - low)`.
+    pub param: f64,
+    /// Reciprocal span width `1.0 / (high - low)`.
+    pub inv: f64,
+    /// Squared complement `rem * rem`.
+    pub r2: f64,
+    /// Doubled cross product `2 * rem * param`.
+    pub rs2: f64,
+    /// Squared parameter `param * param`.
+    pub s2: f64,
+}
+
+impl ClampedBezierUnit {
+    /// Normalize `t` inside `[low, high]`.
+    #[inline]
+    #[must_use]
+    pub fn of(low: f64, high: f64, t: f64) -> Option<Self> {
+        let width = high - low;
+        let right = high - t;
+        let left = t - low;
+        if !low.is_finite()
+            || !high.is_finite()
+            || !right.is_finite()
+            || !left.is_finite()
+            || right + left != width
+        {
+            return None;
+        }
+        let (rem, param, inv) = if width == 1.0 {
+            (right, left, 1.0)
+        } else {
+            let inv = 1.0 / width;
+            if !inv.is_normal() {
+                return None;
+            }
+            (right * inv, left * inv, inv)
+        };
+        if !(0.0..=1.0).contains(&rem) || !(0.0..=1.0).contains(&param) {
+            return None;
+        }
+        Some(Self::from_normalized(rem, param, inv))
+    }
+
+    /// Build quadratic Bernstein products from normalized coordinates.
+    #[inline]
+    #[must_use]
+    pub fn from_normalized(rem: f64, param: f64, inv: f64) -> Self {
+        let rs = rem * param;
+        Self {
+            rem,
+            param,
+            inv,
+            r2: rem * rem,
+            rs2: rs + rs,
+            s2: param * param,
+        }
+    }
+
+    /// Degree-2 Bernstein basis values.
+    #[inline]
+    #[must_use]
+    pub fn degree_2_values(&self) -> [f64; 3] {
+        [self.r2, self.rs2, self.s2]
+    }
+
+    /// Degree-2 Bernstein first derivatives.
+    #[inline]
+    #[must_use]
+    pub fn degree_2_slopes(&self) -> [f64; 3] {
+        let f0 = 2.0 * self.rem * self.inv;
+        let f1 = 2.0 * self.param * self.inv;
+        [-f0, f0 - f1, f1]
+    }
+
+    /// Degree-2 Bernstein second derivatives.
+    #[inline]
+    #[must_use]
+    pub fn degree_2_curvs(&self) -> [f64; 3] {
+        let curv = 2.0 * (self.inv * self.inv);
+        [curv, -curv - curv, curv]
+    }
+
+    /// Degree-3 Bernstein basis values.
+    #[inline]
+    #[must_use]
+    pub fn degree_3_values(&self) -> [f64; 4] {
+        [
+            self.r2 * self.rem,
+            self.r2 * self.param + self.rs2 * self.rem,
+            self.rs2 * self.param + self.s2 * self.rem,
+            self.s2 * self.param,
+        ]
+    }
+
+    /// Degree-3 Bernstein first derivatives.
+    #[inline]
+    #[must_use]
+    pub fn degree_3_slopes(&self) -> [f64; 4] {
+        let f0 = 3.0 * self.r2 * self.inv;
+        let f1 = 3.0 * self.rs2 * self.inv;
+        let f2 = 3.0 * self.s2 * self.inv;
+        [-f0, f0 - f1, f1 - f2, f2]
+    }
+
+    /// Degree-3 Bernstein second derivatives.
+    #[inline]
+    #[must_use]
+    pub fn degree_3_curvs(&self) -> [f64; 4] {
+        let d0 = 2.0 * self.rem * self.inv;
+        let d1 = 2.0 * self.param * self.inv;
+        let c0 = 3.0 * (-d0) * self.inv;
+        let c1 = 3.0 * (d0 - d1) * self.inv;
+        let c2 = 3.0 * d1 * self.inv;
+        [-c0, c0 - c1, c1 - c2, c2]
+    }
 }
 
 /// Blends `work[..=degree]` in place with de Boor's recurrence for the span
