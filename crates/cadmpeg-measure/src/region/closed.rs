@@ -41,9 +41,6 @@ use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, NormalReading, RegionRule};
 use crate::tolerance::{MEMBER_OFFSET_RELATIVE, NESTING_SAMPLE_RELATIVE_DEVIATION};
 
-// resource-cap: MAX_MEMBERSHIP_PATHS = 4
-const MAX_MEMBERSHIP_PATHS: usize = 8;
-
 struct Active<'a, 'ir> {
     index: usize,
     resolved: &'a ResolvedLoop<'ir>,
@@ -253,23 +250,16 @@ fn reference(
     oriented: &[Oriented],
     poles: Option<[f64; 2]>,
 ) -> Measure<Indicator> {
-    let mut segments: Vec<([f64; 2], [f64; 2], f64, f64)> = Vec::new();
+    let mut segments = Vec::new();
+    let mut offsets = Vec::new();
     for polyline in oriented {
         let offset = MEMBER_OFFSET_RELATIVE * size(&polyline.points);
-        for (a, b) in polyline.segments() {
-            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-            if length > 0.0 {
-                segments.push((a, b, length, offset));
-            }
+        for segment in polyline.segments() {
+            segments.push(segment);
+            offsets.push(offset);
         }
     }
-    segments.sort_by(|left, right| right.2.total_cmp(&left.2));
-    for (a, b, length, offset) in segments.into_iter().take(MAX_MEMBERSHIP_PATHS) {
-        let left = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
-        let point = [
-            a[0].midpoint(b[0]) + left[0] * offset,
-            a[1].midpoint(b[1]) + left[1] * offset,
-        ];
+    for point in super::longest_clear_left_points(&segments, |index| offsets[index]) {
         if poles.is_some_and(|[low, high]| point[1] <= low || point[1] >= high) {
             continue;
         }

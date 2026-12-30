@@ -174,34 +174,20 @@ pub(crate) struct FiniteContext {
 }
 
 fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64> {
-    let mut best: Option<([f64; 2], [f64; 2], f64)> = None;
-    for (_, shape) in members {
-        let points = &shape.points;
-        for (index, a) in points.iter().enumerate() {
-            let next = index
-                .checked_add(1_usize)
-                .and_then(|next| next.checked_rem(points.len()))
-                .ok_or_else(|| invalid("loop point index overflow"))?;
-            let b = points[next];
-            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-            if best.is_none_or(|(_, _, longest)| length > longest) {
-                best = Some((*a, b, length));
-            }
-        }
-    }
-    let Some((a, b, length)) = best else {
-        return Err(invalid("the loops have no segment"));
-    };
     let size = members
         .iter()
         .map(|(_, shape)| polyline_size(&shape.points))
         .fold(0.0, f64::max);
-    let offset = MEMBER_OFFSET_RELATIVE * size / length;
-    let left = [-(b[1] - a[1]) * sign, (b[0] - a[0]) * sign];
-    let point = [
-        a[0].midpoint(b[0]) + left[0] * offset,
-        a[1].midpoint(b[1]) + left[1] * offset,
-    ];
+    let mut segments = Vec::new();
+    for (_, shape) in members {
+        for (&a, &b) in shape.points.iter().zip(shape.points.iter().cycle().skip(1)) {
+            // Each loop has its region on the left once it runs this way.
+            segments.push(if sign < 0.0 { (b, a) } else { (a, b) });
+        }
+    }
+    let point = super::longest_clear_left_points(&segments, |_| MEMBER_OFFSET_RELATIVE * size)
+        .next()
+        .ok_or_else(|| invalid("no side of a loop is clear of the other loops"))?;
     let mut winding = 0.0;
     for (_, shape) in members {
         let count = winding_number(&shape.points, point);

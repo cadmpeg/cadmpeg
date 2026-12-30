@@ -21,6 +21,8 @@ pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::point_segment_distance;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
@@ -57,6 +59,59 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
         p, segments,
     ))
+}
+
+// resource-cap: MAX_MEMBERSHIP_PATHS = 4
+const MAX_MEMBERSHIP_PATHS: usize = 8;
+
+/// The points just left of the longest sides among `segments` that no other
+/// side comes near, longest first. `offset` gives how far left of side `index`
+/// its point lies.
+fn longest_clear_left_points<'a>(
+    segments: &'a [([f64; 2], [f64; 2])],
+    offset: impl Fn(usize) -> f64 + 'a,
+) -> impl Iterator<Item = [f64; 2]> + 'a {
+    let length = |(a, b): ([f64; 2], [f64; 2])| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let mut longest = segments
+        .iter()
+        .enumerate()
+        .map(|(index, &segment)| (index, length(segment)))
+        .filter(|(_, length)| *length > 0.0)
+        .collect::<Vec<_>>();
+    longest.sort_by(|left, right| right.1.total_cmp(&left.1));
+    longest
+        .into_iter()
+        .take(MAX_MEMBERSHIP_PATHS)
+        .filter_map(move |(index, _)| clear_left_point(segments, index, offset(index)))
+}
+
+/// The point `offset` to the left of the middle of `segments[index]`, where
+/// every other segment stays farther from it than that. A loop that touches the
+/// side, or runs within the step beside it, can hold a nearer point on its own
+/// side, so such a point does not say what lies left of the side.
+fn clear_left_point(
+    segments: &[([f64; 2], [f64; 2])],
+    index: usize,
+    offset: f64,
+) -> Option<[f64; 2]> {
+    let (a, b) = *segments.get(index)?;
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let point = [
+        a[0].midpoint(b[0]) - (b[1] - a[1]) / length * offset,
+        a[1].midpoint(b[1]) + (b[0] - a[0]) / length * offset,
+    ];
+    let finite = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v));
+    let from = finite(point)?;
+    segments
+        .iter()
+        .enumerate()
+        .all(|(other, &(a, b))| {
+            other == index
+                || finite(a)
+                    .zip(finite(b))
+                    .is_some_and(|(a, b)| point_segment_distance(from, a, b) > offset)
+        })
+        .then_some(point)
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {
