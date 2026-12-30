@@ -1298,6 +1298,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         &prereqs.design_types,
                     ),
                 );
+                crate::design::decode::operands::work_constructions::bind_primitive_support_selections(
+                    scan,
+                    &mut design.design_parameter_scopes,
+                    &work_headers,
+                    &prereqs.design_types,
+                )?;
                 losses.extend(
                     crate::design::decode::placement_construction::cylinders::bind(
                         &mut design.design_parameter_scopes,

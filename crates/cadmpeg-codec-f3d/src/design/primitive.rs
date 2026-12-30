@@ -11,7 +11,9 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignBoxPrimitive, DesignTorusPosition, DesignTorusPrimitive,
 };
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignWorkPlaneInputSelection,
+};
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
@@ -43,6 +45,8 @@ pub(crate) struct Primitive {
     pub(crate) shape: Shape,
     pub(crate) frame: Option<Transform>,
     pub(crate) placement: Option<u32>,
+    /// The entity selection that the placement is built on.
+    pub(crate) support: Option<DesignWorkPlaneInputSelection>,
     pub(crate) operation: DesignExtrudeOperation,
 }
 
@@ -75,6 +79,7 @@ pub(crate) fn read(
                 ]),
                 frame: Some(frame.compose(corner).ok()?),
                 placement,
+                support: stored.support_selection.clone(),
                 operation: stored.operation,
             }
         }
@@ -101,6 +106,7 @@ pub(crate) fn read(
                     .construction
                     .as_ref()
                     .map(|construction| construction.placement_record_index),
+                support: stored.support_selection.clone(),
                 operation: stored.operation,
             }
         }
@@ -122,6 +128,7 @@ pub(crate) fn read(
                 },
                 frame: Some(frame),
                 placement: stored.placement_record_index,
+                support: None,
                 operation: stored.operation,
             }
         }
@@ -141,6 +148,7 @@ pub(crate) fn read(
                 },
                 frame: Some(torus_frame(scope, stored, placements, losses)?),
                 placement: Some(stored.placement_record_index),
+                support: None,
                 operation: stored.operation,
             }
         }
@@ -243,20 +251,7 @@ fn box_frame(
             (translation + x * offset_x + y * offset_y) * MM_PER_CM,
         ]
     }))?;
-    let members: Vec<u32> = scope.reference_members().values().copied().collect();
-    let owners = [
-        stored.length_record_index,
-        stored.width_record_index,
-        stored.height_record_index,
-        stored.offset_x_record_index,
-        stored.offset_y_record_index,
-    ];
-    let record = members
-        .iter()
-        .position(|member| owners.contains(member))
-        .and_then(|ordinal| ordinal.checked_sub(1))
-        .and_then(|ordinal| members.get(ordinal))
-        .copied();
+    let record = box_placement_record(scope, stored);
     let (placed, support) = supported(scope, record, placements, local);
     let assumption = match support {
         Support::Settled => None,
@@ -282,12 +277,49 @@ fn box_frame(
     Some((placed, record))
 }
 
+/// The placement of a box: the ordered reference before the first of its five
+/// owners, whose order can differ from that of the box fields.
+fn box_placement_record(scope: &DesignParameterScope, stored: &DesignBoxPrimitive) -> Option<u32> {
+    let owners = [
+        stored.length_record_index,
+        stored.width_record_index,
+        stored.height_record_index,
+        stored.offset_x_record_index,
+        stored.offset_y_record_index,
+    ];
+    member_before(scope, |member| owners.contains(&member))
+}
+
+/// The ordered reference of `scope` before the first one that `named` holds for.
+fn member_before(scope: &DesignParameterScope, named: impl Fn(u32) -> bool) -> Option<u32> {
+    let members: Vec<u32> = scope.reference_members().values().copied().collect();
+    let ordinal = members.iter().position(|member| named(*member))?;
+    members.get(ordinal.checked_sub(1)?).copied()
+}
+
+/// The record of the support selection of a box or cylinder that stores a
+/// placement: the ordered reference before the placement.
+pub(crate) fn support_selection_record(scope: &DesignParameterScope) -> Option<u32> {
+    let placement = match scope.payload() {
+        DesignScopePayload::BoxPrimitive(Some(stored)) if stored.transform.is_some() => {
+            box_placement_record(scope, stored)?
+        }
+        DesignScopePayload::CylinderPrimitive(Some(stored)) => {
+            stored.construction.as_ref()?.placement_record_index
+        }
+        _ => return None,
+    };
+    member_before(scope, |member| member == placement)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::placement_construction::primitive_scope;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive;
+    use cadmpeg_f3d_native::records::feature::primitives::{
+        DesignCylinderPrimitive, DesignSolidPrimitive,
+    };
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
     #[test]
@@ -328,5 +360,61 @@ mod tests {
             read(&scope, &[], &mut losses).expect("canceling sphere translations must succeed");
         let tx = primitive.frame.expect("frame").translation().get().x;
         assert!((tx - 1.6e307).abs() < 1.0e294, "got {tx}");
+    }
+
+    #[test]
+    fn the_support_selection_is_the_member_before_the_placement() {
+        let scope = |kind, members: &[u32], primitive| {
+            primitive_scope(
+                "f3d:Design/BulkStream.dat:scope#1",
+                kind,
+                members.to_vec(),
+                primitive,
+            )
+        };
+        let mut wire = cadmpeg_core::json!({
+            "length":2.0,"length_record_index":61,"length_offset":0,
+            "width":3.0,"width_record_index":62,"width_offset":0,
+            "height":4.0,"height_record_index":63,"height_offset":0,
+            "offset_x":0.0,"offset_x_record_index":64,"offset_x_offset":0,
+            "offset_y":0.0,"offset_y_record_index":65,"offset_y_offset":0,
+            "operation":"join","operation_offset":0
+        });
+        let unplaced: DesignBoxPrimitive = json::from_value(wire.clone()).unwrap();
+        wire["transform"] = cadmpeg_core::json!([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ]);
+        wire["transform_offset"] = cadmpeg_core::json!(72);
+        let placed: DesignBoxPrimitive = json::from_value(wire).unwrap();
+        for members in [
+            &[70, 71, 20, 21, 61, 62, 63, 64, 65, 66][..],
+            &[20, 21, 61, 62, 63, 64, 65, 66, 70, 71],
+        ] {
+            for (stored, expected) in [(&unplaced, None), (&placed, Some(20))] {
+                let stored = DesignSolidPrimitive::Box(stored.clone());
+                let scope = scope(DesignFeatureKind::BoxPrimitive, members, stored);
+                assert_eq!(support_selection_record(&scope), expected, "{members:?}");
+            }
+        }
+
+        let cylinder: DesignCylinderPrimitive = json::from_value(cadmpeg_core::json!({
+            "height":2.0,"height_record_index":61,"height_offset":0,
+            "diameter":1.0,"diameter_record_index":62,"diameter_offset":0,
+            "construction":{"placement_record_index":21},
+            "operation":"join","operation_offset":0
+        }))
+        .unwrap();
+        for (members, expected) in [
+            (&[70, 71, 20, 21, 61, 62, 63][..], Some(20)),
+            (&[20, 21, 61, 62, 63][..], Some(20)),
+            (&[21, 61, 62, 63][..], None),
+        ] {
+            let stored = DesignSolidPrimitive::Cylinder(cylinder.clone());
+            let scope = scope(DesignFeatureKind::CylinderPrimitive, members, stored);
+            assert_eq!(support_selection_record(&scope), expected, "{members:?}");
+        }
     }
 }
