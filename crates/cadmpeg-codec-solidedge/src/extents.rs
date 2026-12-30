@@ -302,13 +302,17 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
 }
 
 /// A positive length stored in metres, in millimetres.
+pub(crate) fn positive_mm(metres: f64, what: &str) -> Result<PositiveLength, String> {
+    PositiveLength::new(metres * MM_PER_M)
+        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+}
+
+/// [`positive_mm`] as a literal dimension.
 pub(crate) fn positive_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+    positive_mm(metres, what).map(Dimension::Literal)
 }
 
 /// [`positive_length`] as a signed length.
