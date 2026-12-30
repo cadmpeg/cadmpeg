@@ -75,8 +75,7 @@ pub(super) fn resolve(
         curves,
         &stored.region,
         &rings,
-        scoped.linear_tolerance,
-        scoped.ctx,
+        scoped,
     )?
     else {
         return Ok(None);
