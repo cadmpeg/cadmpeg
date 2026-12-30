@@ -458,20 +458,16 @@ impl CadIr {
         features: impl DoubleEndedIterator<Item = &'f FeatureId>,
         configuration: Option<&ConfigurationId>,
     ) -> Result<Option<&'f FeatureId>, EditError> {
-        let mut found = None;
-        crate::design::anchored::walk_back_stateless(
-            &mut found,
+        match crate::design::anchored::walk_back_stateless(
+            &mut (),
             features,
-            |_, _| None::<()>,
-            |found, feature| {
-                let stateless = self.is_stateless(feature, configuration)?;
-                if !stateless {
-                    *found = Some(*feature);
-                }
-                Ok::<_, EditError>(stateless)
-            },
-        )?;
-        Ok(found)
+            |(), _| None::<()>,
+            |(), feature| self.is_stateless(feature, configuration),
+        )? {
+            crate::design::anchored::WalkBack::Stopped(feature) => Ok(Some(feature)),
+            crate::design::anchored::WalkBack::Found(())
+            | crate::design::anchored::WalkBack::Exhausted => Ok(None),
+        }
     }
 
     /// Moves the bodies of the current states of a scope to its unproduced

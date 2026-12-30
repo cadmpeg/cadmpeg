@@ -4,9 +4,20 @@
 use super::refs::Position;
 use super::selection::Anchor;
 
+/// Outcome of [`walk_back_stateless`].
+pub enum WalkBack<R, T> {
+    /// `visit` produced a result before any stateful item was reached.
+    Found(R),
+    /// Walking stopped at the first stateful item.
+    Stopped(T),
+    /// Every item was stateless and `visit` never returned `Some`.
+    Exhausted,
+}
+
 /// Walks backward through `items`, calling `visit` on each before checking
-/// `is_stateless`; returns the first `Some` result from `visit`, or `None`
-/// once a stateful item is reached or `items` ends.
+/// `is_stateless`; returns [`WalkBack::Found`] on the first `Some` from
+/// `visit`, [`WalkBack::Stopped`] at the first stateful item, or
+/// [`WalkBack::Exhausted`] if every item is stateless.
 ///
 /// # Errors
 ///
@@ -16,16 +27,16 @@ pub fn walk_back_stateless<C, T, R, E>(
     items: impl DoubleEndedIterator<Item = T>,
     mut visit: impl FnMut(&mut C, &T) -> Option<R>,
     mut is_stateless: impl FnMut(&mut C, &T) -> Result<bool, E>,
-) -> Result<Option<R>, E> {
+) -> Result<WalkBack<R, T>, E> {
     for item in items.rev() {
         if let Some(found) = visit(ctx, &item) {
-            return Ok(Some(found));
+            return Ok(WalkBack::Found(found));
         }
         if !is_stateless(ctx, &item)? {
-            return Ok(None);
+            return Ok(WalkBack::Stopped(item));
         }
     }
-    Ok(None)
+    Ok(WalkBack::Exhausted)
 }
 
 /// The states of a scope that the anchor of one selection can name.

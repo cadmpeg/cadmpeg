@@ -858,35 +858,34 @@ impl<'a> StateSources<'a> {
             let Container::Ordered { members, .. } = container else {
                 return None;
             };
-            let hit =
-                crate::design::anchored::walk_back_stateless::<_, _, _, std::convert::Infallible>(
-                    self,
-                    members.get(..index)?.iter(),
-                    |this, member| match this.at(
-                        scope_idx,
-                        configuration,
-                        &Position::After((*member).clone()),
-                    ) {
-                        StateSourceLookup::Found(source) => Some(Some(source)),
-                        StateSourceLookup::Invalid => Some(None),
-                        StateSourceLookup::Absent => None,
-                    },
-                    |this, member| {
-                        Ok(match member {
-                            Member::Feature(feature) => {
-                                ir.is_stateless(feature, configuration).unwrap_or(false)
+            let hit = crate::design::anchored::walk_back_stateless(
+                self,
+                members.get(..index)?.iter(),
+                |this, member| match this.at(
+                    scope_idx,
+                    configuration,
+                    &Position::After((*member).clone()),
+                ) {
+                    StateSourceLookup::Found(source) => Some(Some(source)),
+                    StateSourceLookup::Invalid => Some(None),
+                    StateSourceLookup::Absent => None,
+                },
+                |this, member| match member {
+                    Member::Feature(feature) => ir.is_stateless(feature, configuration),
+                    Member::Container(inner) => {
+                        for held in this.timelines[scope_idx].under(inner) {
+                            if !ir.is_stateless(held.feature, configuration)? {
+                                return Ok(false);
                             }
-                            Member::Container(inner) => {
-                                this.timelines[scope_idx].under(inner).iter().all(|held| {
-                                    ir.is_stateless(held.feature, configuration)
-                                        .unwrap_or(false)
-                                })
-                            }
-                        })
-                    },
-                );
-            if let Ok(Some(found)) = hit {
-                return found;
+                        }
+                        Ok(true)
+                    }
+                },
+            );
+            match hit {
+                Ok(crate::design::anchored::WalkBack::Found(source)) => return source,
+                Ok(crate::design::anchored::WalkBack::Stopped(_)) | Err(_) => return None,
+                Ok(crate::design::anchored::WalkBack::Exhausted) => {}
             }
         }
         let (root, _) = around.last()?;
