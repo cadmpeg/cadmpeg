@@ -306,7 +306,7 @@ type Detached = (
     cadmpeg_core::decode::DecodeTrace,
 );
 
-fn run_detached(
+pub(super) fn run_detached(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
 ) -> Detached {

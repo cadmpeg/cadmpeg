@@ -45,8 +45,13 @@ pub(super) struct CylinderAxis {
 }
 
 impl CylinderAxis {
+    fn line(self) -> cadmpeg_ir::design::sketch_measure::Straight {
+        straight(self.origin, self.direction)
+    }
+
     pub(super) fn distance(self, point: Point3) -> f64 {
-        point.vector_from(self.origin).cross(self.direction).norm()
+        self.line()
+            .distance(Vector3::new(point.x, point.y, point.z))
     }
 
     pub(super) fn clears(self, radius: f64, point: Point3) -> bool {
@@ -58,7 +63,7 @@ impl CylinderAxis {
     }
 
     pub(super) fn position(self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.direction)
+        self.line().along(Vector3::new(point.x, point.y, point.z))
     }
 
     pub(super) fn has_radius(self, radius: f64) -> bool {
@@ -69,7 +74,11 @@ impl CylinderAxis {
         let normal = normal.unit().filter(|_| finite(origin))?;
         Some(
             perpendicular(normal, self.direction)
-                && (self.origin.vector_from(origin).dot(normal).abs() - radius).abs()
+                && (straight(origin, normal)
+                    .along(Vector3::new(self.origin.x, self.origin.y, self.origin.z))
+                    .abs()
+                    - radius)
+                    .abs()
                     <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE,
         )
     }
@@ -207,6 +216,13 @@ impl<'a> EdgeRows<'a> {
     }
 }
 
+fn straight(origin: Point3, direction: Vector3) -> cadmpeg_ir::design::sketch_measure::Straight {
+    cadmpeg_ir::design::sketch_measure::Straight::new(
+        Vector3::new(origin.x, origin.y, origin.z),
+        direction,
+    )
+}
+
 fn parallel(left: Vector3, right: Vector3) -> bool {
     left.unit()
         .is_some_and(|left| left.cross(right).norm() <= BLEND_SPINE_DIRECTION_TOLERANCE)
@@ -240,7 +256,8 @@ impl BlendSpine {
             } => {
                 parallel(axis, direction)
                     && perpendicular(tangent, direction)
-                    && origin.vector_from(centre).cross(direction).norm()
+                    && straight(centre, direction)
+                        .distance(Vector3::new(origin.x, origin.y, origin.z))
                         <= BLEND_SPINE_POSITION_TOLERANCE
             }
         }

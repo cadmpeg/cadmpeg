@@ -1747,10 +1747,7 @@ fn intern_wire_vertex(
     }
     for cand in candidates.iter().flatten() {
         let q = cand.0.get();
-        let dx = p.x - q.x;
-        let dy = p.y - q.y;
-        let dz = p.z - q.z;
-        if (dx * dx + dy * dy + dz * dz).sqrt() <= WIRE_VERTEX_TOL {
+        if p.distance(q) <= WIRE_VERTEX_TOL {
             exact_vertices.insert(bit_key, cand.1.clone());
             return cand.1.clone();
         }

@@ -17,7 +17,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Point, ShellMember};
+use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, ShellMember};
 use cadmpeg_ir::CadIr;
 
 use super::records::{edge_allowance, TopologyIndex};
@@ -240,8 +240,13 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
         }
         for shell in shells {
             let shell = index.records.shells(shell.as_str())?;
-            let holds_face = |face: &Face| face.shell == shell.id;
-            if shell.region != region.id || index.ir.geometry.faces.iter().any(holds_face) {
+            if shell.region != region.id
+                || !index
+                    .model
+                    .child_lists()
+                    .stated_shell_faces(&shell.id)
+                    .is_empty()
+            {
                 return None;
             }
             for member in &shell.members {
