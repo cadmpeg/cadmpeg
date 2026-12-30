@@ -15,7 +15,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::products::{Occurrence, Storage};
 use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
@@ -470,6 +470,21 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             definition.id.as_str(),
             "product fields other than label, body membership and occurrence membership",
         );
+        if let Some(home) = home {
+            let written = if definition.name().is_none() {
+                "name, prototype"
+            } else {
+                "prototype"
+            };
+            dropped(
+                &mut losses,
+                home.id.as_str(),
+                &format!(
+                    "occurrence fields other than {written}, placement and visibility; the part \
+                     of its definition stands in its place"
+                ),
+            );
+        }
     }
     for occurrence in &ir.model.occurrences {
         if let Some(reason) = refusal(occurrence) {
@@ -483,12 +498,6 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             ));
         };
         if is_home(occurrence) {
-            dropped(
-                &mut losses,
-                occurrence.id.as_str(),
-                "occurrence fields other than prototype, placement and visibility; the part of \
-                 its definition stands in its place",
-            );
             continue;
         }
         builder.add_object(name, "App::Link")?;
@@ -504,7 +513,9 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
         )?;
         if let Some(transform) = occurrence.transform {
-            placement(&mut builder, name, "LinkPlacement", transform)?;
+            for property in ["Placement", "LinkPlacement"] {
+                placement(&mut builder, name, property, transform)?;
+            }
         }
         providers.push(component_provider(name, Some(occurrence)));
         dropped(
@@ -513,7 +524,10 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             "occurrence fields other than name, prototype, placement and visibility",
         );
     }
-    let tops = top_definitions(&ir.model);
+    let tops: BTreeSet<_> = top_definitions(&ir.model)
+        .into_iter()
+        .map(|top| &top.id)
+        .collect();
     losses.extend(
         ListedExportLoss::DefinitionPlaced.note(
             "FCStd",
@@ -525,7 +539,8 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
                 .filter(|definition| {
                     definitions.contains_key(&definition.id)
                         && !homes.contains_key(&definition.id)
-                        && !tops.iter().any(|top| top.id == definition.id)
+                        && !tops.contains(&definition.id)
+                        && !matches!(definition.storage, Storage::External(_))
                 })
                 .map(|definition| definition.id.as_str()),
         ),

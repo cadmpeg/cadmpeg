@@ -7,7 +7,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::queries::placed::placed_instances;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::export::ExportReport;
@@ -371,6 +371,68 @@ fn a_plain_part_is_shown_once() {
     part.bodies = vec![body];
     ir.model.product_definitions = vec![part];
     assert_written(&ir, &[(cube_at(0.0, 0.0, 0.0), SHOWN)]);
+    assert!(charged_local(&write(&ir).1.losses, "definition.placed").is_empty());
+}
+
+/// The position and the quaternion that the placement `property` of `object`
+/// stores.
+fn stored_placement(document: &roxmltree::Document<'_>, object: &str, property: &str) -> [f64; 7] {
+    let value = document
+        .descendants()
+        .filter(|node| node.has_tag_name("Object") && node.attribute("name") == Some(object))
+        .flat_map(|node| node.descendants())
+        .find(|node| node.has_tag_name("Property") && node.attribute("name") == Some(property))
+        .and_then(|node| node.first_element_child())
+        .unwrap_or_else(|| panic!("{object} stores no {property}"));
+    ["Px", "Py", "Pz", "Q0", "Q1", "Q2", "Q3"]
+        .map(|key| value.attribute(key).unwrap().parse().unwrap())
+}
+
+/// `FreeCAD` draws a link at `Placement` and computes its shape at
+/// `LinkPlacement`. The reader of this crate prefers the second one, so a
+/// round trip does not show that the first one is absent.
+#[test]
+fn a_link_stores_its_place_in_both_placement_properties() {
+    let mut ir = box_and_pin();
+    ir.model
+        .product_definitions
+        .push(part_definition(&definition("unit"), Vec::new()));
+    // A quarter turn about Z has the quaternion (0, 0, sin 45, cos 45).
+    let turned = Transform::affine([
+        [0.0, -1.0, 0.0, 50.0],
+        [1.0, 0.0, 0.0, 7.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .unwrap();
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    place(&mut ir, "first", "unit", "box", translation(20.0, 0.0, 0.0));
+    place(&mut ir, "second", "unit", "box", turned);
+    place(&mut ir, "low", "top", "unit", translation(0.0, 100.0, 0.0));
+    place(&mut ir, "high", "top", "unit", translation(0.0, 0.0, 200.0));
+    let xml = member(&write(&ir).0, "Document.xml");
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    for (link, expected) in [
+        ("Occurrence1", [50.0, 7.0, 3.0, 0.0, 0.0, half, half]),
+        ("Occurrence3", [0.0, 0.0, 200.0, 0.0, 0.0, 0.0, 1.0]),
+    ] {
+        for property in ["Placement", "LinkPlacement"] {
+            let found = stored_placement(&document, link, property);
+            assert!(
+                (found.iter().zip(expected)).all(|(a, b)| (a - b).abs() < 1.0e-12),
+                "{link}.{property} is {found:?}, expected {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_external_definition_that_nothing_places_is_not_reported_as_shown() {
+    let mut ir = box_and_pin();
+    place(&mut ir, "box", "top", "box", Transform::identity());
+    place(&mut ir, "pin", "top", "pin", translation(40.0, 0.0, 0.0));
+    let mut unread = part_definition(&definition("unread"), Vec::new());
+    unread.storage = Storage::External(ExternalDocument::default());
+    ir.model.product_definitions.push(unread);
     assert!(charged_local(&write(&ir).1.losses, "definition.placed").is_empty());
 }
 
