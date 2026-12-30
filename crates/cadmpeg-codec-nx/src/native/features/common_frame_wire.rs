@@ -123,7 +123,7 @@ fn serialize_frame_suffix<M: SerializeMap>(
         "local_ordinal",
         "raw_local_ordinal",
         suffix.local_ordinal(),
-        &suffix.raw_local_ordinal(),
+        suffix.raw_local_ordinal(),
     )?;
     wire.serialize_entry("object_index", &suffix.object_index())?;
     wire.serialize_entry(

@@ -5815,7 +5815,7 @@ pub(super) fn check_declared_lane_count(
     Ok(())
 }
 
-pub(super) fn relocate_scalar_lane<F: crate::om::scalar_run::ScalarFrame>(
+fn relocate_scalar_lane<F: crate::om::scalar_run::ScalarFrame>(
     lane: crate::om::scalar_run::FramedScalarRun<F, ()>,
     joined: &JoinedPayload,
 ) -> Option<(u64, crate::om::scalar_run::FramedScalarRun<F, u64>)> {
@@ -5824,7 +5824,7 @@ pub(super) fn relocate_scalar_lane<F: crate::om::scalar_run::ScalarFrame>(
     Some((source_offset, lane))
 }
 
-pub(super) fn build_payload_scalar(
+fn build_payload_scalar(
     id: String,
     operation_label: String,
     construction_payload: String,

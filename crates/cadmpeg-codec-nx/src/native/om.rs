@@ -3598,6 +3598,57 @@ fn merge_registry_items<T>(
     out
 }
 
+struct RawRegistryEntry<'a> {
+    entry: &'a crate::container::entry_ref::EntryRef<'a>,
+    section_offset: usize,
+    marker: &'static str,
+    ordinal: usize,
+    offset: usize,
+    name: &'a str,
+    trailing_code: u8,
+    registry_suffix: &'a [u8],
+}
+
+fn collect_registry_entries<'a>(
+    kind: RegistryKind,
+    entry: &'a crate::container::entry_ref::EntryRef<'a>,
+    section_offset: usize,
+    types: &'a [crate::om::TypeDefinition<'a>],
+    fields: &'a [crate::om::FieldDefinition<'a>],
+) -> impl Iterator<Item = ((usize, usize), RawRegistryEntry<'a>)> {
+    let entry_index = entry.index();
+    let (marker, count) = match kind {
+        RegistryKind::Class => (":class#", types.len()),
+        RegistryKind::Field => (":field#", fields.len()),
+    };
+    (0..count).filter_map(move |ordinal| {
+        let (offset, name, tail) = match kind {
+            RegistryKind::Class => {
+                let d = &types[ordinal];
+                (d.offset, d.name, d.registry_tail)
+            }
+            RegistryKind::Field => {
+                let d = &fields[ordinal];
+                (d.offset, d.name, d.registry_tail)
+            }
+        };
+        let (&trailing_code, registry_suffix) = tail.split_first()?;
+        Some((
+            (entry_index, offset),
+            RawRegistryEntry {
+                entry,
+                section_offset,
+                marker,
+                ordinal,
+                offset,
+                name,
+                trailing_code,
+                registry_suffix,
+            },
+        ))
+    })
+}
+
 fn registry_definitions<T>(
     container: &Container,
     kind: RegistryKind,
@@ -3605,59 +3656,6 @@ fn registry_definitions<T>(
 ) -> Result<Vec<T>, cadmpeg_core::CodecError> {
     let framed_sections = container.om_sections()?;
     let indexed_sections = container.indexed_om_sections();
-    fn collect_registry_entries<'a>(
-        kind: RegistryKind,
-        entry: &'a crate::container::entry_ref::EntryRef<'a>,
-        section_offset: usize,
-        types: &'a [crate::om::TypeDefinition<'a>],
-        fields: &'a [crate::om::FieldDefinition<'a>],
-    ) -> impl Iterator<
-        Item = (
-            (usize, usize),
-            (
-                &'a crate::container::entry_ref::EntryRef<'a>,
-                usize,
-                &'static str,
-                usize,
-                usize,
-                &'a str,
-                u8,
-                &'a [u8],
-            ),
-        ),
-    > {
-        let entry_index = entry.index();
-        let (marker, count) = match kind {
-            RegistryKind::Class => (":class#", types.len()),
-            RegistryKind::Field => (":field#", fields.len()),
-        };
-        (0..count).filter_map(move |ordinal| {
-            let (offset, name, tail) = match kind {
-                RegistryKind::Class => {
-                    let d = &types[ordinal];
-                    (d.offset, d.name, d.registry_tail)
-                }
-                RegistryKind::Field => {
-                    let d = &fields[ordinal];
-                    (d.offset, d.name, d.registry_tail)
-                }
-            };
-            let (&trailing_code, registry_suffix) = tail.split_first()?;
-            Some((
-                (entry_index, offset),
-                (
-                    entry,
-                    section_offset,
-                    marker,
-                    ordinal,
-                    offset,
-                    name,
-                    trailing_code,
-                    registry_suffix,
-                ),
-            ))
-        })
-    }
     let merged = merge_registry_items(
         framed_sections.iter().flat_map(|(entry, section)| {
             collect_registry_entries(kind, entry, section.offset, &section.types, &section.fields)
@@ -3673,26 +3671,22 @@ fn registry_definitions<T>(
         }),
     );
     let mut definitions = Vec::with_capacity(merged.len());
-    for (
-        (entry_index, _),
-        (entry, section_offset, marker, ordinal, offset, name, trailing_code, registry_suffix),
-    ) in merged
-    {
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let ordinal = u32::try_from(ordinal)
+    for ((entry_index, _), item) in merged {
+        let entry_offset = item.entry.file_span().map_or(0, |(offset, _)| offset);
+        let ordinal = u32::try_from(item.ordinal)
             .map_err(|_| CodecError::malformed("NX registry definition ordinal overflows u32"))?;
-        let section_offset = crate::om::checked_relocate(entry_offset, section_offset)
+        let section_offset = crate::om::checked_relocate(entry_offset, item.section_offset)
             .ok_or_else(|| CodecError::malformed("NX registry section offset overflows"))?;
-        let source_offset = crate::om::checked_relocate(entry_offset, offset)
+        let source_offset = crate::om::checked_relocate(entry_offset, item.offset)
             .ok_or_else(|| CodecError::malformed("NX registry definition offset overflows"))?;
         definitions.push(project(RegistryDefinition {
-            id: format!("nx:om-entry-{entry_index}{marker}{offset}"),
-            name: name.to_owned(),
+            id: format!("nx:om-entry-{entry_index}{}{}", item.marker, item.offset),
+            name: item.name.to_owned(),
             ordinal,
-            trailing_code,
-            registry_suffix: registry_suffix.to_vec().into(),
+            trailing_code: item.trailing_code,
+            registry_suffix: item.registry_suffix.to_vec().into(),
             section_offset,
-            source_entry: entry.name.clone(),
+            source_entry: item.entry.name.clone(),
             source_offset,
         }));
     }
