@@ -316,10 +316,22 @@ fn pair_scanline_overlap(
     shared_interior: impl Fn(Point2) -> bool,
 ) -> Option<bool> {
     scratch.heights.clear();
+    scratch.heights.push(overlap.min_v);
+    scratch.heights.push(overlap.max_v);
     for ring in first.iter().chain(second) {
-        scratch
-            .heights
-            .extend(ring.vertices.iter().map(|point| point.v));
+        if ring.bounds.max_u < overlap.min_u
+            || ring.bounds.min_u > overlap.max_u
+            || ring.bounds.max_v < overlap.min_v
+            || ring.bounds.min_v > overlap.max_v
+        {
+            continue;
+        }
+        scratch.heights.extend(
+            ring.vertices
+                .iter()
+                .map(|point| point.v)
+                .filter(|&v| v >= overlap.min_v && v <= overlap.max_v),
+        );
     }
     scratch.heights.sort_by(f64::total_cmp);
     scratch.heights.dedup();
@@ -410,4 +422,203 @@ fn pair_scanline_overlap(
         }
     }
     Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unclipped_pair_scanline_overlap(
+        first: &[ScanRing<'_>],
+        second: &[ScanRing<'_>],
+        overlap: super::super::Aabb2,
+        scratch: &mut PairScratch<'_>,
+        shared_interior: impl Fn(Point2) -> bool,
+    ) -> Option<bool> {
+        scratch.heights.clear();
+        for ring in first.iter().chain(second) {
+            scratch
+                .heights
+                .extend(ring.vertices.iter().map(|point| point.v));
+        }
+        scratch.heights.sort_by(f64::total_cmp);
+        scratch.heights.dedup();
+        if scratch.heights.len() < 2 {
+            return Some(false);
+        }
+        let first_outer_bit = 1_u64;
+        let first_holes_mask = if first.len() > 1 {
+            low_bits_mask(first.len()) & !first_outer_bit
+        } else {
+            0_u64
+        };
+        let second_shift = first.len();
+        let second_outer_bit = ring_bit(second_shift)?;
+        let second_holes_mask = if second.len() > 1 {
+            let total = first.len().checked_add(second.len())?;
+            (low_bits_mask(total) ^ low_bits_mask(second_shift)) & !second_outer_bit
+        } else {
+            0_u64
+        };
+        let max_u_abs = first.iter().chain(second).fold(0.0_f64, |m, r| {
+            m.max(r.bounds.min_u.abs()).max(r.bounds.max_u.abs())
+        });
+        let eps = SCANLINE_CROSSING_TIE_SLACK * (1.0 + max_u_abs);
+        for pair in scratch.heights.windows(2) {
+            let row = 0.5 * (pair[0] + pair[1]);
+            if row < overlap.min_v || row > overlap.max_v {
+                continue;
+            }
+            scratch.tagged_crossings.clear();
+            let mut row_exact = false;
+            let mut saw_first_outer = false;
+            let mut saw_second_outer = false;
+            for (idx, ring) in first.iter().chain(second).enumerate() {
+                if row < ring.bounds.min_v || row > ring.bounds.max_v {
+                    continue;
+                }
+                let bit = ring_bit(idx)?;
+                ring.visit_row(row, |start, end| {
+                    if start.v == row || end.v == row {
+                        row_exact = true;
+                    } else if (start.v > row) != (end.v > row) {
+                        if (start.v - row) * (end.v - row) < 0.0 {
+                            let x =
+                                start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v);
+                            if !x.is_finite() {
+                                row_exact = true;
+                            }
+                            if bit == first_outer_bit {
+                                saw_first_outer = true;
+                            } else if bit == second_outer_bit {
+                                saw_second_outer = true;
+                            }
+                            scratch.tagged_crossings.push((x, bit));
+                        } else {
+                            row_exact = true;
+                        }
+                    }
+                });
+            }
+            if !row_exact && (!saw_first_outer || !saw_second_outer) {
+                continue;
+            }
+            if scratch.tagged_crossings.len() < 2 {
+                continue;
+            }
+            scratch.tagged_crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut inside_mask = 0_u64;
+            for span in scratch.tagged_crossings.windows(2) {
+                inside_mask ^= span[0].1;
+                let x0 = span[0].0;
+                let x1 = span[1].0;
+                let mid_u = 0.5 * (x0 + x1);
+                if mid_u < overlap.min_u || mid_u > overlap.max_u {
+                    continue;
+                }
+                let in_first =
+                    (inside_mask & first_outer_bit) != 0 && (inside_mask & first_holes_mask) == 0;
+                let in_second =
+                    (inside_mask & second_outer_bit) != 0 && (inside_mask & second_holes_mask) == 0;
+                if ((in_first && in_second)
+                    || row_exact
+                    || (mid_u - x0).abs() <= eps
+                    || (x1 - mid_u).abs() <= eps)
+                    && shared_interior(Point2::new(mid_u, row))
+                {
+                    return Some(true);
+                }
+            }
+        }
+        Some(false)
+    }
+
+    fn rect(min_u: f64, min_v: f64, max_u: f64, max_v: f64) -> Vec<Point2> {
+        vec![
+            Point2::new(min_u, min_v),
+            Point2::new(max_u, min_v),
+            Point2::new(max_u, max_v),
+            Point2::new(min_u, max_v),
+        ]
+    }
+
+    fn assert_pair_parity(first: &[&[Point2]], second: &[&[Point2]], tolerance: f64) {
+        let first_rings: Vec<ScanRing<'_>> = first.iter().map(|r| ScanRing::new(r)).collect();
+        let second_rings: Vec<ScanRing<'_>> = second.iter().map(|r| ScanRing::new(r)).collect();
+        let Some(overlap) = first_rings[0]
+            .bounds
+            .interior_overlap(second_rings[0].bounds)
+        else {
+            return;
+        };
+        let contains = |rings: &[ScanRing<'_>], point: Point2| {
+            rings[0].bounds.contains(point)
+                && rings[0].contains(point)
+                && rings[1..].iter().all(|hole| {
+                    !hole.bounds.expanded(tolerance).contains(point) || !hole.contains(point)
+                })
+        };
+        let clear = |rings: &[ScanRing<'_>], point: Point2| {
+            if clearance(point, rings[0].vertices) <= tolerance {
+                return false;
+            }
+            rings[1..].iter().all(|hole| {
+                !hole.bounds.expanded(tolerance).contains(point)
+                    || clearance(point, hole.vertices) > tolerance
+            })
+        };
+        let shared = |point| {
+            contains(&first_rings, point)
+                && contains(&second_rings, point)
+                && clear(&first_rings, point)
+                && clear(&second_rings, point)
+        };
+        let mut scratch_a = PairScratch::default();
+        let mut scratch_b = PairScratch::default();
+        let clipped =
+            pair_scanline_overlap(&first_rings, &second_rings, overlap, &mut scratch_a, shared);
+        let unclipped = unclipped_pair_scanline_overlap(
+            &first_rings,
+            &second_rings,
+            overlap,
+            &mut scratch_b,
+            shared,
+        );
+        assert_eq!(clipped, unclipped);
+        assert!(scratch_a
+            .heights
+            .iter()
+            .all(|&v| v >= overlap.min_v && v <= overlap.max_v));
+    }
+
+    #[test]
+    fn clipped_pair_scanline_overlap_matches_unclipped() {
+        let tol = 1.0e-6;
+        // Tall outer rings extending far outside overlap with multiple heights.
+        let a_outer = vec![
+            Point2::new(0.0, -50.0),
+            Point2::new(10.0, -50.0),
+            Point2::new(10.0, -20.0),
+            Point2::new(10.0, 20.0),
+            Point2::new(10.0, 50.0),
+            Point2::new(0.0, 50.0),
+        ];
+        let b_outer = rect(5.0, 1.0, 15.0, 4.0);
+        let hole_left = rect(1.0, 1.5, 4.0, 3.5);
+        let hole_below = rect(6.0, -10.0, 9.0, -5.0);
+        let hole_above = rect(6.0, 8.0, 9.0, 12.0);
+        let hole_cover = rect(4.5, 0.5, 10.5, 4.5);
+        let hole_partial = rect(5.5, 2.0, 9.5, 3.0);
+        assert_pair_parity(&[&a_outer], &[&b_outer], tol);
+        assert_pair_parity(
+            &[&a_outer, &hole_left, &hole_below, &hole_above],
+            &[&b_outer],
+            tol,
+        );
+        assert_pair_parity(&[&a_outer, &hole_cover], &[&b_outer], tol);
+        assert_pair_parity(&[&a_outer, &hole_partial], &[&b_outer], tol);
+        // Hole strictly right of overlap on second region.
+        let hole_right = rect(11.0, 1.5, 14.0, 3.5);
+        assert_pair_parity(&[&a_outer], &[&b_outer, &hole_right], tol);
+    }
 }

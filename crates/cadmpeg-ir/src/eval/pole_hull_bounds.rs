@@ -149,8 +149,8 @@ impl CoarseHull {
             for &v_span in &unique_v[..nv] {
                 boxes.push(PoleBox::of_block(
                     surface,
-                    u_span - u_degree..=u_span,
-                    v_span - v_degree..=v_span,
+                    basis::active_pole_range(u_span, u_degree),
+                    basis::active_pole_range(v_span, v_degree),
                 ));
             }
         }

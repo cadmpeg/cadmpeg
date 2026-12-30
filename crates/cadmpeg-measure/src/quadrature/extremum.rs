@@ -24,21 +24,8 @@ pub(crate) struct Extrema {
 }
 
 fn samples(a: f64, b: f64) -> impl Iterator<Item = f64> {
-    const XGK: [f64; 7] = [
-        0.991_455_371_120_812_6,
-        0.949_107_912_342_758_5,
-        0.864_864_423_359_769_1,
-        0.741_531_185_599_394_5,
-        0.586_087_235_467_691_1,
-        0.405_845_151_377_397_2,
-        0.207_784_955_007_898_48,
-    ];
-    let center = a.midpoint(b);
-    let half = (b - a) / 2.0;
     std::iter::once(a)
-        .chain(XGK.into_iter().map(move |x| center - half * x))
-        .chain(std::iter::once(center))
-        .chain(XGK.into_iter().rev().map(move |x| center + half * x))
+        .chain(super::gauss_kronrod::nodes(a, b))
         .chain(std::iter::once(b))
 }
 

@@ -131,6 +131,22 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   `IFCFACEOUTERBOUND`/`IFCFACEBOUND` -> `IFCPOLYLOOP` loops with orientation
   reversal and triangulation. Void shells are oriented inward (negative signed
   volume) so closed cavities subtract from the outer solid.
+- **`IFCADVANCEDBREP` / `IFCADVANCEDBREPWITHVOIDS`:** decodes outer and inner
+  `IFCCLOSEDSHELL`/`IFCOPENSHELL` shells into exact neutral CADIR B-rep
+  `Body` (`BodyKind::Solid`) topology without tessellating away exact surface
+  or curve carriers. Supports `IFCADVANCEDFACE` / `IFCFACESURFACE` over
+  `IFCPLANE`, `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE` (`Radius` and
+  `SemiAngle`), `IFCSPHERICALSURFACE`, `IFCTOROIDALSURFACE`,
+  `IFCBSPLINESURFACEWITHKNOTS`, and `IFCRATIONALBSPLINESURFACEWITHKNOTS`
+  (respecting `SameSense`); `IFCFACEOUTERBOUND`/`IFCFACEBOUND` with
+  `IFCEDGELOOP` (`IFCORIENTEDEDGE` -> `IFCEDGECURVE`) and `IFCVERTEXLOOP`
+  bounds; and edge geometry carriers `IFCLINE`, `IFCCIRCLE`, `IFCELLIPSE`,
+  `IFCBSPLINECURVEWITHKNOTS`, and `IFCRATIONALBSPLINECURVEWITHKNOTS`. Shared
+  vertices, points, edges, curves, and surfaces are deduplicated by Part 21
+  entity `#id` with linked `radial_next` coedge cycles and parameter
+  intervals aligned to curve direction. Unsupported surface or curve types
+  emit `ifc/geometry.unsupported` and invalid shells emit
+  `ifc/geometry.invalid`.
 - **`IFCSHELLBASEDSURFACEMODEL` / `IFCFACEBASEDSURFACEMODEL`:** decodes
   `IFCCLOSEDSHELL`, `IFCOPENSHELL`, and `IFCCONNECTEDFACESET` boundaries through
   the same hole-bridging ear-clipping face pipeline.
@@ -151,25 +167,37 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   duplicate seam caps; partial revolutions emit oriented start and end caps.
 - **`IFCSWEPTDISKSOLID`:** sweeps a solid or hollow (`InnerRadius`) circular
   cross section along a 3D `Directrix` (`IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE`,
-  `IFCCOMPOSITECURVE`, `IFCTRIMMEDCURVE`, `IFCCIRCLE`, `IFCELLIPSE`) with
+  `IFCCOMPOSITECURVE`, `IFCTRIMMEDCURVE`, `IFCCIRCLE`, `IFCELLIPSE`,
+  `IFCBSPLINECURVEWITHKNOTS`, `IFCRATIONALBSPLINECURVEWITHKNOTS`) with
   optional `StartParam`/`EndParam` trimming using rotation-minimizing (Bishop)
   frames and watertight disk or annulus caps.
+- **`IFCFIXEDREFERENCESWEPTAREASOLID`:** sweeps any supported 2D profile (with
+  optional voids) along a 3D `Directrix` with `StartParam`/`EndParam` trimming
+  using `FixedReference` orthogonalized against the directrix tangent as the
+  profile local X axis.
+- **`IFCSURFACECURVESWEPTAREASOLID`:** sweeps any supported 2D profile (with
+  optional voids) along a 3D `Directrix` with `StartParam`/`EndParam` trimming,
+  orienting profile local Y along the `ReferenceSurface` normal (`IFCPLANE`,
+  `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE`, `IFCSPHERICALSURFACE`,
+  `IFCTOROIDALSURFACE`, `IFCBSPLINESURFACEWITHKNOTS`,
+  `IFCRATIONALBSPLINESURFACEWITHKNOTS`) and local Z along the tangent.
 - **`IFCBOOLEANCLIPPINGRESULT`:** supports `DIFFERENCE` (including nested
-  clipping chains) against `IFCHALFSPACESOLID` with planar `IFCPLANE` base
-  surfaces using Sutherland-Hodgman triangle clipping, cut-plane boundary edge
-  reconstruction, and hole-bridged planar cap triangulation respecting
-  ISO 16739-1 `AgreementFlag` polarity. Non-`DIFFERENCE` operators,
-  non-planar surfaces, and `IFCPOLYGONALBOUNDEDHALFSPACE` operands emit
-  `ifc/geometry.unsupported` without failing the rest of the exchange.
+  clipping chains) against planar `IFCHALFSPACESOLID` and
+  `IFCPOLYGONALBOUNDEDHALFSPACE` operands (partitioning meshes across simple
+  convex or concave extruded polygonal prism boundaries and reconstructing
+  watertight base-plane and prism side-wall caps) respecting ISO 16739-1
+  `AgreementFlag` polarity. Non-`DIFFERENCE` operators and non-planar base
+  surfaces emit `ifc/geometry.unsupported` without failing the rest of the
+  exchange. Degenerate or self-intersecting polygonal boundaries emit
+  `ifc/geometry.invalid`.
 - **`IFCMAPPEDITEM`:** creates one reusable `ProductDefinition` per
   `IFCREPRESENTATIONMAP` and places it via an `Occurrence` carrying
   `MappingTarget * MappingOrigin^-1` (`IFCCARTESIANTRANSFORMATIONOPERATOR3D` /
   `3DNONUNIFORM`). Cyclic or overly deep mappings are refused with
   `ifc/geometry.invalid`.
-- Unsupported 3D items (such as `IFCADVANCEDBREP`,
-  `IFCSURFACECURVESWEPTAREASOLID`, and non-clipping boolean operations) are
-  summarized per type with `ifc/geometry.unsupported` without failing the rest
-  of the exchange.
+- Unsupported 3D items (such as non-clipping boolean operations and
+  unsupported B-rep carriers) are summarized per type with
+  `ifc/geometry.unsupported` without failing the rest of the exchange.
 - Non-3D representations (`Axis`, `FootPrint`, `Annotation`, `Box`,
   `SurveyPoints`, `Clearance`, `Curve2D`, `BoundingBox`) are ignored without
   spurious geometry-loss diagnostics.
@@ -194,7 +222,12 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   `IFCMATERIALPROFILE` into `ifc.material`, `ifc.material.category`,
   `ifc.material.layers`, `ifc.material.constituents`, and
   `ifc.material.profiles` attributes, with instance associations overriding type
-  associations.
+  associations. `IFCMATERIALPROPERTIES` (`MassDensity`/`Density`,
+  `YoungModulus`, `PoissonRatio`, `ShearModulus`, `ThermalConductivity`, and
+  `SpecificHeatCapacity`/`SpecificHeat`) project into deduplicated CADIR
+  `PhysicalMaterial` records (converting density to canonical `kg/mm³` and
+  elastic moduli to `Pa` via explicit `IFCDERIVEDUNIT` / `IFCSIUNIT` overrides
+  or exchange assignment) bound to product definitions via `MassProperties`.
 - **Void and fill relationships:** `IFCRELVOIDSELEMENT` and
   `IFCRELFILLSELEMENT` attach `ifc.voided_by`, `ifc.voids_element`,
   `ifc.filled_by`, and `ifc.fills_opening` `SourceAttribute` records without
