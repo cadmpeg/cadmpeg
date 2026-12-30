@@ -1202,13 +1202,16 @@ curve.
 ```text
 ff[9]  objects  objects  inputs  results
 objects         00 | 01  length  (record_ref | ff)[length]
-inputs          00 | 01  length  { class record_ref ff 80 00 00 number state[15] }[length]
-results         00 | 01  length  { class record_ref number state[15] }[length]
+inputs          00 | 01  length  { class record_ref ff 80 00 00 number state[15|14] }[length]
+results         00 | 01  length  { class record_ref number state[15|14] }[length]
 ```
 
 The `inputs` are the features that the operation is made from, such as the sketch of a hole
 or the coordinate system of that sketch, and the `results` those that it makes. `number` has
-the form of a `label`, and each byte of `state` is at most `0f`. Null references can stand
+the form of a `label`, and each byte of `state` is at most `0f`. Earlier `UGS::CM_FEATURES`
+revisions omit the trailing byte and store 14-byte states instead of 15; the decoder uses
+14-byte states for a section only when no operation in that section parses a multi-row owned
+list at 15 bytes and at least one parses strictly at 14 bytes. Null references can stand
 before the `ff[9]`, so the lists are at the one place of the payload where all four read.
 
 **Combined bodies.** A body of the section has a name record, an object that ends with
@@ -1268,6 +1271,21 @@ where the second seed list repeats the first. When both lists match and its
 `results` hold one `Instance Feature`, that `Instance Feature` is the single
 reflected member at index `[1]`; the same group and chain rules govern whether
 it creates no neutral feature.
+
+When a seed of a `Pattern Feature` is a `Mirror Feature` that has already resolved,
+its mirrored copies are already expanded into `originals`, and the outer pattern's
+instances may list those flattened copies without the nested `Mirror Feature` wrapper.
+The decoder accepts that flattened match only when the nested mirror has already
+resolved, no member contains a `Mirror Feature` copy label, and removing those
+resolved mirror wrappers leaves a multiset matching every member.
+
+When a `Pattern Feature` or `Mirror Feature` has non-empty seeds and members, every
+seed resolves to a feature, `originals` contains no `IDENTICAL INSTANCE OUTPUT`,
+every member has a valid instance index for its layout and non-empty `Instance Feature`
+entries, and each member owns exactly one unique `IDENTICAL INSTANCE OUTPUT` per seed
+(and no other owned feature), the decoder absorbs those `Instance Feature` and
+`IDENTICAL INSTANCE OUTPUT` records into the owning pattern or mirror while keeping
+its instances implicit with its exact seeds and layout.
 
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
