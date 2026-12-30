@@ -99,6 +99,7 @@ impl<'a> CoreView<'a> {
         r.fixed(b"\x01")?;
         let count = r.byte()?;
         let entry_count = count.checked_sub(1).filter(|n| *n > 0)?;
+        #[cfg(test)]
         let groups_start = r.at;
         let mut groups = Vec::with_capacity(usize::from(entry_count));
         for _ in 0..entry_count {
@@ -109,6 +110,7 @@ impl<'a> CoreView<'a> {
             groups.push((identity, group, body_at));
         }
         r.fixed(&[1, count])?;
+        #[cfg(test)]
         let images_start = r.at;
         let mut entries = Vec::with_capacity(usize::from(entry_count));
         for (identity, group, body_at) in groups {
