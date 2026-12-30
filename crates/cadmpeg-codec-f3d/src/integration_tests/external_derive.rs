@@ -268,7 +268,7 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
             let mut content = Vec::new();
             entry.read_to_end(&mut content).unwrap();
             if name == "Manifest.dat" {
-                content = crate::manifest::encode_top_level(ASSET, &["FusionAssetName"]);
+                content = crate::manifest::encode_top_level(ASSET, &["FusionAssetName"]).unwrap();
             } else if name == design_manifest {
                 content = crate::manifest::encode_design_asset("FusionAssetName", ASSET).unwrap();
             }
@@ -301,18 +301,15 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
         .native
         .namespace_any("f3d")
         .expect("f3d namespace");
-    let setups = namespace
-        .arenas()
-        .get("cam_setups")
-        .map_or(&[], Vec::as_slice);
-    let tools = namespace
-        .arenas()
-        .get("cam_tools")
-        .map_or(&[], Vec::as_slice);
-    let operations = namespace
-        .arenas()
-        .get("cam_operations")
-        .map_or(&[], Vec::as_slice);
+    let arena = |name| {
+        namespace
+            .arenas()
+            .get(name)
+            .map_or([].as_slice(), Vec::as_slice)
+    };
+    let setups = arena("cam_setups");
+    let tools = arena("cam_tools");
+    let operations = arena("cam_operations");
     assert_eq!(setups.len(), 1, "derived member setup missing");
     assert_eq!(tools.len(), 1, "derived member tool missing");
     assert_eq!(operations.len(), 1, "derived member operation missing");
