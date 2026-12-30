@@ -8,7 +8,7 @@ use super::super::{
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
 use crate::units::point_mm;
-use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 
 pub(in crate::feature) fn parse_set(

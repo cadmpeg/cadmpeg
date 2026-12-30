@@ -320,7 +320,7 @@ pub(crate) fn operands<'a>(
         .zip(COMPONENT_TYPES)
     {
         if !local_reference(reference)
-            || !crate::pmdc::type_id_eq(record(reference.record_ordinal()?)?.0, expected)
+            || !crate::pmdc::type_id_eq(&record(reference.record_ordinal()?)?.0, expected)
         {
             return None;
         }

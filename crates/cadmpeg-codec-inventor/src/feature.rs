@@ -3616,7 +3616,7 @@ fn open_sketch_regions(
         ))?
         .as_ref()?;
     let neutral = *index.open_sketches.get(raw.id().as_str())?;
-    let (_, links, inner) = boundary_selections(source, 1, index, true)?;
+    let (_, links, inner) = boundary_selections(source, 1, index, true, None)?;
     let read = resolve_material_profile(raw, neutral, &links, &inner, index)?;
     matches!(read, maps::ProfileRead::Regions { .. }).then_some(read)
 }

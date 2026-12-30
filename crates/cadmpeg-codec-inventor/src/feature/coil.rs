@@ -218,7 +218,7 @@ pub(super) fn project(
     };
     let placement = axis_frame(*origin, *span, boolean(3)?)?;
     let options = end_options(boolean, |slot| super::angle_parameter(source, slot, index))?;
-    let boundary = super::BoundaryProfile::new(source, label, 1, index)?;
+    let boundary = super::BoundaryProfile::new(source, label, 1, index, false)?;
     let result = match super::feature_result(ctx, source, 19, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),

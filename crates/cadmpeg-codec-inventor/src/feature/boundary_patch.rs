@@ -341,7 +341,7 @@ pub(super) fn project(
     loops: &HashMap<(String, u32), EdgeLoop>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     if has_profile_form(source) {
-        let profile = BoundaryProfile::new(source, label, PROFILE_SLOT, index)?;
+        let profile = BoundaryProfile::new(source, label, PROFILE_SLOT, index, false)?;
         let result = super::body_result(ctx, source, RESULT_SLOT, index)?;
         if result.is_ok() {
             index.note_operation(
