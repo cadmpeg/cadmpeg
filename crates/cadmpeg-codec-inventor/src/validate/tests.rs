@@ -1196,6 +1196,8 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
         "payload_len": 0,
         "payload_sha256": "0".repeat(64),
         "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
     });
     ir.native
         .own_mut(token)
