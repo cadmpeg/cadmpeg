@@ -3941,10 +3941,20 @@ Topology synthesis applies when the input has no design history, or a history th
 parametric path does not admit. Each supported body
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
-definitions become `App::Part` containers; occurrences become `App::Link` objects with
-`LinkedObject` and `LinkPlacement`. `GuiDocument.xml` stores body RGB color,
-transparency, and visibility. RGB channels have eight-bit precision; transparency is a
-percentage.
+definitions become `App::Part` containers. The `App::Part` of a definition stands in the `Group`
+of the assembly that holds the first written occurrence of the definition, with the placement of
+that occurrence in `Placement`. Each further occurrence becomes an `App::Link` with
+`LinkedObject` and `LinkPlacement`; its `LinkTransform` is false by default, so that the link does
+not follow the `Placement` of the part. The STEP import of FreeCAD builds an assembly in the same
+form (`Mod/Import/App/ImportOCAF2.cpp`, `ImportOCAF2::loadShape`, 26.3). An `App::Part` that a
+link names is an object of the document in its own right, so a part that is stored apart from the
+occurrences is one more component at the origin. The part keeps the name of the definition, and
+takes the name of the occurrence only where the definition has none. A definition that no written
+occurrence places stands at the top of the document, and `export:definition.placed` names it.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility, and the visibility of
+each `App::Part` and `App::Link`: FreeCAD 1.0 and 1.1 hide an object that has no view provider in
+that member (`Gui/ViewProviderDocumentObject.cpp`, `startRestoring`). RGB channels have eight-bit
+precision; transparency is a percentage.
 
 Topology synthesis supports analytic surfaces, circular cones, and NURBS surfaces. A periodic
 NURBS surface is written open over one period that starts at the low corner of its face. The
