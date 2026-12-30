@@ -4173,6 +4173,18 @@ pub(crate) mod sweep_options {
     pub(crate) const THIN: usize = 35;
     /// Offset of `wall_type` (`u32`, little-endian). Spec §2.
     pub(crate) const WALL_TYPE: usize = 52;
+    /// Offset of `twist_lead` (`u8`). Spec §2.
+    pub(crate) const TWIST_LEAD: usize = 4;
+    /// Offset of `twist_mark` (`u8`). Spec §2.
+    pub(crate) const TWIST_MARK: usize = 34;
+    /// Offset of `twist_first_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const TWIST_FIRST_WORD: usize = 56;
+    /// Offset of `twist_second_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const TWIST_SECOND_WORD: usize = 60;
+    /// Offset of `twist` (`f64`, little-endian). Spec §2.
+    pub(crate) const TWIST: usize = 64;
+    /// Offset of `turns` (`f64`, little-endian). Spec §2.
+    pub(crate) const TURNS: usize = 72;
 }
 
 /// Byte offsets for the `sweep_reference_blob_trailer` record.

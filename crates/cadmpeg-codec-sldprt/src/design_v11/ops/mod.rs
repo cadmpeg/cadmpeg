@@ -526,8 +526,9 @@ impl Out {
         if !self.sweep_laws.is_empty() {
             let features = self.sweep_laws.iter();
             notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
-                "the options of {} sweeps refer to no curve but the path, and no field that states \
-                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
+                "the options of {} sweeps refer to no curve but the path and do not have the \
+                 form that holds a twist, and no other field that states the law of the section \
+                 is known; the section is taken to follow the path without a twist, as in each \
                  sweep whose solid shows its law: {}",
                 self.sweep_laws.len(),
                 NamedCount::of(features)

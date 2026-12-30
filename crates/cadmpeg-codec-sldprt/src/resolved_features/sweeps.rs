@@ -6,10 +6,12 @@ pub(crate) mod paths;
 pub(super) mod read;
 pub(super) mod section;
 
+use super::profiles::ExactProfiles;
 use super::scalars::LaneObjects;
 use super::selections::{header_word_source_at, short_component_source_at};
 use super::stream_votes::StreamVotes;
 use super::terminations::sweep_source_feature;
+use crate::carchive::reader::SweepTwist;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
@@ -312,6 +314,29 @@ pub(crate) fn operands(
             .stored(stored().map(|(lane, operand)| (lane, operand.radius_mm)))
             .and_then(PositiveLength::new),
     })
+}
+
+/// What the sweep options of all `lanes` state together about the twist of `record`: the options
+/// that follow its path, else those that the walk of the lane reads.
+pub(crate) fn twist(
+    record: &Feature,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    exact: &ExactProfiles,
+) -> Option<SweepTwist> {
+    let (votes, _) = votes(record, &LaneObjects::new(histories, lanes));
+    let stored = |lane: &FeatureInputLane| {
+        let (_, read) = votes.iter().find(|(voter, _)| voter.id == lane.id)?;
+        read.operand()?.twist
+    };
+    let walked = |lane: &FeatureInputLane| {
+        let options = exact.sweep(&lane.id, &record.name)?.options?;
+        Some(options.twist)
+    };
+    lanes
+        .iter()
+        .filter_map(|lane| stored(lane).or_else(|| walked(lane)))
+        .reduce(SweepTwist::with)
 }
 
 pub(crate) fn sweeps<'map>(

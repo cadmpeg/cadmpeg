@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the solid shows of the law that orients the section of a sweep.
 //!
-//! No field of the sweep record that states the law is known. Along a helix
+//! One form of the sweep options states a twist. No field that states another
+//! law is known. Along a helix
 //! the laws differ in the solid. A section that follows the path turns about
 //! the axis of the helix with it, so two lines of the swept surface keep the
 //! ratio of their distances from the axis, the angle between them and their

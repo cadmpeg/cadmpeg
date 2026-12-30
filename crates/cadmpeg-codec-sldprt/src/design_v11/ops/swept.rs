@@ -30,10 +30,10 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
-use super::sizes::LENGTH;
+use super::sizes::{ANGLE, LENGTH};
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
-use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
+use crate::carchive::reader::{MemberPart, SweepTwist, WalkedEntity, WalkedSweepCurve};
 use crate::classification::FeatureClass;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
@@ -371,9 +371,21 @@ impl Reader<'_> {
         }
         diameter.map(Dimension::Literal)
     }
+
+    fn twist(&mut self, twist: Angle) -> Dimension<Angle> {
+        let holds = self
+            .value("D4", &ANGLE, Angle::new)
+            .and_then(|value| value.0)
+            .is_some_and(|value| (value.get() - twist.get()).abs() <= EPS_TWIST_DIMENSION_RAD);
+        holds
+            .then(|| self.bind("D4", &ANGLE, Some(twist)))
+            .flatten()
+            .unwrap_or(Dimension::Literal(twist))
+    }
 }
 
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
+const EPS_TWIST_DIMENSION_RAD: f64 = 1.0e-6;
 
 /// The path of a sweep along edges of the model: the second of the two groups of its object. The
 /// first one is the section.
@@ -560,13 +572,28 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                 }
         });
-    let orientation = (shown || plain && follows.is_none()).then_some(SweepOrientation::FollowPath);
-    if orientation.is_some() {
-        reader.inferred("definition.operation.value.controls.orientation");
-        reader.inferred("definition.operation.value.controls.twist");
-        if !shown {
-            reader.out.sweep_laws.push(reader.feature.id.clone());
+    let stated = objects.sweep_twists.get(&reader.record.id);
+    let (along, twist) = match stated.copied().unwrap_or_default() {
+        // The solid shows that the section does not keep its place on the helix.
+        SweepTwist::Angle(angle) if angle.get() == 0.0 && follows == Some(false) => (false, None),
+        SweepTwist::Angle(angle) => (true, Some(reader.twist(angle))),
+        SweepTwist::Conflicting => (true, None),
+        SweepTwist::Unstated => {
+            let along = shown || plain && follows.is_none();
+            if along && !shown {
+                reader.out.sweep_laws.push(reader.feature.id.clone());
+            }
+            (along, along.then_some(Dimension::Literal(Angle::ZERO)))
         }
+    };
+    let orientation = along.then_some(SweepOrientation::FollowPath);
+    if along {
+        reader.inferred("definition.operation.value.controls.orientation");
+    }
+    if twist.is_some() {
+        reader.inferred("definition.operation.value.controls.twist");
+    } else if along {
+        reader.unread("the twist of a sweep");
     } else {
         reader.unread("the orientation and the twist of a sweep");
     }
@@ -589,16 +616,12 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.sweep_merges.push(feature);
         reader.inferred(BOOLEAN_FIELD);
     }
-    let twist = orientation
-        .as_ref()
-        .and_then(|_| Angle::new(0.0))
-        .map(|angle| Twist::Angle(Dimension::Literal(angle)));
     FeatureOperation::Sweep(Box::new(Sweep::new(
         section,
         path,
         SweepControls {
             orientation,
-            twist,
+            twist: twist.map(Twist::Angle),
             ..SweepControls::new()
         },
         SpineLimits::new(),

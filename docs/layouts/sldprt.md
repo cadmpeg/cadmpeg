@@ -4936,20 +4936,27 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 1 | `twist_lead` | `u8` | little | spec | the byte at +4 is `08` |
 | 8 | 8 | `scale` | `f64` | little | spec | The options hold f64 `1` at +8 · value `1.0` |
+| 34 | 1 | `twist_mark` | `u8` | little | spec | the byte at +34 is `02` |
 | 35 | 1 | `thin` | `u8` | little | spec | a thin byte (`0` or `1`) at +35 |
 | 36 | 8 | `thickness` | `f64` | little | spec | the wall thickness as an f64 in metres at +36 |
 | 44 | 8 | `second_thickness` | `f64` | little | spec | a second f64 thickness at +44 |
 | 52 | 4 | `wall_type` | `u32` | little | spec | the u32 wall type at +52 |
+| 56 | 4 | `twist_first_word` | `u32` | little | spec | the u32 at +56 is `1` |
+| 60 | 4 | `twist_second_word` | `u32` | little | spec | the u32 at +60 is `1` |
+| 64 | 8 | `twist` | `f64` | little | spec | the twist as an f64 in radians at +64 |
+| 72 | 8 | `turns` | `f64` | little | spec | the number of turns as an f64 at +72 |
 | 86 | 2 | `circular_section` | `u16` | little | spec | Their circular-section selector u16 |
 | 88 | 2 | `section_word` | `u16` | little | spec | A zero section word follows the selector · value `0` |
 | 90 | 8 | `diameter` | `f64` | little | spec | The section diameter f64 is in metres |
 
 Unstated regions:
 
-- `0..8` (8 B): Sweep options before the f64 1.
-- `16..35` (19 B): Sweep options between the f64 1 and the thin byte.
-- `56..86` (30 B): Sweep options between the wall type and the section fields.
+- `0..4` (4 B): Sweep options before the byte at +4 that a twist sets.
+- `5..8` (3 B): Sweep options between the byte at +4 and the f64 1.
+- `16..34` (18 B): Sweep options between the f64 1 and the byte at +34 that a twist sets.
+- `80..86` (6 B): Sweep options between the number of turns and the section fields.
 - `98..105` (7 B): Sweep options after the section diameter.
 
 ## `sweep_reference_blob_trailer`
