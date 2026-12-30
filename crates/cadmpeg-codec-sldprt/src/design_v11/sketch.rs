@@ -561,7 +561,7 @@ fn placed_block<'a>(
     }
     let mut points = Vec::new();
     for copy in copied {
-        let ([start, end], Some(_)) = (copy.endpoint_refs.as_slice(), ends(&copy.geometry)) else {
+        let [start, end] = copy.endpoint_refs.as_slice() else {
             continue;
         };
         for (native, side) in [(start, "start"), (end, "end")] {
