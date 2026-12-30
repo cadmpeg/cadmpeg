@@ -1138,3 +1138,6 @@ fn deserialize_companion_timestamp<'de, D: Deserializer<'de>>(
     NonZeroU64::new(u64::deserialize(deserializer)?)
         .ok_or_else(|| serde::de::Error::custom("timestamp_micros must be nonzero"))
 }
+
+#[cfg(test)]
+mod tests;
