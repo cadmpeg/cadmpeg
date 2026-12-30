@@ -215,10 +215,19 @@ fn piece_owners(
         faces.max().unwrap_or(0)
     };
     let named = |piece: &PieceBox| {
-        let whole = |(place, list): (usize, &&[i64])| {
-            (!list.is_empty() && shared(piece, list) == list.len()).then_some(place)
+        let faces = piece.identities.iter().map(super::picks::identity_text);
+        let faces = faces.collect::<Vec<_>>();
+        let whole = |(place, (target, list)): (usize, (&Picked, &&[i64]))| {
+            let whole = match &target.native {
+                Some(NativeName {
+                    value: NativeNameValue::Text(text),
+                    ..
+                }) => faces.iter().any(|face| face == text.as_str()),
+                _ => !list.is_empty() && shared(piece, list) == list.len(),
+            };
+            whole.then_some(place)
         };
-        crate::sole::sole(lists.iter().enumerate().filter_map(whole))
+        crate::sole::sole(targets.iter().zip(&lists).enumerate().filter_map(whole))
     };
     let nearest = |piece: &PieceBox| {
         let shared = lists.iter().map(|list| shared(piece, list));
@@ -962,6 +971,9 @@ pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
 mod tests {
     use super::super::super::names::native;
     use super::{piece_owners, PieceBox, PieceNumbers};
+    use crate::carchive::reader::WalkedFaceHop;
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,
@@ -984,6 +996,7 @@ mod tests {
             at: 0,
             center_m: [0.0; 3],
             faces: faces.iter().map(|face| face.to_vec()).collect(),
+            identities: Vec::new(),
             number: *number,
             count: None,
         });
@@ -992,6 +1005,44 @@ mod tests {
             &boxes.collect::<Vec<_>>(),
             numbers,
         )
+    }
+
+    #[test]
+    fn a_piece_is_part_of_the_body_that_the_identity_of_its_face_names() {
+        let hop = |fid| WalkedFaceHop {
+            class: "moPLineSurfIdRep_c".into(),
+            fid,
+            ts: 34,
+            own: vec![1, 0, 0, 0],
+            wraps: None,
+        };
+        let target = |fid| {
+            let mut target = Picked::new(PickTarget::Native { within: None });
+            target.native = Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("sldprt"),
+                value: NativeNameValue::Text(
+                    NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
+                ),
+            });
+            target
+        };
+        let mut listed = Picked::new(PickTarget::Native { within: None });
+        listed.native = Some(native(FIRST));
+        let targets = [listed, target(7), target(8)];
+        let owners = |identities| {
+            let piece = PieceBox {
+                at: 0,
+                center_m: [0.0; 3],
+                faces: Vec::new(),
+                identities,
+                number: 1,
+                count: Some(1),
+            };
+            piece_owners(&targets, &[piece], PieceNumbers::OfTheJoinedBody)
+        };
+        assert_eq!(owners(vec![hop(8), hop(9), hop(8)]), Some(vec![2]));
+        assert_eq!(owners(vec![hop(7), hop(8)]), None);
+        assert_eq!(owners(vec![hop(9)]), None);
     }
 
     const FIRST: &[u32] = &[74, 5, 100, 0, 1];
