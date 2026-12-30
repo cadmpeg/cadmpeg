@@ -16,7 +16,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::ast::{
     BinaryOp, BuiltinKind, CallArg, CallModifiers, CallStmt, ControlKind, Expr, FormalParam,
-    ParseStats, ParsedDocument, Span, Stmt, UnaryOp,
+    ListCompElem, ParseStats, ParsedDocument, Span, Stmt, UnaryOp,
 };
 use crate::dialect::{self, OpenScadKind};
 use crate::loss::OpenScadLossCode;
@@ -1890,21 +1890,128 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn starts_list_comp_elem(&self) -> bool {
+        match self.peek_kind() {
+            Some(TokenKind::Ident(w)) if matches!(w.as_str(), "for" | "let" | "if") => {
+                matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+            }
+            Some(TokenKind::Ident(w)) if w == "each" => true,
+            _ => false,
+        }
+    }
+
+    fn parse_list_comp_elem(&mut self, depth: usize) -> Option<ListCompElem> {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD expression nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            return None;
+        }
+        if !self.charge_expr() {
+            return None;
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "for")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let bindings = self.parse_call_args(next_depth);
+            let body = self.parse_list_comp_elem(next_depth)?;
+            return Some(ListCompElem::For {
+                bindings,
+                body: Box::new(body),
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "let")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let bindings = self.parse_call_args(next_depth);
+            let body = self.parse_list_comp_elem(next_depth)?;
+            return Some(ListCompElem::Let {
+                bindings,
+                body: Box::new(body),
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "if")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let cond_args = self.parse_call_args(next_depth);
+            if cond_args.len() != 1 || cond_args[0].name.is_some() {
+                self.note_syntax("expected single condition expression in list comprehension 'if'");
+                return None;
+            }
+            let cond = cond_args.into_iter().next()?.value;
+            let then_elem = self.parse_list_comp_elem(next_depth)?;
+            let else_elem = if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "else")
+            {
+                self.bump_pos(1);
+                Some(Box::new(self.parse_list_comp_elem(next_depth)?))
+            } else {
+                None
+            };
+            return Some(ListCompElem::If {
+                cond,
+                then_elem: Box::new(then_elem),
+                else_elem,
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "each") {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let expr = self.parse_expr(next_depth);
+            return Some(ListCompElem::Each(expr));
+        }
+        if self.eat(&TokenKind::LParen) {
+            let next_depth = self.next_depth(depth)?;
+            if self.starts_list_comp_elem() {
+                let inner = self.parse_list_comp_elem(next_depth)?;
+                if !self.eat(&TokenKind::RParen) {
+                    self.note_syntax("expected ')' in list comprehension element");
+                }
+                return Some(inner);
+            }
+            let inner = self.parse_expr(next_depth);
+            if !self.eat(&TokenKind::RParen) {
+                self.note_syntax("expected ')' after grouped OpenSCAD expression");
+            }
+            return Some(ListCompElem::Value(inner));
+        }
+        Some(ListCompElem::Value(self.parse_expr(depth)))
+    }
+
+    fn parse_list_comp_tail(&mut self, mut elems: Vec<ListCompElem>, depth: usize) -> Expr {
+        while !self.stats.capped {
+            if self.eat(&TokenKind::RBracket) {
+                return Expr::ListComp(elems);
+            }
+            if let Some(elem) = self.parse_list_comp_elem(depth) {
+                elems.push(elem);
+            } else {
+                self.skip_balanced_brackets();
+                return Expr::Unsupported("list_comprehension".to_owned());
+            }
+            if !self.eat(&TokenKind::Comma) {
+                if !self.eat(&TokenKind::RBracket) {
+                    self.note_syntax("expected ']' after OpenSCAD list comprehension");
+                }
+                return Expr::ListComp(elems);
+            }
+        }
+        Expr::ListComp(elems)
+    }
+
     fn parse_bracket_expr(&mut self, depth: usize) -> Expr {
         self.bump_pos(1); // consume '['
         if self.eat(&TokenKind::RBracket) {
             return Expr::Vector(Vec::new());
         }
-        // List comprehension: `[for (...) ...]` or `[each ...]` or `[if (...) ...]`
-        if matches!(
-            self.peek_kind(),
-            Some(TokenKind::Ident(w)) if matches!(w.as_str(), "for" | "let" | "if" | "each")
-        ) && matches!(
-            self.peek_kind_at(1),
-            Some(TokenKind::LParen | TokenKind::Ident(_) | TokenKind::LBracket)
-        ) {
-            self.skip_balanced_brackets();
-            return Expr::Unsupported("list_comprehension".to_owned());
+        // List comprehension: `[for (...) ...]`, `[let (...) ...]`, `[if (...) ...]`, `[each ...]`
+        if self.starts_list_comp_elem() {
+            return self.parse_list_comp_tail(Vec::new(), depth);
         }
 
         let first = self.parse_expr(depth);
@@ -1931,6 +2038,10 @@ impl<'a> Parser<'a> {
         while self.eat(&TokenKind::Comma) && !self.stats.capped {
             if self.eat(&TokenKind::RBracket) {
                 return Expr::Vector(items);
+            }
+            if self.starts_list_comp_elem() {
+                let elems = items.into_iter().map(ListCompElem::Value).collect();
+                return self.parse_list_comp_tail(elems, depth);
             }
             items.push(self.parse_expr(depth));
         }
