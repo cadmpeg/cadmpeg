@@ -16,11 +16,6 @@ fn advance(cursor: &mut usize, delta: usize) -> bool {
     true
 }
 
-#[inline]
-fn slice_from(bytes: &[u8], at: usize, len: usize) -> Option<&[u8]> {
-    bytes.get(at..at.checked_add(len)?)
-}
-
 pub(crate) fn starts_with_step_magic(bytes: &[u8]) -> bool {
     starts_with_exchange_magic(bytes, b"ISO-10303-21;", false)
         || draft_exchange_offset(bytes).is_some()
