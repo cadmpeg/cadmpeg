@@ -49,12 +49,12 @@ pub(crate) fn specific_heat_j_per_kgk(internal: f64) -> f64 {
 /// Converts an appearance-asset length into millimetres from either a
 /// `ForgeTypeId` (Revit 2021+) or a pre-2021 integer unit code.
 pub(crate) fn asset_length_to_mm(value: f64, unit: &str) -> Option<f64> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Ft, In, Mm, M};
     if !value.is_finite() {
         return None;
     }
     let tail = unit.rsplit(':').next().unwrap_or(unit);
     let base = tail.split('-').next().unwrap_or(tail);
-    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Ft, In, Mm, M};
     let factor = match base {
         "millimeters" | "2" => Mm.canonical().0,
         "centimeters" | "1" => Cm.canonical().0,

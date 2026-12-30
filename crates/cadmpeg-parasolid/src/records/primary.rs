@@ -673,7 +673,7 @@ impl<'a> PrimaryRecords<'a> {
                             records.push(record);
                             break PrimaryEnd::Stopped {
                                 offset,
-                                reason: StopReason::Truncated,
+                                reason: StopReason::IncompleteField,
                             };
                         };
                         nonzero_user_fields |= trailer.iter().any(|&byte| byte != 0);
