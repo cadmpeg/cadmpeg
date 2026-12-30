@@ -3,10 +3,10 @@
 
 use cadmpeg_core::decode::index_from_u32;
 
-use crate::test_support::lp_ascii;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const GENERATED_COLOR: [f64; 4] = [0.1, 0.2, 0.3, 1.0];
 
@@ -58,10 +58,10 @@ pub(crate) fn generated_prism_instance_properties(schema: &str, guid: &str) -> V
 
 fn instance_head(schema: &str, guid: &str) -> Vec<u8> {
     let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, schema);
-    lp_ascii(&mut logical, guid);
-    lp_ascii(&mut logical, "Prism-001");
-    lp_ascii(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    push_lp(&mut logical, schema);
+    push_lp(&mut logical, guid);
+    push_lp(&mut logical, "Prism-001");
+    push_lp(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     logical
 }
 
@@ -105,16 +105,16 @@ pub(super) fn generated_schema_from_paged(properties: &[u8]) -> &str {
 
 pub(super) fn generated_definition_catalog_for(schema: &str) -> Vec<u8> {
     let mut out = RECORD_MARKER.to_vec();
-    lp_ascii(&mut out, schema);
+    push_lp(&mut out, schema);
     out.push(0);
-    lp_ascii(&mut out, "Prism-001");
-    lp_ascii(&mut out, "Prism-001");
+    push_lp(&mut out, "Prism-001");
+    push_lp(&mut out, "Prism-001");
     out.extend_from_slice(&2_u32.to_le_bytes());
     for value in ["Plastic/Thermoplastic", "Default", "Generated appearance"] {
-        lp_ascii(&mut out, value);
+        push_lp(&mut out, value);
     }
     out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(&1_u32.to_le_bytes());
-    lp_ascii(&mut out, "");
+    push_lp(&mut out, "");
     paged_instance_properties(&out)
 }

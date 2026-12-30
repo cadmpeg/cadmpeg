@@ -223,7 +223,7 @@ pub(super) fn decode(
                 }
             }
             if let Some(unit) = measure_unit(item) {
-                collect_unit_records(unit, exchange, &mut typed);
+                super::measures::claim_unit(exchange, unit, &mut typed, ctx)?;
             }
             let id = DeclaredMeasureId::from(ids::data(
                 kind!("declared_measure"),
@@ -436,14 +436,7 @@ fn stated(
 ) -> Option<Stated> {
     let name = item_name(record)
         .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "validation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
+            super::decode_metadata_text(exchange, value, losses, id, "validation item name")
         })?
         .to_ascii_lowercase();
     if let Some(point) = record.partial("CARTESIAN_POINT") {
@@ -479,14 +472,7 @@ fn stated(
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    [
-        "REPRESENTATION_ITEM",
-        "MEASURE_REPRESENTATION_ITEM",
-        "CARTESIAN_POINT",
-    ]
-    .into_iter()
-    .find_map(|name| record.partial(name))
-    .and_then(|partial| partial.parameters.first())
+    super::item_name_value(record, &["MEASURE_REPRESENTATION_ITEM", "CARTESIAN_POINT"])
 }
 
 /// Decimal place power (`exponent - fractional_digits`) of a Part 21 real
@@ -718,33 +704,6 @@ fn measure_unit(record: &RawRecord) -> Option<u64> {
                 .and_then(|partial| partial.parameters.get(2))
                 .and_then(ValueExt::reference)
         })
-}
-
-fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
-    super::first_partial(record, &["DERIVED_UNIT", "AREA_UNIT", "VOLUME_UNIT"])
-        .and_then(|partial| partial.parameters.first())
-}
-
-fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) {
-    typed.insert(id);
-    let Some(record) = exchange.records().get(id) else {
-        return;
-    };
-    let Some(elements) = derived_unit_elements(record).and_then(ValueExt::list) else {
-        return;
-    };
-    for element in elements.iter().filter_map(ValueExt::reference) {
-        typed.insert(element);
-        if let Some(base) = exchange
-            .records()
-            .get(element)
-            .and_then(|record| record.partial("DERIVED_UNIT_ELEMENT"))
-            .and_then(|record| record.parameters.first())
-            .and_then(ValueExt::reference)
-        {
-            typed.insert(base);
-        }
-    }
 }
 
 mod materials;

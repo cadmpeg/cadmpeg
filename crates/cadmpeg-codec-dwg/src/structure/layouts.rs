@@ -22,10 +22,14 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::views::{SavedView, ViewCamera, ViewProjection};
 
 use crate::bits::BitError;
+use crate::dialect::DwgVersion;
+use crate::entities::notes::{eed_items, EedItem};
 use crate::ids::{self, ObjectKey};
 use crate::loss::DwgLossCode;
-use crate::model::{DwgDatabase, LayoutEntry, ObjectPayload, UcsEntry, ViewEntry, VportEntry};
-use crate::record::RecordStreams;
+use crate::model::{
+    DwgDatabase, LayoutEntry, ObjectPayload, ObjectRecord, UcsEntry, ViewEntry, VportEntry, VxEntry,
+};
+use crate::record::{CommonData, RecordStreams};
 
 use super::blocks::push_attr;
 use super::{
@@ -187,8 +191,9 @@ pub(crate) fn parse_layout(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload,
     let active_viewport_handle = Some(rec.read_handle()?);
     let _base_ucs = rec.read_handle()?;
     let _named_ucs = rec.read_handle()?;
+    let mut viewport_handles = Vec::with_capacity(num_viewports.min(64));
     for _ in 0..num_viewports {
-        let _vp = rec.read_handle()?;
+        viewport_handles.push(rec.read_handle()?);
     }
 
     // Store plot_rotation_mode in unused upper bits of flags when non-zero (1 or 3 swaps sheet W/H).
@@ -203,6 +208,7 @@ pub(crate) fn parse_layout(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload,
         plot_paper_units: Some(ps.plot_paper_unit),
         block_header_handle,
         active_viewport_handle,
+        viewport_handles,
     })))
 }
 
@@ -481,6 +487,23 @@ pub(crate) fn parse_vport(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
     })))
 }
 
+/// Parses a `VX_TABLE_RECORD` (`0x47`) entry used by older releases to name
+/// paper-space viewports (`"1"` marks the overall sheet frame).
+pub(crate) fn parse_vx(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
+    let common = read_common_table_flags(rec)?;
+    let flags = u8::try_from(common.dxf_flags()).unwrap_or(0);
+    let is_on = rec.data.read_b()?;
+    let viewport_raw = rec.read_handle()?;
+    let _prev_vx = rec.read_handle()?;
+    Ok(ObjectPayload::Vx(Box::new(VxEntry {
+        key: Some(ObjectKey::Handle(rec.common.handle())),
+        name: common.name,
+        flags,
+        is_on,
+        viewport_handle: (viewport_raw != 0).then_some(viewport_raw),
+    })))
+}
+
 /// Parses a `GEODATA` geographic reference object.
 pub(crate) fn parse_geodata(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
     let class_version = rec.data.read_bl()?;
@@ -576,6 +599,169 @@ pub(crate) fn parse_geodata(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload
     })))
 }
 
+/// Relative tolerance for comparing a viewport's paper-space rectangle against
+/// its model-space camera when identifying the overall sheet frame.
+const SHEET_FRAME_REL_TOL: f64 = 1.0e-6;
+
+fn approx_eq(a: f64, b: f64) -> bool {
+    a.is_finite()
+        && b.is_finite()
+        && (a - b).abs() <= SHEET_FRAME_REL_TOL * a.abs().max(b.abs()).max(1.0)
+}
+
+struct ViewportCamera {
+    view_target: [f64; 3],
+    view_dir: [f64; 3],
+    view_twist: f64,
+    view_size: f64,
+    view_center: [f64; 2],
+    perspective: bool,
+}
+
+/// Reads the camera parameters stored in `ACAD` / `MVIEW` extended data on a
+/// pre-`AC1015` `VIEWPORT` record.
+fn viewport_camera_from_mview_eed(
+    rec: &ObjectRecord,
+    version: DwgVersion,
+    codepage: u16,
+    app_names: &BTreeMap<u64, &str>,
+) -> Option<ViewportCamera> {
+    let eed = match &rec.common {
+        CommonData::Entity(e) => &e.eed,
+        CommonData::Object(o) => &o.eed,
+    };
+    for chunk in eed {
+        let app_h = chunk.app_handle.resolve(rec.handle);
+        if !app_names
+            .get(&app_h)
+            .is_some_and(|name| name.eq_ignore_ascii_case("ACAD"))
+        {
+            continue;
+        }
+        let items = eed_items(&chunk.bytes, version, codepage);
+        if items.len() < 13 {
+            continue;
+        }
+        let (
+            EedItem::String(marker),
+            EedItem::Control(0),
+            EedItem::Int16(_ver),
+            EedItem::Point(view_target),
+            EedItem::Point(view_dir),
+            EedItem::Real(view_twist),
+            EedItem::Real(view_size),
+            EedItem::Real(vcx),
+            EedItem::Real(vcy),
+            EedItem::Real(_lens_len),
+            EedItem::Real(_front_z),
+            EedItem::Real(_back_z),
+            EedItem::Int16(view_mode),
+        ) = (
+            &items[0], &items[1], &items[2], &items[3], &items[4], &items[5], &items[6], &items[7],
+            &items[8], &items[9], &items[10], &items[11], &items[12],
+        )
+        else {
+            continue;
+        };
+        if !marker.eq_ignore_ascii_case("MVIEW") {
+            continue;
+        }
+        return Some(ViewportCamera {
+            view_target: *view_target,
+            view_dir: *view_dir,
+            view_twist: *view_twist,
+            view_size: *view_size,
+            view_center: [*vcx, *vcy],
+            perspective: (*view_mode & 0x01) != 0,
+        });
+    }
+    None
+}
+
+/// Returns `true` when a viewport's camera matches the overall sheet frame
+/// when neither `LAYOUT.viewport_handles` nor `VX_TABLE_RECORD` covers the
+/// sheet.
+fn is_sheet_frame_camera(vp: &ViewportData, cam: &ViewportCamera, is_active_vp: bool) -> bool {
+    let centered = (approx_eq(cam.view_center[0], vp.center[0])
+        && approx_eq(cam.view_center[1], vp.center[1]))
+        || (is_active_vp && approx_eq(vp.center[0], 0.0) && approx_eq(vp.center[1], 0.0));
+    vp.height.is_finite()
+        && vp.height > 0.0
+        && approx_eq(cam.view_size, vp.height)
+        && centered
+        && approx_eq(cam.view_target[0], 0.0)
+        && approx_eq(cam.view_target[1], 0.0)
+        && approx_eq(cam.view_target[2], 0.0)
+        && approx_eq(cam.view_dir[0], 0.0)
+        && approx_eq(cam.view_dir[1], 0.0)
+        && approx_eq(cam.view_dir[2], 1.0)
+        && approx_eq(cam.view_twist, 0.0)
+        && !cam.perspective
+        && vp.clip_boundary.is_none()
+}
+
+/// Identifies at most one overall sheet-frame viewport for a paper-space
+/// layout:
+/// 1. First entry of `LAYOUT.viewport_handles` when that list is non-empty
+///    (`AC1018+`).
+/// 2. The viewport linked to a `VX_TABLE_RECORD` named `"1"` when any viewport
+///    on the sheet is referenced by the `VX` table (`AC1012`–`AC1015`).
+/// 3. The unique viewport whose camera (from the record on `AC1015+`, or from
+///    `ACAD` `MVIEW` extended data on earlier releases) matches the sheet
+///    frame when neither structure names the sheet's viewports.
+fn sheet_frame_viewport_handle(
+    layout: &LayoutEntry,
+    vps: &[(u64, &ViewportData)],
+    vx_by_viewport: &BTreeMap<u64, &VxEntry>,
+    vp_records: &BTreeMap<u64, &ObjectRecord>,
+    app_names: &BTreeMap<u64, &str>,
+    version: Option<DwgVersion>,
+    codepage: u16,
+) -> Option<u64> {
+    if !layout.viewport_handles.is_empty() {
+        return layout
+            .viewport_handles
+            .first()
+            .copied()
+            .filter(|&h| h != 0 && vps.iter().any(|&(vh, _)| vh == h));
+    }
+    if vps.iter().any(|&(vh, _)| vx_by_viewport.contains_key(&vh)) {
+        return vps
+            .iter()
+            .find(|&&(vh, _)| vx_by_viewport.get(&vh).is_some_and(|vx| vx.name == "1"))
+            .map(|&(vh, _)| vh);
+    }
+    let is_r2000_plus = version.is_some_and(DwgVersion::is_at_least_r2000);
+    let mut matched = None;
+    for &(vh, vp) in vps {
+        let cam = if is_r2000_plus {
+            Some(ViewportCamera {
+                view_target: vp.view_target,
+                view_dir: vp.view_dir,
+                view_twist: vp.view_twist,
+                view_size: vp.view_size,
+                view_center: vp.view_center,
+                perspective: (vp.status_flag & 0x01) != 0,
+            })
+        } else {
+            version.and_then(|ver| {
+                vp_records
+                    .get(&vh)
+                    .and_then(|rec| viewport_camera_from_mview_eed(rec, ver, codepage, app_names))
+            })
+        };
+        if let Some(cam) = cam {
+            if is_sheet_frame_camera(vp, &cam, layout.active_viewport_handle == Some(vh)) {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(vh);
+            }
+        }
+    }
+    matched
+}
+
 /// Computes orthonormal `(dir, x_dir, up)` camera vectors from `view_dir` and
 /// `twist` (radians). Returns `None` if `view_dir` is zero or non-finite.
 fn camera_basis(view_dir: [f64; 3], twist: f64) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
@@ -648,8 +834,11 @@ pub(crate) fn map_layouts_views_and_geo(
     let mut vp_frozen_override_count = 0_usize;
 
     // Group paper-space VIEWPORT entities by their owning block_header handle
-    // in block order (falling back to ascending handle order).
+    // in block order (falling back to ascending handle order), and collect
+    // APPID names and VX links for frame-viewport identification.
     let mut vps_by_block: BTreeMap<u64, Vec<(u64, &ViewportData)>> = BTreeMap::new();
+    let mut vp_records: BTreeMap<u64, &ObjectRecord> = BTreeMap::new();
+    let mut app_names: BTreeMap<u64, &str> = BTreeMap::new();
     for rec in &db.objects {
         if let Some(vp) = slice_payload::<ViewportData>(rec) {
             let owner = rec.common.owner().unwrap_or(0);
@@ -657,6 +846,28 @@ pub(crate) fn map_layouts_views_and_geo(
                 .entry(owner)
                 .or_default()
                 .push((rec.handle, vp));
+            vp_records.insert(rec.handle, rec);
+        } else if let ObjectPayload::AppId(app) = &rec.payload {
+            app_names.insert(rec.handle, app.name.as_str());
+        }
+    }
+    let mut vx_by_viewport: BTreeMap<u64, &VxEntry> = BTreeMap::new();
+    for &idx in &db.vxs {
+        let Some(rec) = db.objects.get(idx.index()) else {
+            continue;
+        };
+        let ObjectPayload::Vx(vx) = &rec.payload else {
+            continue;
+        };
+        if let Some(vp_h) = vx.viewport_handle.filter(|&h| h != 0) {
+            vx_by_viewport
+                .entry(vp_h)
+                .and_modify(|cur| {
+                    if cur.name != "1" && vx.name == "1" {
+                        *cur = vx;
+                    }
+                })
+                .or_insert(vx);
         }
     }
     let mut block_entity_pos: BTreeMap<(u64, u64), usize> = BTreeMap::new();
@@ -748,9 +959,19 @@ pub(crate) fn map_layouts_views_and_geo(
         let mut sheet_items = Vec::new();
         if let Some(bh) = layout.block_header_handle {
             if let Some(vps) = vps_by_block.remove(&bh) {
-                // Skip the first viewport in each paper-space layout block:
-                // viewport id 1 is the overall sheet frame, not a model view.
-                for (vp_h, vp) in vps.into_iter().skip(1) {
+                let frame_vp_handle = sheet_frame_viewport_handle(
+                    layout,
+                    &vps,
+                    &vx_by_viewport,
+                    &vp_records,
+                    &app_names,
+                    db.version,
+                    db.codepage,
+                );
+                for (vp_h, vp) in vps {
+                    if frame_vp_handle == Some(vp_h) {
+                        continue;
+                    }
                     let vp_key = db.object_key(vp_h);
                     let view_id = ids::drawing_view_id(vp_key);
                     targets.drawings.insert(vp_h, view_id.clone());

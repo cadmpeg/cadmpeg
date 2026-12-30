@@ -364,6 +364,7 @@ pub(crate) struct LayoutEntry {
     pub(crate) plot_paper_units: Option<u16>,
     pub(crate) block_header_handle: Option<u64>,
     pub(crate) active_viewport_handle: Option<u64>,
+    pub(crate) viewport_handles: Vec<u64>,
 }
 
 /// Dictionary object (`DICTIONARY` / `ACDBDICTIONARYWDFLT`).
@@ -919,6 +920,9 @@ fn estimate_record_bytes(record: &ObjectRecord) -> Result<u64, CodecError> {
                 &mut bytes,
                 cadmpeg_core::decode::u64_from_index(value.len()),
             )?;
+        }
+        ObjectPayload::Layout(l) => {
+            add_u64(&mut bytes, mul_u64(l.viewport_handles.len(), 8)?)?;
         }
         ObjectPayload::XRecord(xr) => {
             add_u64(

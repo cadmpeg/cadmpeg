@@ -2,17 +2,18 @@
 //! Generated designs whose Design stream stores appearance records beside the
 //! body-presentation record of the generated body.
 
+use super::lp_utf16;
 use super::protein_fixture::{generated_colored_instance_properties, GENERATED_COLOR};
 use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_ascii, lp_utf16};
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
+use cadmpeg_test_support::bytes::push_lp;
 
 const BODY: u64 = 985;
 const NODE_GUID: &str = "ABCD0000-1111-8222-A333-444444444444";
@@ -81,7 +82,7 @@ impl Design {
 
     fn register(&mut self, of: RecordType, entity: u64, entities: &'static [u64]) -> Vec<u8> {
         let mut header = Vec::new();
-        lp_ascii(&mut header, &(256 + self.types.len()).to_string());
+        push_lp(&mut header, (256 + self.types.len()).to_string());
         header.extend_from_slice(&entity.to_le_bytes());
         self.types
             .push((of.guid, of.base, of.version, "Body", entities));
@@ -251,7 +252,7 @@ impl FaceEntry {
         entry.push(1);
         entry.extend_from_slice(&self.target.to_le_bytes());
         if let Some(type_guid) = self.type_guid {
-            lp_ascii(&mut entry, type_guid);
+            push_lp(&mut entry, type_guid);
         }
         entry.extend_from_slice(&[0, 0, self.form]);
         lp_utf16(&mut entry, self.visual);

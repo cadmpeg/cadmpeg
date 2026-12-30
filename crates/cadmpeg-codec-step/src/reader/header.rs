@@ -76,9 +76,17 @@ pub(super) fn add_source_attributes(
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let mut add = |key: String, bytes: &[u8]| {
-        let (Ok(text), Some(key)) = (exchange.decode_string(bytes), NonBlankString::new(key))
-        else {
+        let Some(key) = NonBlankString::new(key) else {
             return;
+        };
+        let text = match exchange.decode_string(bytes) {
+            Ok(text) => text,
+            Err(error) => {
+                losses.push(StepLossCode::MetadataStringInvalid.note(format!(
+                    "STEP header attribute {key} has an invalid string: {error}"
+                )));
+                return;
+            }
         };
         if insert_attribute_text(attributes, key.clone(), &text) {
             losses.push(controls_omitted("header", &key));
@@ -129,10 +137,9 @@ pub(super) fn add_protocol_attributes(
             .into_iter()
             .enumerate()
         {
-            let value = match record.parameter(position) {
-                Some(Value::String(bytes)) => exchange.decode_string(bytes).ok(),
-                _ => None,
-            };
+            let value = record
+                .parameter(position)
+                .and_then(|value| super::decode_metadata_text(exchange, value, losses, id, field));
             if let Some(value) = value {
                 fields.push((field, value));
             } else {
@@ -152,7 +159,20 @@ pub(super) fn add_protocol_attributes(
             _ => None,
         };
         let context = application.and_then(|id| exchange.records().get(id));
-        let application_name = context.and_then(|context| application_context(exchange, context));
+        let application_name = context.and_then(|context| {
+            if context.simple_name() == Some("APPLICATION_CONTEXT") {
+                if let [value] = context.parameters() {
+                    return super::decode_metadata_text(
+                        exchange,
+                        value,
+                        losses,
+                        application?,
+                        "application_context.application",
+                    );
+                }
+            }
+            None
+        });
         if let Some(application_name) = application_name {
             fields.push(("application_context.application", application_name));
         } else {

@@ -13,10 +13,11 @@ use serde_json::{Map, Value};
 use crate::design::configurations::{
     CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
 };
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
+use crate::test_support::{indexed_header, lp_utf16};
 use crate::F3dCodec;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) fn unsourced(ir: &CadIr) -> CadIr {
     let mut ir = ir.clone();
@@ -214,7 +215,7 @@ pub(crate) fn root_record(
     let mut record = Vec::new();
     indexed_header(&mut record, class_tag, record_index);
     record.extend_from_slice(&0u32.to_le_bytes());
-    lp_ascii(&mut record, "DesignConfigurationRoot");
+    push_lp(&mut record, "DesignConfigurationRoot");
     record.extend_from_slice(&[0; 11]);
     record.extend_from_slice(&1u32.to_le_bytes());
     lp_utf16(&mut record, table_id);

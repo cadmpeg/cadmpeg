@@ -58,7 +58,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
     let mut bytes = scope();
     let mut typed = reference(41);
     let mut guid = Vec::new();
-    crate::test_support::lp_ascii(&mut guid, "abcdefab-cdef-abcd-efab-cdefabcdefab");
+    cadmpeg_test_support::bytes::push_lp(&mut guid, "abcdefab-cdef-abcd-efab-cdefabcdefab");
     typed.splice(9..9, guid);
     bytes.splice(25..36, typed);
     for length in 26..76 {

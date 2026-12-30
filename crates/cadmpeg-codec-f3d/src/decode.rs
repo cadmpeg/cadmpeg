@@ -1764,6 +1764,7 @@ impl FinalizePath {
         &self,
         bodies: &[cadmpeg_ir::topology::Body],
         has_pending_body_source: bool,
+        scan: &ContainerScan<'_>,
     ) -> Option<std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>> {
         match self {
             Self::Geometry(_) => Some(
@@ -1773,7 +1774,11 @@ impl FinalizePath {
                     .map(|body| body.id.clone())
                     .collect(),
             ),
-            Self::Bodyless(inputs) if inputs.model_body_maps_empty && !has_pending_body_source => {
+            Self::Bodyless(inputs)
+                if !has_pending_body_source
+                    && (inputs.model_body_maps_empty
+                        || bodies.is_empty() && container::brep_entries(scan).next().is_none()) =>
+            {
                 Some(std::collections::BTreeSet::new())
             }
             Self::Bodyless(_) => None,
@@ -2555,6 +2560,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.geometry.bodies,
             declares_current_body(&prereqs.design_body_bindings, &prereqs.design_body_members)
                 || container::text_brep_names(scan).next().is_some(),
+            scan,
         );
         let hidden_bodies = self
             .native
@@ -4879,22 +4885,6 @@ pub(crate) fn preserve_source_image_with_ctx(
         shared,
         Vec::new(),
     )
-}
-
-pub(crate) fn document_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::document_digest::document_local_sha256(
-            ctx,
-            ir,
-            ir.source.as_ref(),
-            "f3d",
-            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
-        )
-    })
 }
 
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {

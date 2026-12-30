@@ -22,7 +22,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, SurfaceId, VertexId,
+    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
@@ -432,6 +432,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     if left_out.faces.is_empty() {
         return OpaqueOmission::default();
     }
+    let mut used: BTreeSet<ShellId> = model.shells.iter().map(|shell| shell.id.clone()).collect();
     ShellArenas {
         faces: &mut model.faces,
         loops: &model.loops,
@@ -443,11 +444,15 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     .split_shells(
         Join::EdgeOrVertex,
         |shell| left_out.opened_shells.contains(&shell.id),
-        |shell, ordinal, _| {
+        |shell, mut ordinal, _| loop {
             let tail = IdentityKeyTail::empty()
                 .dash(cadmpeg_ir::identity_key!("component"))
                 .dash(ordinal);
-            Identity::from(shell).with_key_tail(&tail).into()
+            let id = ShellId::from(Identity::from(shell).with_key_tail(&tail));
+            if used.insert(id.clone()) {
+                break id;
+            }
+            ordinal += 1;
         },
     );
     let mut sheet_bodies = Vec::new();
@@ -537,4 +542,49 @@ fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item =
         .flat_map(|coedge| &coedge.pcurves)
         .chain(loops.iter().flat_map(Loop::vertex_pcurves))
         .map(|use_| &use_.pcurve)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_shell_id_skips_existing_component_shell() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let shell_id = ir.geometry.shells[0].id.clone();
+        let region_id = ir.geometry.shells[0].region.clone();
+        let colliding = ShellId::from(
+            Identity::from(&shell_id).with_key_tail(
+                &IdentityKeyTail::empty()
+                    .dash(cadmpeg_ir::identity_key!("component"))
+                    .dash(1usize),
+            ),
+        );
+        ir.geometry
+            .shells
+            .push(Shell::new(colliding.clone(), region_id));
+        ir.geometry.regions[0].push_shell(colliding);
+
+        // Two opposite faces share no edge or vertex; omitting the remaining four splits the shell.
+        let keep = [
+            ir.geometry.faces[0].id.clone(),
+            ir.geometry.faces[1].id.clone(),
+        ];
+        let omitted_surfaces: BTreeSet<SurfaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| !keep.contains(&face.id))
+            .map(|face| face.surface.clone())
+            .collect();
+        omit_faces(&mut ir, &omitted_surfaces);
+
+        let ids: Vec<&str> = ir.geometry.shells.iter().map(|s| s.id.as_str()).collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(
+            ids.len(),
+            unique.len(),
+            "duplicate shell IDs emitted: {ids:?}"
+        );
+    }
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A `Combine` scope in the operand-list prologue, with its operand records.
 
-use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference};
+use super::{indexed_header, lp_utf16, push_marked_reference};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const SCOPE: u32 = 400;
 pub(crate) const TARGET: u32 = 411;
@@ -42,8 +43,8 @@ fn push_operand(bytes: &mut Vec<u8>, selection: u32, identity: Option<u64>) {
     bytes.push(u8::from(identity.is_some()));
     if let Some(identity) = identity {
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        lp_ascii(bytes, "DcFeatureOperationIdFlag");
-        lp_ascii(bytes, "IntrinsicMetaTypeuint64");
+        push_lp(bytes, "DcFeatureOperationIdFlag");
+        push_lp(bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&identity.to_le_bytes());
     }
     push_list(bytes, &[selection]);

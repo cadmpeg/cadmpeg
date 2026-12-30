@@ -424,11 +424,3 @@ pub(super) fn reversed_curve_ids(
     reversed.retain(|curve| !forward.contains(curve));
     reversed
 }
-
-pub(super) fn unique_knot_count(knots: &[f64]) -> usize {
-    knots
-        .iter()
-        .enumerate()
-        .filter(|(index, value)| *index == 0 || knots[*index - 1] != **value)
-        .count()
-}

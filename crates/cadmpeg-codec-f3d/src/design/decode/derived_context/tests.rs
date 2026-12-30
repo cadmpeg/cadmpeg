@@ -11,12 +11,13 @@ use crate::layout::indexed_design_record_header;
 use crate::loss::F3dLossCode;
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
     DesignDerivedListed, DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_lp;
 
 const RECORD: u32 = 470;
 /// The entity that the type table lists for `RECORD`.
@@ -78,7 +79,7 @@ impl Frame {
             self.fixed(&[1]);
             self.bytes
                 .extend_from_slice(&u64::from(target).to_le_bytes());
-            lp_ascii(&mut self.bytes, UNKEPT);
+            push_lp(&mut self.bytes, UNKEPT);
             self.fixed(&[0; 2]);
             return;
         }
@@ -91,7 +92,7 @@ impl Frame {
         self.fixed(&[1]);
         self.bytes.extend_from_slice(&record.to_le_bytes());
         if self.inline {
-            lp_ascii(&mut self.bytes, type_guid);
+            push_lp(&mut self.bytes, type_guid);
         }
         self.fixed(&[1]);
         if form == DerivedContextForm::Urn {
@@ -103,7 +104,7 @@ impl Frame {
         }
         self.fixed(&[0]);
         if !self.inline {
-            lp_ascii(&mut self.bytes, type_guid);
+            push_lp(&mut self.bytes, type_guid);
         }
         if form == DerivedContextForm::Urn {
             self.text(UNKEPT);
@@ -442,7 +443,7 @@ fn a_reference_of_a_record_can_store_the_type_of_its_target() {
     let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let mut typed = [&[1], &482u64.to_le_bytes()[..]].concat();
     let plain = [&typed[..], &[0; 2]].concat();
-    lp_ascii(&mut typed, BODY_TYPE);
+    push_lp(&mut typed, BODY_TYPE);
     typed.extend_from_slice(&[0; 2]);
     let changed = replaced(&bytes, &plain, &typed, &[0]);
     assert!(parse(&changed, RECORD, DerivedContextForm::Key).is_some());
@@ -991,7 +992,7 @@ fn a_result_of_an_external_derive_with_an_inline_type_leaves_the_record_unread()
     let bytes = operation(Inserted::Body(490, (855, true)), [0; 4], LIST_TYPES).bytes;
     let mut typed = reference(600);
     typed.truncate(9);
-    lp_ascii(&mut typed, BODY_TYPE);
+    push_lp(&mut typed, BODY_TYPE);
     typed.extend_from_slice(&[0; 2]);
     let typed = respelled(&bytes, &reference(600), &typed);
     assert!(parse_operation(&bytes, RECORD).is_some());
@@ -1318,7 +1319,7 @@ fn an_older_external_derive_off_its_grammar_stays_unread() {
 /// `bytes` with the reference at `at` in the other form.
 fn with_other_form(bytes: &[u8], at: usize) -> Vec<u8> {
     let mut type_guid = Vec::new();
-    lp_ascii(&mut type_guid, UNKEPT);
+    push_lp(&mut type_guid, UNKEPT);
     let after = at + 9;
     let mut out = bytes.to_vec();
     if out[after..].starts_with(&type_guid) {

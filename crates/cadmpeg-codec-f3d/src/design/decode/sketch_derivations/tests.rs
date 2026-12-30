@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
+use crate::test_support::{indexed_header, push_marked_reference};
+use cadmpeg_test_support::bytes::push_lp;
 
 fn reference(bytes: &mut Vec<u8>, target: u32, guid: &str, typed: bool) {
     if typed {
         bytes.push(1);
         bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        lp_ascii(bytes, guid);
+        push_lp(bytes, guid);
         bytes.extend_from_slice(&[0; 2]);
     } else {
         push_marked_reference(bytes, target);
