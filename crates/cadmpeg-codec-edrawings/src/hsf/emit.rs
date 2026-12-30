@@ -83,6 +83,7 @@ struct Totals {
     t_junction_splits: usize,
     crack_merged_points: usize,
     fine_weld_bodies: usize,
+    nesting_budget_exhausted_bodies: usize,
     reversed_bodies: Vec<String>,
     reversed_components: usize,
 }
@@ -1174,6 +1175,11 @@ pub(super) fn emit(
                     usize::from(summary.fine_weld),
                     "fine weld body total overflow",
                 )?;
+                bump_by(
+                    &mut totals.nesting_budget_exhausted_bodies,
+                    usize::from(summary.nesting_budget_exhausted > 0),
+                    "exhausted nesting body total overflow",
+                )?;
                 if summary.reversed {
                     totals.reversed_bodies.push(name.clone());
                     bump_by(
@@ -1377,6 +1383,12 @@ pub(super) fn emit(
         clauses.push(format!(
             "{} bodies welded finer to keep features as thin as the weld tolerance",
             totals.fine_weld_bodies
+        ));
+    }
+    if totals.nesting_budget_exhausted_bodies > 0 {
+        clauses.push(format!(
+            "{} bodies hit the nesting ray-test budget; remaining shells were left unnested",
+            totals.nesting_budget_exhausted_bodies
         ));
     }
     let repairs = if clauses.is_empty() {

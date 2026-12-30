@@ -41,6 +41,9 @@ use crate::parse::{
 };
 use crate::units::{self, UnitFactors};
 
+// resource-cap: MAX_COMPLEX_PROP_DEPTH = 1
+const MAX_COMPLEX_PROP_DEPTH: usize = 16;
+
 #[derive(Debug, Clone)]
 struct StyleInfo {
     style_id: u64,
@@ -54,7 +57,16 @@ struct MaterialInfo {
     category: Option<String>,
     layers: Vec<String>,
     constituents: Vec<String>,
+    profiles: Vec<String>,
     style: Option<StyleInfo>,
+}
+
+#[derive(Debug, Default)]
+struct VoidFillLinks {
+    voided_by: BTreeMap<u64, BTreeSet<u64>>,
+    voids_element: BTreeMap<u64, BTreeSet<u64>>,
+    filled_by: BTreeMap<u64, BTreeSet<u64>>,
+    fills_opening: BTreeMap<u64, BTreeSet<u64>>,
 }
 
 /// Projects `graph` into a finalized `CadIr` document.
@@ -113,10 +125,11 @@ pub(crate) fn project_to_ir(
         }
     }
 
-    // 4. Index styles, material styles, types, property sets, and materials.
+    // 4. Index styles, material styles, types, property sets, materials, and void/fill links.
     let style_by_geom_item = index_styled_items(graph, direct, losses);
     let material_style_by_mat = index_material_styles(graph, &style_by_geom_item, direct, losses);
     let (types_by_obj, psets_by_obj, material_by_obj) = index_semantic_relations(graph, losses);
+    let void_fill = index_void_fill_relations(graph);
 
     // 5. Compute world placement transforms for all nodes.
     let mut placements = PlacementResolver::new(graph, unit_factors.length_to_mm);
@@ -196,6 +209,7 @@ pub(crate) fn project_to_ir(
             graph,
             units: &unit_factors,
             psets_by_obj: &psets_by_obj,
+            void_fill: &void_fill,
             direct,
             def_id: &def_id,
             def_key: &def_key,
@@ -214,6 +228,7 @@ pub(crate) fn project_to_ir(
             let mut rep_state = RepDecodeState {
                 graph,
                 length_to_mm: unit_factors.length_to_mm,
+                angle_to_rad: unit_factors.angle_to_rad,
                 visiting_maps: BTreeSet::new(),
                 losses,
                 unsupported_counts: &mut unsupported_geom,
@@ -322,6 +337,7 @@ pub(crate) fn project_to_ir(
                 let mut rep_state = RepDecodeState {
                     graph,
                     length_to_mm: unit_factors.length_to_mm,
+                    angle_to_rad: unit_factors.angle_to_rad,
                     visiting_maps,
                     losses,
                     unsupported_counts: &mut unsupported_geom,
@@ -1154,6 +1170,50 @@ fn decode_material_info(
             }
             Some(info)
         }
+        "IFCMATERIALPROFILESETUSAGE" => {
+            let set_id = rec.ref_arg(0)?;
+            let mut inner =
+                decode_material_info(graph, set_id, material_style_by_mat, direct, losses)?;
+            if inner.style.is_none() {
+                inner.style = info.style;
+            }
+            Some(inner)
+        }
+        "IFCMATERIALPROFILESET" => {
+            info.name = rec.string_arg(0, direct, losses);
+            if let Some(prof_refs) = rec.list_arg(2) {
+                for pref in prof_refs {
+                    let Some(pid) = pref.as_ref_id() else {
+                        continue;
+                    };
+                    if let Some(entry) = format_material_profile(
+                        graph,
+                        pid,
+                        material_style_by_mat,
+                        &mut info.style,
+                        direct,
+                        losses,
+                    ) {
+                        info.profiles.push(entry);
+                    }
+                }
+            }
+            Some(info)
+        }
+        "IFCMATERIALPROFILE" => {
+            info.name = rec.string_arg(0, direct, losses);
+            if let Some(entry) = format_material_profile(
+                graph,
+                mat_id,
+                material_style_by_mat,
+                &mut info.style,
+                direct,
+                losses,
+            ) {
+                info.profiles.push(entry);
+            }
+            Some(info)
+        }
         other => {
             losses.push(IfcLossCode::MaterialUnsupported.note(format!(
                 "unsupported material association entity {other} #{mat_id}"
@@ -1163,10 +1223,93 @@ fn decode_material_info(
     }
 }
 
+fn format_material_profile(
+    graph: &EntityGraph,
+    prof_id: u64,
+    material_style_by_mat: &BTreeMap<u64, StyleInfo>,
+    style_slot: &mut Option<StyleInfo>,
+    direct: DirectText,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let mp = graph.get(prof_id)?;
+    if mp.type_name != "IFCMATERIALPROFILE" {
+        return None;
+    }
+    let mp_name = mp.string_arg(0, direct, losses);
+    let mat_name = mp.ref_arg(2).and_then(|mid| {
+        if style_slot.is_none() {
+            *style_slot = material_style_by_mat.get(&mid).cloned();
+        }
+        graph.get(mid).and_then(|m| m.string_arg(0, direct, losses))
+    });
+    let prof_label = mp.ref_arg(3).and_then(|pid| {
+        let p = graph.get(pid)?;
+        p.string_arg(1, direct, losses)
+            .or_else(|| Some(p.type_name.clone()))
+    });
+    match (mp_name, mat_name, prof_label) {
+        (Some(n), Some(m), Some(p)) => Some(format!("{n}={m} ({p})")),
+        (Some(n), Some(m), None) => Some(format!("{n}={m}")),
+        (None, Some(m), Some(p)) => Some(format!("{m} ({p})")),
+        (Some(n), None, Some(p)) => Some(format!("{n} ({p})")),
+        (Some(n), None, None) => Some(n),
+        (None, Some(m), None) => Some(m),
+        (None, None, Some(p)) => Some(p),
+        (None, None, None) => None,
+    }
+}
+
+fn index_void_fill_relations(graph: &EntityGraph) -> VoidFillLinks {
+    let mut links = VoidFillLinks::default();
+    for &rel_id in graph.ids_of_type("IFCRELVOIDSELEMENT") {
+        let Some(rel) = graph.get(rel_id) else {
+            continue;
+        };
+        if let (Some(elem_id), Some(opening_id)) = (rel.ref_arg(4), rel.ref_arg(5)) {
+            links
+                .voided_by
+                .entry(elem_id)
+                .or_default()
+                .insert(opening_id);
+            links
+                .voids_element
+                .entry(opening_id)
+                .or_default()
+                .insert(elem_id);
+        }
+    }
+    for &rel_id in graph.ids_of_type("IFCRELFILLSELEMENT") {
+        let Some(rel) = graph.get(rel_id) else {
+            continue;
+        };
+        if let (Some(opening_id), Some(fill_id)) = (rel.ref_arg(4), rel.ref_arg(5)) {
+            links
+                .filled_by
+                .entry(opening_id)
+                .or_default()
+                .insert(fill_id);
+            links
+                .fills_opening
+                .entry(fill_id)
+                .or_default()
+                .insert(opening_id);
+        }
+    }
+    links
+}
+
+fn format_ref_set(ids: &BTreeSet<u64>) -> String {
+    ids.iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 struct AttrContext<'a> {
     graph: &'a EntityGraph,
     units: &'a UnitFactors,
     psets_by_obj: &'a BTreeMap<u64, Vec<u64>>,
+    void_fill: &'a VoidFillLinks,
     direct: DirectText,
     def_id: &'a ProductDefinitionId,
     def_key: &'a str,
@@ -1272,6 +1415,38 @@ fn emit_entity_attributes(
                 AttributeValue::String(mat.constituents.join("; ")),
             );
         }
+        if !mat.profiles.is_empty() {
+            attrs.insert(
+                "ifc.material.profiles".to_owned(),
+                AttributeValue::String(mat.profiles.join("; ")),
+            );
+        }
+    }
+
+    // Void and fill relationship metadata.
+    if let Some(ids) = ctx.void_fill.voided_by.get(&rec.id) {
+        attrs.insert(
+            "ifc.voided_by".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.voids_element.get(&rec.id) {
+        attrs.insert(
+            "ifc.voids_element".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.filled_by.get(&rec.id) {
+        attrs.insert(
+            "ifc.filled_by".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.fills_opening.get(&rec.id) {
+        attrs.insert(
+            "ifc.fills_opening".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
     }
 
     for (seq, (name, value)) in attrs.into_iter().enumerate() {
@@ -1307,25 +1482,20 @@ fn collect_property_definition(
             let Some(props) = pdef.list_arg(4) else {
                 return;
             };
+            let mut visiting = BTreeSet::new();
+            let mut prop_ctx = PropCtx {
+                graph,
+                units,
+                direct,
+                visiting: &mut visiting,
+                out,
+                losses,
+            };
             for prop_val in props {
                 let Some(prop_id) = prop_val.as_ref_id() else {
                     continue;
                 };
-                let Some(prop) = graph.get(prop_id) else {
-                    continue;
-                };
-                if prop.type_name != "IFCPROPERTYSINGLEVALUE" {
-                    continue;
-                }
-                let Some(prop_name) = prop.string_arg(0, direct, losses) else {
-                    continue;
-                };
-                let Some(nominal) = prop.arg(2) else {
-                    continue;
-                };
-                if let Some(val) = decode_property_value(nominal, units, direct, losses) {
-                    out.insert(format!("{set_name}.{prop_name}"), val);
-                }
+                collect_property_item(&mut prop_ctx, prop_id, &set_name, 0);
             }
         }
         "IFCELEMENTQUANTITY" => {
@@ -1345,19 +1515,23 @@ fn collect_property_definition(
                 let Some(raw) = q.number_arg(3) else {
                     continue;
                 };
+                let q_units = units.with_override(graph, q.ref_arg(2), direct);
                 let val = match q.type_name.as_str() {
                     "IFCQUANTITYLENGTH" => {
-                        AttributeValue::quantity(raw * units.length_to_mm, Quantity::LENGTH)
+                        AttributeValue::quantity(raw * q_units.length_to_mm, Quantity::LENGTH)
                     }
                     "IFCQUANTITYAREA" => {
-                        AttributeValue::quantity(raw * units.area_to_mm2, Quantity::AREA)
+                        AttributeValue::quantity(raw * q_units.area_to_mm2, Quantity::AREA)
                     }
                     "IFCQUANTITYVOLUME" => AttributeValue::quantity(
-                        raw * units.volume_to_mm3,
+                        raw * q_units.volume_to_mm3,
                         Quantity::of(3, 0, 0, 0),
                     ),
                     "IFCQUANTITYWEIGHT" => {
-                        AttributeValue::quantity(raw * units.mass_to_kg, Quantity::of(0, 1, 0, 0))
+                        AttributeValue::quantity(raw * q_units.mass_to_kg, Quantity::of(0, 1, 0, 0))
+                    }
+                    "IFCQUANTITYTIME" => {
+                        AttributeValue::quantity(raw * q_units.time_to_s, Quantity::of(0, 0, 0, 1))
                     }
                     "IFCQUANTITYCOUNT" => q
                         .arg(3)
@@ -1372,6 +1546,154 @@ fn collect_property_definition(
             }
         }
         _ => {}
+    }
+}
+
+struct PropCtx<'a> {
+    graph: &'a EntityGraph,
+    units: &'a UnitFactors,
+    direct: DirectText,
+    visiting: &'a mut BTreeSet<u64>,
+    out: &'a mut BTreeMap<String, AttributeValue>,
+    losses: &'a mut Vec<LossNote>,
+}
+
+fn collect_property_item(ctx: &mut PropCtx<'_>, prop_id: u64, prefix: &str, depth: usize) {
+    let graph = ctx.graph;
+    let units = ctx.units;
+    let direct = ctx.direct;
+    if depth >= MAX_COMPLEX_PROP_DEPTH || !ctx.visiting.insert(prop_id) {
+        return;
+    }
+    let Some(prop) = graph.get(prop_id) else {
+        ctx.visiting.remove(&prop_id);
+        return;
+    };
+    let Some(prop_name) = prop.string_arg(0, direct, ctx.losses) else {
+        ctx.visiting.remove(&prop_id);
+        return;
+    };
+    let key = format!("{prefix}.{prop_name}");
+    match prop.type_name.as_str() {
+        "IFCPROPERTYSINGLEVALUE" => {
+            if let Some(nominal) = prop.arg(2) {
+                let eff_units = units.with_override(graph, prop.ref_arg(3), direct);
+                if let Some(val) = decode_property_value(nominal, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(key, val);
+                }
+            }
+        }
+        "IFCPROPERTYENUMERATEDVALUE" => {
+            if let Some(items) = prop.list_arg(2) {
+                let decoded: Vec<AttributeValue> = items
+                    .iter()
+                    .filter_map(|v| decode_property_value(v, units, direct, ctx.losses))
+                    .collect();
+                if decoded.len() == 1 {
+                    if let Some(only) = decoded.into_iter().next() {
+                        ctx.out.insert(key, only);
+                    }
+                } else if !decoded.is_empty() {
+                    let joined = decoded
+                        .iter()
+                        .map(format_attr_value)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ctx.out.insert(key, AttributeValue::String(joined));
+                }
+            }
+        }
+        "IFCPROPERTYLISTVALUE" => {
+            if let Some(items) = prop.list_arg(2) {
+                let eff_units = units.with_override(graph, prop.ref_arg(3), direct);
+                let decoded: Vec<AttributeValue> = items
+                    .iter()
+                    .filter_map(|v| decode_property_value(v, &eff_units, direct, ctx.losses))
+                    .collect();
+                if decoded.len() == 1 {
+                    if let Some(only) = decoded.into_iter().next() {
+                        ctx.out.insert(key, only);
+                    }
+                } else if !decoded.is_empty() {
+                    let joined = decoded
+                        .iter()
+                        .map(format_attr_value)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ctx.out.insert(key, AttributeValue::String(joined));
+                }
+            }
+        }
+        "IFCPROPERTYBOUNDEDVALUE" => {
+            let eff_units = units.with_override(graph, prop.ref_arg(4), direct);
+            if let Some(upper) = prop.arg(2) {
+                if let Some(val) = decode_property_value(upper, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.UpperBound"), val);
+                }
+            }
+            if let Some(lower) = prop.arg(3) {
+                if let Some(val) = decode_property_value(lower, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.LowerBound"), val);
+                }
+            }
+            if let Some(setpoint) = prop.arg(5) {
+                if let Some(val) = decode_property_value(setpoint, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.SetPoint"), val);
+                }
+            }
+        }
+        "IFCPROPERTYTABLEVALUE" => {
+            let def_units = units.with_override(graph, prop.ref_arg(5), direct);
+            let val_units = units.with_override(graph, prop.ref_arg(6), direct);
+            let defining = prop.list_arg(2).unwrap_or(&[]);
+            let defined = prop.list_arg(3).unwrap_or(&[]);
+            let count = defining.len().max(defined.len());
+            let mut pairs = Vec::new();
+            for i in 0..count {
+                let k_str = defining
+                    .get(i)
+                    .and_then(|v| decode_property_value(v, &def_units, direct, ctx.losses))
+                    .map(|v| format_attr_value(&v));
+                let v_str = defined
+                    .get(i)
+                    .and_then(|v| decode_property_value(v, &val_units, direct, ctx.losses))
+                    .map(|v| format_attr_value(&v));
+                match (k_str, v_str) {
+                    (Some(k), Some(v)) => pairs.push(format!("{k}={v}")),
+                    (Some(k), None) => pairs.push(k),
+                    (None, Some(v)) => pairs.push(v),
+                    (None, None) => {}
+                }
+            }
+            if !pairs.is_empty() {
+                ctx.out
+                    .insert(key, AttributeValue::String(pairs.join("; ")));
+            }
+        }
+        "IFCCOMPLEXPROPERTY" => {
+            if let Some(children) = prop.list_arg(3) {
+                if let Some(next_depth) = depth.checked_add(1) {
+                    for child in children {
+                        if let Some(child_id) = child.as_ref_id() {
+                            collect_property_item(ctx, child_id, &key, next_depth);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    ctx.visiting.remove(&prop_id);
+}
+
+fn format_attr_value(val: &AttributeValue) -> String {
+    match val {
+        AttributeValue::String(s) | AttributeValue::Reference(s) => s.clone(),
+        AttributeValue::Boolean(b) => b.to_string(),
+        AttributeValue::Integer(i) => i.to_string(),
+        AttributeValue::Float(f) => format!("{}", f.get()),
+        AttributeValue::Quantity { value, .. } => format!("{}", value.get()),
+        _ => format!("{val:?}"),
     }
 }
 
@@ -1418,6 +1740,9 @@ fn decode_property_value(
                 }
                 "IFCPLANEANGLEMEASURE" | "IFCPOSITIVEPLANEANGLEMEASURE" => {
                     return AttributeValue::quantity(r * units.angle_to_rad, Quantity::ANGLE);
+                }
+                "IFCTIMEMEASURE" => {
+                    return AttributeValue::quantity(r * units.time_to_s, Quantity::of(0, 0, 0, 1));
                 }
                 _ => *r,
             };

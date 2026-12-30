@@ -39,6 +39,16 @@ pub fn utf16le_lossy(bytes: &[u8]) -> String {
     lossy(utf16le_units(bytes))
 }
 
+/// The UTF-16LE text of `bytes`, and whether decoding replaced an odd trailing
+/// byte or an unpaired surrogate with U+FFFD.
+#[must_use]
+pub fn utf16le_checked(bytes: &[u8]) -> (String, bool) {
+    match utf16le(bytes) {
+        Some(text) => (text, false),
+        None => (utf16le_lossy(bytes), true),
+    }
+}
+
 /// Decodes `units` UTF-16LE code units, rejecting unpaired surrogates.
 pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String, CodecError> {
     strict(counted_units(bytes, units, trim_nul)?)
@@ -82,6 +92,18 @@ mod tests {
         assert_eq!(super::utf16le(&text[..5]), None);
         assert_eq!(super::utf16le(&text[..4]), None);
         assert_eq!(super::utf16le_lossy(&text[..5]), "A\u{fffd}");
+        assert_eq!(
+            super::utf16le_checked(&text),
+            ("A\u{1f600}".to_owned(), false)
+        );
+        assert_eq!(
+            super::utf16le_checked(&text[..5]),
+            ("A\u{fffd}".to_owned(), true)
+        );
+        assert_eq!(
+            super::utf16le_checked(&text[..4]),
+            ("A\u{fffd}".to_owned(), true)
+        );
     }
 
     #[test]

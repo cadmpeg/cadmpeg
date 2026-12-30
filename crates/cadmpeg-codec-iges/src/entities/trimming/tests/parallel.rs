@@ -59,11 +59,7 @@ fn trimmed_parallel_staging_matches_serial_and_refuses_deterministically() {
 
     let full = decode(bytes.clone());
     assert_eq!(full.ir().geometry.faces.len(), face_count);
-    assert!(
-        full.report().losses.is_empty(),
-        "{:#?}",
-        full.report().losses
-    );
+    crate::test_support::assert_lossless(&full);
 
     let limited = crate::reader::decode_with_test_limits(
         &bytes,

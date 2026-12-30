@@ -292,7 +292,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
         &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
     );
     let mut recovery = Recovery::default();
-    recovery.budget.bytes = 1024;
+    recovery.budget.bytes = cadmpeg_core::decode::WorkBudget::new(1024);
     assert_eq!(
         exterior_region(
             "synthetic:model:sketch#frame",
@@ -303,12 +303,12 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
         .unwrap_err(),
         BUDGET_LOSS
     );
-    assert_eq!(recovery.budget.bytes, 0);
-    assert!(recovery.budget.output > 0);
+    assert_eq!(recovery.budget.bytes.remaining(), 0);
+    assert!(recovery.budget.output.remaining() > 0);
     assert_eq!(recovery.check().unwrap_err(), BUDGET_LOSS);
-    let work = recovery.budget.work;
+    let work = recovery.budget.work.remaining();
     assert_eq!(recovery.budget.work(1).unwrap_err(), BUDGET_LOSS);
-    assert_eq!(recovery.budget.work, work);
+    assert_eq!(recovery.budget.work.remaining(), work);
 }
 
 #[test]
@@ -321,9 +321,9 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         );
         let mut recovery = Recovery::default();
         if output_limited {
-            recovery.budget.output = 10;
+            recovery.budget.output = cadmpeg_core::decode::WorkBudget::new(10);
         } else {
-            recovery.budget.work = 200;
+            recovery.budget.work = cadmpeg_core::decode::WorkBudget::new(200);
         }
         exterior_region(
             "synthetic:model:sketch#frame",
@@ -332,7 +332,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
             &mut recovery,
         )
         .unwrap();
-        let after_first = recovery.budget.work;
+        let after_first = recovery.budget.work.remaining();
         exterior_region(
             "synthetic:model:sketch#frame",
             std::slice::from_ref(&witness),
@@ -345,11 +345,11 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
             eprintln!(
                 "Cached recovery: first {} work units, next {} work units",
                 200 - after_first,
-                after_first - recovery.budget.work
+                after_first - recovery.budget.work.remaining()
             );
         }
         if !output_limited {
-            assert!(after_first - recovery.budget.work < 200 - after_first);
+            assert!(after_first - recovery.budget.work.remaining() < 200 - after_first);
         }
         let mut refused = false;
         for _ in 0..20 {
