@@ -56,7 +56,7 @@ use feature_projection::{
     NewBodyEvidence, ProjectionArenas,
 };
 
-pub(super) fn index_last_by_id<'a, T>(
+pub(in crate::native) fn index_last_by_id<'a, T>(
     items: &'a [T],
     id: impl Fn(&'a T) -> &'a str,
 ) -> BTreeMap<&'a str, &'a T> {
@@ -129,6 +129,10 @@ fn attach_container_payloads(
             continue;
         }
         let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container stream '{}' has no readable payload.",
+                entry.name
+            )));
             continue;
         };
         let id: UnknownId = IdScope::native(cadmpeg_ir::identity_component!("container-entry"))
@@ -532,6 +536,7 @@ fn attach_records(
     for message in &model.om.part_attributes_skipped {
         losses.push(Cause::Unreadable.note(message.clone()));
     }
+    losses.extend(model.om.unresolved_losses.iter().cloned());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let has_material_textures = scan
         .container
@@ -743,9 +748,18 @@ pub(super) fn attach_rm_appearances(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (source_bindings, conflicts) = resolve_rm_source_color_bindings_with_conflicts(assignments);
+    let absent_targets = assignments
+        .iter()
+        .filter(|assignment| assignment.target_object_id.is_none())
+        .count();
     if conflicts != 0 {
         losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
             "{conflicts} RMFastLoad source object(s) have conflicting display-color assignments and were withheld."
+        )));
+    }
+    if absent_targets != 0 {
+        losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
+            "{absent_targets} RMFastLoad display-color assignment(s) name no object identity and were withheld."
         )));
     }
     if source_bindings.is_empty() {
@@ -1387,14 +1401,9 @@ fn attach_feature_operations(
     );
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let related_operations = related_operations(features);
-    let booleans = booleans
-        .iter()
-        .map(|operation| (operation.operation_label.as_str(), operation))
-        .collect::<BTreeMap<_, _>>();
-    let body_references_by_id = body_references
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
+    let booleans = index_last_by_id(booleans, |operation| operation.operation_label.as_str());
+    let body_references_by_id =
+        index_last_by_id(body_references, |reference| reference.id.as_str());
     let offset_store_bodies_by_operation =
         group_pairs(body_data_block_uses.iter().filter_map(|body_use| {
             let reference = body_references_by_id.get(body_use.feature_body_reference.as_str())?;
@@ -1425,10 +1434,10 @@ fn attach_feature_operations(
             .iter()
             .map(|point_use| (point_use.operation_label.as_str(), point_use)),
     );
-    let extrude_construction_profiles_by_operation = extrude_construction_profiles
-        .iter()
-        .map(|profile| (profile.operation_label.as_str(), profile))
-        .collect::<BTreeMap<_, _>>();
+    let extrude_construction_profiles_by_operation =
+        index_last_by_id(extrude_construction_profiles, |profile| {
+            profile.operation_label.as_str()
+        });
     let operation_body_operands_by_operation = group_pairs(
         operation_body_operands
             .iter()
@@ -1444,19 +1453,17 @@ fn attach_feature_operations(
             .iter()
             .map(|point| (point.operation_label.as_str(), point)),
     );
-    let block_constructions_by_operation = block_constructions
-        .iter()
-        .map(|construction| (construction.operation_label.as_str(), construction))
-        .collect::<BTreeMap<_, _>>();
+    let block_constructions_by_operation = index_last_by_id(block_constructions, |construction| {
+        construction.operation_label.as_str()
+    });
     let block_construction_payloads_by_operation = group_pairs(
         block_construction_payloads
             .iter()
             .map(|payload| (payload.operation_label.as_str(), payload)),
     );
-    let block_dimensions_by_operation = (block_dimensions
-        .iter()
-        .map(|dimensions| (dimensions.operation_label.as_str(), dimensions)))
-    .collect::<std::collections::BTreeMap<_, _>>();
+    let block_dimensions_by_operation = index_last_by_id(block_dimensions, |dimensions| {
+        dimensions.operation_label.as_str()
+    });
     let mut block_payload_points_by_operation =
         BTreeMap::<&str, Vec<&crate::native::features::FeatureBlockPayloadPoint>>::new();
     for point in block_payload_points {
@@ -1473,10 +1480,10 @@ fn attach_feature_operations(
             .or_default()
             .push(group);
     }
-    let extrude_32_constructions_by_operation = (extrude_32_constructions
-        .iter()
-        .map(|construction| (construction.operation_label.as_str(), construction)))
-    .collect::<std::collections::BTreeMap<_, _>>();
+    let extrude_32_constructions_by_operation =
+        index_last_by_id(extrude_32_constructions, |construction| {
+            construction.operation_label.as_str()
+        });
     let mut operation_body_scalar_triples_by_operation = group_pairs(
         operation_body_scalar_triples
             .iter()
@@ -2177,6 +2184,7 @@ fn attach_feature_operations(
                     entities.push(SketchEntityRecord {
                         id: entity_id,
                         content: SketchEntityContent::Solved(entity.curve.clone()),
+                        roles: Vec::new(),
                         native_ref: None,
                         source_offset: entity.source_offset,
                     });
@@ -2240,12 +2248,41 @@ fn attach_feature_operations(
                     .id
                     .strip_prefix("nx:feature-history:operation-label#")
                     .unwrap_or(label.id.as_str());
+                let mut local_vertex_ids = BTreeMap::<u32, SketchEntityId>::new();
+                let mut pending_vertices = BTreeMap::<u32, SketchEntityRecord>::new();
+                for vertex in &resolved.vertices {
+                    let Some(owner_id) = local_entity_ids.get(&vertex.owner_object_id) else {
+                        continue;
+                    };
+                    let Some(entity_id) = sketch_entity_identity(
+                        "model-vtx-",
+                        &format!("{sketch_key}-oid-{}", vertex.object_id),
+                    ) else {
+                        continue;
+                    };
+                    local_vertex_ids.insert(vertex.object_id, entity_id.clone());
+                    pending_vertices.insert(
+                        vertex.object_id,
+                        SketchEntityRecord {
+                            id: entity_id,
+                            content: SketchEntityContent::Solved(
+                                cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(vertex.point),
+                            ),
+                            roles: vec![(owner_id.clone(), vertex.role)],
+                            native_ref: None,
+                            source_offset: vertex.source_offset,
+                        },
+                    );
+                }
                 let mut constraints = Vec::with_capacity(resolved.constraints.len());
+                let mut used_vertex_ids = BTreeSet::<SketchEntityId>::new();
                 let mut unread = resolved.unread_constraint_count;
                 for constraint in &resolved.constraints {
-                    let Some(kind) =
-                        SketchConstraintKind::resolve(&constraint.kind, &local_entity_ids)
-                    else {
+                    let Some(kind) = SketchConstraintKind::resolve(
+                        &constraint.kind,
+                        &local_entity_ids,
+                        &local_vertex_ids,
+                    ) else {
                         if let Some(next) = unread.checked_add(1) {
                             unread = next;
                         }
@@ -2260,6 +2297,18 @@ fn attach_feature_operations(
                         }
                         continue;
                     };
+                    if let SketchConstraintKind::Coincident(a, b)
+                    | SketchConstraintKind::Distance { a, b, .. }
+                    | SketchConstraintKind::Angle { a, b, .. } = &kind
+                    {
+                        for op in [a, b] {
+                            if let crate::native::operation::SketchConstraintOperand::Entity(id) =
+                                op
+                            {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                        }
+                    }
                     annotations.note(
                         &constraint_id,
                         &stream,
@@ -2272,6 +2321,18 @@ fn attach_feature_operations(
                         kind,
                         source_offset: constraint.source_offset,
                     });
+                }
+                for (_, vertex_entity) in pending_vertices {
+                    if used_vertex_ids.contains(&vertex_entity.id) {
+                        annotations.note(
+                            &vertex_entity.id,
+                            &stream,
+                            vertex_entity.source_offset,
+                            Some("SKETCH_MODEL_CURVE"),
+                        );
+                        annotations.exactness(&vertex_entity.id, Exactness::Derived);
+                        record.entities.push(vertex_entity);
+                    }
                 }
                 record.constraints = constraints;
                 record.constraint_list_decoded = resolved.constraint_list_decoded;
@@ -2839,6 +2900,7 @@ fn attach_sketch_graph(
             entities.push(SketchEntityRecord {
                 id: entity_id,
                 content: SketchEntityContent::Native(SketchEntityKind::CoordinatePair),
+                roles: Vec::new(),
                 native_ref: Some(pair.id.clone()),
                 source_offset: pair.source_offset,
             });
@@ -2931,6 +2993,7 @@ fn attach_sketch_graph(
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::PointGroup),
+            roles: Vec::new(),
             native_ref: Some(native_ref_source.to_owned()),
             source_offset,
         });
@@ -3093,6 +3156,7 @@ fn fixed_point_entities(
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::FixedPoint),
+            roles: Vec::new(),
             native_ref: Some(point.id.clone()),
             source_offset: point.source_offset,
         });

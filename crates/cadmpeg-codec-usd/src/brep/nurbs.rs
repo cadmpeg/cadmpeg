@@ -269,39 +269,17 @@ fn de_boor_fixed<const N: usize>(
     first: usize,
     t: f64,
     work: &mut [[f64; N]; 4],
-    mut weights: Option<&mut [f64; 4]>,
-) {
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let Some(index) = first.checked_add(j) else {
-                return;
-            };
-            let Some(hi_index) = index
-                .checked_add(degree)
-                .and_then(|v| v.checked_add(1))
-                .and_then(|v| v.checked_sub(level))
-            else {
-                return;
-            };
-            let denominator = knots[hi_index] - knots[index];
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (t - knots[index]) / denominator
-            };
-            let one_minus = 1.0 - alpha;
-            let Some(prev_idx) = j.checked_sub(1) else {
-                return;
-            };
-            let prev = work[prev_idx];
-            for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                *dst = alpha * *dst + one_minus * prev_val;
-            }
-            if let Some(ww) = weights.as_deref_mut() {
-                ww[j] = alpha * ww[j] + one_minus * ww[prev_idx];
-            }
-        }
-    }
+    weights: Option<&mut [f64; 4]>,
+) -> Option<()> {
+    cadmpeg_ir::eval::de_boor_blend(
+        degree,
+        knots,
+        first,
+        t,
+        work.as_mut_slice(),
+        weights.map(<[f64; 4]>::as_mut_slice),
+        0.0,
+    )
 }
 
 #[inline]
@@ -318,7 +296,7 @@ fn de_boor_poly_fixed<const N: usize>(
     for (dst, src) in work[..=degree].iter_mut().zip(pts) {
         *dst = *src;
     }
-    de_boor_fixed(degree, knots, first, t, &mut work, None);
+    de_boor_fixed(degree, knots, first, t, &mut work, None)?;
     Some(work[degree])
 }
 
@@ -420,7 +398,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         if !active.poly {
             let mut work = active.homog;
             let mut ww = active.homog_w;
-            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww));
+            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww))?;
             let weight = ww[degree];
             if weight == 0.0 {
                 return None;
@@ -528,49 +506,28 @@ pub(crate) fn point_at<const N: usize>(
     {
         return de_boor_poly_fixed(degree, knots, points, first, span, t);
     }
-    let width = const { N + 1 };
-    let len = degree.checked_add(1)?.checked_mul(width)?;
-    let mut stack = [0.0; STACK_VALUES];
+    if N > 3 {
+        return None;
+    }
+    let len = degree.checked_add(1)?;
+    let mut stack = [[0.0; 4]; STACK_VALUES / 4];
     let mut heap = Vec::new();
-    let work = if len <= STACK_VALUES {
+    let work = if len <= stack.len() {
         &mut stack[..len]
     } else {
-        heap.resize(len, 0.0);
+        heap.resize(len, [0.0; 4]);
         heap.as_mut_slice()
     };
     for (row, index) in (first..=span).enumerate() {
         let weight = *weights.get(index)?;
-        let row_start = row.checked_mul(width)?;
-        let row_end = row_start.checked_add(width)?;
-        let values = work.get_mut(row_start..row_end)?;
+        let values = work.get_mut(row)?;
         for (value, coordinate) in values.iter_mut().zip(points.get(index)?) {
             *value = coordinate * weight;
         }
         values[N] = weight;
     }
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let index = first.checked_add(j)?;
-            let hi_index = index
-                .checked_add(degree)?
-                .checked_add(1)?
-                .checked_sub(level)?;
-            let denominator = *knots.get(hi_index)? - *knots.get(index)?;
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (t - knots[index]) / denominator
-            };
-            let prev_base = j.checked_sub(1)?.checked_mul(width)?;
-            let cur_base = j.checked_mul(width)?;
-            for axis in 0..width {
-                let before = *work.get(prev_base.checked_add(axis)?)?;
-                let value = work.get_mut(cur_base.checked_add(axis)?)?;
-                *value = alpha * *value + (1.0 - alpha) * before;
-            }
-        }
-    }
-    let row = work.get(degree.checked_mul(width)?..)?;
+    cadmpeg_ir::eval::de_boor_blend(degree, knots, first, t, work, None, 0.0)?;
+    let row = work.get(degree)?;
     let weight = *row.get(N)?;
     if weight == 0.0 {
         return None;

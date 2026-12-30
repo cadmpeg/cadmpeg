@@ -568,7 +568,7 @@ fn walks(
                 steps: stepper.finish(),
             }
         });
-        reach.walked(&walk, &items, head, wants, at);
+        reach.walked(&walk, &items);
         out.push(walk);
     }
     out
@@ -711,12 +711,14 @@ fn run_stopping(
         .iter()
         .map(|walk| walk.as_ref().map_or(0, |walk| walk.steps.changes.len()))
         .collect();
+    let links = vec![BTreeSet::new(); histories.len()];
     let chain = Chain {
         entries: &entries,
         planned: &planned,
         wants: &planned_wants.rows,
         histories: &histories,
         heads: &heads,
+        links: &links,
         held: &held,
         owners: &owners,
         consumed,

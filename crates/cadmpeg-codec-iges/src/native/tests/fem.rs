@@ -64,7 +64,7 @@ fn fem_topology_entities(topologies: &[(i64, usize, &str)]) -> Vec<OwnedTestEnti
 fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
     let bytes = owned_test_file_with_global(&fem_topology_entities(topologies), global);
     let result = decode(bytes);
-    let fem = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"];
+    let fem = crate::test_support::iges_arena(&result, "fem_entities");
     assert_eq!(fem.len(), topologies.len() + 1);
 
     for &(topology_type, node_count, element_type) in topologies {
@@ -89,14 +89,10 @@ fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
 
 fn assert_fem_namespace(global: &[u8]) {
     let result = decode_fem(global);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fem = &native.arenas()["fem_entities"];
+    let fem = iges_arena(&result, "fem_entities");
     assert_eq!(fem.len(), 6);
 
-    let node = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "node")
-        .unwrap();
+    let node = record_where(fem, "kind", "node");
     assert_eq!(
         node.fields().unwrap()["source_entity"],
         "iges:entity:directory#1"
@@ -106,10 +102,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([1.0, 2.0, 3.0])
     );
 
-    let element = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "finite_element")
-        .unwrap();
+    let element = record_where(fem, "kind", "finite_element");
     assert_eq!(element.fields().unwrap()["topology_type"], 1);
     assert_eq!(element.fields().unwrap()["declared_node_count"], 1);
     assert_eq!(
@@ -121,10 +114,7 @@ fn assert_fem_namespace(global: &[u8]) {
         [66, 69, 65, 77]
     );
 
-    let displacement = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_displacement_rotation")
-        .unwrap();
+    let displacement = record_where(fem, "kind", "nodal_displacement_rotation");
     assert_eq!(
         displacement.fields().unwrap()["case_descriptions"],
         json!(["iges:entity:directory#5"])
@@ -138,10 +128,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([[0.01, 0.02, 0.03]])
     );
 
-    let nodal_results = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_results")
-        .unwrap();
+    let nodal_results = record_where(fem, "kind", "nodal_results");
     assert_eq!(nodal_results.fields().unwrap()["expected_value_count"], 3);
     assert_eq!(
         nodal_results.fields().unwrap()["nodes"][0]["values"],
@@ -252,7 +239,7 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert_eq!(record.fields().unwrap()["kind"], "element_results");
     assert!(record.fields().unwrap()["elements"]
         .as_array()
@@ -388,8 +375,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
                 "type {label} depth {depth:?}: {charged:?}"
             );
             if depth == DecodeDepth::Design {
-                let record =
-                    &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+                let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
                 assert!(
                     record.fields().unwrap()[list_field]
                         .as_array()
@@ -434,7 +420,7 @@ fn element_results_unreadable_nested_count_does_not_charge_overdeclared() {
         "unexpected overdeclared loss: {:?}",
         result.report().losses
     );
-    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert!(record.fields().unwrap()["elements"]
         .as_array()
         .unwrap()

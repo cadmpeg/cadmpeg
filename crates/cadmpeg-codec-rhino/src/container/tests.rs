@@ -44,7 +44,17 @@ fn document_table_record_budget_rejects_compact_record_amplification() {
     );
     let error = crate::container::scan_with_test_record_limit(bytes, 1)
         .expect_err("record budget must fail before descriptor amplification");
-    assert!(error.to_string().contains("table record budget"));
+    assert!(
+        matches!(
+            error,
+            CodecError::ResourceLimit(limit)
+                if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+                    && limit.limit == 1
+                    && limit.used == 1
+                    && limit.operation == "document table record budget"
+        ),
+        "expected ResourceLimit, got {error:?}"
+    );
 }
 
 #[test]

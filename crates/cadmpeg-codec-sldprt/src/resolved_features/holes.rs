@@ -543,6 +543,12 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
+                if inherited
+                    .get(thread.id.as_str())
+                    .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
+                {
+                    continue;
+                }
                 insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
@@ -583,7 +589,14 @@ pub(crate) fn thread_major_diameter<'a>(
     }
     let length = |name: &str| {
         let text = hole.parameters.get(name)?;
-        crate::history::literals::parse_positive_length_mm(text)
+        let display = crate::history::literals::dimension_display(text);
+        if display == Some(crate::design_read::parameters::DimensionDisplay::Diameter) {
+            crate::history::literals::parse_positive_dimension_length_mm(text)
+        } else if display.is_some() {
+            None
+        } else {
+            crate::history::literals::parse_positive_length_mm(text)
+        }
     };
     let bore = length("Diameter").or_else(|| Some(profile?.1.diameter.value))?;
     let states_drill_point = hole

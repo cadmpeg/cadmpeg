@@ -519,3 +519,23 @@ fn the_references_after_a_weldment_object_are_its_parts() {
         assert_eq!(reader.member_parts, parts);
     }
 }
+
+/// The identifiers of a body follow its component. Its own stands first.
+#[test]
+fn a_body_with_no_face_reference_has_its_identifiers() {
+    let ctx = service_decode_context();
+    for (words, body) in [
+        (
+            vec![2, 187, 182, u32::MAX],
+            WalkedEntity::BodyIds(vec![187, 182]),
+        ),
+        (vec![0, u32::MAX], WalkedEntity::BodyIds(Vec::new())),
+        (vec![2, 187, 182, 0], WalkedEntity::Body(None)),
+        (vec![u32::MAX; 4], WalkedEntity::Body(None)),
+    ] {
+        let bytes = words.into_iter().flat_map(u32::to_le_bytes);
+        let bytes = bytes.collect::<Vec<_>>();
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert_eq!(reader.numbered_body(), body);
+    }
+}

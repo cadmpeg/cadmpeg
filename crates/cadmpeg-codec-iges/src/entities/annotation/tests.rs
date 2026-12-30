@@ -122,7 +122,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
 #[test]
 fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
     let result = decode(text_annotation_file());
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let annotations = crate::test_support::iges_arena(&result, "annotations");
     assert_eq!(annotations.len(), 2);
     assert_eq!(annotations[0].fields().unwrap()["kind"], "general_note");
     assert_eq!(
@@ -163,17 +163,13 @@ fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
         ),
         33
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
 fn decode_accepts_and_retains_v5_0_kanji_general_note() {
     let result = decode(v5_0_kanji_general_note_file("34413B7A"));
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let annotations = crate::test_support::iges_arena(&result, "annotations");
     assert_eq!(
         cadmpeg_core::json!(crate::test_support::native_bytes(
             &annotations[0].fields().unwrap()["strings"][0]["text"]
@@ -487,8 +483,7 @@ fn leader_entry(form: i64) -> DirectoryEntry {
 fn a_dimension_record_links_a_note_of_each_admitted_form() {
     for form in [0, 6, 7, 8] {
         let result = decode(dimension_forms_file_with_note_form(form));
-        let annotations =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+        let annotations = crate::test_support::iges_arena(&result, "annotations");
         let mut dimensions = 0;
         for annotation in annotations {
             let fields = annotation.fields().unwrap();

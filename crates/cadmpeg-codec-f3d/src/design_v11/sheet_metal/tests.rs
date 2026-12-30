@@ -1700,3 +1700,22 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
         );
     }
 }
+
+#[test]
+fn an_unknown_bend_position_reports_unstated_bend_position() {
+    let mut value = flange_operation("full_edge", 1, &[]);
+    value["bend_position"] = cadmpeg_core::json!({"unknown": 5});
+    let stated = flange_document(flange_scope(value)).stated();
+    assert_eq!(flange(&stated).position, None);
+    assert_eq!(
+        sheet(&stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:bend_position")),
+        Some(&NativeOption::Integer(Dimension::Literal(5)))
+    );
+    assert!(
+        stated.lost("the bend position"),
+        "expected unstated bend position loss for Unknown(5), got: {:?}",
+        stated.losses
+    );
+}

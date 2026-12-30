@@ -15,30 +15,12 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
-use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
     DesignProfileRegionGroup,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-pub(super) fn group() -> DesignConstructionOperandGroup {
-    DesignConstructionOperandGroup::try_from(
-        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            paired_class_tag: "277".to_owned().try_into().unwrap(),
-            ..crate::design::test_support::operand_group_draft(
-                "stream:group".into(),
-                7,
-                9,
-                crate::design::test_support::located_members(&[10, 11], 0),
-                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::ROLE_0X5,
-                ),
-            )
-        },
-    )
-    .unwrap()
-}
+pub(super) use super::super::super::tests::group;
 
 pub(super) fn selection() -> DesignProfileCurveSelection {
     let mut selection = DesignProfileCurveSelection {

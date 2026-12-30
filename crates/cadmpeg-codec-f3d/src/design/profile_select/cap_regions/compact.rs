@@ -11,8 +11,8 @@ use super::{
     PlaneSides, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
@@ -64,15 +64,16 @@ pub(in crate::design::profile_select) fn selection_agrees(
     if !gaps.is_empty() {
         return Ok(false);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(false);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -430,15 +431,16 @@ pub(in crate::design::profile_select) fn removed_candidate(
     if !gaps.is_empty() {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -536,14 +538,15 @@ pub(in crate::design::profile_select) fn added_candidate(
     if caps.iter().any(Cap::assumed) {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
+    let work = resolution.profile_work.with_isolated_flags();
     let scoped = super::super::ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..resolution
     };
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?
-    else {
+    let candidate =
+        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(ResolvedProfileSelection::Regions(regions)) = candidate else {
         return Ok(None);
     };
     if work.assumed() != ProfileNotes::NONE {
@@ -957,15 +960,16 @@ pub(in crate::design::profile_select) fn intersect_candidate(
             }
         }
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);

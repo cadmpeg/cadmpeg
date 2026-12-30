@@ -1037,3 +1037,172 @@ fn geometry_depth_charges_omitted_joints() {
         .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
             && loss.message.contains("design")));
 }
+
+/// The solver moves the first object on the path of a reference that is no
+/// group, with all that it holds.
+#[test]
+fn a_joint_moves_the_whole_component_that_its_reference_names_a_body_of() {
+    let document = |rigid: bool| {
+        let property = |name: &str, kind: &str, value: &str| {
+            format!(r#"<Property name="{name}" type="App::{kind}">{value}</Property>"#)
+        };
+        let list = |members: &[&str]| {
+            let links = members
+                .iter()
+                .map(|member| format!(r#"<Link value="{member}"/>"#))
+                .collect::<Vec<_>>()
+                .concat();
+            let list = format!(r#"<LinkList count="{}">{links}</LinkList>"#, members.len());
+            property("Group", "PropertyLinkList", &list)
+        };
+        let reference = |index: u8, object: &str, sub: &str| {
+            let link = format!(r#"<XLink file="" name="{object}" sub="{sub}"/>"#);
+            property(&format!("Reference{index}"), "PropertyXLinkSub", &link)
+        };
+        let kind = r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Revolute"/></CustomEnumList>"#;
+        let hinge = |first: [&str; 2], second: [&str; 2]| {
+            vec![
+                property("JointType", "PropertyEnumeration", kind),
+                reference(1, first[0], first[1]),
+                reference(2, second[0], second[1]),
+            ]
+        };
+        let link = property(
+            "Rigid",
+            "PropertyBool",
+            &format!(r#"<Bool value="{rigid}"/>"#),
+        );
+        // The solver knows the joints of a subassembly that is not rigid.
+        let inside: &[&str] = if rigid {
+            &["Wheel", "Frame"]
+        } else {
+            &["Wheel", "Frame", "Joints"]
+        };
+        let objects = [
+            (
+                "Assembly::AssemblyObject",
+                "Assembly",
+                vec![list(&["Base", "Sub", "Hinge"])],
+            ),
+            ("Part::Feature", "Base", Vec::new()),
+            ("Assembly::AssemblyLink", "Sub", vec![list(inside), link]),
+            ("Part::Feature", "Frame", Vec::new()),
+            ("Assembly::JointGroup", "Joints", vec![list(&["Spin"])]),
+            (
+                "App::FeaturePython",
+                "Spin",
+                hinge(["Frame", "Face1"], ["Wheel", "Hub.Face1"]),
+            ),
+            ("App::Part", "Wheel", vec![list(&["Hub", "Rim"])]),
+            ("Part::Feature", "Hub", Vec::new()),
+            ("Part::Feature", "Rim", Vec::new()),
+            (
+                "App::FeaturePython",
+                "Hinge",
+                hinge(["Base", "Face1"], ["Sub", "Wheel.Rim.Face1"]),
+            ),
+        ];
+        let count = objects.len();
+        let list = objects
+            .iter()
+            .map(|(kind, name, _)| format!(r#"<Object type="{kind}" name="{name}"/>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        let data = objects
+            .iter()
+            .map(|(_, name, held)| {
+                let (count, held) = (held.len(), held.concat());
+                format!(r#"<Object name="{name}"><Properties Count="{count}">{held}</Properties></Object>"#)
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        format!(
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="{count}">{list}</Objects><ObjectData Count="{count}">{data}</ObjectData></Document>"#
+        )
+    };
+    for (rigid, whole) in [(false, "Wheel"), (true, "Sub")] {
+        let ir = decode(&archive(&document(rigid)), DecodeDepth::Design);
+        let states: Vec<_> = ir
+            .design
+            .scopes
+            .iter()
+            .flat_map(|scope| &scope.occurrences)
+            .filter(|(_, state)| state.flexible == Some(false))
+            .map(|(occurrence, _)| occurrence.as_str())
+            .collect();
+        let [only] = states.as_slice() else {
+            panic!("{states:?}");
+        };
+        assert!(only.contains(&format!("#{whole}:")), "{only}");
+    }
+}
+
+/// Each occurrence of a link array has the array as its object, so that only
+/// the element that a reference names tells them apart.
+#[test]
+fn a_joint_is_on_the_element_of_a_link_array_that_its_reference_names() {
+    let hinge = |name: &str, object: &str, sub: &str| {
+        let reference = |index: u8, object: &str, sub: &str| {
+            format!(
+                r#"<Property name="Reference{index}" type="App::PropertyXLinkSub"><XLink file="" name="{object}" sub="{sub}"/></Property>"#
+            )
+        };
+        format!(
+            r#"<Object name="{name}"><Properties Count="3"><Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Revolute"/></CustomEnumList></Property>{}{}</Properties></Object>"#,
+            reference(1, "Base", "Face1"),
+            reference(2, object, sub),
+        )
+    };
+    let list = |name: &str, members: &[&str]| {
+        let links = members
+            .iter()
+            .map(|member| format!(r#"<Link value="{member}"/>"#))
+            .collect::<Vec<_>>()
+            .concat();
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
+            members.len()
+        )
+    };
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="9">
+<Object type="Assembly::AssemblyObject" name="Assembly"/>
+<Object type="Part::Feature" name="Base"/>
+<Object type="Part::Feature" name="Wheel"/>
+<Object type="App::Link" name="Wheels"/>
+<Object type="App::LinkElement" name="First"/>
+<Object type="App::LinkElement" name="Second"/>
+<Object type="App::FeaturePython" name="ByArray"/>
+<Object type="App::FeaturePython" name="ByElement"/>
+<Object type="App::FeaturePython" name="ByAssembly"/>
+</Objects><ObjectData Count="9">
+<Object name="Assembly"><Properties Count="1">{}</Properties></Object>
+<Object name="Base"><Properties Count="0"/></Object>
+<Object name="Wheel"><Properties Count="0"/></Object>
+<Object name="Wheels"><Properties Count="3"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Wheel"/></Property><Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>{}</Properties></Object>
+<Object name="First"><Properties Count="0"/></Object>
+<Object name="Second"><Properties Count="0"/></Object>
+{}{}{}</ObjectData></Document>"#,
+        list(
+            "Group",
+            &["Base", "Wheels", "ByArray", "ByElement", "ByAssembly"]
+        ),
+        list("ElementList", &["First", "Second"]),
+        hinge("ByArray", "Wheels", "Second.Face1"),
+        hinge("ByElement", "First", "Face1"),
+        hinge("ByAssembly", "Assembly", "Wheels.1.Face1"),
+    );
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    let on = |name: &str| {
+        let (_, joint) = joint_feature(&ir, name);
+        let picks = frame_picks(&joint.connectors[1]);
+        let [(Some(element), path)] = picks.as_slice() else {
+            panic!("{picks:?}");
+        };
+        assert_eq!(element, "Face1");
+        path.last().unwrap().rsplit('#').next().unwrap().to_owned()
+    };
+    assert_eq!(on("ByArray"), "Wheels:1");
+    assert_eq!(on("ByElement"), "Wheels:0");
+    assert_eq!(on("ByAssembly"), "Wheels:1");
+}

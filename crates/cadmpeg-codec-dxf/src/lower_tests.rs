@@ -488,8 +488,8 @@ fn reports_degenerate_normal_and_unlowered_entities_honestly() {
         "",
         "",
         "0\nCIRCLE\n8\n0\n10\n0\n20\n0\n30\n0\n40\n5\n210\n0\n220\n0\n230\n0\n\
-         0\nHATCH\n8\n0\n2\nSOLID\n\
-         0\nDIMENSION\n8\n0\n",
+         0\nVIEWPORT\n8\n0\n\
+         0\nMULTILEADER\n8\n0\n",
     );
     let decoded = decode_dxf(&data);
     assert_valid_ir(decoded.ir());

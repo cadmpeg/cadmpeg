@@ -30,9 +30,9 @@ use cadmpeg_ir::design::options::{
     BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{
-    NativeOwner, Ordered, OrderedSelection, PickTarget, Picked, Picks,
-};
+#[cfg(test)]
+use cadmpeg_ir::design::selection::NativeOwner;
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -578,13 +578,7 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     let Some(profile) = source.read.stored_profile(source.scope) else {
         return source.unread("the profile selection");
     };
-    let part_of_sketch = |picks: &Picks<Ordered>| {
-        matches!(picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| matches!(
-            pick.target,
-            PickTarget::Native { within: Some(NativeOwner::Sketch(_)) }
-        )))
-    };
-    if part_of_sketch(&profile.picks) {
+    if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
         source.unread.push("the regions of the profile selection");
     }
     let whole = matches!(&profile.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| {

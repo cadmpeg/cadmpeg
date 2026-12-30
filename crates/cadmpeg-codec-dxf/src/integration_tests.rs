@@ -105,6 +105,11 @@ fn decodes_ascii_metadata_units_and_inline_acis_sat() {
         .report()
         .losses
         .iter()
+        .any(|l| DxfLossCode::AcisDecodeFailed.matches(l)));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
         .any(|l| DxfLossCode::AcisPending.matches(l)));
     assert!(!decoded
         .report()
@@ -142,6 +147,11 @@ fn decodes_acdsdata_binary_sab_inventory() {
     assert_eq!(attr("dxf.acds_sab_count"), Some("1"));
     assert_eq!(attr("dxf.acds_sab_bytes"), Some("19"));
     assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| DxfLossCode::AcisDecodeFailed.matches(l)));
+    assert!(!decoded
         .report()
         .losses
         .iter()

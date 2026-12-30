@@ -69,11 +69,7 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
         cadmpeg_ir::scalar::FiniteReal::raw_grid(ranges),
         [[0.2, 0.8], [-1.0, 1.0]]
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -196,11 +192,10 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
                     "0,0,0,1,0,0,0,1,0,1,0,0",
                 ));
         assert_eq!(invalid.ir().geometry.surfaces.len(), 1);
-        assert!(invalid
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("U-closed surface flag")));
+        assert!(crate::test_support::mentions(
+            invalid.report(),
+            "U-closed surface flag",
+        ));
 
         for (closed_u, closed_v, poles) in [
             (1, 0, "0,0,0,0,0,0,0,1,0,0,1,0"),
@@ -210,11 +205,10 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
                         global, closed_u, closed_v, poles,
                     ));
             assert_eq!(valid.ir().geometry.surfaces.len(), 1);
-            assert!(!valid
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("closed surface")));
+            assert!(!crate::test_support::mentions(
+                valid.report(),
+                "closed surface",
+            ));
         }
     }
 }
@@ -254,11 +248,10 @@ fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
                     Some(vec![1.0, 1.0, 0.99, 1.0])
                 );
             } else {
-                assert!(result
-                    .report()
-                    .losses
-                    .iter()
-                    .any(|loss| loss.message.contains(expected_message)));
+                assert!(crate::test_support::mentions(
+                    result.report(),
+                    expected_message,
+                ));
             }
         }
     }
@@ -574,9 +567,11 @@ fn decode_recognizes_high_precision_type128_rational_weight_claim() {
             global,
         ));
         assert_eq!(result.ir().geometry.surfaces.len(), 1, "{weights}");
-        let claimed = result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::SplineClaimRecovered.kind() && loss.message.contains("PROP3")
-        });
+        let claimed = crate::test_support::code_has_text(
+            result.report(),
+            IgesLossCode::SplineClaimRecovered,
+            "PROP3",
+        );
         assert_eq!(
             claimed,
             expect_loss,
