@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn form_0d_wrapper_with_mismatched_offset_refuses_map() {
         let mut payload = vec![0x82, 0x81, 0x82, 0x81, 0x0d];
-        for value in [0.0_f64, 2.0, 1.0e-3, 0.0, 2.0, 1.0, 5.0] {
+        for value in [0.0_f64, 2.0, 1.0e-3, 0.0, 2.0, 1.0, 5.0, 0.0, 0.0, 0.0] {
             payload.extend(value.to_le_bytes());
         }
         payload.push(0x01);

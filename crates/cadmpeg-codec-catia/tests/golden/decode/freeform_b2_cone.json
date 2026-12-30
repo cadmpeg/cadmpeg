@@ -410,7 +410,7 @@
             "namespace": "catia"
           }
         },
-        "message": "A CATIA carrier record states lanes the reader cannot lower: b2 03 29 cone record at byte 32 states an invalid cone frame, angle, or range",
+        "message": "A CATIA carrier record states lanes the reader cannot lower: b2 03 29 cone record at byte 32 states an invalid frame, radius, angle, or range",
         "severity": "warning"
       }
     ],

@@ -274,27 +274,87 @@ fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
     odd.is_empty()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WithheldReason {
+    CarrierSenseOrLoop,
+    MissingSurface,
+}
+
 fn push_withheld_faces(
     refusal: &mut crate::nurbs::LaneRefusals,
     withheld: &[u32],
     kept_rest: bool,
+    reason: WithheldReason,
 ) {
+    let why = match reason {
+        WithheldReason::CarrierSenseOrLoop => "have no admitted carrier sense or a flipped loop",
+        WithheldReason::MissingSurface => "refer to a missing or unreadable surface",
+    };
     let message = if kept_rest {
         format!(
-            "{} b5 03 5f face record(s) have no admitted carrier sense or a flipped loop, by object id: {}. \
+            "{} b5 03 5f face record(s) {why}, by object id: {}. \
              Those faces are withheld; the remaining closed faces are emitted.",
             withheld.len(),
             cadmpeg_core::text::NamedCount::of(withheld)
         )
     } else {
         format!(
-            "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
-             carrier sense or a flipped loop, by object id: {}. The graph stays native.",
+            "The B5 topology plan is withheld: {} b5 03 5f face record(s) {why}, by object id: {}. \
+             The graph stays native.",
             withheld.len(),
             cadmpeg_core::text::NamedCount::of(withheld)
         )
     };
     refusal.push_note(crate::loss::CatiaLossCode::TopologyB5FacesWithheld, message);
+}
+
+fn filter_withheld_graph(graph: &B5Graph, bad: &HashSet<u32>) -> B5Graph {
+    let mut filtered = graph.clone();
+    filtered.faces.retain(|face| !bad.contains(&face.object_id));
+    let kept_loops: HashSet<u32> = filtered
+        .faces
+        .iter()
+        .flat_map(|face| face.loops.iter().copied())
+        .collect();
+    filtered.loops.retain(|id, _| kept_loops.contains(id));
+    filtered.chart_senses.retain(|id, _| !bad.contains(id));
+    filtered.complete = !filtered.faces.is_empty() && filtered.closes();
+    filtered
+}
+
+fn plan_with_withholding(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    initial: &B5Graph,
+    payload: &UnknownId,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<
+    (
+        Option<(B5Graph, TransferPlan)>,
+        Vec<(WithheldReason, Vec<u32>)>,
+    ),
+    cadmpeg_core::CodecError,
+> {
+    let mut current = initial.clone();
+    let mut withheld_batches: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
+    for _ in 0..=initial.faces.len() {
+        if current.faces.is_empty() || !current.closes() {
+            return Ok((None, withheld_batches));
+        }
+        match build_plan(ctx, &current, payload, refusal)? {
+            PlanOutcome::Planned(plan) => return Ok((Some((current, *plan)), withheld_batches)),
+            PlanOutcome::Withheld { faces, reason } => {
+                let bad: HashSet<u32> = faces.iter().copied().collect();
+                let before = current.faces.len();
+                current = filter_withheld_graph(&current, &bad);
+                withheld_batches.push((reason, faces));
+                if current.faces.len() >= before {
+                    return Ok((None, withheld_batches));
+                }
+            }
+            PlanOutcome::Refused => return Ok((None, withheld_batches)),
+        }
+    }
+    Ok((None, withheld_batches))
 }
 
 pub(in crate::families) fn transfer_groups(
@@ -335,23 +395,25 @@ pub(in crate::families) fn transfer_groups(
             .collect();
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
-        let plan = if graph.complete {
-            match build_plan(admission.context(), graph, payload, refusal)? {
-                PlanOutcome::Planned(plan) => Some(*plan),
-                PlanOutcome::Withheld(withheld) => {
-                    push_withheld_faces(refusal, &withheld, false);
-                    None
-                }
-                PlanOutcome::Refused => None,
-            }
+        let (plan_result, withheld_batches) = if graph.complete {
+            plan_with_withholding(admission.context(), graph, payload, refusal)?
         } else {
-            None
+            (None, Vec::new())
         };
-        let Some(plan) = plan else {
+        let kept_rest = plan_result.is_some();
+        for (reason, withheld) in &withheld_batches {
+            push_withheld_faces(refusal, withheld, kept_rest, *reason);
+            outcome.refused.extend(withheld.iter().copied());
+        }
+        let Some((kept_graph, plan)) = plan_result else {
             outcome.refused.extend(&group.faces);
             outcome.refused_alone.insert(group.object_id);
             continue;
         };
+        graph.faces = kept_graph.faces;
+        graph.loops = kept_graph.loops;
+        graph.chart_senses = kept_graph.chart_senses;
+        graph.complete = kept_graph.complete;
         if planned
             .as_ref()
             .is_some_and(|planned| !planned.edge_ids.is_disjoint(&plan.edge_ids))
@@ -375,11 +437,12 @@ pub(in crate::families) fn transfer_groups(
                 body.kind = BodyKind::Solid;
             }
         }
+        let transferred_ids: Vec<u32> = graph.faces.iter().map(|face| face.object_id).collect();
         match &mut planned {
             Some(planned) => planned.append(plan)?,
             None => planned = Some(plan),
         }
-        outcome.transferred.extend(&group.faces);
+        outcome.transferred.extend(transferred_ids);
         planned_faces.append(&mut graph.faces);
         planned_loops.append(&mut graph.loops);
         planned_chart_senses.append(&mut graph.chart_senses);
@@ -410,43 +473,24 @@ pub(in crate::families) fn transfer(
     if !graph.complete && (graph.faces.is_empty() || !graph.closes()) {
         return Ok(false);
     }
-    match build_plan(admission.context(), graph, payload, refusal)? {
-        PlanOutcome::Planned(plan) => {
-            emit(ir, annotations, graph, *plan, payload, refusal, admission)
-        }
-        PlanOutcome::Withheld(withheld) => {
-            let bad: HashSet<u32> = withheld.iter().copied().collect();
-            let mut filtered = graph.clone();
-            filtered.faces.retain(|face| !bad.contains(&face.object_id));
-            let kept_loops: HashSet<u32> = filtered
-                .faces
-                .iter()
-                .flat_map(|face| face.loops.iter().copied())
-                .collect();
-            filtered.loops.retain(|id, _| kept_loops.contains(id));
-            filtered.chart_senses.retain(|id, _| !bad.contains(id));
-            filtered.complete = !filtered.faces.is_empty() && filtered.closes();
-            let emitted = if filtered.complete {
-                match build_plan(admission.context(), &filtered, payload, refusal)? {
-                    PlanOutcome::Planned(plan) => emit(
-                        ir,
-                        annotations,
-                        &filtered,
-                        *plan,
-                        payload,
-                        refusal,
-                        admission,
-                    )?,
-                    PlanOutcome::Withheld(_) | PlanOutcome::Refused => false,
-                }
-            } else {
-                false
-            };
-            push_withheld_faces(refusal, &withheld, emitted);
-            Ok(emitted)
-        }
-        PlanOutcome::Refused => Ok(false),
+    let (plan_result, withheld_batches) =
+        plan_with_withholding(admission.context(), graph, payload, refusal)?;
+    let emitted = match plan_result {
+        Some((kept_graph, plan)) => emit(
+            ir,
+            annotations,
+            &kept_graph,
+            plan,
+            payload,
+            refusal,
+            admission,
+        )?,
+        None => false,
+    };
+    for (reason, withheld) in &withheld_batches {
+        push_withheld_faces(refusal, withheld, emitted, *reason);
     }
+    Ok(emitted)
 }
 
 fn emit(
@@ -560,7 +604,10 @@ fn referenced_surface_ids(
 
 enum PlanOutcome {
     Planned(Box<TransferPlan>),
-    Withheld(Vec<u32>),
+    Withheld {
+        faces: Vec<u32>,
+        reason: WithheldReason,
+    },
     Refused,
 }
 
@@ -615,11 +662,24 @@ fn build_plan(
             let withheld_faces = graph
                 .faces
                 .iter()
-                .filter(|face| missing_surfaces.contains(&face.surface))
+                .filter(|face| {
+                    referenced_surface_ids(
+                        std::iter::once(face.surface),
+                        &graph.offset_surfaces,
+                        &graph.supported_surfaces,
+                        &graph.extrusion_surfaces,
+                        &graph.surface_aliases,
+                    )
+                    .iter()
+                    .any(|id| missing_surfaces.contains(id))
+                })
                 .map(|face| face.object_id)
                 .collect::<Vec<_>>();
             if !withheld_faces.is_empty() {
-                return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+                return Some(Ok(PlanOutcome::Withheld {
+                    faces: withheld_faces,
+                    reason: WithheldReason::MissingSurface,
+                }));
             }
             return None;
         }
@@ -927,7 +987,10 @@ fn build_plan(
                     .filter(|face| face.loops.iter().any(|id| bad_loops.contains(id)))
                     .map(|face| face.object_id)
                     .collect();
-                return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+                return Some(Ok(PlanOutcome::Withheld {
+                    faces: withheld_faces,
+                    reason: WithheldReason::CarrierSenseOrLoop,
+                }));
             }
             Ok(faces::LoopOrientation::Refused) => return None,
             Err(error) => return Some(Err(error)),
@@ -946,7 +1009,10 @@ fn build_plan(
             }
         }
         if !withheld_faces.is_empty() {
-            return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+            return Some(Ok(PlanOutcome::Withheld {
+                faces: withheld_faces,
+                reason: WithheldReason::CarrierSenseOrLoop,
+            }));
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
         if !admitted!(stations_reach_vertices(
@@ -1367,8 +1433,9 @@ fn resolved_directrix_side(
     let Some(surface) = resolved_surface_geometry(ctx, graph, surface_object_id, refusal)? else {
         return Ok(None);
     };
-    let curve = pcurves::parameterized_lift(ctx, &pcurve, source_surface, refusal)?
-        .filter(|curve| curve_covers(curve, active));
+    let curve =
+        pcurves::parameterized_lift(ctx, &pcurve, source_surface, &graph.profiles, refusal)?
+            .filter(|curve| curve_covers(curve, active));
     Ok(curve.map(|curve| {
         (
             ResolvedExtrusionSupport {

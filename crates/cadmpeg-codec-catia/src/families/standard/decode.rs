@@ -766,18 +766,24 @@ fn refine_consolidated_analytic_surfaces(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     surfaces: &mut [Option<SurfaceGeometry>],
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> HashMap<usize, usize> {
     use crate::families::b2::records as b2;
 
-    let cylinders = b2::b2_cylinders_from_records(bytes, records)
+    let cylinders = b2::b2_cylinders_with_refusals(bytes, records, refusal.as_deref_mut())
+        .into_iter()
         .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos));
-    let cones = b2::b2_cones_from_records(bytes, records).filter_map(|cone| {
-        let surface = SolvedSurfaceGeometry::Cone(cone.surface_from_apex()?);
-        Some((SurfaceGeometry::Solved(surface), cone.pos))
-    });
-    let spheres = b2::b2_spheres_from_records(bytes, records)
+    let cones = b2::b2_cones_with_refusals(bytes, records, refusal.as_deref_mut())
+        .into_iter()
+        .filter_map(|cone| {
+            let surface = SolvedSurfaceGeometry::Cone(cone.surface_from_apex()?);
+            Some((SurfaceGeometry::Solved(surface), cone.pos))
+        });
+    let spheres = b2::b2_spheres_with_refusals(bytes, records, refusal.as_deref_mut())
+        .into_iter()
         .map(|sphere| (b2::b2_sphere_geometry(&sphere), sphere.pos));
-    let tori = b2::b2_tori_from_records(bytes, records)
+    let tori = b2::b2_tori_with_refusals(bytes, records, refusal)
+        .into_iter()
         .map(|torus| (b2::b2_torus_geometry(&torus), torus.pos));
     let mut exact =
         HashMap::<AnalyticKey, Option<(AnalyticScalars, SurfaceGeometry, usize)>>::new();
@@ -841,7 +847,9 @@ mod consolidated_analytic_refinement_tests {
         );
         let records = crate::wire::records::consolidated_records(&bytes);
         let mut surfaces = [Some(coarse.clone())];
-        assert!(refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces).is_empty());
+        assert!(
+            refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces, None).is_empty()
+        );
         assert_eq!(surfaces, [Some(coarse)]);
     }
 
@@ -867,6 +875,7 @@ mod consolidated_analytic_refinement_tests {
                 &bytes,
                 &crate::wire::records::consolidated_records(&bytes),
                 &mut unique,
+                None,
             ),
             [(0, 0)].into()
         );
@@ -887,6 +896,7 @@ mod consolidated_analytic_refinement_tests {
                 &bytes,
                 &crate::wire::records::consolidated_records(&bytes),
                 &mut repeated,
+                None,
             ),
             [(0, 0)].into()
         );
@@ -901,6 +911,7 @@ mod consolidated_analytic_refinement_tests {
             &bytes,
             &crate::wire::records::consolidated_records(&bytes),
             &mut ambiguous,
+            None,
         )
         .is_empty());
         assert_eq!(ambiguous, [Some(coarse)]);
@@ -951,7 +962,7 @@ mod consolidated_analytic_refinement_tests {
                 2.0,
             ))];
             assert_eq!(
-                refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces),
+                refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces, None),
                 [(0, 0)].into(),
                 "zero mask {mask:#04x} with {frame:?}"
             );
@@ -994,7 +1005,7 @@ mod consolidated_analytic_refinement_tests {
                 crate::families::b2::records::b2_cylinders_from_records(&bytes, &records).count(),
                 2
             );
-            refine_consolidated_analytic_surfaces(&bytes, &records, &mut [coarse.clone()])
+            refine_consolidated_analytic_surfaces(&bytes, &records, &mut [coarse.clone()], None)
         };
         assert_eq!(
             refined(record(height.next_down(), 0x19, &[1.0, 0.0, 1.0])),
@@ -1034,6 +1045,7 @@ mod consolidated_analytic_refinement_tests {
                 &bytes,
                 &crate::wire::records::consolidated_records(&bytes),
                 &mut surfaces,
+                None,
             )
             .len(),
             2
@@ -1714,7 +1726,7 @@ fn merge_freeform_e5_surfaces(
 fn push_e5_nurbs_assumed(refusal: &mut crate::nurbs::LaneRefusals, faces: usize) {
     refusal.push_counted(
         crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
-        faces,
+        u64_from_index(faces),
         format!(
             "{faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
         ),
@@ -2498,7 +2510,12 @@ fn try_decode_standard_population<'a>(
         };
         curved_surfaces.push(surface);
     }
-    let refined_analytic_surfaces = refine_consolidated_analytic_surfaces(&scan.data, consolidated_records, &mut curved_surfaces);
+    let refined_analytic_surfaces = refine_consolidated_analytic_surfaces(
+        &scan.data,
+        consolidated_records,
+        &mut curved_surfaces,
+        Some(refusal),
+    );
     let mut plane_normals = standard_plane_normals_from_face_frames(&records, &face_frame_vectors);
     let mut inferred_plane_normals = HashSet::new();
     let journal_planes = crate::families::freeform::standard_carriers::recover_missing_plane_normals(
@@ -2599,7 +2616,7 @@ fn try_decode_standard_population<'a>(
     if assumed_ball_faces > 0 {
         refusal.push_counted(
             crate::loss::CatiaLossCode::GeometryE5FormAssumed,
-            assumed_ball_faces,
+            u64_from_index(assumed_ball_faces),
             format!(
                 "{assumed_ball_faces} standard freeform face(s) use an E5 rolling-ball record with maximal limits wider than its section or knots wider than its spine range; its stored stations are used."
             ),
@@ -4886,29 +4903,34 @@ fn attach_standard_topology(
         .into_iter()
         .map(|edge| edge.and_then(|edge| native_edge_supports.get(&edge)))
         .collect::<Vec<_>>();
-    let sampled_edges = emit_standard_topology(
-        ctx,
-        EmitStandardTopologyInputs {
-            ir,
-            annotations,
-            bindings,
-            brep,
-            face_bounds,
-            surface_indices: &surface_indices,
-            supports: &supports,
-            topology: &topology,
-            edge_samples: &edge_samples,
-            native_edge_supports: &native_edge_supports,
-            limit_curve_bindings: &limit_curve_bindings,
-            limit_curves,
-            refusal,
-            admission,
-        },
+    let sampled_edges = crate::families::pass_or_limit(
+        emit_standard_topology(
+            ctx,
+            EmitStandardTopologyInputs {
+                ir,
+                annotations,
+                bindings,
+                brep,
+                face_bounds,
+                surface_indices: &surface_indices,
+                supports: &supports,
+                topology: &topology,
+                edge_samples: &edge_samples,
+                native_edge_supports: &native_edge_supports,
+                limit_curve_bindings: &limit_curve_bindings,
+                limit_curves,
+                refusal,
+                admission,
+            },
+        ),
+        refusal,
+        "standard topology emission",
     )
-    .map_err(|error| match error {
-        cadmpeg_core::CodecError::ResourceLimit(_) => StandardTopologyError::Codec(error),
-        _ => StandardTopologyError::Semantic(StandardTopologyFailure::InadmissibleNeutralModel),
-    })?;
+    .transpose()
+    .map_err(StandardTopologyError::Codec)?
+    .ok_or(StandardTopologyError::Semantic(
+        StandardTopologyFailure::InadmissibleNeutralModel,
+    ))?;
     Ok(AttachedTopology {
         bound_limit_curves: limit_curve_bindings.iter().flatten().count(),
         sampled_edges,

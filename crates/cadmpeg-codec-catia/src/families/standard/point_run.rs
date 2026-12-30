@@ -449,8 +449,7 @@ fn orient_outward(vertices: &[[f64; 3]], planes: &mut [Plane]) -> Option<()> {
     let center = centroid(vertices)?;
     for plane in planes {
         let toward = sub(center, plane.origin);
-        let gap =
-            toward[0] * plane.normal[0] + toward[1] * plane.normal[1] + toward[2] * plane.normal[2];
+        let gap = cadmpeg_ir::math::array::dot(toward, plane.normal);
         if !gap.is_finite() || ulps(gap.abs(), center, plane.origin) <= COPLANAR_ULPS {
             return None;
         }
@@ -513,8 +512,7 @@ fn face_rings(
         }
         let newell = polygon_normal(&polygon)?;
         let length = distance(newell, [0.0, 0.0, 0.0]);
-        let alignment =
-            newell[0] * plane.normal[0] + newell[1] * plane.normal[1] + newell[2] * plane.normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, plane.normal);
         if !alignment.is_finite() || alignment.abs() <= NEWELL_PARALLEL * length {
             return None;
         }

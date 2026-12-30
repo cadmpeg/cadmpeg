@@ -256,10 +256,10 @@ impl LaneRefusals {
     pub(crate) fn push_counted(
         &mut self,
         code: crate::loss::CatiaLossCode,
-        count: usize,
+        count: u64,
         message: impl Into<String>,
     ) {
-        self.notes.push(code.note_count(count, message));
+        self.notes.push(code.note(message).with_count(count));
     }
 
     pub(crate) fn push_bounded(&mut self, kind: BoundedScanKind, count: usize, limit: usize) {
@@ -378,8 +378,10 @@ impl LaneRefusals {
         &mut self,
         error: &cadmpeg_ir::annotations::AnnotationIdentityCollision,
     ) {
-        self.notes
-            .push(crate::loss::CatiaLossCode::SourceAnnotationCollision.note(format!("{error}")));
+        self.push_note(
+            crate::loss::CatiaLossCode::SourceAnnotationCollision,
+            format!("{error}"),
+        );
     }
 
     pub(crate) fn push_zero_entity_candidates_bounded(&mut self, limit: usize) {
@@ -557,12 +559,12 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_conic_branch_unresolved(&mut self, edges: u64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryConicBranchUnresolved
-                .note(format!(
-                    "{edges} standard circular or elliptic edge(s) keep the full carrier without an interval: no stored witness selects one of the two arcs between the endpoints."
-                ))
-                .with_count(edges),
+        self.push_counted(
+            crate::loss::CatiaLossCode::GeometryConicBranchUnresolved,
+            edges,
+            format!(
+                "{edges} standard circular or elliptic edge(s) keep the full carrier without an interval: no stored witness selects one of the two arcs between the endpoints."
+            ),
         );
     }
 
@@ -841,7 +843,7 @@ impl LaneRefusals {
     pub(crate) fn push_b5_implicit_pcurves_ambiguous(&mut self, count: usize) {
         self.push_counted(
             crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
-            count,
+            cadmpeg_core::decode::u64_from_index(count),
             format!(
                 "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
             ),

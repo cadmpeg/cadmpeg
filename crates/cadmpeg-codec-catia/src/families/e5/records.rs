@@ -521,9 +521,6 @@ fn parse_e5_rolling_ball_jet(
         read_d8_counted(&mut view, station_count_u64, 8, &mut knots, |view| {
             FiniteReal::new(view.f64_le()?)
         })?;
-        if knots.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return None;
-        }
         read_d8_counted(
             &mut view,
             station_count_u64,
@@ -531,15 +528,12 @@ fn parse_e5_rolling_ball_jet(
             &mut multiplicities,
             read_d8_u32,
         )?;
-        let interior_station_count = station_count.checked_sub(2)?;
-        if multiplicities.first() != Some(&6)
-            || multiplicities.last() != Some(&6)
-            || multiplicities
-                .iter()
-                .skip(1)
-                .take(interior_station_count)
-                .any(|multiplicity| *multiplicity != 3)
-        {
+        if !crate::nurbs::is_quintic_jet(
+            knots.iter().map(|knot| knot.get()),
+            &multiplicities,
+            false,
+            &[3],
+        ) {
             return None;
         }
         read_d8_channel_rows(&mut view, station_count_u64, &mut positions)?;

@@ -426,6 +426,7 @@ pub(super) fn parameterized_lift(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
     surface: &B5Surface,
+    profiles: &std::collections::BTreeMap<u32, crate::families::b5::graph::B5Profile>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
     if matches!(surface, B5Surface::Plane { .. }) {
@@ -492,6 +493,7 @@ pub(super) fn parameterized_lift(
         B5Surface::Cone { .. } => "cone",
         B5Surface::Sphere { .. } => "sphere",
         B5Surface::Torus { .. } => "torus",
+        B5Surface::Revolution { .. } => "revolution",
         _ => return Ok(None),
     };
     let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
@@ -511,6 +513,10 @@ pub(super) fn parameterized_lift(
                     cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv[0], uv[1]),
                 )?;
                 Ok(point.map(|point| point.get().into()))
+            }
+            B5Surface::Revolution { .. } => {
+                Ok(super::super::graph::surface_point(surface, profiles, uv)
+                    .map(|point| point.coordinates().into()))
             }
             _ => Ok(analytic_point(surface, uv)),
         }
@@ -610,6 +616,7 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
         B5Surface::Cone {
             origin,
             frame,
+            direction_y,
             radial_angle,
             reference_radius,
             slant_shift,
@@ -623,8 +630,13 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
                 slope: cosine / sine,
                 ratio: 1.0,
             };
-            let cone_map =
-                ChartMap::cone(1.0, *angular_scale, slant_shift.get(), radial_angle.get());
+            let handedness = azimuth_sense(frame, Vector3::from(components(direction_y)));
+            let cone_map = ChartMap::cone(
+                handedness,
+                *angular_scale,
+                slant_shift.get(),
+                radial_angle.get(),
+            );
             let map = ChartMap {
                 factor: [cone_map.factor[0], cone_map.factor[1] * chart_scale.get()],
                 ..cone_map

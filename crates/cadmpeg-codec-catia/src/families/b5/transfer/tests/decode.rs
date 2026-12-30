@@ -175,4 +175,61 @@ fn one_damaged_cylinder_surface_still_transfers_other_face() {
         1,
         "valid face 500 must still transfer when cylinder 101 has NaN radius"
     );
+    let losses = &result.report().losses;
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("missing or unreadable surface")),
+        "withheld face note must state missing surface cause: {losses:?}"
+    );
+}
+
+#[test]
+fn alias_to_damaged_cylinder_withholds_face_and_keeps_other_face() {
+    let mut stream = b5_closed_triangle_stream();
+    let tail_at = stream.len() - 45;
+    let tail = stream.split_off(tail_at);
+    // Damaged cylinder 101, alias 102 -> 101, loop 401 and face 501 on alias 102.
+    let mut cyl = vec![0x81];
+    for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, f64::NAN] {
+        cyl.extend(value.to_le_bytes());
+    }
+    for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    append_b5_record(&mut stream, 0x28, 101, &cyl);
+    let mut alias_payload = vec![0x81];
+    alias_payload.extend_from_slice(&b5_object_ref(101));
+    append_b5_record(&mut stream, 0x2e, 102, &alias_payload);
+    let mut loop_payload = vec![0x83];
+    loop_payload.extend_from_slice(&b5_object_ref(200));
+    loop_payload.extend_from_slice(&b5_object_ref(300));
+    loop_payload.extend_from_slice(&b5_object_ref(102));
+    loop_payload.extend_from_slice(&[
+        0x83, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+    ]);
+    append_b5_record(&mut stream, 0x62, 401, &loop_payload);
+    let mut face_payload = vec![0x82];
+    face_payload.extend_from_slice(&b5_object_ref(102));
+    face_payload.extend_from_slice(&b5_object_ref(401));
+    face_payload.push(0x05);
+    append_b5_record(&mut stream, 0x5f, 501, &face_payload);
+    stream.extend(tail);
+
+    let result = CatiaCodec
+        .decode(
+            &mut Cursor::new(object_main_catpart(&stream)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode with alias to damaged cylinder");
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "valid face 500 must still transfer when alias 102 points to damaged cylinder 101"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("missing or unreadable surface")));
 }

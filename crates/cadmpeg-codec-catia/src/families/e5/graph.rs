@@ -1376,10 +1376,14 @@ fn parse_bounds(record: &Record<'_>) -> Option<E5Bounds> {
 }
 
 fn parse_pcurve(record: &Record<'_>) -> Option<E5Pcurve> {
-    parse_pcurve_payload(record.class, record.payload)
+    parse_pcurve_payload(record.class, record.payload, None)
 }
 
-pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve> {
+pub(super) fn parse_pcurve_payload(
+    class: u8,
+    payload: &[u8],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Option<E5Pcurve> {
     if payload.first() != Some(&0x81) {
         return None;
     }
@@ -1393,7 +1397,7 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
         0x98 => parse_conic_pcurve(surface, &mut view, true),
         0x9b => parse_function_pcurve(surface, &mut view),
         0xa0 => parse_jet_pcurve(payload, position, surface),
-        0xaa => parse_nurbs_pcurve(payload, position, surface),
+        0xaa => parse_nurbs_pcurve(payload, position, surface, refusal),
         _ => None,
     }
 }
@@ -1402,7 +1406,7 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
 pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<ChartCurve> {
     let raw = |pair: [FiniteReal; 2]| pair.map(FiniteReal::get);
     let class = if circle { 0x97 } else { 0x96 };
-    let pcurve = parse_pcurve_payload(class, payload)?;
+    let pcurve = parse_pcurve_payload(class, payload, None)?;
     let shape = match pcurve.kind {
         E5PcurveKind::Line { origin, direction } => ChartShape::Line {
             origin: raw(origin),
@@ -1528,7 +1532,12 @@ fn parse_function_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> 
 
 const E5_NURBS_PCURVE_TAIL_BYTES: usize = super::limit_program::CurveLimits::LEN;
 
-fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {
+fn parse_nurbs_pcurve(
+    payload: &[u8],
+    position: usize,
+    surface: u32,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Option<E5Pcurve> {
     let mut view = View::over_retained(payload);
     view.seek(position)?;
     let rational = match view.u16_le()? {
@@ -1581,7 +1590,21 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     }
     let weights = if rational {
         let weights = read_finite_lane(&mut view, control_count)?;
-        if weights.iter().any(|weight| weight.get() <= 0.0) {
+        if let Some((index, weight)) = weights
+            .iter()
+            .enumerate()
+            .find(|(_, weight)| weight.get() <= 0.0)
+        {
+            if let Some(refusal) = refusal {
+                crate::nurbs::note_refusal::<()>(
+                    Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                        index,
+                        weight: weight.get(),
+                    }),
+                    refusal,
+                    format_args!("e5 0xaa NURBS pcurve on surface {surface}"),
+                );
+            }
             return None;
         }
         Some(weights)

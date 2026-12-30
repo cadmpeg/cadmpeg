@@ -402,10 +402,18 @@ fn conflicting_duplicate_loop_id_keeps_other_face() {
     conflicting[at] = 0x02;
     append_b5_record(&mut stream, 0x62, 401, &conflicting);
     stream.extend(tail);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
     let graph = crate::test_support::with_service_context(|ctx| {
-        super::super::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
+        super::super::parse(ctx, &stream, &mut refusal)
     })
     .expect("parse");
     let graph = graph.expect("conflicting duplicate loop 401 must not discard the whole graph");
     assert!(graph.faces.iter().any(|face| face.object_id == 500));
+    assert!(
+        refusal
+            .take_notes()
+            .iter()
+            .any(|note| note.message.contains("401")),
+        "conflicting duplicate loop 401 must record a loss note"
+    );
 }

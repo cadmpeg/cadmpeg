@@ -86,4 +86,24 @@ fn parameter_points_read_four_and_six_scalar_sheet_lines() {
         1,
         "control 80 with four scalars"
     );
+    let mut with_class25 = four_u.clone();
+    with_class25.extend_from_slice(&[0xb2, 0x03, 0x25, 1, 5, 0]);
+    let records = crate::wire::records::consolidated_records(&with_class25);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    assert!(
+        crate::families::b2::records::b2_parameter_points_with_refusals(
+            &with_class25,
+            &records,
+            &mut refusal
+        )
+        .is_empty(),
+        "control 80 before class 25 (SN-05) must be skipped"
+    );
+    assert!(
+        refusal
+            .take_notes()
+            .iter()
+            .any(|note| note.message.contains("SN-05")),
+        "skipped SN-05 descriptor must report a loss note"
+    );
 }

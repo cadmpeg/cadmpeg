@@ -941,7 +941,7 @@ pub(in crate::families) fn parse_from_frames(
     scope: B5GraphScope,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let records = records_from_frames(bytes, frames, None);
+    let records = records_from_frames(bytes, frames, None, Some(refusal));
     parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
@@ -1160,6 +1160,14 @@ fn parse_from_records_with_class21(
             record.family == 0xb5 && matches!(record.class, 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
         });
     if has_surface_fixpoint_candidates {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum SurfaceWork {
+            Alias(usize),
+            Copy(u32),
+            Offset(usize),
+            Supported(usize),
+        }
+
         let alias_records: Vec<&B5Record> = records
             .iter()
             .filter(|record| surface_alias_target(record).is_some())
@@ -1172,145 +1180,211 @@ fn parse_from_records_with_class21(
             .iter()
             .filter(|record| record.family == 0xb5 && matches!(record.class, 0x37 | 0x3b))
             .collect();
-        loop {
+        let mut dependents: HashMap<u32, Vec<SurfaceWork>> = HashMap::new();
+        let mut wave: Vec<SurfaceWork> = Vec::new();
+        let mut alias_resolved = HashMap::new();
+        for (index, &record) in alias_records.iter().enumerate() {
+            let item = SurfaceWork::Alias(index);
+            if let Some(target) = last_id(record.object_id, &mut alias_resolved, |id| {
+                surface_alias_target(by_id.get(&id)?)
+            }) {
+                dependents.entry(target).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (&object_id, copy) in &copies {
+            let item = SurfaceWork::Copy(object_id);
+            if let CopiedBase::Surface(base) = &copy.base {
+                dependents.entry(*base).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (index, &record) in offset_records.iter().enumerate() {
+            let item = SurfaceWork::Offset(index);
+            for reference in record_references(record) {
+                dependents.entry(reference).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (index, &record) in supported_records.iter().enumerate() {
+            let item = SurfaceWork::Supported(index);
+            for reference in record_references(record) {
+                dependents.entry(reference).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        while !wave.is_empty() {
             if !passes.charge() {
                 break;
             }
-            let mut changed = resolve_surface_aliases(
-                alias_records.iter().copied(),
-                by_id,
-                &mut surfaces,
-                &mut conflicting_surfaces,
-            );
-            for (&object_id, copy) in &copies {
-                if surfaces
-                    .get(&object_id)
-                    .is_some_and(|surface| !unresolved_surface_candidate(surface))
-                {
-                    continue;
-                }
-                let surface = match &copy.base {
-                    CopiedBase::Ruled(surface) => copy.nurbs(surface).map(B5Surface::Nurbs),
-                    CopiedBase::Surface(base) => {
-                        let Some(source) = surfaces.get(base) else {
+            let mut changed_ids: Vec<u32> = Vec::new();
+            let mut next_wave: Vec<SurfaceWork> = Vec::new();
+            let mut queued: HashSet<SurfaceWork> = HashSet::new();
+            for item in wave {
+                match item {
+                    SurfaceWork::Alias(index) => {
+                        if resolve_surface_alias(
+                            alias_records[index],
+                            by_id,
+                            &mut alias_resolved,
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                        ) {
+                            changed_ids.push(alias_records[index].object_id);
+                        }
+                    }
+                    SurfaceWork::Copy(object_id) => {
+                        let Some(copy) = copies.get(&object_id) else {
                             continue;
                         };
-                        if let B5Surface::Revolution { profile_curve, .. } = source {
-                            let Some(profile) = placed_profiles
-                                .get(profile_curve)
-                                .cloned()
-                                .or_else(|| {
-                                    let record = by_id.get(profile_curve)?;
-                                    swept_profile(record, by_id, &object_stream_pcurves)
-                                })
-                                .and_then(|profile| copy.profile(&profile))
-                            else {
+                        if surfaces
+                            .get(&object_id)
+                            .is_some_and(|surface| !unresolved_surface_candidate(surface))
+                        {
+                            continue;
+                        }
+                        let surface = match &copy.base {
+                            CopiedBase::Ruled(surface) => copy.nurbs(surface).map(B5Surface::Nurbs),
+                            CopiedBase::Surface(base) => {
+                                let Some(source) = surfaces.get(base) else {
+                                    continue;
+                                };
+                                if let B5Surface::Revolution { profile_curve, .. } = source {
+                                    let Some(profile) = placed_profiles
+                                        .get(profile_curve)
+                                        .cloned()
+                                        .or_else(|| {
+                                            let record = by_id.get(profile_curve)?;
+                                            swept_profile(record, by_id, &object_stream_pcurves)
+                                        })
+                                        .and_then(|profile| copy.profile(&profile))
+                                    else {
+                                        continue;
+                                    };
+                                    placed_profiles.insert(object_id, profile);
+                                }
+                                copy.surface(source, object_id)
+                            }
+                        };
+                        if let Some(surface) = surface {
+                            if merge_surface_candidate(
+                                &mut surfaces,
+                                &mut conflicting_surfaces,
+                                object_id,
+                                surface,
+                            ) == SurfaceMerge::Stored
+                            {
+                                placed_copies.insert(object_id);
+                                changed_ids.push(object_id);
+                            }
+                        }
+                    }
+                    SurfaceWork::Offset(index) => {
+                        let record = offset_records[index];
+                        let Some(offset) = parse_offset_surface(
+                            record,
+                            &surfaces,
+                            &extrusion_surfaces,
+                            by_id,
+                            &mut offset_supports,
+                        ) else {
+                            continue;
+                        };
+                        let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
+                            carrier.clone()
+                        } else {
+                            let Some(record) = by_id.get(&offset.carrier_surface) else {
                                 continue;
                             };
-                            placed_profiles.insert(object_id, profile);
+                            B5Surface::Unknown {
+                                family: record.family,
+                                class: record.class,
+                                payload: record.payload.clone(),
+                            }
+                        };
+                        let stored_carrier = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            offset.carrier_surface,
+                            carrier.clone(),
+                        );
+                        if stored_carrier == SurfaceMerge::Conflict {
+                            continue;
                         }
-                        copy.surface(source, object_id)
+                        let stored = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            record.object_id,
+                            carrier,
+                        );
+                        if stored == SurfaceMerge::Conflict {
+                            continue;
+                        }
+                        let metadata_changed =
+                            offset_surfaces.get(&record.object_id) != Some(&offset);
+                        offset_surfaces.insert(record.object_id, offset.clone());
+                        if stored_carrier == SurfaceMerge::Stored {
+                            changed_ids.push(offset.carrier_surface);
+                        }
+                        if stored == SurfaceMerge::Stored || metadata_changed {
+                            changed_ids.push(record.object_id);
+                        }
                     }
-                };
-                if let Some(surface) = surface {
-                    let stored = merge_surface_candidate(
-                        &mut surfaces,
-                        &mut conflicting_surfaces,
-                        object_id,
-                        surface,
-                    ) == SurfaceMerge::Stored;
-                    if stored {
-                        placed_copies.insert(object_id);
+                    SurfaceWork::Supported(index) => {
+                        let record = supported_records[index];
+                        let Some(construction) = parse_supported_surface(record) else {
+                            continue;
+                        };
+                        let Some(carrier) = surfaces.get(&construction.carrier_surface) else {
+                            continue;
+                        };
+                        if !supported_surface_parameters_match_carrier(
+                            &construction.parameters,
+                            carrier,
+                        ) {
+                            continue;
+                        }
+                        let carrier = carrier.clone();
+                        let stored = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            record.object_id,
+                            carrier,
+                        );
+                        if stored == SurfaceMerge::Conflict {
+                            continue;
+                        }
+                        let mut changed = stored == SurfaceMerge::Stored;
+                        if supported_surface_pcurves_match(
+                            &construction,
+                            by_id,
+                            &a8_pcurve_supports,
+                        ) && construction
+                            .support_surfaces
+                            .iter()
+                            .all(|surface| surfaces.contains_key(surface))
+                        {
+                            let metadata_changed =
+                                supported_surfaces.get(&record.object_id) != Some(&construction);
+                            supported_surfaces.insert(record.object_id, construction);
+                            changed |= metadata_changed;
+                        }
+                        if changed {
+                            changed_ids.push(record.object_id);
+                        }
                     }
-                    changed |= stored;
                 }
             }
-            for &record in &offset_records {
-                let Some(offset) = parse_offset_surface(
-                    record,
-                    &surfaces,
-                    &extrusion_surfaces,
-                    by_id,
-                    &mut offset_supports,
-                ) else {
-                    continue;
-                };
-                let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
-                    carrier.clone()
-                } else {
-                    let Some(record) = by_id.get(&offset.carrier_surface) else {
-                        continue;
-                    };
-                    B5Surface::Unknown {
-                        family: record.family,
-                        class: record.class,
-                        payload: record.payload.clone(),
+            for id in changed_ids {
+                if let Some(items) = dependents.get(&id) {
+                    for &item in items {
+                        if queued.insert(item) {
+                            next_wave.push(item);
+                        }
                     }
-                };
-                let stored_carrier = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    offset.carrier_surface,
-                    carrier.clone(),
-                );
-                if stored_carrier == SurfaceMerge::Conflict {
-                    continue;
-                }
-                let stored = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    record.object_id,
-                    carrier,
-                );
-                if stored == SurfaceMerge::Conflict {
-                    continue;
-                }
-                let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
-                offset_surfaces.insert(record.object_id, offset);
-                changed |= stored == SurfaceMerge::Stored || metadata_changed;
-            }
-            for &record in &supported_records {
-                let Some(construction) = parse_supported_surface(record) else {
-                    continue;
-                };
-                let Some(carrier) = surfaces.get(&construction.carrier_surface) else {
-                    continue;
-                };
-                if !supported_surface_parameters_match_carrier(&construction.parameters, carrier) {
-                    continue;
-                }
-                let carrier = carrier.clone();
-                let stored = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    record.object_id,
-                    carrier,
-                );
-                if stored == SurfaceMerge::Conflict {
-                    continue;
-                }
-                changed |= stored == SurfaceMerge::Stored;
-                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
-                    && construction
-                        .support_surfaces
-                        .iter()
-                        .all(|surface| surfaces.contains_key(surface))
-                {
-                    let metadata_changed =
-                        supported_surfaces.get(&record.object_id) != Some(&construction);
-                    supported_surfaces.insert(record.object_id, construction);
-                    changed |= metadata_changed;
                 }
             }
-            changed |= resolve_surface_aliases(
-                alias_records.iter().copied(),
-                by_id,
-                &mut surfaces,
-                &mut conflicting_surfaces,
-            );
-            if !changed {
-                break;
-            }
+            wave = next_wave;
         }
     }
     if passes.exhausted() {
@@ -1690,6 +1764,35 @@ fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
     )
 }
 
+fn resolve_surface_alias(
+    record: &B5Record,
+    by_id: &HashMap<u32, &B5Record>,
+    resolved: &mut HashMap<u32, Option<u32>>,
+    surfaces: &mut BTreeMap<u32, B5Surface>,
+    conflicts: &mut HashSet<u32>,
+) -> bool {
+    if surface_alias_target(record).is_none() {
+        return false;
+    }
+    let Some(target) = last_id(record.object_id, resolved, |id| {
+        surface_alias_target(by_id.get(&id)?)
+    }) else {
+        return false;
+    };
+    let Some(surface) = surfaces
+        .get(&target)
+        .filter(|surface| !unresolved_surface_candidate(surface))
+    else {
+        return false;
+    };
+    if surfaces.get(&record.object_id) == Some(surface) || conflicts.contains(&record.object_id) {
+        return false;
+    }
+    merge_surface_candidate(surfaces, conflicts, record.object_id, surface.clone())
+        == SurfaceMerge::Stored
+}
+
+#[cfg(test)]
 fn resolve_surface_aliases<'a>(
     records: impl IntoIterator<Item = &'a B5Record>,
     by_id: &HashMap<u32, &B5Record>,
@@ -1699,28 +1802,7 @@ fn resolve_surface_aliases<'a>(
     let mut changed = false;
     let mut resolved = HashMap::new();
     for record in records {
-        if surface_alias_target(record).is_none() {
-            continue;
-        }
-        let target = last_id(record.object_id, &mut resolved, |id| {
-            surface_alias_target(by_id.get(&id)?)
-        });
-        let Some(target) = target else {
-            continue;
-        };
-        let Some(surface) = surfaces
-            .get(&target)
-            .filter(|surface| !unresolved_surface_candidate(surface))
-        else {
-            continue;
-        };
-        if surfaces.get(&record.object_id) == Some(surface) || conflicts.contains(&record.object_id)
-        {
-            continue;
-        }
-        let candidate = surface.clone();
-        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
-            == SurfaceMerge::Stored;
+        changed |= resolve_surface_alias(record, by_id, &mut resolved, surfaces, conflicts);
     }
     changed
 }
@@ -3533,13 +3615,9 @@ fn analytic_offset_kind(
     let relative_close = |left: f64, right: f64| {
         (left - right).abs() <= RELATIVE_TOLERANCE * left.abs().max(right.abs())
     };
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter().zip(right).map(|(a, b)| a * b).sum::<f64>()
-    };
-    let difference = |left: [f64; 3], right: [f64; 3]| {
-        [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-    };
-    let length = |value: [f64; 3]| value[0].hypot(value[1]).hypot(value[2]);
+    let dot = cadmpeg_ir::math::array::dot;
+    let difference = cadmpeg_ir::math::array::sub;
+    let length = cadmpeg_ir::math::array::norm;
     let parallel = |left: [f64; 3], right: [f64; 3]| relative_close(dot(left, right).abs(), 1.0);
     let projected_distance_close = |measured: f64, expected: f64, delta_length: f64| {
         (measured - expected).abs()
@@ -4354,7 +4432,7 @@ fn lift_pcurve_endpoints(
     })())
 }
 
-fn surface_point(
+pub(super) fn surface_point(
     surface: &B5Surface,
     profiles: &BTreeMap<u32, B5Profile>,
     [u, v]: [f64; 2],
@@ -4923,11 +5001,13 @@ fn records_from_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Vec<B5Record> {
     if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
         return Vec::new();
     }
-    let Some((mut records, candidates)) = topology_records_and_candidates(bytes, frames, None)
+    let Some((mut records, candidates)) =
+        topology_records_and_candidates(bytes, frames, None, refusal)
     else {
         return Vec::new();
     };
@@ -4938,8 +5018,10 @@ fn records_from_indexed_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<Vec<B5Record>> {
-    let (mut records, candidates) = topology_records_and_candidates(bytes, frames, budget)?;
+    let (mut records, candidates) =
+        topology_records_and_candidates(bytes, frames, budget, refusal)?;
     let records = admit_dependency_records(bytes, &mut records, &candidates, budget);
     if budget.is_some_and(WorkBudget::exhausted) {
         None
@@ -5009,6 +5091,7 @@ fn topology_records_and_candidates(
     bytes: &[u8],
     frames: &[ObjectFrame],
     record_budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
     let mut records = Vec::<(usize, B5Record)>::new();
     let mut seen = HashMap::<u32, ObjectFrame>::new();
@@ -5044,6 +5127,20 @@ fn topology_records_and_candidates(
     }
     if !conflicting.is_empty() {
         records.retain(|(_, record)| !conflicting.contains(&record.object_id));
+        candidates.retain(|object_id, _| !conflicting.contains(object_id));
+        if let Some(refusal) = refusal {
+            let mut ids: Vec<u32> = conflicting.into_iter().collect();
+            ids.sort_unstable();
+            refusal.push_counted(
+                crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
+                cadmpeg_core::decode::u64_from_index(ids.len()),
+                format!(
+                    "{} duplicate B5 topology object id(s) carry conflicting payloads and were dropped: {}.",
+                    ids.len(),
+                    cadmpeg_core::text::NamedCount::of(&ids)
+                ),
+            );
+        }
     }
     records.sort_unstable_by(|(left_end, left), (right_end, right)| {
         left_end
@@ -5438,7 +5535,8 @@ pub(in crate::families) fn select_object_stream_population(
         let mut census_records = Vec::new();
         for run in &runs {
             let frames = run_frames(run);
-            let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
+            let records =
+                records_from_frames(streams[run.stream_index].as_ref(), frames, budget, None);
             if budget.is_some_and(WorkBudget::exhausted) {
                 return exhausted();
             }
@@ -5454,7 +5552,7 @@ pub(in crate::families) fn select_object_stream_population(
     let selected_stream = streams[selected.stream_index].as_ref();
     let selected_frames = run_frames(selected);
     let Some(selected_records) =
-        records_from_indexed_frames(selected_stream, selected_frames, budget)
+        records_from_indexed_frames(selected_stream, selected_frames, budget, None)
     else {
         return exhausted();
     };
@@ -5474,7 +5572,7 @@ pub(in crate::families) fn select_object_stream_population(
             continue;
         }
         let frames = run_frames(run);
-        let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
+        let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget, None);
         if budget.is_some_and(WorkBudget::exhausted) {
             return exhausted();
         }
@@ -5523,7 +5621,7 @@ pub(in crate::families) fn select_object_stream_population(
         let attached = attached_geometry(selected_stream, selected_frames, &lone);
         if !attached.is_empty() {
             attach_frames(selected_stream, &attached, &mut source, &mut frames);
-            records = records_from_frames(&source, &frames, None);
+            records = records_from_frames(&source, &frames, None, None);
         }
     }
     ObjectStreamSelection::Selected {

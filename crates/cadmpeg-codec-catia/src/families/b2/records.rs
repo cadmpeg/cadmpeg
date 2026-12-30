@@ -1464,10 +1464,14 @@ fn b2_adjacent_face_owners(data: &[u8]) -> Vec<B2AdjacentFaceOwner> {
     b2_adjacent_face_owners_from_records(data, &records)
 }
 
-fn names_following_owner(face: &B2FaceNode5f, last: u32, compact: bool) -> bool {
-    let terminal_is_admitted =
-        face.terminal == [0x03, 0x05] || (face.terminal == [0x03, 0x03] && compact);
-    terminal_is_admitted && face.target.checked_add(1) == Some(last)
+pub(crate) fn names_following_owner(
+    terminal: &[u8],
+    target: u32,
+    last: u32,
+    compact: bool,
+) -> bool {
+    let terminal_is_admitted = terminal == [0x03, 0x05] || (terminal == [0x03, 0x03] && compact);
+    terminal_is_admitted && target.checked_add(1) == Some(last)
 }
 
 pub(crate) fn b2_adjacent_face_owners_from_records(
@@ -1501,7 +1505,8 @@ pub(crate) fn b2_adjacent_face_owners_from_records(
             continue;
         };
         if names_following_owner(
-            face_node,
+            &face_node.terminal,
+            face_node.target,
             owner.references[8],
             owner.reference_encoding == B2OwnerReferenceEncoding::AllCompact,
         ) {
@@ -1553,7 +1558,8 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
                 if let Some((_, owner)) = owners.get(&owner_pos) {
                     if owner.references.last().copied().is_some_and(|last| {
                         names_following_owner(
-                            &face_node,
+                            &face_node.terminal,
+                            face_node.target,
                             last,
                             face_node.target_encoding == B2FaceNode5fTargetEncoding::Compact
                                 && owner.reference_encodings.last()
@@ -1658,43 +1664,112 @@ fn class18_records<'a>(
     })
 }
 
+fn is_sn05_class25_descriptor(
+    records: &[ConsolidatedRecord],
+    record_index: usize,
+    control: u8,
+    lane_len: usize,
+) -> bool {
+    if control != 0x80 || lane_len != 32 {
+        return false;
+    }
+    let Some(next_index) = record_index.checked_add(1_usize) else {
+        return false;
+    };
+    let Some(next) = records.get(next_index) else {
+        return false;
+    };
+    next.family() == ConsolidatedFamily::B
+        && next.class() == 0x25
+        && records
+            .get(record_index..=next_index)
+            .is_some_and(records_are_contiguous)
+}
+
+fn parse_parameter_point(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    record_index: usize,
+    record: &ConsolidatedRecord,
+) -> Option<Result<B2ParameterPoint, ()>> {
+    let (frame, operand, control, lane) =
+        class18_records(data, std::slice::from_ref(record)).next()?;
+    if is_sn05_class25_descriptor(records, record_index, control, lane.len()) {
+        return Some(Err(()));
+    }
+    let payload = match lane.len() {
+        8 => B2ParameterPointPayload::Scalar {
+            value: f64_le(lane, 0)?,
+        },
+        16 => B2ParameterPointPayload::TwoScalars {
+            values: read_f64_array::<2>(lane, 0)?.into(),
+        },
+        24 => B2ParameterPointPayload::ThreeScalars {
+            values: read_f64_array::<3>(lane, 0)?.into(),
+        },
+        32 => B2ParameterPointPayload::FourScalars {
+            values: read_f64_array::<4>(lane, 0)?.into(),
+        },
+        40 => B2ParameterPointPayload::FiveScalars {
+            values: read_f64_array::<5>(lane, 0)?.into(),
+        },
+        48 => B2ParameterPointPayload::SixScalars {
+            values: read_f64_array::<6>(lane, 0)?.into(),
+        },
+        _ => return None,
+    };
+    if !payload.matches_control(control) {
+        return None;
+    }
+    Some(Ok(B2ParameterPoint {
+        pos: frame.pos,
+        end: frame.end,
+        operand,
+        control,
+        payload,
+    }))
+}
+
 pub(crate) fn b2_parameter_points_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2ParameterPoint> + 'a {
-    class18_records(data, records).filter_map(|(frame, operand, control, lane)| {
-        let payload = match lane.len() {
-            8 => B2ParameterPointPayload::Scalar {
-                value: f64_le(lane, 0)?,
-            },
-            16 => B2ParameterPointPayload::TwoScalars {
-                values: read_f64_array::<2>(lane, 0)?.into(),
-            },
-            24 => B2ParameterPointPayload::ThreeScalars {
-                values: read_f64_array::<3>(lane, 0)?.into(),
-            },
-            32 => B2ParameterPointPayload::FourScalars {
-                values: read_f64_array::<4>(lane, 0)?.into(),
-            },
-            40 => B2ParameterPointPayload::FiveScalars {
-                values: read_f64_array::<5>(lane, 0)?.into(),
-            },
-            48 => B2ParameterPointPayload::SixScalars {
-                values: read_f64_array::<6>(lane, 0)?.into(),
-            },
-            _ => return None,
-        };
-        if !payload.matches_control(control) {
-            return None;
-        }
-        Some(B2ParameterPoint {
-            pos: frame.pos,
-            end: frame.end,
-            operand,
-            control,
-            payload,
+    records
+        .iter()
+        .enumerate()
+        .filter_map(move |(record_index, record)| {
+            parse_parameter_point(data, records, record_index, record)?.ok()
         })
-    })
+}
+
+pub(crate) fn b2_parameter_points_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Vec<B2ParameterPoint> {
+    let mut points = Vec::new();
+    let mut skipped_sn05 = 0_usize;
+    for (record_index, record) in records.iter().enumerate() {
+        match parse_parameter_point(data, records, record_index, record) {
+            Some(Ok(point)) => points.push(point),
+            Some(Err(())) => {
+                if let Some(next) = skipped_sn05.checked_add(1) {
+                    skipped_sn05 = next;
+                }
+            }
+            None => {}
+        }
+    }
+    if skipped_sn05 > 0 {
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid,
+            cadmpeg_core::decode::u64_from_index(skipped_sn05),
+            format!(
+                "{skipped_sn05} b2 03 18 control-0x80 descriptor record(s) precede class 0x25 (SN-05) and were skipped from parameter points."
+            ),
+        );
+    }
+    points
 }
 
 /// Decode complete consolidated class-`0x27` plane-carrier records.
@@ -2048,38 +2123,50 @@ fn b2_cones(data: &[u8]) -> Vec<ConeChart> {
     b2_cones_from_records(data, &records).collect()
 }
 
+fn parse_b2_analytic<T>(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    class: u8,
+    label: &str,
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
+    parse: impl Fn(crate::wire::records::ConsolidatedFrame, &[u8]) -> Option<T>,
+) -> Vec<T> {
+    let mut out = Vec::new();
+    for frame in family_frames_from_records(records, ConsolidatedFamily::B, class) {
+        let parsed = data
+            .get(frame.payload..frame.end)
+            .and_then(|payload| parse(frame, payload));
+        match parsed {
+            Some(item) => out.push(item),
+            None => {
+                if let Some(refusal) = refusal.as_deref_mut() {
+                    refusal.push_solver(
+                        format_args!("b2 03 {class:02x} {label} record at byte {}", frame.pos),
+                        "states an invalid frame, radius, angle, or range",
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = ConeChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x29)
-        .filter_map(|frame| {
-            let payload = data.get(frame.payload..frame.end)?;
-            ConeChart::read(frame.pos, payload, |surface| surface)
-        })
-        .filter(|cone| cone.slant_shift == FiniteReal::ZERO)
+    b2_cones_with_refusals(data, records, None).into_iter()
 }
 
 pub(in crate::families) fn b2_cones_with_refusals(
     data: &[u8],
     records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Vec<ConeChart> {
-    let mut cones = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x29) {
-        let parsed = data
-            .get(frame.payload..frame.end)
-            .and_then(|payload| ConeChart::read(frame.pos, payload, |surface| surface))
-            .filter(|cone| cone.slant_shift == FiniteReal::ZERO);
-        match parsed {
-            Some(cone) => cones.push(cone),
-            None => refusal.push_solver(
-                format_args!("b2 03 29 cone record at byte {}", frame.pos),
-                "states an invalid cone frame, angle, or range",
-            ),
-        }
-    }
-    cones
+    parse_b2_analytic(data, records, 0x29, "cone", refusal, |frame, payload| {
+        ConeChart::read(frame.pos, payload, |surface| surface)
+            .filter(|cone| cone.slant_shift == FiniteReal::ZERO)
+    })
 }
 
 /// Decode `b2 03 2d` axis-and-profile surfaces of revolution.
@@ -2271,15 +2358,24 @@ pub(crate) fn b2_tori_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = TorusChart> + 'a {
-    b2_torus_charts(data, records)
+    b2_tori_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_tori_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<TorusChart> {
+    parse_b2_analytic(data, records, 0x2b, "torus", refusal, |frame, payload| {
+        TorusChart::read(frame.pos, payload)
+    })
 }
 
 pub(in crate::families) fn b2_torus_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = TorusChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2b)
-        .filter_map(|frame| TorusChart::read(frame.pos, data.get(frame.payload..frame.end)?))
+    b2_tori_with_refusals(data, records, None).into_iter()
 }
 
 /// Decode `b2 03 2a` radius-scaled sphere charts.
@@ -2294,8 +2390,17 @@ pub(crate) fn b2_spheres_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = SphereChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2a)
-        .filter_map(|frame| SphereChart::read(frame.pos, data.get(frame.payload..frame.end)?))
+    b2_spheres_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_spheres_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<SphereChart> {
+    parse_b2_analytic(data, records, 0x2a, "sphere", refusal, |frame, payload| {
+        SphereChart::read(frame.pos, payload)
+    })
 }
 
 #[must_use]
@@ -2325,15 +2430,31 @@ pub(crate) fn b2_cylinders_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cylinder> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x28).filter_map(move |frame| {
-        let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
-        let width = ConsolidatedFrameWidth::try_from(u8::try_from(width).ok()?).ok()?;
-        Some(B2Cylinder {
-            header: crate::wire::records::WidthCodedToken::new(width, frame.header_token).ok()?,
-            pos: frame.pos,
-            carrier: CylinderChart::read(data.get(frame.payload..frame.end)?)?,
-        })
-    })
+    b2_cylinders_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_cylinders_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2Cylinder> {
+    parse_b2_analytic(
+        data,
+        records,
+        0x28,
+        "cylinder",
+        refusal,
+        |frame, payload| {
+            let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
+            let width = ConsolidatedFrameWidth::try_from(u8::try_from(width).ok()?).ok()?;
+            Some(B2Cylinder {
+                header: crate::wire::records::WidthCodedToken::new(width, frame.header_token)
+                    .ok()?,
+                pos: frame.pos,
+                carrier: CylinderChart::read(payload)?,
+            })
+        },
+    )
 }
 
 pub(crate) fn b2_circles_from_records<'a>(
