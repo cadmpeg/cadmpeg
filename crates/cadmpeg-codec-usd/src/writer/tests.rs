@@ -1528,10 +1528,9 @@ fn trim_loops_rejects_multi_pcurve_coedge() {
 
 #[test]
 fn instance_bodies_replace_shared_prototype_bodies_in_usd_output() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{
-        InstanceBodies, Occurrence, OccurrencePath, PathStep, ProductDefinition, StepRef, Storage,
-    };
+    use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     let base_body = ir.geometry.bodies[0].id.clone();
@@ -1590,12 +1589,11 @@ fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
     part.bodies = vec![base_body];
     let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
     root.occurrences = vec![occ_id.clone()];
-    let mirror = Transform::try_from_affine_rows([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("mirror transform");
+    use cadmpeg_ir::scalar::FiniteReal;
+    let o = FiniteReal::ZERO;
+    let i = FiniteReal::ONE;
+    let n = FiniteReal::NEG_ONE;
+    let mirror = Transform::from_finite_rows([[n, o, o, o], [o, i, o, o], [o, o, i, o]]);
     let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
     occ.name = Some("Mirrored".to_owned());
     ir.model.product_definitions = vec![root, part];

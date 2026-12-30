@@ -355,11 +355,13 @@ fn instance_bodies_replace_prototype_bodies_on_targeted_occurrence() {
     top.instance_bodies
         .push(cadmpeg_ir::products::InstanceBodies {
             bodies: vec![replaced.clone()],
-            ..cadmpeg_ir::products::InstanceBodies::new(cadmpeg_ir::products::OccurrencePath(vec![
-                cadmpeg_ir::products::PathStep::new(cadmpeg_ir::products::StepRef::Occurrence(
-                    occurrence_id("cut"),
-                )),
-            ]))
+            ..cadmpeg_ir::products::InstanceBodies::new(
+                cadmpeg_ir::design::selection::OccurrencePath(vec![
+                    cadmpeg_ir::design::selection::PathStep::new(
+                        cadmpeg_ir::design::selection::StepRef::Occurrence(occurrence_id("cut")),
+                    ),
+                ]),
+            )
         });
     let occurrences = vec![
         occurrence("plain", &part, None, 0, Transform::identity()),

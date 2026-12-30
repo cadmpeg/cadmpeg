@@ -1869,7 +1869,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     }
 
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
-        let (_, expand, _) = Self::effective(occurrence, &[]);
+        let (_, expand, path) = Self::effective(occurrence, &[]);
+        let expand = expand || self.has_instance_bodies_on(&path);
         self.children(occurrence).is_empty()
             && (expand || !self.shared.contains_key(&occurrence.prototype))
             && self
@@ -1880,7 +1881,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.collapsed_child(
                         occurrence,
                         definition,
-                        &self.effective_bodies(definition, &[]),
+                        &self.effective_bodies(definition, &path),
                         &self.definition_meshes(&definition.id),
                         self.placed_binding(occurrence, expand).is_some(),
                     )
