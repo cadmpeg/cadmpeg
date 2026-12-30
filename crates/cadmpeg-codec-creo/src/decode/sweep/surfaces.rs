@@ -32,8 +32,8 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::{
-    ambiguous_section_segment_external_ids, saved_section_external_id,
-    semantic_saved_section_entities, unique_saved_section_internal_ids,
+    ambiguous_section_segment_external_ids, saved_section_entities, saved_section_external_id,
+    unique_saved_section_internal_ids,
 };
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
@@ -281,12 +281,10 @@ pub(in super::super) fn transfer_saved_spline_curves(
         else {
             continue;
         };
-        for spline in
-            semantic_saved_section_entities(definition).filter_map(|entity| match entity {
-                crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
-                _ => None,
-            })
-        {
+        for spline in saved_section_entities(definition).filter_map(|entity| match entity {
+            crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
+            _ => None,
+        }) {
             let Some(nurbs) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
@@ -514,7 +512,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         }
 
         for (internal_id, section_geometry, offset) in
-            semantic_saved_section_entities(definition).filter_map(saved_section_entity_geometry)
+            saved_section_entities(definition).filter_map(saved_section_entity_geometry)
         {
             let Some(external_id) = saved_section_external_id(
                 order_table,
@@ -570,7 +568,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 })?;
         }
 
-        let splines = semantic_saved_section_entities(definition)
+        let splines = saved_section_entities(definition)
             .filter_map(|entity| match entity {
                 crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
                 _ => None,

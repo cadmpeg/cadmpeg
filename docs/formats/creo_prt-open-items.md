@@ -1486,6 +1486,27 @@ incomplete (`feature.recognized-incomplete`).
 quilt, thickness, draft angle, neutral plane, or radius) and comparing the
 feature definition fields.
 
+### SP-4076. Stored class for shared identifiers, references, and endpoints
+
+**Question.** Which stored fields state authored construction class for a
+shared external identifier, a reference row, or a synthesized endpoint?
+
+**Known.** A `segtab_ptr` row stores construction class in the `c0 80` or
+`c1 00` wrapper before `type`; a plain type states real geometry. Complete rows
+can share `ext_id`. Type-25 and centered type-47 rows can have plain types.
+Reference-line carriers can lack a finite endpoint extent. Section endpoints
+are shared through `pointid` records and have no separate type wrapper. The
+reader retains the stored class for shared identifiers and reference rows.
+It assumes construction for synthesized endpoints incident only to rows stated
+as construction. Neutral projection assumes class from outline membership
+only where the stored class is unread. Each
+applied assumption reports `feature.section-construction-inferred`.
+
+**Need.** Save a section with a centerline, a bounded construction line, a real
+line that shares an endpoint with it, and a free point. Toggle construction
+class independently for each entity. Copy the section and compare the type
+wrappers, external identifiers, endpoint records, and reference-line fields.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding

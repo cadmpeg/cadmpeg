@@ -20,8 +20,8 @@ use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
 use super::skamp::section_line_entity_fixed_coordinate;
 use crate::decode::sketch_transfer::identity::{
-    saved_section_internal_id_is_unique, saved_section_ordinary_geometry_allowed,
-    semantic_saved_section_entities,
+    saved_section_entities, saved_section_internal_id_is_unique,
+    saved_section_ordinary_geometry_allowed,
 };
 use crate::decode::sketch_transfer::loci::section_saved_entity;
 use crate::decode::sketch_transfer::profiles::chain_uses;
@@ -176,9 +176,16 @@ pub(in crate::decode) fn saved_section_line_geometry(
     .then_some(())?;
     saved_section_ordinary_geometry_allowed(definition, segment).then_some(())?;
     let order_table = definition.order_table.as_ref()?;
+    let ordered = |external_id: u32| {
+        order_table
+            .rows
+            .iter()
+            .any(|row| row.external_id == external_id)
+    };
     let internal_id = order_table
         .internal_id(segment.external_id)
         .or_else(|| {
+            (!ordered(segment.external_id)).then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
             let position = segment_table
@@ -198,7 +205,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
                 .find_map(|candidate| order_table.internal_id(candidate.external_id))?;
             let internal_id = previous.checked_add(1)?;
             (next == internal_id.checked_add(1)?
-                && semantic_saved_section_entities(definition).any(|entity| {
+                && saved_section_entities(definition).any(|entity| {
                     matches!(entity, crate::feature::definitions::FeatureSavedEntity::Line(line) if line.entity_id == internal_id)
                 }))
             .then_some(internal_id)
@@ -215,10 +222,10 @@ pub(in crate::decode) fn saved_section_line_geometry(
                     matches!(candidate.kind, crate::feature::definitions::FeatureSegmentKind::Line(_))
                         && trimmed.rows.iter().filter_map(|row| trim_segment_id(definition, row))
                             .any(|id| id == candidate.external_id)
-                        && !order_table.rows.iter().any(|row| row.external_id == candidate.external_id)
+                        && !ordered(candidate.external_id)
                 })
                 .map(|candidate| candidate.external_id))?;
-            let internal_id = crate::uniqueness::exactly_one(semantic_saved_section_entities(definition)
+            let internal_id = crate::uniqueness::exactly_one(saved_section_entities(definition)
                 .filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Line(line)
                         if !order_table.rows.iter().any(|row| row.internal_id == line.entity_id) =>
@@ -231,7 +238,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
         });
     let internal_id = internal_id?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    let line = semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    let line = saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line)
             if line.entity_id == internal_id =>
         {
@@ -264,7 +271,7 @@ pub(super) fn saved_section_arc_record<'a>(
         .as_ref()?
         .internal_id(segment.external_id)?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Arc(arc)
             if arc.entity_id == internal_id =>
         {
@@ -698,7 +705,10 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
         matches!(
             candidate.kind,
             crate::feature::definitions::FeatureSegmentKind::Line(_)
-        ) && order.internal_id(candidate.external_id).is_none()
+        ) && !order
+            .rows
+            .iter()
+            .any(|row| row.external_id == candidate.external_id)
             && trimmed_external_ids.contains(&candidate.external_id)
     }))?;
     let fixed_coordinate = missing
@@ -706,7 +716,7 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
         .and_then(SectionAxis::from_selector)?;
 
     let mut geometries = Vec::new();
-    for entity in semantic_saved_section_entities(definition) {
+    for entity in saved_section_entities(definition) {
         let Some(geometry) = saved_section_entity_geometry(entity) else {
             continue;
         };

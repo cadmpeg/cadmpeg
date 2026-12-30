@@ -474,6 +474,7 @@ mod tests {
     #[test]
     fn trim_vertex_requires_exact_trim_entity_incidence() {
         let segment = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
             directions: [None; 3],
             center_id: None,
