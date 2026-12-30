@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The shape that is written for the faces and the edges of a neutral body.
 
+use cadmpeg_ir::display::DisplayIndex;
 use std::io::Cursor;
 
 use cadmpeg_ir::brep::Topology;
@@ -28,11 +29,16 @@ pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
-pub(super) fn read_back(ir: &CadIr) -> Topology {
-    let decoded = FcstdCodec
+fn decode_written(ir: &CadIr) -> CadIr {
+    FcstdCodec
         .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
-        .expect("the archive reads back");
-    let topology = decoded.ir().geometry.clone();
+        .expect("the archive reads back")
+        .ir()
+        .clone()
+}
+
+pub(super) fn read_back(ir: &CadIr) -> Topology {
+    let topology = decode_written(ir).geometry;
     assert_eq!(topology.bodies.len(), 1);
     topology
 }
@@ -95,7 +101,10 @@ fn a_transparency_is_written_as_a_whole_percentage() {
     let color = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha).unwrap();
     for (opacity, read) in [(0.9, 0.9), (128.0 / 255.0, 0.5)] {
         ir.geometry.bodies[0].color = Some(color(opacity));
-        let shown = read_back(&ir).bodies[0].color.unwrap();
+        let decoded = decode_written(&ir);
+        let shown = DisplayIndex::of(&decoded)
+            .color(&decoded.geometry.bodies[0].id)
+            .unwrap();
         assert_eq!((shown.r(), shown.g(), shown.b()), (1.0, 0.0, 0.0));
         assert!((shown.a() - read).abs() < f64::from(f32::EPSILON));
     }
