@@ -15,6 +15,7 @@ mod design_recipes;
 mod general_tolerance;
 mod header_attributes;
 mod item_names;
+mod kinematics;
 mod length_units;
 mod locally_refined;
 mod manufacturing_links;

@@ -1351,3 +1351,56 @@ pub(super) fn check_configuration_control_and_effectivity(
         }
     }
 }
+
+/// Edition-scoped standalone validation for AP242 assembly constraints,
+/// kinematic links, joint frames, units, couplings, loops, poses, and motion (`#5568`).
+pub(super) fn check_kinematic_and_assembly_constraints(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "kinematic_and_assembly_constraints";
+    let decoded = crate::reader::kinematics::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "KINEMATICS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no kinematic or assembly constraint instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("KINEMATICS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} link(s), {} joint(s), {} loop(s), {} constraint(s), {} pose(s), {} motion(s), {} actuation(s) pass {}",
+                    record.links.len(),
+                    record.joints.len(),
+                    record.loops.len(),
+                    record.constraints.len(),
+                    record.poses.len(),
+                    record.motions.len(),
+                    record.xml_actuations.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}

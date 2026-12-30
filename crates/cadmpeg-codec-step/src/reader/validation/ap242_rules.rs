@@ -498,6 +498,43 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Validates serial-number effectivity ambiguity/missing targets, scoped security classifications, interface connector same-product links, E4 qualifications, approval target types, and scoped risk consequences without a source sidecar.",
     },
+    RuleDescriptor {
+        id: "kinematic_and_assembly_constraints",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "KINEMATIC_LINK",
+            "KINEMATIC_JOINT",
+            "REVOLUTE_PAIR",
+            "PRISMATIC_PAIR",
+            "CYLINDRICAL_PAIR",
+            "SPHERICAL_PAIR",
+            "PLANAR_PAIR",
+            "UNIVERSAL_PAIR",
+            "SCREW_PAIR",
+            "GEAR_PAIR",
+            "RACK_AND_PINION_PAIR",
+            "LOW_ORDER_KINEMATIC_PAIR_WITH_MOTION_COUPLING",
+            "HIGH_ORDER_KINEMATIC_PAIR",
+            "FULLY_CONSTRAINED_PAIR",
+            "KINEMATIC_LOOP",
+            "MECHANISM_STATE_REPRESENTATION",
+            "LINK_MOTION_RELATIONSHIP",
+            "INTERPOLATED_CONFIGURATION_SEQUENCE",
+            "ASSEMBLY_GEOMETRIC_CONSTRAINT",
+            "SURFACE_DISTANCE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION",
+            "ANGLE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION",
+        ],
+        dependencies: &[
+            "AXIS2_PLACEMENT_3D",
+            "CARTESIAN_POINT",
+            "DIRECTION",
+            "ITEM_DEFINED_TRANSFORMATION",
+            "SI_UNIT",
+            "CONVERSION_BASED_UNIT",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates assembly mating constraints, kinematic joint endpoints, attachment frames, explicit units, couplings, closed loops, poses, and time-indexed motion without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -771,6 +808,12 @@ fn validate_exchange(
     edition_checks::check_task_method_graph_constraints(input, exchange, edition, &mut emitter);
     edition_checks::check_design_recipe_separation(input, exchange, edition, &mut emitter);
     edition_checks::check_configuration_control_and_effectivity(
+        input,
+        exchange,
+        edition,
+        &mut emitter,
+    );
+    edition_checks::check_kinematic_and_assembly_constraints(
         input,
         exchange,
         edition,
