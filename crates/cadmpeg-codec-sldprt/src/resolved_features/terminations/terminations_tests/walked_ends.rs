@@ -99,7 +99,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
         let lanes = std::slice::from_ref(&lane);
-        let spec = extrusion_end_specs(&histories, lanes, &walked)
+        let spec = extrusion_end_specs(&histories, lanes, &walked, None)
             .remove("extrusion")
             .unwrap();
         assert!(matches!(spec.termination, Some(Termination::Face { .. })));
@@ -175,6 +175,7 @@ fn two_walked_directions_take_their_references_in_order() {
             &histories,
             std::slice::from_ref(&lane),
             &WalkedStartTags::of(&exact),
+            None,
         )
         .remove("extrusion")
         .expect("the extrusion's end spec");
