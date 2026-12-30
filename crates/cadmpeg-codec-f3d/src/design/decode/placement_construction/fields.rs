@@ -17,7 +17,7 @@ pub(super) struct ReferenceListSpan<'a> {
     bytes: View<'a>,
 }
 
-type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
+pub(super) type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
 
 fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
     Located::read(view, View::u8)

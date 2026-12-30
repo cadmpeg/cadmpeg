@@ -244,8 +244,8 @@ fn operation_body_write_requires_the_complete_owning_class_registry() {
             )]))
         })
         .unwrap();
-        let writes = crate::test_support::with_decode_context(|_ctx| {
-            feature_operation_body_writes(&container)
+        let writes = crate::test_support::with_decode_context(|ctx| {
+            feature_operation_body_writes(ctx, &container)
         })
         .unwrap();
         assert_eq!(writes.len(), count, "class index {class_index}");
@@ -264,7 +264,10 @@ fn operation_body_write_retains_identity_group_and_image() {
     ];
     let payload = composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_writes)], &[]);
     let container = ug_part_container(payload);
-    let writes = feature_operation_body_writes(&container).unwrap();
+    let writes = crate::test_support::with_decode_context(|ctx| {
+        feature_operation_body_writes(ctx, &container)
+    })
+    .unwrap();
     let [first, second] = writes.as_slice() else {
         panic!("two body-write frames");
     };
@@ -291,7 +294,10 @@ fn operation_body_write_resolves_one_unique_image_block() {
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
     let container = ug_part_container(payload);
 
-    let writes = feature_operation_body_writes(&container).unwrap();
+    let writes = crate::test_support::with_decode_context(|ctx| {
+        feature_operation_body_writes(ctx, &container)
+    })
+    .unwrap();
 
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].frame.body_image().value(), 65);
@@ -310,7 +316,10 @@ fn body_image_segment_use_requires_one_plain_alias() {
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
     let container = ug_part_container(payload);
-    let writes = feature_operation_body_writes(&container).unwrap();
+    let writes = crate::test_support::with_decode_context(|ctx| {
+        feature_operation_body_writes(ctx, &container)
+    })
+    .unwrap();
     let binding = |id: &str, stream_kind: crate::parasolid::StreamKind| SegmentBodyBinding {
         id: id.to_string(),
         stream_link: format!("{id}:link"),
@@ -407,7 +416,10 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
     let container = ug_part_container(payload);
-    let writes = feature_operation_body_writes(&container).unwrap();
+    let writes = crate::test_support::with_decode_context(|ctx| {
+        feature_operation_body_writes(ctx, &container)
+    })
+    .unwrap();
     let binding =
         |id: &str, stream_ordinal, body_alias_object_index, stream_role| SegmentBodyBinding {
             id: id.to_string(),

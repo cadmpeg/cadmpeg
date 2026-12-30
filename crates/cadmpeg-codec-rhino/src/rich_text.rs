@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The characters that a Rhino text shows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// The Windows-1252 characters of the bytes 0x80 to 0x9f. The code page gives
 /// five of the bytes no character.
 const HIGH: [Option<char>; 32] = [
@@ -61,26 +63,40 @@ fn stacked_fractions(text: &str) -> String {
     let mut plain = String::new();
     let mut rest = text;
     while let Some(start) = rest.find("[[") {
-        let Some(len) = rest[start..].find("]]") else {
+        let Some(len) = rest.get(start..).and_then(|tail| tail.find("]]")) else {
             break;
         };
-        let body = &rest[start + 2..start + len];
+        let (Some(body_start), Some(body_end)) = (start.checked_add(2), start.checked_add(len))
+        else {
+            break;
+        };
+        let Some(after_end) = body_end.checked_add(2) else {
+            break;
+        };
+        let (Some(prefix), Some(body), Some(raw), Some(tail)) = (
+            rest.get(..start),
+            rest.get(body_start..body_end),
+            rest.get(start..after_end),
+            rest.get(after_end..),
+        ) else {
+            break;
+        };
         let named = |delimiter| {
             body.strip_prefix(delimiter)
                 .filter(|fraction| fraction.contains(delimiter))
                 .map(|fraction| (fraction, delimiter))
         };
         let (body, delimiter) = named('/').or_else(|| named('|')).unwrap_or((body, '/'));
-        plain.push_str(&rest[..start]);
+        plain.push_str(prefix);
         if body.contains(delimiter) {
             if plain.ends_with(|character: char| character.is_ascii_digit()) {
                 plain.push(' ');
             }
             plain.push_str(&body.replacen(delimiter, "/", 1));
         } else {
-            plain.push_str(&rest[start..start + len + 2]);
+            plain.push_str(raw);
         }
-        rest = &rest[start + len + 2..];
+        rest = tail;
     }
     plain.push_str(rest);
     plain
@@ -150,8 +166,8 @@ impl<'a> Reader<'a> {
     }
 
     fn show(&mut self, character: char) {
-        if self.fallback > 0 {
-            self.fallback -= 1;
+        if let Some(next) = self.fallback.checked_sub(1) {
+            self.fallback = next;
         } else if !self.group().hidden {
             self.plain.push(character);
         }
@@ -170,7 +186,7 @@ impl<'a> Reader<'a> {
                 '\'' => {
                     let high = self.rest.next()?.to_digit(16)?;
                     let low = self.rest.next()?.to_digit(16)?;
-                    let byte = u8::try_from(high * 16 + low).ok()?;
+                    let byte = u8::try_from(high.checked_mul(16)?.checked_add(low)?).ok()?;
                     if self.fallback > 0 || self.group().hidden {
                         self.show(' ');
                     } else {
@@ -251,7 +267,7 @@ impl<'a> Reader<'a> {
         match byte {
             0..=0x7f => Some(char::from(byte)),
             _ if !self.western => None,
-            0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
+            0x80..=0x9f => HIGH[usize::from(byte.checked_sub(0x80)?)],
             _ => Some(char::from(byte)),
         }
     }

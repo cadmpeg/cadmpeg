@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve-on-surface construction decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::DecodeContext;
@@ -57,12 +58,13 @@ pub(crate) fn decode(
             "curve-on-surface C2 object is not a curve",
         ));
     };
+    let presence_offset = reader.position();
     let has_model_curve = match reader.i32()? {
         0 => false,
         1 => true,
         _ => {
             return Err(GeometryError::malformed(
-                reader.position() - 4,
+                presence_offset,
                 "invalid curve-on-surface C3 presence",
             ))
         }

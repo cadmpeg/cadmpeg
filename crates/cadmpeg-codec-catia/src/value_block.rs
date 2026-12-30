@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::value_block_7c0b as value_block;
 use crate::wire::source_frame::blocks;
-use crate::wire::tokens::{catalog_entry, entity_identity};
+use crate::wire::tokens::{catalog_entry, compact_atom, entity_identity};
 
 /// One exact `7C0B` value block immediately preceding a schema catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,27 +465,13 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
         {
             fields.push(ValueField::SchemaSelector { ordinal, offset });
             at += 5;
-        } else if payload
-            .get(at)
-            .is_some_and(|byte| (0x80..=0xd0).contains(byte))
-        {
+        } else if let Some((value, end)) = compact_atom(payload, at) {
             fields.push(ValueField::Atom {
-                value: u32::from(payload[at] - 0x80),
-                width: 1,
+                value,
+                width: if end - at == 1 { 1 } else { 2 },
                 offset,
             });
-            at += 1;
-        } else if payload
-            .get(at)
-            .is_some_and(|byte| (0xd1..=0xe4).contains(byte))
-            && at + 2 <= payload.len()
-        {
-            fields.push(ValueField::Atom {
-                value: u32::from(payload[at] - 0xd1) * 256 + u32::from(payload[at + 1]) + 1,
-                width: 2,
-                offset,
-            });
-            at += 2;
+            at = end;
         } else if payload[at] == 0xfe {
             fields.push(ValueField::Terminator { offset });
             at += 1;

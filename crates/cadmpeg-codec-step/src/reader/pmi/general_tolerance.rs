@@ -45,11 +45,7 @@ fn property_name(exchange: &Exchange, id: u64, record: &RawRecord) -> Option<Str
 }
 
 fn item_name(exchange: &Exchange, id: u64, record: &RawRecord) -> Option<String> {
-    let value = named_parameter(record, "REPRESENTATION_ITEM", 0).or_else(|| {
-        record
-            .simple_name()
-            .and_then(|_| record.parameters().first())
-    })?;
+    let value = super::super::item_name_value(record, &[])?;
     string_text(exchange, value, id, "representation item")
         .ok()
         .flatten()

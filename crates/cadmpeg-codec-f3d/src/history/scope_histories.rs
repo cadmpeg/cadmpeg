@@ -331,51 +331,58 @@ fn bind_by_state_pair_groups(
         if candidate_histories.len() != members.len() {
             continue;
         }
-        loop {
-            let mut assigned = FastSet::default();
-            for index in members {
-                if let Some(history_id) = resolved.get(&candidates[*index].0.id) {
-                    let copy = history_id.to_owned();
-                    assigned.insert(copy);
+        let mut assigned_count = 0_usize;
+        let mut assigned_unique = FastSet::default();
+        for index in members {
+            let (scope, _) = &candidates[*index];
+            if let Some(history_id) = resolved.get(&scope.id) {
+                assigned_count += 1;
+                assigned_unique.insert(history_id.as_str());
+            }
+        }
+        if assigned_unique.len() != assigned_count {
+            continue;
+        }
+        let mut open = Vec::with_capacity(members.len());
+        for index in members {
+            let (scope, scope_candidates) = &candidates[*index];
+            if let Some(history_id) = resolved.get(&scope.id) {
+                open.push(vec![history_id.as_str()]);
+            } else {
+                open.push(
+                    scope_candidates
+                        .iter()
+                        .map(|history| history.id.as_str())
+                        .filter(|history_id| !assigned_unique.contains(history_id))
+                        .collect(),
+                );
+            }
+        }
+        super::scope_identities::settle(&mut open);
+        let winners: Vec<_> = members
+            .iter()
+            .zip(open)
+            .filter_map(|(&index, selected)| match selected.as_slice() {
+                [history_id] if !resolved.contains_key(&candidates[index].0.id) => {
+                    Some((index, (*history_id).to_owned()))
                 }
+                _ => None,
+            })
+            .collect();
+        let rests_on_inference = members
+            .iter()
+            .any(|other| inferred_scopes.contains(&candidates[*other].0.id));
+        for (index, history_id) in winners {
+            let scope = candidates[index].0;
+            insert_scope_history_binding(resolved, &scope.id, &history_id);
+            if rests_on_inference {
+                inferred_scopes.insert(scope.id.clone());
+                losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
+                    "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
+                    scope.id, history_id
+                )));
             }
-            if assigned.len()
-                != members
-                    .iter()
-                    .filter(|index| resolved.contains_key(&candidates[**index].0.id))
-                    .count()
-            {
-                break;
-            }
-            let mut progress = false;
-            for index in members {
-                let (scope, scope_candidates) = &candidates[*index];
-                if resolved.contains_key(&scope.id) {
-                    continue;
-                }
-                let mut remaining = scope_candidates
-                    .iter()
-                    .filter(|history| !assigned.contains(history.id.as_str()));
-                if let Some(history) = remaining.next().filter(|_| remaining.next().is_none()) {
-                    insert_scope_history_binding(resolved, &scope.id, &history.id);
-                    let rests_on_inference = members.iter().any(|other| {
-                        let other = &candidates[*other].0.id;
-                        other != &scope.id && inferred_scopes.contains(other)
-                    });
-                    if rests_on_inference {
-                        inferred_scopes.insert(scope.id.clone());
-                        losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
-                            "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
-                            scope.id, history.id
-                        )));
-                    }
-                    progress = true;
-                    bound = true;
-                }
-            }
-            if !progress {
-                break;
-            }
+            bound = true;
         }
     }
     bound
@@ -553,4 +560,48 @@ fn combine_body_node_history<'h>(
         )
         .map(|node| u64::from(node.body_entity_suffix));
     suffixes_history(suffixes, body_bindings, candidates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+    #[test]
+    fn state_pair_group_does_not_bind_unresolved_singleton_to_taken_history() {
+        let history = |id: &str| AsmHistory::new(id.to_owned(), 0, None, false, Vec::new());
+        let h1 = history("f3d:Design/BulkStream.dat:history#1");
+        let h2 = history("f3d:Design/BulkStream.dat:history#2");
+        let h3 = history("f3d:Design/BulkStream.dat:history#3");
+        let scope = |record: u32| {
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
+                DesignFeatureKind::Extrude,
+                record,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(10);
+                    draft.previous_history_state_id = Some(9);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope
+        };
+        let scope_a = scope(1);
+        let scope_b = scope(2);
+        let scope_c = scope(3);
+        let candidates = vec![
+            (&scope_a, vec![&h1]),
+            (&scope_b, vec![&h1]),
+            (&scope_c, vec![&h2, &h3]),
+        ];
+        let mut resolved = HashMap::from([(scope_b.id.clone(), h1.id.clone())]);
+        let mut inferred = HashSet::new();
+        let mut losses = Vec::new();
+        bind_by_state_pair_groups(&candidates, &mut resolved, &mut inferred, &mut losses);
+        assert_eq!(resolved.get(&scope_b.id), Some(&h1.id));
+        assert!(!resolved.contains_key(&scope_a.id));
+    }
 }

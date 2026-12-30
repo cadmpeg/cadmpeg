@@ -44,6 +44,7 @@ use crate::records::classify;
 use crate::resolved_features::datums::PlaneFrame;
 use crate::resolved_features::hops;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 use crate::sole::sole;
 use crate::stored::millimetres;
@@ -244,7 +245,7 @@ impl Reader<'_> {
         let edge = match stored.filter(|stored| stored.edges.len() == directions) {
             Some(stored) => self.bounded(stored.edges.get(index)?)?,
             None => {
-                let lines = self.context.read.walked_lines(self.record);
+                let lines = self.context.read.listed(self.record, ExactProfiles::lines);
                 if lines.len() != directions {
                     return None;
                 }
@@ -355,7 +356,7 @@ impl Reader<'_> {
             || parameters.contains_key("D4")
             || operands.directions.len() == 2;
         let lines = if operands.directions.is_empty() {
-            self.context.read.walked_lines(self.record)
+            self.context.read.listed(self.record, ExactProfiles::lines)
         } else {
             &[]
         };
@@ -429,7 +430,7 @@ impl Reader<'_> {
                 list.axis?;
                 let entity = list.axis_entity.as_ref();
                 let named = entity.and_then(|entity| self.entity(entity)).or_else(|| {
-                    match self.context.read.walked_lines(self.record) {
+                    match self.context.read.listed(self.record, ExactProfiles::lines) {
                         [line] => self.sketch_line(line),
                         _ => None,
                     }
@@ -658,7 +659,7 @@ impl Reader<'_> {
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = sole(&operands.planes).copied();
-        let walked = self.context.read.mirror(self.record);
+        let walked = self.context.read.named(self.record, ExactProfiles::mirror);
         let resolved = frame
             .or_else(|| stored_plane_frame(walked?.stored_plane?))
             .and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));

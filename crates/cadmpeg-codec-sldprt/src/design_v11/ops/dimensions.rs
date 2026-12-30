@@ -7,8 +7,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchConstraintId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchConstraint,
-    SketchRelation,
+    AngleOperands, DefiningRole, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::math::Point2;
@@ -166,6 +166,25 @@ fn locus(context: &Context<'_>, operand: &Operand<Planar>) -> Option<Locus> {
     }
 }
 
+/// The one curve that a length dimension names, beside which it can name a point of the curve.
+fn measured_curve(operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<Operand<Planar>> {
+    let curves = operands.into_iter().filter(|(kind, _)| kind.is_curve());
+    crate::sole::sole(curves).map(|(_, curve)| curve)
+}
+
+/// The center point of an arc or a circle of the sketch, from which a distance to it is measured.
+fn center(entities: &[SketchEntity<Planar>], operand: Operand<Planar>) -> Option<Operand<Planar>> {
+    let Operand::Entity(arc) = &operand else {
+        return Some(operand);
+    };
+    let defines = |entity: &&SketchEntity<Planar>| {
+        let mut roles = entity.roles.iter();
+        roles.any(|held| &held.of == arc && held.role == DefiningRole::Center)
+    };
+    let point = crate::sole::sole(entities.iter().filter(defines))?;
+    Some(Operand::Entity(point.id.clone()))
+}
+
 /// The distance of `point` from the line through `line`.
 fn off_line(point: Point2, line: [Point2; 2]) -> f64 {
     let [start, end] = line;
@@ -297,13 +316,13 @@ impl Reader<'_> {
         let operands =
             operands.map(|(kind, place)| Some((*kind, place_operand(self, place, read)?)));
         let operands = operands.collect::<Option<Vec<_>>>()?;
+        if ["sgArcLenDim", "sgSplineLengthDim", "sgLoopLengthDim"].contains(&row.class.as_str()) {
+            return measured_curve(operands).map(Form::Length);
+        }
         let kinds = operands.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
         let mut operands = operands.into_iter().map(|(_, operand)| operand);
         match (row.class.as_str(), kinds.as_slice()) {
             ("sgCircleDim" | "sgSameCircleDim", [Arc]) => Some(Form::Radial(operands.next()?)),
-            ("sgArcLenDim" | "sgSplineLengthDim" | "sgLoopLengthDim", [_]) => {
-                Some(Form::Length(operands.next()?))
-            }
             ("sgAnglDim", [Line, Line]) => Some(Form::Angle([operands.next()?, operands.next()?])),
             (class, [Point | Arc | Line, Point | Arc | Line]) => {
                 let along = match class {
@@ -312,7 +331,13 @@ impl Reader<'_> {
                     "sgPntPntVerDist" | "sgPntPntVertDist" => DistanceAxis::Vertical,
                     _ => return None,
                 };
-                Some(Form::Distance([operands.next()?, operands.next()?], along))
+                let [a, b] = [operands.next()?, operands.next()?];
+                let ends = kinds.iter().zip([a, b]).map(|(kind, operand)| match kind {
+                    Arc => center(self.context.entities, operand),
+                    _ => Some(operand),
+                });
+                let ends = ends.collect::<Option<Vec<_>>>()?;
+                Some(Form::Distance(ends.try_into().ok()?, along))
             }
             _ => None,
         }
@@ -322,6 +347,48 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_dimension_measures_the_one_curve_that_it_names() {
+        let own = |name: &str| {
+            let id = format!("sldprt:model:sketch-entity#test:{name}");
+            Operand::Entity(cadmpeg_test_support::ids::mint(&id))
+        };
+        let point = || (ArrayKind::Point, own("point"));
+        let spline = || (ArrayKind::Spline, own("spline"));
+        assert_eq!(measured_curve(vec![point(), spline()]), Some(own("spline")));
+        assert_eq!(measured_curve(vec![spline()]), Some(own("spline")));
+        assert_eq!(measured_curve(vec![point()]), None);
+    }
+
+    #[test]
+    fn a_distance_to_an_arc_is_measured_from_its_center() {
+        use cadmpeg_ir::design::ids::SketchEntityId;
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityRole};
+        use cadmpeg_ir::scalar::FinitePoint2;
+        use cadmpeg_test_support::ids::mint;
+
+        let id =
+            |name: &str| mint::<SketchEntityId>(&format!("sldprt:model:sketch-entity#test:{name}"));
+        let point = |name: &str, role| {
+            let place = PlanarCurve::Point(FinitePoint2::ZERO);
+            let sketch = mint("sldprt:model:sketch#test");
+            SketchEntity {
+                roles: vec![EntityRole {
+                    of: id("arc"),
+                    role,
+                }],
+                ..SketchEntity::new(id(name), sketch, EntityDefinition::Free(place))
+            }
+        };
+        let points = [
+            point("end", DefiningRole::End),
+            point("center", DefiningRole::Center),
+        ];
+        let from = |name: &str| center(&points, Operand::Entity(id(name)));
+        assert_eq!(from("arc"), Some(Operand::Entity(id("center"))));
+        assert_eq!(from("other"), None);
+    }
 
     #[test]
     fn a_distance_is_signed_along_an_axis_and_measured_square_to_a_line() {

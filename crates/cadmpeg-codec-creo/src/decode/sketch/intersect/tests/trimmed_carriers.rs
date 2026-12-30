@@ -281,14 +281,23 @@ fn arc_carriers_use_trim_vertices() {
     let trim_vertices = BTreeMap::from([(1, [-2.0, 0.0]), (2, [0.0, -2.0])]);
     let points = BTreeMap::from([(7, [2.0, 0.0]), (8, [0.0, 0.0]), (9, [0.0, 2.0])]);
 
+    for orientation in [None, Some(1)] {
+        let mut unread = segment.clone();
+        unread.arc_orientation = orientation;
+        assert_eq!(
+            trimmed_section_segment_geometry(&definition, &points, &trim_vertices, &unread),
+            None
+        );
+    }
+
     assert_eq!(
         trimmed_section_segment_geometry(&definition, &points, &trim_vertices, &segment),
         Some(
             SectionGeometry::arc(
                 cadmpeg_ir::math::Point2::new(0.0, 0.0),
                 Length::new(2.0).expect("finite length fixture"),
-                Angle::new(-std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
-                Angle::new(std::f64::consts::PI).expect("finite angle fixture")
+                Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+                Angle::new(3.0 * std::f64::consts::FRAC_PI_2).expect("finite angle fixture")
             )
             .expect("valid test fixture")
         )
@@ -375,8 +384,8 @@ fn arc_carriers_use_trim_vertices() {
             SectionGeometry::arc(
                 cadmpeg_ir::math::Point2::new(0.0, 0.0),
                 Length::new(2.0).expect("finite length fixture"),
-                Angle::new(-std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
-                Angle::new(std::f64::consts::PI).expect("finite angle fixture")
+                Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+                Angle::new(3.0 * std::f64::consts::FRAC_PI_2).expect("finite angle fixture")
             )
             .expect("valid test fixture")
         )

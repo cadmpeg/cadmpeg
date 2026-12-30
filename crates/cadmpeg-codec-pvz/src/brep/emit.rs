@@ -7,6 +7,8 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -132,6 +134,14 @@ fn finite_point(value: Vec3) -> Result<FinitePoint3, CodecError> {
     let [x, y, z] = scale(value, MILLIMETRES_PER_METRE);
     FinitePoint3::new(Point3::new(x, y, z))
         .ok_or_else(|| CodecError::malformed("exact-stream vertex is not finite"))
+}
+
+fn sample_step(count: usize, limit: usize) -> usize {
+    count
+        .checked_sub(1)
+        .and_then(|last| last.checked_div(limit))
+        .and_then(|quot| quot.checked_add(1))
+        .unwrap_or(1)
 }
 
 fn annotation_error(error: impl std::fmt::Display) -> CodecError {
@@ -452,7 +462,7 @@ impl Writer<'_, '_, '_, '_> {
             .filter_map(|loop_| loop_.polygon.as_ref())
             .flat_map(|polygon| polygon.points.iter().copied())
             .collect();
-        let step = points.len().div_ceil(SIDE_SAMPLES).max(1);
+        let step = sample_step(points.len(), SIDE_SAMPLES);
         let geometry = IrSurfaceGeometry::Solved(chart.geometry.clone());
         let raw = |vector: cadmpeg_ir::math::Vector3| [vector.x, vector.y, vector.z];
         let mut votes = 0_i64;
@@ -489,9 +499,13 @@ impl Writer<'_, '_, '_, '_> {
             }
             let agreement = dot(normal, neutral) / length;
             if agreement >= SIDE_AGREEMENT {
-                votes += 1;
+                votes = votes
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ side vote counter overflows"))?;
             } else if agreement <= -SIDE_AGREEMENT {
-                votes -= 1;
+                votes = votes
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ side vote counter underflows"))?;
             }
         }
         Ok(if votes < 0 { -1.0 } else { 1.0 })
@@ -513,8 +527,16 @@ impl Writer<'_, '_, '_, '_> {
                         let Some(edge) = coedge.edge else {
                             return false;
                         };
-                        let one_vertex = self.topology.slot_vertex.get(2 * edge)
-                            == self.topology.slot_vertex.get(2 * edge + 1);
+                        let one_vertex = match edge
+                            .checked_mul(2)
+                            .and_then(|first| Some((first, first.checked_add(1)?)))
+                        {
+                            Some((first, second)) => {
+                                self.topology.slot_vertex.get(first)
+                                    == self.topology.slot_vertex.get(second)
+                            }
+                            None => false,
+                        };
                         let extent = loop_topology.coedges[*position]
                             .uv_ends
                             .map_or(0.0, |[start, end]| distance(start, end));
@@ -563,7 +585,10 @@ impl Writer<'_, '_, '_, '_> {
         for edge in used {
             let record = &self.exact.edges[*edge];
             let chart = if self.topology.singular_edges.contains(edge) {
-                let vertex = self.topology.slot_vertex[2 * edge];
+                let first = edge
+                    .checked_mul(2)
+                    .ok_or_else(|| CodecError::malformed("PVZ edge vertex slot overflows"))?;
+                let vertex = self.topology.slot_vertex[first];
                 let point = finite_point(self.topology.vertices[vertex])?;
                 Ok(CurveChart {
                     geometry: SolvedCurveGeometry::Degenerate(
@@ -612,20 +637,25 @@ impl Writer<'_, '_, '_, '_> {
         );
         for edge in used {
             let record = &self.exact.edges[*edge];
-            let start = self.topology.slot_vertex[2 * edge];
-            let end = self.topology.slot_vertex[2 * edge + 1];
+            let first = edge
+                .checked_mul(2)
+                .ok_or_else(|| CodecError::malformed("PVZ edge vertex slot overflows"))?;
+            let second = first
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("PVZ edge vertex slot overflows"))?;
+            let start = self.topology.slot_vertex[first];
+            let end = self.topology.slot_vertex[second];
             let carrier = match charts.get(edge) {
                 Some(_) if self.topology.singular_edges.contains(edge) => {
                     EdgeCarrier::Curve(self.ids.curve(*edge))
                 }
                 Some(chart) => {
-                    match curve_interval(&record.geometry).map(|range| chart.interval(range)) {
-                        Some(range) if range[0] <= range[1] => {
-                            let interval =
-                                ParameterInterval::new(range).map_err(CodecError::malformed)?;
-                            EdgeCarrier::Bounded(self.ids.curve(*edge), interval)
-                        }
-                        _ => EdgeCarrier::Curve(self.ids.curve(*edge)),
+                    match curve_interval(&record.geometry)
+                        .map(|range| chart.interval(range))
+                        .and_then(|range| ParameterInterval::new(range).ok())
+                    {
+                        Some(interval) => EdgeCarrier::Bounded(self.ids.curve(*edge), interval),
+                        None => EdgeCarrier::Curve(self.ids.curve(*edge)),
                     }
                 }
                 None => EdgeCarrier::Free,
@@ -654,8 +684,11 @@ impl Writer<'_, '_, '_, '_> {
             vertices.extend([start, end]);
         }
         for ((loop_index, position), base) in &self.topology.free_slots {
+            let second = base
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("PVZ free vertex slot overflows"))?;
             let start = self.topology.slot_vertex[*base];
-            let end = self.topology.slot_vertex[base + 1];
+            let end = self.topology.slot_vertex[second];
             let id = self
                 .ids
                 .edge(cadmpeg_ir::identity_key!("free").colon(Ids::pair(*loop_index, *position)));
@@ -708,9 +741,9 @@ impl Writer<'_, '_, '_, '_> {
 
     fn write_faces(&mut self, carriers: &[Option<FaceCarrier>]) -> Result<(), CodecError> {
         let first_coedge = self.sink.geometry.coedges.len();
-        let mut open_loops = 0;
-        let mut mismatched = 0;
-        let mut gauged = 0;
+        let mut open_loops = 0_usize;
+        let mut mismatched = 0_usize;
+        let mut gauged = 0_usize;
         for (index, carrier) in carriers.iter().enumerate() {
             let Some(carrier) = carrier else {
                 continue;
@@ -725,7 +758,9 @@ impl Writer<'_, '_, '_, '_> {
                 Sense::Reversed
             };
             if !face_topology.side_derived {
-                gauged += 1;
+                gauged = gauged
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ gauged face counter overflows"))?;
             }
             let regions: Vec<Vec<usize>> = if face_topology.regions.is_empty() {
                 vec![Vec::new()]
@@ -743,7 +778,9 @@ impl Writer<'_, '_, '_, '_> {
                 for position in members {
                     let loop_topology = &face_topology.loops[*position];
                     if loop_topology.gap.is_none_or(|gap| gap > ENDPOINT_TOLERANCE) {
-                        open_loops += 1;
+                        open_loops = open_loops.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("PVZ open loop counter overflows")
+                        })?;
                     }
                     let loop_id = self.ids.loop_(loop_topology.index);
                     let count = loop_topology.coedges.len();
@@ -852,7 +889,9 @@ impl Writer<'_, '_, '_, '_> {
                     _ => FaceLoops::unspecified(loop_ids),
                 };
                 let tolerance = if residual > ENDPOINT_TOLERANCE {
-                    mismatched += 1;
+                    mismatched = mismatched.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("PVZ mismatched face counter overflows")
+                    })?;
                     cadmpeg_ir::scalar::PositiveLength::new(
                         residual * RESIDUAL_MARGIN * MILLIMETRES_PER_METRE,
                     )
@@ -886,10 +925,10 @@ impl Writer<'_, '_, '_, '_> {
             }
         }
         radial_rings::link(&mut self.sink.geometry.coedges[first_coedge..]);
-        self.tally.add(
-            PvzLossCode::ExactLoopOpen,
-            open_loops + self.topology.split_junctions,
-        );
+        let total_open = open_loops
+            .checked_add(self.topology.split_junctions)
+            .ok_or_else(|| CodecError::malformed("PVZ open loop counter overflows"))?;
+        self.tally.add(PvzLossCode::ExactLoopOpen, total_open);
         self.tally
             .add(PvzLossCode::ExactEndpointMismatch, mismatched);
         self.tally.add(PvzLossCode::ExactFaceSideGauge, gauged);
@@ -924,10 +963,11 @@ impl Writer<'_, '_, '_, '_> {
             .geometry;
         let interval = curve_interval(curve)?;
         let segments = points.len().checked_sub(1)?;
-        let step = segments.div_ceil(CHORD_SAMPLES).max(1);
+        let step = sample_step(segments, CHORD_SAMPLES);
         let mut worst: f64 = 0.0;
         for index in (0..segments).step_by(step) {
-            let [a, b] = [*points.get(index)?, *points.get(index + 1)?];
+            let next = index.checked_add(1)?;
+            let [a, b] = [*points.get(index)?, *points.get(next)?];
             let image = domain_point(record, slot, [a[0].midpoint(b[0]), a[1].midpoint(b[1])])?;
             worst = worst.max(nearest_distance(curve, interval, image)?);
         }
@@ -987,7 +1027,12 @@ impl Writer<'_, '_, '_, '_> {
             .iter()
             .map(|edge| self.ids.edge(*edge))
             .collect();
-        let shell_count = shell_of_face.iter().max().map_or(0, |last| last + 1);
+        let shell_count = match shell_of_face.iter().max() {
+            Some(last) => last
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("PVZ shell count overflows"))?,
+            None => 0,
+        };
         let mut balances: Vec<cadmpeg_ir::topology::edge_balance::EdgeBalance<&EdgeId>> = (0
             ..shell_count)
             .map(|_| cadmpeg_ir::topology::edge_balance::EdgeBalance::default())

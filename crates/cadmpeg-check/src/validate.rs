@@ -129,6 +129,24 @@ fn record_finding(
     });
 }
 
+pub(super) fn record_error(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Error, Some(entity), message);
+}
+
+pub(super) fn record_warning(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Warning, Some(entity), message);
+}
+
 fn record_related_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -288,7 +306,7 @@ type Detached = (
     cadmpeg_core::decode::DecodeTrace,
 );
 
-fn run_detached(
+pub(super) fn run_detached(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
 ) -> Detached {
@@ -599,7 +617,7 @@ fn validate_model_findings_with_index<'ir>(
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
-            check_pmi(ir, findings);
+            check_pmi(ids, &design_records, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
             let defaults = cadmpeg_core::parallelism::Schedule::default();
@@ -629,10 +647,10 @@ fn validate_model_findings_with_index<'ir>(
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
         Pass::plain(&["products"], |findings| {
-            products::check_products_with(ir, &design_records, findings);
+            products::check_products_with(ids, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
-            physics::check_physics(ir, findings);
+            physics::check_physics(ids, findings);
         }),
         Pass::plain(&["point_clouds"], |findings| {
             point_clouds::check_point_clouds(ir, findings);
@@ -650,7 +668,7 @@ fn validate_model_findings_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, findings);
+            drawings::check_drawings(ids, findings);
         }),
         Pass::new(&["referential_integrity"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
@@ -780,7 +798,7 @@ fn check_topology_rules(
         )
         .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
-            check_parameter_domains(ctx, ir, findings)
+            check_parameter_domains(ctx, index, findings)
         })
         .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
@@ -874,20 +892,12 @@ fn validate_with_annotations<'a, 's>(
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
-            let arena = DecodeArena::new();
-            let ann_ctx = checkpoint.resume(&arena);
-            let mut findings = Vec::new();
-            let result = check_annotations(
-                &ann_ctx,
-                ids.native_view(),
-                annotations,
-                &all_ids,
-                &mut findings,
-            );
+            let detached = run_detached(&checkpoint, |ann_ctx, findings| {
+                check_annotations(ann_ctx, ids.native_view(), annotations, &all_ids, findings)
+            });
             *ann_out
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((result, findings, ann_ctx.take_trace()));
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
         };
         let mut report = cadmpeg_core::parallelism::join_pool(1, &ann_task, || model(ctx))?;
         if let Some((Ok(()), mut ann_findings, trace)) = ann_out
@@ -978,6 +988,9 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     validate_neutral_with_index_for_decode(ctx, ir, &index)
 }
 
@@ -989,6 +1002,9 @@ pub fn validate_neutral_errors_for_decode(
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
     findings.retain(|finding| finding.severity >= Severity::Error);
     Ok(findings)

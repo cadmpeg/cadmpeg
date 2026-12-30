@@ -75,6 +75,9 @@ struct Writer<'b, 'a> {
     general_property: Option<Ref>,
     general_written: HashSet<&'a str>,
     drawn: Vec<DrawingPlacement<'a>>,
+    emitted_counts: BTreeMap<u64, super::validation_properties::EmittedPmiCounts>,
+    composite_uppers: BTreeMap<u64, BTreeSet<u64>>,
+    record_shapes: HashMap<&'a str, Ref>,
 }
 
 impl<'a> Builder<'a> {
@@ -199,6 +202,9 @@ impl<'a> Builder<'a> {
             general_property: None,
             general_written: HashSet::new(),
             drawn: Vec::new(),
+            emitted_counts: BTreeMap::new(),
+            composite_uppers: BTreeMap::new(),
+            record_shapes: HashMap::new(),
         };
         writer.emit_general_tolerances();
         writer.annotations(ir, drawings);
@@ -208,8 +214,16 @@ impl<'a> Builder<'a> {
             restated,
             records,
             drawn,
+            mut emitted_counts,
+            composite_uppers,
             ..
         } = writer;
+        for (shape, uppers) in composite_uppers {
+            emitted_counts.entry(shape).or_default().composites = uppers.len();
+        }
+        for (shape, counts) in emitted_counts {
+            self.emit_pmi_counts(Ref(shape), context, &counts);
+        }
         for (id, reference) in records {
             self.pmi_step_refs.insert(id.to_owned(), reference);
         }
@@ -416,10 +430,12 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, datum, shape);
+        self.record_shapes.insert(annotation.id.as_str(), shape);
         self.charge_lost_targets(annotation, targets, &side);
         if !side.parts.is_empty() {
             let feature = self.new_aspect(DATUM_FEATURE, &side);
             self.relate(feature, datum);
+            self.emitted_counts.entry(shape.0).or_default().datums += 1;
         }
     }
 
@@ -501,6 +517,10 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, target, shape);
+        self.emitted_counts
+            .entry(shape.0)
+            .or_default()
+            .datum_targets += 1;
         self.charge_lost_targets(annotation, &annotation.targets, &side);
         if !side.parts.is_empty() {
             let feature = self.aspect(&side, &[DATUM_FEATURE, SHAPE_ASPECT]);

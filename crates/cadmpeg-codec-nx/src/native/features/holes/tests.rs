@@ -440,3 +440,15 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
         assert!(error.to_string().contains(field));
     }
 }
+
+#[test]
+fn plain_simple_through_hole_template_is_refused_by_spec() {
+    assert_eq!(
+        super::parse_simple_hole_template("Hole_GeneralHole_Simple_Through"),
+        None
+    );
+    assert!(super::parse_simple_hole_template(
+        "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer"
+    )
+    .is_some());
+}

@@ -32,6 +32,7 @@ use crate::carchive::reader::{
 use crate::classification::FeatureClass;
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::{same_ends, sole};
 use crate::stored::millimetres;
 
@@ -332,7 +333,11 @@ impl<'a> Reader<'a> {
     /// The selection that the one list of references in the object of the
     /// record names.
     pub(super) fn walked_list<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
-        let [list] = self.context.read.reference_lists(self.record) else {
+        let [list] = self
+            .context
+            .read
+            .listed(self.record, ExactProfiles::reference_lists)
+        else {
             return None;
         };
         let picks = self.listed(list.items.as_deref()?)?;
@@ -341,14 +346,20 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
-        let bodies = self.context.read.walked_bodies(self.record)?;
+        let bodies = self
+            .context
+            .read
+            .held_list(self.record, ExactProfiles::bodies)?;
         self.body_picks(&bodies)
     }
 
     pub(super) fn walked_combine<A: MemberOrder, B: MemberOrder>(
         &mut self,
     ) -> Option<(Selection<A>, Option<Selection<B>>)> {
-        let bodies = self.context.read.walked_bodies(self.record)?;
+        let bodies = self
+            .context
+            .read
+            .held_list(self.record, ExactProfiles::bodies)?;
         let (target, tools) = bodies.split_at_checked(1)?;
         let target = self.body_picks(target)?;
         let tools = if tools.is_empty() {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bentley `MicroStation` DGN V7 (ISFF) header, TCB, and element-stream reader.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -39,12 +41,14 @@ const TCB_OFF_UOR_PER_SUB: usize = 1116;
 const TCB_OFF_MASTER_UNIT_LABEL: usize = 1120;
 /// TCB offset of the two-byte sub unit ASCII label.
 const TCB_OFF_SUB_UNIT_LABEL: usize = 1122;
+const TCB_OFF_UNIT_LABELS_END: usize = TCB_OFF_SUB_UNIT_LABEL + 2;
 /// TCB offset of the flag byte whose `0x40` bit denotes a 3D design file.
 const TCB_OFF_DIMENSION_FLAGS: usize = 1214;
 /// TCB offset of the three VAX D-float global origin coordinates (`X`, `Y`, `Z`).
 const TCB_OFF_GLOBAL_ORIGIN_X: usize = 1240;
 const TCB_OFF_GLOBAL_ORIGIN_Y: usize = 1248;
 const TCB_OFF_GLOBAL_ORIGIN_Z: usize = 1256;
+const TCB_MIN_GLOBAL_ORIGIN_END: usize = TCB_OFF_GLOBAL_ORIGIN_Z + 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct V7Tcb {
@@ -93,7 +97,7 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
     let Some(tcb_len) = element_byte_len(wtf) else {
         return false;
     };
-    if tcb_len < TCB_OFF_GLOBAL_ORIGIN_Z + 8 {
+    if tcb_len < TCB_MIN_GLOBAL_ORIGIN_END {
         return false;
     }
     if let Some(next_w0) = View::u16_le_at(prefix, tcb_len) {
@@ -101,7 +105,10 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
             return true;
         }
         let next_type = next_w0.to_le_bytes()[1] & 0x7F;
-        let Some(next_wtf) = View::u16_le_at(prefix, tcb_len + 2) else {
+        let Some(next_wtf) = tcb_len
+            .checked_add(2)
+            .and_then(|off| View::u16_le_at(prefix, off))
+        else {
             return false;
         };
         if next_type == 0 || next_type > MAX_KNOWN_ELEMENT_TYPE || next_wtf < 16 {
@@ -109,7 +116,7 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
         }
     }
     // Reject arbitrary buffers whose unit label slots contain non-ASCII control bytes.
-    if let Some(labels) = prefix.get(TCB_OFF_MASTER_UNIT_LABEL..TCB_OFF_SUB_UNIT_LABEL + 2) {
+    if let Some(labels) = prefix.get(TCB_OFF_MASTER_UNIT_LABEL..TCB_OFF_UNIT_LABELS_END) {
         let valid_label_bytes = labels.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b));
         if !valid_label_bytes {
             return false;
@@ -126,7 +133,7 @@ fn element_byte_len(wtf: u16) -> Option<usize> {
 /// Reads an ISFF middle-endian (PDP-11 / VAX word-swapped) 32-bit unsigned integer.
 fn read_me_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     let hi = View::u16_le_at(bytes, offset)?;
-    let lo = View::u16_le_at(bytes, offset + 2)?;
+    let lo = View::u16_le_at(bytes, offset.checked_add(2)?)?;
     Some((u32::from(hi) << 16) | u32::from(lo))
 }
 
@@ -135,9 +142,9 @@ fn read_me_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 /// Returns `None` for VAX reserved operands (sign bit set with zero exponent).
 pub(crate) fn vax_d_float_to_f64(bytes: &[u8], offset: usize) -> Option<f64> {
     let w0 = View::u16_le_at(bytes, offset)?;
-    let w1 = View::u16_le_at(bytes, offset + 2)?;
-    let w2 = View::u16_le_at(bytes, offset + 4)?;
-    let w3 = View::u16_le_at(bytes, offset + 6)?;
+    let w1 = View::u16_le_at(bytes, offset.checked_add(2)?)?;
+    let w2 = View::u16_le_at(bytes, offset.checked_add(4)?)?;
+    let w3 = View::u16_le_at(bytes, offset.checked_add(6)?)?;
 
     let raw_exp = (w0 >> 7) & 0xFF;
     let sign = u64::from((w0 >> 15) & 1);
@@ -145,7 +152,7 @@ pub(crate) fn vax_d_float_to_f64(bytes: &[u8], offset: usize) -> Option<f64> {
         return if sign == 0 { Some(0.0) } else { None };
     }
     // VAX D-float represents (-1)^s * 0.1f * 2^(raw_exp - 128) = (-1)^s * 1.f * 2^(raw_exp - 129).
-    let ieee_exp = u64::try_from(i32::from(raw_exp) - 129 + 1023).ok()?;
+    let ieee_exp = u64::try_from(i32::from(raw_exp).checked_sub(129)?.checked_add(1023)?).ok()?;
     let mant55 = (u64::from(w0 & 0x7F) << 48)
         | (u64::from(w1) << 32)
         | (u64::from(w2) << 16)
@@ -157,7 +164,7 @@ pub(crate) fn vax_d_float_to_f64(bytes: &[u8], offset: usize) -> Option<f64> {
 }
 
 fn read_unit_label(bytes: &[u8], offset: usize) -> Option<String> {
-    let slice = bytes.get(offset..offset + 2)?;
+    let slice = bytes.get(offset..offset.checked_add(2)?)?;
     if !slice.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b)) {
         return None;
     }
@@ -298,7 +305,10 @@ pub(crate) fn scan_elements(
             has_eof_sentinel = true;
             break;
         }
-        let Some(wtf) = View::u16_le_at(bytes, offset + 2) else {
+        let Some(wtf) = offset
+            .checked_add(2)
+            .and_then(|off| View::u16_le_at(bytes, off))
+        else {
             truncated_tail = true;
             break;
         };
@@ -317,14 +327,35 @@ pub(crate) fn scan_elements(
 
         let deleted = (w0 >> 15) & 1 != 0;
         let etype = w0.to_le_bytes()[1] & 0x7F;
-        element_count += 1;
+        let Some(next_element_count) = element_count.checked_add(1) else {
+            scan_capped = true;
+            losses.push(DgnLossCode::BodyScanCapped.note(format!(
+                "V7 element stream scan stopped at offset {offset} after counter overflow"
+            )));
+            break;
+        };
+        element_count = next_element_count;
         element_types.insert(etype);
         if deleted {
-            deleted_count += 1;
+            let Some(next_deleted_count) = deleted_count.checked_add(1) else {
+                scan_capped = true;
+                losses.push(DgnLossCode::BodyScanCapped.note(format!(
+                    "V7 element stream scan stopped at offset {offset} after deleted counter overflow"
+                )));
+                break;
+            };
+            deleted_count = next_deleted_count;
         } else if etype == ELEMENT_TYPE_COLOR_TABLE {
             color_table_present = true;
         } else if is_graphic_element(etype) {
-            graphic_count += 1;
+            let Some(next_graphic_count) = graphic_count.checked_add(1) else {
+                scan_capped = true;
+                losses.push(DgnLossCode::BodyScanCapped.note(format!(
+                    "V7 element stream scan stopped at offset {offset} after graphic counter overflow"
+                )));
+                break;
+            };
+            graphic_count = next_graphic_count;
         }
         offset = next;
     }
@@ -359,8 +390,7 @@ pub(crate) fn container_entries(root: View<'_>, tcb: &V7Tcb) -> Vec<ContainerEnt
         storage: EntryStorage::verbatim(VerbatimLabel::Stored, tcb_len),
         attributes: BTreeMap::new(),
     }];
-    if total > tcb_len {
-        let body_len = total - tcb_len;
+    if let Some(body_len) = total.checked_sub(tcb_len).filter(|&len| len > 0) {
         entries.push(ContainerEntry {
             name: "element-stream".to_owned(),
             role: ContainerRole::ModelData,

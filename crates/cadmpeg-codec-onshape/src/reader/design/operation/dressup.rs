@@ -151,7 +151,7 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             "entities names no edges",
         ));
     }
-    let length = |key, role| positive_length(source, context, key, role);
+    let length = |key, role| positive_length(source, key, role);
     if source.peek_flag("isVariable") == Ok(true) {
         if source
             .peek_tag("blendControlType")
@@ -454,7 +454,7 @@ fn variable_sets(
 }
 
 pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let length = |key, role| positive_length(source, context, key, role);
+    let length = |key, role| positive_length(source, key, role);
     let size = match source.tag("chamferType") {
         None | Some("EQUAL_OFFSETS") => {
             source.usage.account(&[
@@ -478,7 +478,7 @@ pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             ChamferSize::DistanceAngle {
                 distance: Some(length("width", "Distance")?),
                 angle: Some(bound(
-                    context.owned(source, "Angle"),
+                    source.owned_parameter("Angle"),
                     source.quantity("angle", InteriorAngle::new)?,
                 )),
             }
@@ -584,7 +584,7 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     }
     let hollow = source.flag("isHollow")?;
     let value = bound(
-        context.owned(source, "Thickness"),
+        source.owned_parameter("Thickness"),
         source.quantity("thickness", PositiveLength::new)?,
     );
     let side = if source.flag("oppositeDirection")? {
@@ -708,8 +708,8 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         )?),
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
-    let owned = |role| context.owned(source, role);
-    let length = |key, role| positive_length(source, context, key, role);
+    let owned = |role| source.owned_parameter(role);
+    let length = |key, role| positive_length(source, key, role);
     let head = match source.tag("style") {
         Some("SIMPLE") => HoleHead::Plain,
         Some("C_BORE") => HoleHead::Counterbore {
@@ -804,7 +804,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     let (standard, thread) = match source_standard {
         None => (None, None),
         Some((standard_key, table)) => {
-            let dimensions = standard(source, table, context, &mut native_options, &mut defaulted)?;
+            let dimensions = standard(source, table, &mut native_options, &mut defaulted)?;
             source.usage.account(&[standard_key]);
             dimensions
         }
@@ -857,7 +857,6 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) -> Mappin
 fn standard(
     source: &Source<'_>,
     table: &Value,
-    context: &Context<'_, '_>,
     options: &mut NativeOptions,
     defaulted: &mut bool,
 ) -> Reading<(Option<StandardSize>, Option<ThreadSpec>)> {
@@ -914,7 +913,7 @@ fn standard(
                 *defaulted = true;
                 Hand::Right
             });
-            let length = |key, role| positive_length(source, context, key, role);
+            let length = |key, role| positive_length(source, key, role);
             option(options, "thread_cosmetic", NativeOption::Bool(cosmetic))?;
             let pitch = get("pitch")
                 .and_then(features::pitch_mm)

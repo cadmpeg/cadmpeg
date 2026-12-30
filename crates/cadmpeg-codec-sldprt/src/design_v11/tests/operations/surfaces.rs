@@ -420,6 +420,30 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
     }
 }
 
+#[test]
+fn first_solid_boss_after_surface_extrusion_creates_new_body() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Sheet1" id="5"/><Feature Name="Boss1" id="9"><Dimension Name="D1">4mm</Dimension></Feature></Keywords>"#,
+        &[("moExtruRefSurface_c", "Sheet1", 5), ("moExtrusion_c", "Boss1", 9)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let boss = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|f| f.name == "Boss1")
+        .unwrap();
+    objects.operations.insert(boss.id.clone(), BooleanOp::Join);
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss1").definition.operation
+    else {
+        panic!("expected an extrude")
+    };
+    assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+}
+
 /// Without a body before it a thicken makes one, and the design marks its own field as inferred. A
 /// knit before it can close into a solid, which the thicken then joins.
 #[test]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the physical order of placement members and version gates.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{PlacementFields, PlacementReference, PlacementReferenceList};
 use crate::records::identity::Located;

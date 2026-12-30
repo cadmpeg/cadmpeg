@@ -71,12 +71,12 @@ impl CountedPatternReferences<()> {
     pub(crate) fn resolve<B>(
         self,
         file_base: u64,
-        mut target: impl FnMut(PayloadIndexToken) -> B,
+        target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<CountedPatternReferences<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let entries = self
-            .entries
-            .map_indexed(|_, (token, ())| (token, target(token)));
-        CountedPatternReferences::new(offset, entries).ok()
+        CountedPatternReferences::new(
+            self.offset.checked_add(file_base)?,
+            self.entries.resolve_tokens(target),
+        )
+        .ok()
     }
 }

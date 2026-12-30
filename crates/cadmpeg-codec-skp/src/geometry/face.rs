@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face plane validation, loop validation, and winding checks for `skp` geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -269,7 +271,8 @@ fn polygon_signed_area(points: &[Point3], normal: Vector3) -> f64 {
     for pair in points[1..].windows(2) {
         let u = pair[0].vector_from(origin);
         let v = pair[1].vector_from(origin);
-        acc = acc + u.cross(v);
+        let cross = u.cross(v);
+        acc = Vector3::new(acc.x + cross.x, acc.y + cross.y, acc.z + cross.z);
     }
     0.5 * acc.dot(normal)
 }

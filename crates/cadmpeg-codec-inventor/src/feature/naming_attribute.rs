@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The generated-name attribute of the ASM kernel stream.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
@@ -53,6 +54,21 @@ impl AttributeFields for Vec<Option<AttributeValue>> {
     fn len(&self) -> usize {
         self.len()
     }
+}
+
+pub(crate) fn record_name(record: &Record) -> &str {
+    if KernelFamily::of_history_section_end(&record.name).is_some() {
+        match record.tokens.first() {
+            Some(Token::SubIdent(name) | Token::Ident(name)) => return name.as_str(),
+            _ => return "",
+        }
+    }
+    &record.name
+}
+
+pub(crate) fn record_head(record: &Record) -> &str {
+    let name = record_name(record);
+    name.split('-').next().unwrap_or(name)
 }
 
 pub(crate) fn leading_class(record: &Record) -> Option<&str> {
@@ -120,19 +136,19 @@ impl<'a> NamingAttribute<'a, Vec<Option<AttributeValue>>> {
 impl<'a, F: AttributeFields> NamingAttribute<'a, F> {
     fn read(class: &'a str, fields: &'a F) -> Option<Self> {
         let custom = class == CUSTOM_CLASS;
-        let (family, schema_at) = if custom {
-            (fields.text(COMMON_FIELDS)?, COMMON_FIELDS + 2)
+        let (family, schema_at): (&'a str, usize) = if custom {
+            (fields.text(COMMON_FIELDS)?, COMMON_FIELDS.checked_add(2)?)
         } else {
             (class, COMMON_FIELDS)
         };
         let mut head = fields.integers(schema_at);
         let schema = head.next()??;
-        if custom && (schema != 44 || fields.integers(schema_at - 1).next()?? != 1) {
+        if custom && (schema != 44 || fields.integers(schema_at.checked_sub(1)?).next()?? != 1) {
             return None;
         }
         let pairs = usize::try_from(head.next()??).ok()?;
-        let first_pair = schema_at + 2;
-        if pairs == 0 || pairs > fields.len().checked_sub(first_pair)? / 2 {
+        let first_pair = schema_at.checked_add(2)?;
+        if pairs == 0 || pairs > fields.len().checked_sub(first_pair)?.checked_div(2_usize)? {
             return None;
         }
         Some(Self {
@@ -164,8 +180,9 @@ impl<'a, F: AttributeFields> NamingAttribute<'a, F> {
     }
 
     pub(crate) fn tail(&self) -> Option<Vec<i64>> {
-        self.fields
-            .integers(self.first_pair + 2 * self.pairs)
-            .collect()
+        let tail_start = self
+            .first_pair
+            .checked_add(self.pairs.checked_mul(2_usize)?)?;
+        self.fields.integers(tail_start).collect()
     }
 }

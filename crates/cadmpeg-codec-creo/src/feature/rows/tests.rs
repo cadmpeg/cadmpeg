@@ -409,6 +409,46 @@ fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_head
     assert!(truncated.is_empty());
 }
 
+fn datum_ids_of(body: &[u8]) -> Vec<Option<Vec<u32>>> {
+    let row = FeatureRow {
+        feature_id: 40,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: body.to_vec().try_into().expect("row body"),
+        body_offset: 1,
+        offset: 0,
+    };
+    geometry_tables(&[row])
+        .iter()
+        .map(|table| table.kind.datum_ids().map(<[u32]>::to_vec))
+        .collect()
+}
+
+#[test]
+fn a_named_datum_table_holds_later_entries_without_names() {
+    let head = b"dtm_id_tab\0\xf8\x03\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe0\x01dim_id\0\xf6";
+    let table = |rest: &[u8]| [&head[..], rest].concat();
+    assert_eq!(
+        datum_ids_of(&table(
+            b"\xf1\xf7\x4f\xe2\x2a\x05\xe0\x01dtm_id\0\xc0\x46\x30\xe3"
+        )),
+        [Some(vec![41, 42, 0x4630])]
+    );
+    // Another class in the second entry, and a table that ends too early.
+    for rest in [
+        &b"\xf1\xf7\x4e\xe2\x2a\x05\xf1\xf7\x4f\xe2\x2b\x05"[..],
+        b"\xf1\xf7\x4f\xe2\x2a\x05\xe3",
+    ] {
+        assert_eq!(datum_ids_of(&table(rest)), [None]);
+    }
+}
+
+#[test]
+fn a_positional_datum_table_reads_packed_datum_identifiers() {
+    let body = b"dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\xf8\x02\xf7\x4f\xfb\xe2\xf7\x50\xc0\x46\x30\xf6\xf1\xf7\x4f\xe2\x33\x05";
+    assert_eq!(datum_ids_of(body), [Some(vec![41]), Some(vec![0x4630, 51])]);
+}
+
 #[test]
 fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
     let mut payload = Vec::new();
@@ -497,4 +537,38 @@ fn a_round_replay_steps_over_a_high_cache_index() {
     let body = [0x18, 0xe5, 0x18, 0x80, 0x07, 0x0f];
     assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
     assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
+}
+
+#[test]
+fn straight_hole_depth_choice_requires_its_schema_form_and_complete_choice() {
+    let row = |form, choice: &[u8]| {
+        let mut body = vec![
+            0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8f, 0xe1, form, 0x00, 0xc1, 0x00, 0x00, 0x00, 0xe4,
+            0x04, 0x00, 0xe5, 0x10, 0x00, 0x00, 0x83, 0xdf, 0xf6, 0xe3,
+        ];
+        body.extend_from_slice(choice);
+        let mut payload = b"#AllFeatur\n".to_vec();
+        payload.push(7);
+        payload.extend(body);
+        rows(&payload, &BTreeSet::from([7]), 0)
+            .into_iter()
+            .next()
+            .expect("owned hole row")
+    };
+    assert!(row(1, &[0, 0xd0, 0x10, 0, 0]).hole_through_all());
+    assert!(!row(
+        1,
+        &[0, 0xd0, 0x10, 0, 0, 0x83, 0xdf, 0xf6, 0xe3, 0, 0xc4, 0x10, 0, 0]
+    )
+    .hole_through_all());
+    for (form, choice) in [
+        (2, &[0, 0xd0, 0x10, 0, 0][..]),
+        (1, &[0, 0xc4, 0x10, 0, 0]),
+        (1, &[0, 0xd0, 0x10, 0]),
+    ] {
+        assert!(!row(form, choice).hole_through_all());
+    }
+    let mut other = row(1, &[0, 0xd0, 0x10, 0, 0]);
+    other.root_schema_class = Some(crate::feature::schema::SchemaClass::Cut);
+    assert!(!other.hole_through_all());
 }

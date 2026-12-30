@@ -52,6 +52,7 @@ use crate::test_support::test_surface_fixtures::{
     tabulated_cylinder_file,
 };
 
+mod annotation_writing;
 mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;

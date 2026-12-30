@@ -164,18 +164,11 @@ fn linear_offset_continuation_precedes_unvalidated_serialized_seeds() {
         Some(Point2::new(3.0, 3.0)),
         Some(Point2::new(4.0, 4.0)),
     ];
-    let retained = Some(Point2::new(5.0, 5.0));
     let continuation = Some(Point2::new(6.0, 6.0));
 
     let seeds = |linear_offset_surface| {
-        ordered_support_uv_seed_candidates(
-            serialized,
-            None,
-            retained,
-            continuation,
-            linear_offset_surface,
-        )
-        .map(|(seed, _)| seed)
+        ordered_support_uv_seed_candidates(serialized, None, continuation, linear_offset_surface)
+            .map(|(seed, _)| seed)
     };
     assert_eq!(
         seeds(true),
@@ -185,7 +178,6 @@ fn linear_offset_continuation_precedes_unvalidated_serialized_seeds() {
             serialized[1],
             serialized[2],
             serialized[3],
-            retained,
             None,
         ]
     );
@@ -196,7 +188,6 @@ fn linear_offset_continuation_precedes_unvalidated_serialized_seeds() {
             serialized[1],
             serialized[2],
             serialized[3],
-            retained,
             continuation,
             None,
         ]
@@ -610,6 +601,46 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
             .expect("an effective tolerance")
             .get();
         assert!((effective - (CHORDAL_ERROR + OFFSET_SPINE_FIT_TOLERANCE)).abs() <= 1.0e-12);
+    });
+}
+
+#[test]
+fn ext11_blend_lane_admits_the_tolerance_of_its_spine_cache() {
+    use crate::xt::carrier::intersection::SupportUvLane;
+    crate::test_support::with_decode_context(|ctx| {
+        let rail = LooseStoredRail::new(ctx);
+        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(&rail.ir);
+        let blend = SurfaceId::mint("test:model:blend-surf#1").expect("identity grammar");
+        let plane = model_index
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find(|s| s.id != blend)
+            .expect("plane support")
+            .id
+            .clone();
+        let points = rail.pending.1.points();
+        let lane = SupportUvLane::from_checked(
+            rail.stored
+                .iter()
+                .map(|row| cadmpeg_ir::scalar::FiniteVector::new([row.u, row.v]).unwrap())
+                .collect(),
+            points.len(),
+        )
+        .unwrap();
+        let budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let assigned = super::assign_ext11_support_uv_to_surfaces_with_index(
+            &model_index,
+            [&blend, &plane],
+            &points,
+            LooseStoredRail::CHORDAL_ERROR,
+            &[Some(lane), None],
+            &budget,
+        )
+        .unwrap()
+        .expect("ext11 lane within chordal error plus spine fit should be admitted");
+        assert!(assigned[0].is_some());
     });
 }
 

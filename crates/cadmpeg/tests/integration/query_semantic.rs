@@ -1822,3 +1822,86 @@ fn arrangement(scope: ProductDefinitionId, overrides: Overrides) -> Arrangement 
 fn named_width() -> CadIr {
     part_lengths([("raw", "raw", "1[mm]", 1.0), ("length", "w", "2[mm]", 2.0)])
 }
+
+#[test]
+fn query_history_honors_service_state_chain_depth_limit() {
+    let mut document = CadIr::empty();
+    let scope = id::<ProductDefinitionId>("product-definition", "part");
+    let container = id::<ContainerId>("container", "timeline");
+    let feature = id::<FeatureId>("feature", "base");
+    document
+        .model
+        .product_definitions
+        .push(ProductDefinition::new(scope.clone(), Storage::Embedded));
+    document.design.containers.push(Container::Ordered {
+        id: container.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(feature.clone())],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    document.design.features.push(bare_feature(
+        feature.clone(),
+        "Base",
+        FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:base"),
+            marker: None,
+            geometry: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
+    ));
+    document.design.scopes.push(DesignScope {
+        definition: scope.clone(),
+        roots: vec![container],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+    let position = Position::After(Member::Feature(feature));
+    let mut base = StateBase::Empty;
+    for step in 0..=2049 {
+        let eval_id = id::<EvaluationId>("evaluation", &format!("step-{step}"));
+        document.design.evaluations.push(Evaluation {
+            content: Some(StateContent {
+                base,
+                delta: StateDelta::default(),
+            }),
+            ..Evaluation::new(
+                eval_id.clone(),
+                scope.clone(),
+                Evaluated::State(position.clone()),
+                EvaluationStatus::Current,
+            )
+        });
+        base = StateBase::Evaluation(eval_id);
+    }
+    document.finalize();
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(
+        dir.path(),
+        "deep-chain.cadir.json",
+        &document.to_canonical_json().unwrap(),
+    );
+    let output = cadmpeg()
+        .args(["query", "history", "--limits", "service"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "expected --limits service to refuse a 2050-step chain, got stdout:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        stderr.contains("2048"),
+        "expected chain-depth limit 2048 in stderr, got:\n{stderr}"
+    );
+}

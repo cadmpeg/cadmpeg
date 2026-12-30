@@ -860,3 +860,29 @@ fn e5_edge_references_admit_every_byte_mask_token() {
     };
     assert!(super::parse_edge(record.payload).is_none());
 }
+
+#[test]
+fn body_allocations_map_unique_adjacent_0x0d_bundles_to_allocation_end() {
+    let mut bytes = Vec::new();
+    // Positive: 0x0d bundle 41 referencing body 42 -> allocation_end 40.
+    append_e5_record(&mut bytes, 0x0d, 41, &[0x81, 0x80 + 42, 1, 0, 0, 0, 3, 0]);
+    // Positive: 0x0d bundle 301 referencing body 302 -> allocation_end 300.
+    append_e5_record(
+        &mut bytes,
+        0x0d,
+        301,
+        &[0x81, 0x18, 0x2e, 0x01, 1, 0, 0, 0, 3, 0],
+    );
+    // Negative: bundle 61 follows body 60 instead of preceding it.
+    append_e5_record(&mut bytes, 0x0d, 61, &[0x81, 0x80 + 60, 1, 0, 0, 0, 3, 0]);
+    // Negative: wrong tail.
+    append_e5_record(&mut bytes, 0x0d, 71, &[0x81, 0x80 + 72, 1, 0, 0, 0, 2, 0]);
+    // Negative: duplicate bundles targeting the same body 82.
+    append_e5_record(&mut bytes, 0x0d, 81, &[0x81, 0x80 + 82, 1, 0, 0, 0, 3, 0]);
+    append_e5_record(&mut bytes, 0x0d, 81, &[0x81, 0x80 + 82, 1, 0, 0, 0, 3, 0]);
+
+    let allocations = super::body_allocations(&bytes);
+    assert_eq!(allocations.get(&42), Some(&40));
+    assert_eq!(allocations.get(&302), Some(&300));
+    assert_eq!(allocations.len(), 2);
+}

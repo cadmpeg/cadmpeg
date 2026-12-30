@@ -562,3 +562,231 @@ fn source_endpoint_allowance_uses_the_exact_f32_rounding_cell() {
         SOURCE_MODEL_FIT_MM,
     ));
 }
+
+#[test]
+fn source_fit_tolerance_is_recorded_on_pcurve_metadata() {
+    let data = source_with_fit(0.001, 10);
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(
+        ir.geometry.pcurves[0]
+            .metadata
+            .fit_tolerance()
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        Some(0.001)
+    );
+}
+
+#[test]
+fn analytic_cylinder_source_jet_is_transferred_or_reported() {
+    let mut data = source_with_fit(0.0, 10);
+    let mut cyl = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(0);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, RADIUS, 0.0, 12.0, -3.0, 3.0,
+    ] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(7);
+    let cyl_frame = b2_frame(0x28, 5, &cyl);
+    let first_end = consolidated_records(&data)[0].range().expect("first").end;
+    let rest = data.split_off(first_end);
+    data = cyl_frame;
+    data.extend(rest);
+
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("cylinder"),
+        ),
+    );
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert!(
+        result.pcurves == 1 || result.unresolved_source_uses == 1,
+        "cylinder jet was silently dropped: pcurves={}, unresolved={}",
+        result.pcurves,
+        result.unresolved_source_uses
+    );
+}
+
+fn replace_first_carrier_frame(data: &mut Vec<u8>, class: u8, payload: &[u8]) {
+    let first_end = consolidated_records(data)[0].range().expect("first").end;
+    let rest = data.split_off(first_end);
+    *data = b2_frame(class, 5, payload);
+    data.extend(rest);
+}
+
+fn cylinder_payload() -> Vec<u8> {
+    let mut cyl = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(0);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, RADIUS, 0.0, 12.0, -3.0, 3.0,
+    ] {
+        cyl.extend(value.to_le_bytes());
+    }
+    cyl.push(7);
+    cyl
+}
+
+#[test]
+fn already_exact_coedge_is_skipped_without_loss() {
+    let mut data = source_with_fit(0.0, 10);
+    replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    for (side, coedge) in ir.geometry.coedges.iter_mut().enumerate() {
+        let id = PcurveId::mint(format!("catia:test:pcurve#exact{side}")).expect("pcurve id");
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
+            metadata: PcurveMetadata::default(),
+        });
+        coedge
+            .pcurves
+            .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
+        crate::assemble::annotate(
+            &mut annotations,
+            &id,
+            "MainDataStream+SurfacicReps",
+            0,
+            "exact_pcurve",
+            Exactness::ByteExact,
+        )
+        .expect("provenance");
+        annotations
+            .field_exactness(&id, "geometry", Exactness::ByteExact)
+            .expect("exact geometry");
+        annotations
+            .field_exactness(&coedge.id, "pcurves", Exactness::ByteExact)
+            .expect("exact coedge pcurves");
+    }
+
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_source_uses, 0);
+    assert_eq!(result.unresolved_existing_uses, 0);
+    assert_eq!(result.unresolved_identity_collisions, 0);
+}
+
+#[test]
+fn non_replaceable_cylinder_source_jet_is_reported() {
+    let mut data = source_with_fit(0.0, 10);
+    replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("cylinder"),
+        ),
+    );
+    let mut annotations = AnnotationBuilder::new();
+    add_existing(&mut ir, &mut annotations, Exactness::Derived, "kept");
+    let prior_id = ir.geometry.pcurves[0].id.clone();
+    annotations
+        .annotate(
+            prior_id,
+            "catia:MainDataStream+SurfacicReps",
+            Some(0),
+            "kept",
+            Exactness::Derived,
+        )
+        .expect("derived provenance makes coedge non-replaceable");
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_existing_uses, 1);
+}
+
+#[test]
+fn plane_source_jet_is_reported_when_not_already_exact() {
+    let mut data = source_with_fit(0.0, 10);
+    let mut plane = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    plane.push(0xc0);
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    replace_first_carrier_frame(&mut data, 0x27, &plane);
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_source_uses, 1);
+}
+
+#[test]
+fn compatible_plane_source_jet_is_transferred() {
+    let data = source_with_fit(0.0, 10);
+    // Replace the class-0x20 jet with a straight line in the XY plane so its
+    // lifted endpoints meet the fixture vertices on the XY plane.
+    let mut jet = vec![compact(1), compact(5), compact(2), 0x0c];
+    for parameter in [2.0_f64, 5.0] {
+        jet.extend(parameter.to_le_bytes());
+    }
+    jet.extend([compact(2), 0]);
+    for lane in [[0.0_f64, 3.0], [0.0, 0.0], [1.0, 1.0], [0.0, 0.0]] {
+        for value in lane {
+            jet.extend(value.to_le_bytes());
+        }
+    }
+    jet.push(5);
+    for value in [0.0_f64; 4].into_iter().chain(ACTIVE) {
+        jet.extend(value.to_le_bytes());
+    }
+    jet.push(7);
+    let mut jet_frame = vec![0xa5, 3, 0x20];
+    jet_frame.extend(u32::try_from(jet.len()).expect("bounded jet").to_le_bytes());
+    jet_frame.push(5);
+    jet_frame.extend(jet);
+    let records = consolidated_records(&data);
+    let second_end = records[1].range().expect("second").end;
+    let mut plane = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    plane.push(0xc0);
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    let mut rebuilt = b2_frame(0x27, 5, &plane);
+    rebuilt.extend_from_slice(&jet_frame);
+    rebuilt.extend_from_slice(&data[second_end..]);
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = xy_plane(Point3::new(0.0, 0.0, 0.0));
+    for (at, parameter) in ACTIVE.into_iter().enumerate() {
+        let point_id = ir.geometry.points[at].id.clone();
+        ir.geometry.points[at] = Point::new(
+            point_id,
+            FinitePoint3::new(Point3::new(parameter - 2.0, 0.0, 0.0)).expect("finite point"),
+            Some(
+                crate::assemble::cgm_source("vertex", 5 + u32::try_from(at).expect("port"))
+                    .expect("source tag"),
+            ),
+        );
+    }
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &rebuilt);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(result.unresolved_source_uses, 0);
+}

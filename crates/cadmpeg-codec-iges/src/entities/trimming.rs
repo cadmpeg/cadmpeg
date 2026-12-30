@@ -1676,26 +1676,6 @@ fn remap_pcurve(geometry: &PcurveGeometry, remap: PcurveRemap) -> Option<PcurveG
     Some(PcurveGeometry::Nurbs { nurbs: remapped })
 }
 
-fn point_to_segment_distance(point: Point3, start: Point3, end: Point3) -> f64 {
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let dz = end.z - start.z;
-    let len_sq = dx.mul_add(dx, dy.mul_add(dy, dz * dz));
-    if len_sq == 0.0 || !len_sq.is_finite() {
-        return point.distance(start);
-    }
-    let t = ((point.x - start.x).mul_add(
-        dx,
-        (point.y - start.y).mul_add(dy, (point.z - start.z) * dz),
-    ) / len_sq)
-        .clamp(0.0, 1.0);
-    point.distance(Point3::new(
-        start.x + t * dx,
-        start.y + t * dy,
-        start.z + t * dz,
-    ))
-}
-
 pub(super) fn pcurve_bounds_on_support_with_source(
     index: &ModelIndex<'_>,
     support: &PcurveSupport<'_>,
@@ -2083,7 +2063,7 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                                 best_vertex = best_vertex
                                     .min(pt.distance(pair[0].1))
                                     .min(pt.distance(pair[1].1));
-                                let d = point_to_segment_distance(pt, pair[0].1, pair[1].1);
+                                let d = pt.segment_distance(pair[0].1, pair[1].1);
                                 if d < best_chord {
                                     best_chord = d;
                                     best_seg = Some((poly_idx, seg_idx));
@@ -5495,12 +5475,18 @@ pub(super) fn project(
                 dependencies,
                 fallback_singles,
             } => {
-                let committed = if commit_session.commit_model(draft)?.is_ok() {
-                    true
-                } else if let Some(sheet_draft) = sheet_fallback {
-                    commit_session.commit_model(*sheet_draft)?.is_ok()
+                let committed = if sheet_fallback {
+                    match commit_session.commit_model_or_return(draft)? {
+                        Ok(()) => true,
+                        Err((mut draft, _)) => {
+                            for body in &mut draft.geometry_mut().bodies {
+                                body.kind = cadmpeg_ir::topology::BodyKind::Sheet;
+                            }
+                            commit_session.commit_model(draft)?.is_ok()
+                        }
+                    }
                 } else {
-                    false
+                    commit_session.commit_model(draft)?.is_ok()
                 };
                 if committed {
                     let stem = crate::ids::Stem::directory(anchor_sequence);

@@ -850,15 +850,19 @@ fn relation(
     Some(match (kind, shapes.as_slice()) {
         (COINCIDENT, [Point, _] | [_, Point]) => SketchRelation::Coincident { a, b },
         (COINCIDENT, [Line(_), Line(_)]) => SketchRelation::Collinear { a, b },
-        (CONCENTRIC, [Circle, Circle]) => SketchRelation::Concentric { a, b },
-        (
-            TANGENT,
-            [Circle, Circle | Line(_)] | [Line(_), Circle | Ellipse(_)] | [Ellipse(_), Line(_)],
-        ) => SketchRelation::Tangent {
-            a,
-            b,
-            contact: None,
-        },
+        (CONCENTRIC, [Circle | Ellipse(_), Circle | Ellipse(_)]) => {
+            SketchRelation::Concentric { a, b }
+        }
+        (TANGENT, [left, right])
+            if !matches!(left, Point | Shape::Unread)
+                && !matches!(right, Point | Shape::Unread) =>
+        {
+            SketchRelation::Tangent {
+                a,
+                b,
+                contact: None,
+            }
+        }
         (PARALLEL, [Line(_), Line(_)]) => SketchRelation::Parallel { a, b },
         (PERPENDICULAR, [Line(_), Line(_)]) => SketchRelation::Perpendicular { a, b },
         (HORIZONTAL, [Line(_), Line(_)]) => SketchRelation::Horizontal {

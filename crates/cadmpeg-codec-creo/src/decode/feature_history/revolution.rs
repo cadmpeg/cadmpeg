@@ -174,7 +174,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             .map(|_| section_segment_rows(definition))
             .unwrap_or_default();
         if let Some(section) = source_carriers.section(&sketch_id) {
-            for id in profile_segment_ids(definition.identity.id(), &segments, &section.profiles) {
+            for id in profile_segment_ids(&sketch_id, &segments, &section.profiles) {
                 insert_generating_segment_id(&mut generating_ids, id);
             }
         }
@@ -427,7 +427,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 "revolution_surface_construction",
                 Exactness::Derived,
             )?;
-            source_carriers.admit_procedural_surface(
+            source_carriers.admit_procedural(
                 ir,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(

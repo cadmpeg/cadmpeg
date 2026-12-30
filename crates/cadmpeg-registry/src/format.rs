@@ -45,6 +45,9 @@ pub enum Format {
     /// Open CASCADE text `BRep` (`.brep`, `.brp`).
     #[cfg(feature = "brep")]
     Brep,
+    /// ISO 23952 Quality Information Framework (`.qif`).
+    #[cfg(feature = "qif")]
+    Qif,
 }
 
 impl Format {
@@ -78,6 +81,8 @@ impl Format {
             Self::Xt,
             #[cfg(feature = "brep")]
             Self::Brep,
+            #[cfg(feature = "qif")]
+            Self::Qif,
         ]
         .into_iter()
     }
@@ -153,10 +158,22 @@ impl Format {
         self.descriptor().0.id()
     }
 
-    /// Whether this format's encoder emits a binary container.
+    /// Whether this format's encoder always emits a binary container.
     #[must_use]
     pub fn is_binary(self) -> bool {
         self.descriptor().1.physics.is_binary()
+    }
+
+    /// Whether this format's encoder emits a binary container for `dialect`.
+    #[must_use]
+    pub fn is_binary_dialect(self, dialect: &DialectId) -> bool {
+        self.is_binary()
+            || self
+                .descriptor()
+                .1
+                .binary_dialects
+                .iter()
+                .any(|binary| DialectId::from_static(*binary) == *dialect)
     }
 }
 
@@ -197,6 +214,14 @@ mod tests {
             "usd:usdc-0.8.0"
         );
         assert_eq!(Format::Usd.dialect_for_extension("usda"), None);
+        assert!(!Format::Usd.is_binary());
+        assert!(Format::Usd
+            .is_binary_dialect(&cadmpeg_core::dialect::DialectId::parse("usd:usdz").unwrap()));
+        assert!(Format::Usd.is_binary_dialect(
+            &cadmpeg_core::dialect::DialectId::parse("usd:usdc-0.8.0").unwrap()
+        ));
+        assert!(!Format::Usd
+            .is_binary_dialect(&cadmpeg_core::dialect::DialectId::parse("usd:usda-1.0").unwrap()));
     }
 
     #[cfg(feature = "xt")]

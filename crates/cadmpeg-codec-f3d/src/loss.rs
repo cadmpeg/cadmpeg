@@ -390,6 +390,10 @@ pub(crate) enum F3dLossCode {
     /// the new body.
     FeatureRevolveAxisTransitionAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// The plane of a component mirror is read in the component that contains
+    /// the seed, and the axes of seed and copy do not confirm it, or that
+    /// component is placed in the component of the feature.
+    FeatureMirrorPlaneFrameAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,
     /// The plane selection of a Mirror binds no plane that is read, so the plane
@@ -407,6 +411,7 @@ pub(crate) enum F3dLossCode {
     /// pattern, and the sense of travel about an axis that no 220-byte or
     /// 221-byte record stores.
     FeatureCircularPatternControlsAssumed,
+    FeaturePatternAxisComponentAssumed,
     FeaturePatternPayloadSeedUnconfirmed,
     FeatureRectangularPatternDistanceFormAssumed,
     FeaturePatternOptimizedComputeAssumed,
@@ -418,11 +423,15 @@ pub(crate) enum F3dLossCode {
     FeatureDesignOperandOmitted,
     FeatureParameterValueUnbound,
     FeatureDesignOperandNative,
+    /// The status record of a selection names a lost reference, and its pick
+    /// stays native.
+    FeatureSelectionReferenceLost,
     FeatureDeriveSourceVersionAssumed,
     FeatureBodyTailUnbound,
     FeaturePickStateUnstored,
     FeatureBodyTailSlotAssumed,
     FeatureConsumedBodySlotAssumed,
+    FeatureWorkingBodySlotAssumed,
     FeatureBodyDesignLinkAssumed,
     FeatureNativeValueOmitted,
     FeatureExtrudePrologueUnparsed,
@@ -662,7 +671,8 @@ pub(crate) enum F3dLossCode {
     /// Several region operands of one Extrude are composed as the union of their regions.
     FeatureExtrudeProfileGroupUnionAssumed,
     /// The profile of an Extrude whose Sketch is absent is read from its end
-    /// faces, or from an Extrude whose selection stores the same rings.
+    /// faces, from the loops of its walls in the body, or from an Extrude whose
+    /// selection stores the same rings.
     FeatureExtrudeProfileCapAssumed,
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
@@ -759,6 +769,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfilePolylineSideAssumed,
     FeatureProfileCapOutlineAssumed,
     FeatureProfileCapCarrierAssumed,
+    FeatureProfileCutFaceUnread,
     FeatureProfileShortestLoopAssumed,
     FeatureProfileHalfLineSpanAssumed,
     FeatureProfileHoleBoundaryInferred,
@@ -1472,6 +1483,7 @@ impl F3dLossCode {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorPlaneFrameAssumed => "feature.mirror-plane-frame-assumed",
             Self::FeatureMirrorOriginPlaneFrameAssumed => {
                 "feature.mirror-origin-plane-frame-assumed"
             }
@@ -1488,6 +1500,7 @@ impl F3dLossCode {
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
+            Self::FeaturePatternAxisComponentAssumed => "feature.pattern-axis-component-assumed",
             Self::FeaturePatternPayloadSeedUnconfirmed => {
                 "feature.pattern-payload-seed-unconfirmed"
             }
@@ -1512,11 +1525,13 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureParameterValueUnbound => "feature.parameter-value-unbound",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
+            Self::FeatureSelectionReferenceLost => "feature.selection-reference-lost",
             Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureConsumedBodySlotAssumed => "feature.consumed-body-slot-assumed",
+            Self::FeatureWorkingBodySlotAssumed => "feature.working-body-slot-assumed",
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
@@ -1917,6 +1932,7 @@ impl F3dLossCode {
             Self::FeatureProfilePolylineSideAssumed => "feature.profile-polyline-side-assumed",
             Self::FeatureProfileCapOutlineAssumed => "feature.profile-cap-outline-assumed",
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
+            Self::FeatureProfileCutFaceUnread => "feature.profile-cut-face-unread",
             Self::FeatureProfileShortestLoopAssumed => "feature.profile-shortest-loop-assumed",
             Self::FeatureProfileHalfLineSpanAssumed => "feature.profile-half-line-span-assumed",
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
@@ -2705,6 +2721,7 @@ impl F3dLossCode {
             | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -2715,6 +2732,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionTwoRecordAssumed
@@ -2724,11 +2742,13 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
+            | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
+            | Self::FeatureWorkingBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3002,6 +3022,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
+            | Self::FeatureProfileCutFaceUnread
             | Self::FeatureProfileShortestLoopAssumed
             | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
@@ -3514,6 +3535,7 @@ impl F3dLossCode {
             | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -3524,6 +3546,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeaturePatternOptimizedComputeAssumed
@@ -3534,11 +3557,13 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
+            | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
+            | Self::FeatureWorkingBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3809,6 +3834,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
+            | Self::FeatureProfileCutFaceUnread
             | Self::FeatureProfileShortestLoopAssumed
             | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
@@ -4574,12 +4600,14 @@ mod tests {
                 "feature.revolve-axis-sense-assumed",
                 "feature.revolve-axis-transition-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-plane-frame-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",
                 "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
+                "feature.pattern-axis-component-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.pattern-optimized-compute-assumed",
@@ -4590,11 +4618,13 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.parameter-value-unbound",
                 "feature.design-operand-native",
+                "feature.selection-reference-lost",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
                 "feature.consumed-body-slot-assumed",
+                "feature.working-body-slot-assumed",
                 "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
@@ -4880,6 +4910,7 @@ mod tests {
                 "feature.profile-polyline-side-assumed",
                 "feature.profile-cap-outline-assumed",
                 "feature.profile-cap-carrier-assumed",
+                "feature.profile-cut-face-unread",
                 "feature.profile-shortest-loop-assumed",
                 "feature.profile-half-line-span-assumed",
                 "feature.profile-hole-boundary-inferred",

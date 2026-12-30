@@ -5,9 +5,10 @@
 //! The end face of a blind extrusion repeats its profile. The stored rings of
 //! the selection name lost curves, but they give the number of the regions and
 //! of their loops. Two selections with equal rings of one Sketch take one
-//! region. A Cut through the body shows its profile at the face that it enters.
+//! region. A Cut through the body shows its profile at the face that it enters,
+//! and a drafted extrusion shows it where its walls leave the body.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -20,10 +21,10 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, UnitVector3};
 
 use super::changed_faces;
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
-use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::profile_select::cap_regions::outline::{
-    outline, plane, wall_runs_along, within, OutlineEdge,
+    face_beside, outline, plane, wall_runs_along, within, OutlineEdge,
 };
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
 use crate::design::sketches::SketchFrame;
@@ -42,6 +43,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
 
 pub(crate) mod component_turn;
+mod feet;
 mod growth;
 mod mouths;
 
@@ -74,10 +76,15 @@ enum Source {
     SameRings(FeatureId),
     /// The holes that a Cut makes in the face that it enters.
     Mouths,
+    /// The loops in which drafted walls meet the body in the start plane.
+    Feet,
 }
 
 /// One region: its outer loop, then its holes.
 type Region = Vec<Vec<PlanarSegment>>;
+
+/// The faces around one loop, and its edges.
+type InnerLoop = (BTreeSet<i64>, Vec<OutlineEdge>);
 
 #[derive(Clone)]
 struct Shown {
@@ -89,6 +96,8 @@ struct Shown {
 
 struct Step {
     history: usize,
+    /// The place of the state after the step in the history.
+    state: usize,
     before: Arc<AsmHistoricalTopology>,
     after: Arc<AsmHistoricalTopology>,
     changed: Vec<i64>,
@@ -101,7 +110,7 @@ struct End {
     /// The sign of the direction that leaves the extrusion.
     beyond: f64,
     /// The signed distance of the end from the profile plane.
-    from_start: f64,
+    from_profile: f64,
 }
 
 pub(crate) fn read(
@@ -150,6 +159,10 @@ pub(crate) fn read(
                     .or_else(|| {
                         let shown = inputs.mouths(selection, extrusion, step)?;
                         Some((shown, Source::Mouths))
+                    })
+                    .or_else(|| {
+                        let shown = inputs.feet(selection, extrusion, step)?;
+                        Some((shown, Source::Feet))
                     })
             }
         };
@@ -224,6 +237,9 @@ impl CapProfile {
             Source::Mouths => {
                 "the holes that it cuts into the face that it enters are read as its profile, and the plane of that face as its profile plane".to_owned()
             }
+            Source::Feet => {
+                "the loops in which its drafted walls meet the body in the plane that it starts in are read as its profile".to_owned()
+            }
         };
         let asset = self
             .foreign_asset
@@ -280,6 +296,7 @@ impl Inputs<'_> {
         let previous = &history.states()[state.previous];
         Some(Step {
             history: state.history,
+            state: state.state,
             before: history.topology(previous)?,
             after: history.topology(current)?,
             changed: changed_faces(history, current, previous)?,
@@ -294,33 +311,30 @@ impl Inputs<'_> {
         step: &Step,
     ) -> Option<Shown> {
         let travel = &extrusion.travel;
-        if !is_solid_from_the_profile(extrusion)
-            || extrusion.scope.extrude_prologue()?.direction_reversed()
-        {
+        if !is_solid(extrusion) {
             return None;
         }
-        let end = signed_length(extrusion)?;
-        if end.abs() <= self.linear_tolerance {
-            return None;
-        }
-        let ahead = end.signum();
+        let start = travel.start_height()?;
+        let length = self.stored_length(extrusion, false)?;
+        let end = start + length;
+        let ahead = length.signum();
         let ends = match travel.operation {
             DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join => vec![
                 End {
                     outward: ahead,
                     beyond: ahead,
-                    from_start: end,
+                    from_profile: end,
                 },
                 End {
                     outward: -ahead,
                     beyond: -ahead,
-                    from_start: 0.0,
+                    from_profile: start,
                 },
             ],
             DesignExtrudeOperation::Cut => vec![End {
                 outward: -ahead,
                 beyond: ahead,
-                from_start: end,
+                from_profile: end,
             }],
             DesignExtrudeOperation::Intersect => return None,
         };
@@ -372,7 +386,7 @@ impl Inputs<'_> {
         heights
             .into_iter()
             .filter_map(|height| {
-                let frame = frame(normal, height - end.from_start)?;
+                let frame = frame(normal, height - end.from_profile)?;
                 let at = |faces: &[(i64, f64)]| {
                     faces
                         .iter()
@@ -389,6 +403,20 @@ impl Inputs<'_> {
                 }
             })
             .collect()
+    }
+
+    /// The signed stored distance along the profile normal of a travel that is
+    /// not empty, where one side ends at a distance that has a draft or not.
+    fn stored_length(&self, extrusion: &Extrusion<'_>, with_draft: bool) -> Option<f64> {
+        let TravelSides::One(TravelEnd::Distance { length, drafted }) = &extrusion.travel.sides
+        else {
+            return None;
+        };
+        let length = extrusion.travel.sign()? * length;
+        (*drafted == with_draft
+            && length.abs() > self.linear_tolerance
+            && !extrusion.scope.extrude_prologue()?.direction_reversed())
+        .then_some(length)
     }
 
     fn level(&self, left: f64, right: f64) -> bool {
@@ -409,7 +437,7 @@ impl Inputs<'_> {
             .iter()
             .filter_map(|slot| {
                 let (origin, axis) = plane(index, *slot)?;
-                ((axis.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+                (super::aligned(axis, normal, self.angular_tolerance)
                     && topology.outward_normal(*slot)?.dot(normal) * outward > 0.0)
                     .then(|| (*slot, origin.vector_from(ORIGIN).dot(normal)))
             })
@@ -461,6 +489,34 @@ impl Inputs<'_> {
         })
     }
 
+    /// The inner loops of `face` whose other faces are all in `made`, each with
+    /// these faces. `None` where another loop meets a face in `made`.
+    fn inner_loops(
+        &self,
+        frame: SketchFrame,
+        index: &HistoricalTopologyIndex<'_>,
+        face: i64,
+        made: &BTreeSet<i64>,
+    ) -> Option<Vec<InnerLoop>> {
+        let loops = outline(frame, index, face, self.linear_tolerance)?;
+        let outer = outer_loop(&loops)?;
+        let mut found = Vec::new();
+        for (at, ring) in loops.into_iter().enumerate() {
+            let around = ring
+                .iter()
+                .map(|edge| face_beside(index, (face, edge.edge)))
+                .collect::<Option<BTreeSet<_>>>()?;
+            if around.is_disjoint(made) {
+                continue;
+            }
+            if at == outer || !around.is_subset(made) {
+                return None;
+            }
+            found.push((around, ring));
+        }
+        Some(found)
+    }
+
     /// The one profile of `twins`, when those that show one agree.
     fn shared<'t, 'e>(
         &self,
@@ -510,7 +566,7 @@ impl Inputs<'_> {
             .iter()
             .filter_map(|slot| plane(&index, *slot))
             .any(|(origin, axis)| {
-                (axis.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+                super::aligned(axis, normal, self.angular_tolerance)
                     && self.level(origin.vector_from(start).dot(normal), 0.0)
             })
     }
@@ -522,16 +578,14 @@ const ORIGIN: Point3 = Point3 {
     z: 0.0,
 };
 
-/// Whether `extrusion` makes a solid without a thin wall that starts at its
-/// profile plane.
-fn is_solid_from_the_profile(extrusion: &Extrusion<'_>) -> bool {
+/// Whether `extrusion` makes a solid without a thin wall.
+fn is_solid(extrusion: &Extrusion<'_>) -> bool {
     let is_thin = matches!(
         extrusion.scope.payload(),
         DesignScopePayload::Extrude(Some(extrude))
             if extrude.extrude_walls.as_ref().is_some_and(|walls| walls.thin)
     );
     !is_thin
-        && extrusion.travel.start == TravelStart::ProfilePlane
         && extrusion
             .scope
             .extrude_prologue()

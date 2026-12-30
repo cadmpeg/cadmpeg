@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular-pattern operands and bounded neutral projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +17,6 @@ use super::{
     history, pattern, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
 };
-use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
 use crate::pmdc::{content_header, PmDcReference};
@@ -55,6 +55,21 @@ fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
         .all(|reference| reference.index() == count)
 }
 
+pub(super) fn suppression_pairs_valid(
+    pairs: &[[u32; 2]],
+    first_count: Option<u32>,
+    second_count: Option<u32>,
+) -> bool {
+    let mut distinct = HashSet::new();
+    pairs.iter().all(|pair| {
+        !pair.contains(&0)
+            && *pair != [1, 1]
+            && distinct.insert(*pair)
+            && first_count.is_none_or(|limit| pair[1] <= limit)
+            && second_count.is_none_or(|limit| pair[0] <= limit)
+    })
+}
+
 pub(super) fn read_suppression(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -89,11 +104,7 @@ pub(super) fn read_suppression(
         *pair = cursor.u32_array("suppressed instance coordinates")?;
     }
     cursor.finish("pattern suppressions")?;
-    let mut distinct = HashSet::new();
-    if pairs
-        .iter()
-        .any(|pair| pair.contains(&0) || *pair == [1, 1] || !distinct.insert(*pair))
-    {
+    if !suppression_pairs_valid(&pairs, None, None) {
         return Err(CodecError::malformed(
             "Inventor pattern suppression coordinates are invalid",
         ));
@@ -106,10 +117,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
-        ParameterValue::Angle(value) => Some(*value),
-        _ => None,
-    }
+    index.angle_value(source.identity.segment_token.as_str(), ordinal)
 }
 
 fn axis_line(
@@ -132,14 +140,10 @@ fn omitted(
         return Some(Vec::new());
     };
     let pairs = suppressions.get(&(source.identity.segment_token.as_str().to_owned(), ordinal))?;
-    let mut omitted = Vec::new();
-    for pair in pairs {
-        if pair[1] != 1 || pair[0] < 2 || pair[0] > count {
-            return None;
-        }
-        omitted.push(pair[0] - 1);
+    if !suppression_pairs_valid(pairs, Some(1), Some(count)) {
+        return None;
     }
-    Some(omitted)
+    pairs.iter().map(|pair| pair[0].checked_sub(1)).collect()
 }
 
 pub(super) fn project(
@@ -165,7 +169,7 @@ pub(super) fn project(
     let mut angle = None;
     let mut axis = None;
     let mut collection = None;
-    let mut modes = 0;
+    let mut mode_seen = false;
     for reference in tail(source)
         .iter()
         .filter(|reference| reference.qualified())
@@ -201,7 +205,12 @@ pub(super) fn project(
                         return None;
                     }
                 }
-                PmDcFeaturePropertyKind::CircularPatternMode { .. } => modes += 1,
+                PmDcFeaturePropertyKind::CircularPatternMode { .. } => {
+                    if mode_seen {
+                        return None;
+                    }
+                    mode_seen = true;
+                }
                 PmDcFeaturePropertyKind::Boolean { value: false, .. } => {}
                 _ => return None,
             }
@@ -213,9 +222,6 @@ pub(super) fn project(
             }
             continue;
         }
-        return None;
-    }
-    if modes > 1 {
         return None;
     }
     let (count_record, count) = count?;

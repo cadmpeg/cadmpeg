@@ -320,12 +320,11 @@ fn consolidated_face_count(
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
 ) -> usize {
-    use crate::families::b5::graph::AXIS_SYSTEM_CARRIERS;
     use crate::families::consolidated::allocation::AllocationJournal;
     use crate::families::freeform::owned_patch::sheet_group::shown_wires::{
-        is_axis_system_group, leading_count,
+        axis_system_carrier_start, is_axis_system_group,
     };
-    use crate::wire::bytes::allocation_reference;
+    use crate::wire::bytes::{allocation_reference, leading_count};
     use crate::wire::records::{ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag};
     use cadmpeg_core::decode::WorkBudget;
     // resource-cap: MAX_AXIS_MEMBER_READS_PER_RECORD = 4
@@ -376,22 +375,12 @@ fn consolidated_face_count(
     let mut axis_faces = HashSet::new();
     let mut checked_sheets = HashSet::new();
     for (group, record) in records.iter().enumerate() {
-        if record.family() != Family::B || record.class() != 0x5b || record.flag() != Flag::Flag13 {
+        if record.family() != Family::B || !record.is_body_group() {
             continue;
         }
-        let Some(start) = group.checked_sub(AXIS_SYSTEM_CARRIERS.len()) else {
+        let Some(carrier_start) = axis_system_carrier_start(records, group) else {
             continue;
         };
-        if !records[start..group]
-            .iter()
-            .all(|carrier| carrier.family() == Family::B)
-            || !records[start..group]
-                .iter()
-                .map(crate::wire::records::ConsolidatedRecord::class)
-                .eq(AXIS_SYSTEM_CARRIERS)
-        {
-            continue;
-        }
         let Some(mut group_members) = members(group) else {
             continue;
         };
@@ -409,7 +398,7 @@ fn consolidated_face_count(
             let Some(faces) = members(member) else {
                 continue;
             };
-            let is_axes = is_axis_system_group(records, group, &faces, |face| {
+            let is_axes = is_axis_system_group(records, carrier_start, &faces, |face| {
                 members(face).and_then(|refs| refs.first().copied())
             });
             if is_axes {
@@ -2595,7 +2584,17 @@ fn attach_closed_two_edge_face(
     ));
     admission.charge()?;
     ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
-    refusal.push_two_edge_binding_inferred(owner_pos, desired_forward.is_some());
+    let sense_evidence = if desired_forward.is_some() {
+        "the class-61 singleton occurrence bit"
+    } else {
+        "the recovered loop winding"
+    };
+    refusal.push_note(
+        CatiaLossCode::TopologyTwoEdgeBindingInferred,
+        format!(
+            "For the two-edge face at owner offset {owner_pos}, inferred pcurve binding from endpoint proximity and face sense from {sense_evidence}."
+        ),
+    );
     if fitted_surface {
         refusal.push_sheet_surface_fitted(1, 0, 0, 0);
     }
@@ -2889,6 +2888,36 @@ impl ConsolidatedCarrierChart {
             ],
         })
     }
+}
+
+// Exactness bounds for matching two plane carrier frames (matches the `f32`
+// coordinate precision used by consolidated plane records).
+const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
+const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
+
+fn plane_rigid_chart(
+    source_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+    face_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+) -> Option<ConsolidatedCarrierChart> {
+    let source_u = *source_plane.frame().reference().as_raw();
+    let source_v = source_plane.frame().axis().as_raw().cross(source_u);
+    let face_u = *face_plane.frame().reference().as_raw();
+    let face_v = face_plane.frame().axis().as_raw().cross(face_u);
+    let offset = source_plane
+        .origin()
+        .get()
+        .vector_from(face_plane.origin().get());
+    let face_axis = *face_plane.frame().axis().as_raw();
+    let source_axis = *source_plane.frame().axis().as_raw();
+    let compatible = source_axis.cross(face_axis).norm() <= PLANE_NORMAL_TOLERANCE
+        && source_axis.dot(offset).abs() <= PLANE_OFFSET_TOLERANCE;
+    compatible.then_some(ConsolidatedCarrierChart::Rigid {
+        linear: [
+            [source_u.dot(face_u), source_v.dot(face_u)],
+            [source_u.dot(face_v), source_v.dot(face_v)],
+        ],
+        offset: [offset.dot(face_u), offset.dot(face_v)],
+    })
 }
 
 fn consolidated_jet_pcurve(
@@ -4042,7 +4071,7 @@ fn unique_endpoint_pair_match<T>(
     loci: [Point3; 2],
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
-    const TOLERANCE: f64 = 2e-3;
+    const TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
         let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
         Some((identity, sense == Sense::Reversed))
@@ -4132,14 +4161,21 @@ fn unique_paired_surface_lift_match<'a, T>(
 
 /// The chart translation from `source` to `target` when both are the same locus.
 fn same_locus_chart_shift(source: &SurfaceGeometry, target: &SurfaceGeometry) -> Option<[f64; 2]> {
-    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    if source == target {
-        return Some([0.0; 2]);
-    }
     let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
     else {
         return None;
     };
+    same_locus_solved_shift(source, target)
+}
+
+fn same_locus_solved_shift(
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Option<[f64; 2]> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
+    if source == target {
+        return Some([0.0; 2]);
+    }
     let ([left, right], frames, apex_offset) = match (source, target) {
         (Plane(left), Plane(right)) => (
             [left.origin(), right.origin()],
@@ -4201,7 +4237,19 @@ fn rechart_equivalent_surface_pcurve(
     source: &SurfaceGeometry,
     target: &SurfaceGeometry,
 ) -> Result<Option<PcurveGeometry>, RechartFailure> {
-    let Some(shift) = same_locus_chart_shift(source, target) else {
+    let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
+    else {
+        return Ok(None);
+    };
+    rechart_solved_surface_pcurve(pcurve, source, target)
+}
+
+fn rechart_solved_surface_pcurve(
+    pcurve: &PcurveGeometry,
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    let Some(shift) = same_locus_solved_shift(source, target) else {
         return Ok(None);
     };
     if shift == [0.0; 2] {

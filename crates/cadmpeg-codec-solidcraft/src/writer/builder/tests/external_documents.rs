@@ -2,9 +2,7 @@
 //! A part beside an external document that no occurrence places.
 
 use super::split_face_pattern::{attach_sketch, body_pattern};
-use super::stored_base::{
-    append_body, box_geometry, remember_records, retarget, stored as stored_operation,
-};
+use super::stored_base::{append_body, box_geometry, remember_records, stored as stored_operation};
 use super::*;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
@@ -70,6 +68,20 @@ fn two_rectangles() -> CadIr {
     ir
 }
 
+fn roll_back_before(ir: &mut CadIr, feature: &str) {
+    let root = ir.design.scopes[0].roots[0].clone();
+    for container in &mut ir.design.containers {
+        if container.id() == &root {
+            let Container::Ordered { rollback, .. } = container else {
+                panic!("ordered root");
+            };
+            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
+                feature,
+            ))));
+        }
+    }
+}
+
 /// [`two_rectangles`] rolled back to before a later sketch.
 fn rolled_back() -> CadIr {
     let mut ir = two_rectangles();
@@ -79,17 +91,7 @@ fn rolled_back() -> CadIr {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
     );
-    let root = ir.design.scopes[0].roots[0].clone();
-    for container in &mut ir.design.containers {
-        if container.id() == &root {
-            let Container::Ordered { rollback, .. } = container else {
-                panic!("ordered root");
-            };
-            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
-                "Later",
-            ))));
-        }
-    }
+    roll_back_before(&mut ir, "Later");
     state_after(ir, design::feature_id("Boss"), EvaluationStatus::Current)
 }
 
@@ -97,11 +99,23 @@ fn second_box() -> Topology {
     box_geometry([10.0, 10.0, 10.0], [30.0, 0.0, 0.0])
 }
 
+/// A box whose ids are not those of another box.
 fn third_box() -> Topology {
-    let mut geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
-    let body = "synthetic:test:body#third".try_into().unwrap();
-    retarget(&mut geometry, &body);
-    geometry
+    let geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
+    let geometry = cadmpeg_core::serde_erase::json::to_string(&geometry).unwrap();
+    let geometry = geometry.replace('#', "#third-");
+    cadmpeg_core::serde_erase::json::from_slice(geometry.as_bytes()).unwrap()
+}
+
+/// The name of the top face of the extrusion `Boss`.
+fn boss_top() -> TopoName {
+    TopoName::Generated {
+        kind: NameKind::Face,
+        feature: design::feature_id("Boss"),
+        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
+        generator: None,
+        index: None,
+    }
 }
 
 /// States that no feature makes the last body of `ir`.
@@ -195,12 +209,11 @@ fn an_embedded_definition_keeps_the_body_count_of_a_component() {
     assert_refused(&ir);
 }
 
-/// Only the last feature that changes a body can make more bodies than the
-/// writer counts. The state after each earlier one is stated and has the bodies
-/// that the writer counts.
+/// The state after each feature but the last states how many bodies it makes.
 #[test]
-fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_document() {
-    let base = with_source(&state_current(two_rectangles_and_a_square()));
+fn a_stated_state_holds_the_several_bodies_of_an_earlier_feature_beside_an_external_document() {
+    let plain = state_current(two_rectangles_and_a_square());
+    let base = with_source(&plain);
     assert_refused(&base);
     let after_boss = |bodies: &[Topology]| {
         let mut ir = base.clone();
@@ -213,10 +226,131 @@ fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_docum
         ir
     };
     let first = design::cube().geometry;
-    assert_refused(&after_boss(&[first.clone(), second_box()]));
-    let built = build(&after_boss(&[first])).unwrap();
+    let expected = part(&build(&plain).unwrap());
+    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+    for bodies in [vec![first.clone(), second_box()], vec![first.clone()]] {
+        let built = build(&after_boss(&bodies)).unwrap();
+        assert_eq!(built.frozen_imports, 0);
+        assert_eq!(part(&built), expected);
+        let assumed = built.losses.iter().filter(|loss| loss.code == code);
+        assert_eq!(assumed.count(), 1);
+    }
+    assert_refused(&after_boss(&[first, second_box(), third_box()]));
+}
+
+/// A record that names a body behind a feature that makes several stays as in
+/// the part without the external document, and the loss states that the name
+/// can be that of another body.
+#[test]
+fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
+    let boss = two_rectangles();
+    let mut ir = with_later(boss.clone(), Some(Boolean::NewBody));
+    append_body(&mut ir, third_box());
+    remember_records(&mut ir, "Boss", boss.geometry);
+    let ir = state_current(ir);
+    assert!(build(&with_source(&ir)).is_ok());
+
+    let mut on_face = ir;
+    attach_sketch(&mut on_face, "Small", boss_top(), [31.0, 1.0, 10.0]);
+    assert_part_with_assumed_bodies(&on_face);
+}
+
+/// The name of the one body that a pattern copies is certain. It can be that of
+/// another body where the pattern joins its instances to the body, which can
+/// stay apart from it, and where the copied feature makes several.
+#[test]
+fn a_record_names_a_body_beside_its_copies_and_an_external_document() {
+    for (join, names) in [(false, 0), (true, 1)] {
+        let mut ir = with_later(extrusion_and_box(), None);
+        attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
+        design::push_feature(&mut ir, "Copies", body_pattern("Boss", join));
+        remember_records(&mut ir, "Boss", design::cube().geometry);
+        assert_part_with_uncounted_bodies(&state_current(ir), names);
+    }
+
+    let mut several = two_rectangles();
+    let after_boss = several.geometry.clone();
+    remember_records(&mut several, "Boss", after_boss);
+    design::push_feature(&mut several, "Copies", body_pattern("Boss", false));
+    append_body(&mut several, third_box());
+    assert_part_with_assumed_bodies(&state_current(several));
+}
+
+/// The instances of a cut can part the body that a pattern copies, so its name
+/// can be that of a piece.
+#[test]
+fn a_record_names_a_body_beside_its_copies_and_a_pattern_of_a_cut_and_an_external_document() {
+    let cut = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: None,
+    };
+    let mut ir = with_later(design::cube_with_extrusion(), Some(cut));
+    attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    remember_records(&mut ir, "Later", design::cube().geometry);
+    design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
+    append_body(&mut ir, second_box());
+    let after_copies = ir.geometry.clone();
+    remember_records(&mut ir, "Copies", after_copies);
+    let cuts = rectangular("Later", Dimension::Literal(2), 3.0);
+    design::push_feature(&mut ir, "Cuts", cuts);
+    append_body(&mut ir, third_box());
+    assert_part_with_assumed_bodies(&state_current(ir));
+}
+
+/// Asserts that an external document leaves the part `ir` as it is, with the
+/// loss of the bodies that the writer does not count and that of the name.
+fn assert_part_with_assumed_bodies(ir: &CadIr) {
+    assert_part_with_uncounted_bodies(ir, 1);
+}
+
+/// Asserts that an external document leaves the part `ir` as it is, with the
+/// loss of the bodies that the writer does not count and `names` losses of a
+/// name.
+fn assert_part_with_uncounted_bodies(ir: &CadIr, names: usize) {
+    let expected = build(ir).unwrap();
+    let built = build(&with_source(ir)).unwrap();
     assert_eq!(built.frozen_imports, 0);
-    assert_eq!(built.document["features"].as_array().unwrap().len(), 4);
+    assert_eq!(part(&built), part(&expected));
+    for (code, count) in [
+        (SolidcraftLossCode::WriterFeatureBodiesAssumed, 1),
+        (SolidcraftLossCode::WriterBodyNameAssumed, names),
+    ] {
+        let assumed = built.losses.iter().filter(|loss| loss.code == code.kind());
+        assert_eq!(assumed.count(), count);
+    }
+}
+
+/// A feature without a serializer that makes the first body, and an extrusion
+/// of one square after it.
+pub(super) fn unsupported_and_a_square() -> CadIr {
+    let mut ir = design::cube();
+    let first = ir.geometry.clone();
+    super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
+    remember_records(&mut ir, "Unsupported", first);
+    design::push_sketch(
+        &mut ir,
+        "Square",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[30.0, 0.0], [40.0, 0.0], [40.0, 10.0], [30.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 10.0);
+    append_body(&mut ir, second_box());
+    ir
+}
+
+/// Beside an external document one import holds all bodies of a part with a
+/// feature that cannot be written.
+#[test]
+fn one_import_holds_a_part_with_an_unsupported_feature_beside_an_external_document() {
+    let ir = state_current(unsupported_and_a_square());
+    let built = build(&with_source(&ir)).unwrap();
+    assert_eq!(built.frozen_imports, 1);
+    let [import] = built.document["features"].as_array().unwrap().as_slice() else {
+        panic!("one import: {}", built.document["features"]);
+    };
+    let names = import["body_names"].as_array().unwrap();
+    assert_eq!(names.len(), ir.geometry.bodies.len());
 }
 
 /// `ir` with a later sketch of a small square, and with the extrusion `Later`
@@ -253,11 +387,11 @@ fn a_feature_that_makes_no_further_body_keeps_the_body_count_beside_an_external_
     assert_refused(&with_source(&state_current(stored)));
 }
 
-/// The writer knows one name for the bodies of the last feature. A later record
-/// that names a body, or that can make or change one, also of a suppressed or a
-/// rolled-back feature, can be wrong.
+/// A later record that can make or change a body, also of a suppressed or a
+/// rolled-back feature, makes the count uncertain. One that names a body does
+/// not.
 #[test]
-fn no_later_record_depends_on_several_bodies_beside_an_external_document() {
+fn no_later_record_changes_the_body_count_of_a_part_beside_an_external_document() {
     let boss = || design::feature_id("Boss");
     let sketch = with_later(two_rectangles(), None);
     let current = state_after(sketch.clone(), boss(), EvaluationStatus::Current);
@@ -268,17 +402,10 @@ fn no_later_record_depends_on_several_bodies_beside_an_external_document() {
     assert_refused(&with_source(&suppressed(later, "Later")));
 
     let mut on_face = current;
-    let top = TopoName::Generated {
-        kind: NameKind::Face,
-        feature: boss(),
-        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
-        generator: None,
-        index: None,
-    };
-    attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
+    attach_sketch(&mut on_face, "Small", boss_top(), [31.0, 1.0, 10.0]);
     let plain = build(&on_face).unwrap();
     assert_eq!(plain.document["features"][2]["plane"]["type"], "face");
-    assert_refused(&with_source(&on_face));
+    assert_part_with_assumed_bodies(&on_face);
 }
 
 /// The stated states of the design do not hold the body that no feature makes.

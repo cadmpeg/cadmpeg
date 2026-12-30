@@ -10,7 +10,6 @@ use cadmpeg_ir::ids::UnknownId;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -152,11 +151,6 @@ pub(crate) fn append_entity_facts(target: &mut entity::Facts, mut source: entity
     target.face_keys.append(&mut source.face_keys);
     target.body_modifiers.append(&mut source.body_modifiers);
     target.unresolved_face_colors += source.unresolved_face_colors;
-}
-
-pub(crate) fn admit_brep_entity(ctx: &DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError> {
-    ctx.charge_entities(1, "admit SLDPRT B-rep entity")?;
-    Ok(())
 }
 
 pub(crate) fn unique_body_modifiers(

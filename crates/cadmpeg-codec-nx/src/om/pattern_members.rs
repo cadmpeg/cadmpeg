@@ -20,6 +20,9 @@ const HEADER: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
 const INPUT_MARK: [u8; 4] = [0xff, 0x80, 0x00, 0x00];
 /// The length of the state at the end of a row of an owned feature.
 const STATE_LEN: usize = 15;
+/// Earlier `UGS::CM_FEATURES` revisions store 14-byte row states without the
+/// trailing byte.
+const LEGACY_STATE_LEN: usize = 14;
 const STATE_MAX: u8 = 0x0f;
 
 /// One instance of a pattern. An operation is its position in the list that
@@ -58,10 +61,12 @@ pub(crate) fn pattern_members(
     section: &[u8],
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<Option<PatternMembers>> {
-    let is_pattern = |payload: &OperationPayload<'_>| payload.name() == "Pattern Feature";
+    let is_owner = |payload: &OperationPayload<'_>| {
+        matches!(payload.name(), "Pattern Feature" | "Mirror Feature")
+    };
     let history = operations
         .iter()
-        .any(|(_, payload)| is_pattern(payload))
+        .any(|(_, payload)| is_owner(payload))
         .then(|| History::read(section, operations))
         .flatten();
     let Some(history) = history else {
@@ -70,7 +75,11 @@ pub(crate) fn pattern_members(
     operations
         .iter()
         .enumerate()
-        .map(|(at, (_, payload))| is_pattern(payload).then(|| history.members(at)).flatten())
+        .map(|(at, (_, payload))| match payload.name() {
+            "Pattern Feature" => history.members(at),
+            "Mirror Feature" => history.mirror_members(at),
+            _ => None,
+        })
         .collect()
 }
 
@@ -80,6 +89,9 @@ pub(super) struct History<'a> {
     holders: Vec<Option<usize>>,
     /// The operation that each object holds.
     places: BTreeMap<usize, usize>,
+    /// The state length used by owned-feature rows in this section (15, or 14
+    /// in earlier `UGS::CM_FEATURES` revisions).
+    state_len: usize,
 }
 
 impl<'a> History<'a> {
@@ -97,22 +109,62 @@ impl<'a> History<'a> {
             .enumerate()
             .filter_map(|(place, holder)| Some(((*holder)?, place)))
             .collect();
+        let state_len = detect_state_len(operations, &holders);
         Some(Self {
             operations,
             holders,
             places,
+            state_len,
         })
     }
 
     fn members(&self, pattern: usize) -> Option<PatternMembers> {
         let payload = self.operations.get(pattern)?.1.payload();
         let holder = (*self.holders.get(pattern)?)?;
-        let seeds = pattern_seeds(payload, holder)?
-            .into_iter()
-            .map(|seed| self.places.get(&seed).copied())
-            .collect::<Option<Vec<_>>>()?;
+        let seeds = self.resolve_seed_ops(pattern_seeds(payload, holder)?)?;
         let copies = self.copies(pattern, payload, &seeds);
         Some(PatternMembers { seeds, copies })
+    }
+
+    fn mirror_members(&self, mirror: usize) -> Option<PatternMembers> {
+        let payload = self.operations.get(mirror)?.1.payload();
+        let holder = (*self.holders.get(mirror)?)?;
+        let seeds = self.resolve_seed_ops(mirror_seeds(payload, holder)?)?;
+        let copies = self.mirror_copies(mirror, &seeds);
+        Some(PatternMembers { seeds, copies })
+    }
+
+    fn resolve_seed_ops(&self, objects: Vec<usize>) -> Option<Vec<usize>> {
+        objects
+            .into_iter()
+            .map(|seed| self.places.get(&seed).copied())
+            .collect()
+    }
+
+    fn mirror_copies(&self, mirror: usize, seeds: &[usize]) -> Option<PatternCopies> {
+        let mut originals = BTreeSet::new();
+        for seed in seeds {
+            self.add_group(*seed, &mut originals)?;
+        }
+        let owned = self.owned(mirror)?;
+        let [instance] = owned.results.as_slice() else {
+            return None;
+        };
+        if self.operations.get(*instance)?.1.name() != "Instance Feature" {
+            return None;
+        }
+        let mut copies = BTreeSet::new();
+        for copy in self.owned(*instance)?.results {
+            self.add_group(copy, &mut copies)?;
+        }
+        Some(PatternCopies {
+            originals,
+            members: vec![PatternMember {
+                place: [1, 0],
+                instances: BTreeSet::from([*instance]),
+                copies,
+            }],
+        })
     }
 
     fn copies(&self, pattern: usize, payload: &[u8], seeds: &[usize]) -> Option<PatternCopies> {
@@ -162,7 +214,8 @@ impl<'a> History<'a> {
     /// The operations that `operation` owns.
     pub(super) fn owned(&self, operation: usize) -> Option<Owned> {
         let payload = self.operations.get(operation)?.1.payload();
-        let owned = owned_objects(payload, (*self.holders.get(operation)?)?)?;
+        let owned =
+            owned_objects_with_len(payload, (*self.holders.get(operation)?)?, self.state_len)?;
         let places = |objects: Vec<usize>| {
             objects
                 .iter()
@@ -214,22 +267,62 @@ fn skip_objects(bytes: &[u8], at: &mut usize, holder: usize) -> Option<()> {
     Some(())
 }
 
+/// Selects `LEGACY_STATE_LEN` (14) only when no operation in the section has
+/// a multi-row owned list reading at `STATE_LEN` (15) and at least one reads
+/// strictly at `LEGACY_STATE_LEN` (14).
+fn detect_state_len(
+    operations: &[(usize, OperationPayload<'_>)],
+    holders: &[Option<usize>],
+) -> usize {
+    let multi_row_hits = |state_len: usize| {
+        operations
+            .iter()
+            .zip(holders.iter())
+            .filter(|((_, payload), holder)| {
+                let Some(holder) = **holder else {
+                    return false;
+                };
+                owned_objects_with_len(payload.payload(), holder, state_len)
+                    .is_some_and(|owned| owned.inputs.len() + owned.results.len() >= 2)
+            })
+            .count()
+    };
+    if multi_row_hits(STATE_LEN) == 0 && multi_row_hits(LEGACY_STATE_LEN) > 0 {
+        LEGACY_STATE_LEN
+    } else {
+        STATE_LEN
+    }
+}
+
 /// The objects of the features that the operation in the object `holder` owns.
+#[cfg(test)]
 fn owned_objects(payload: &[u8], holder: usize) -> Option<Owned> {
+    owned_objects_with_len(payload, holder, STATE_LEN)
+}
+
+/// The objects of the features that the operation in the object `holder` owns,
+/// using `state_len` bytes for each row's trailing state.
+fn owned_objects_with_len(payload: &[u8], holder: usize, state_len: usize) -> Option<Owned> {
     only(payload, |start| {
         let at = &mut { start };
         literal(payload, at, &LISTS_ANCHOR)?;
         skip_objects(payload, at, holder)?;
         skip_objects(payload, at, holder)?;
         Some(Owned {
-            inputs: owned_rows(payload, at, holder, &INPUT_MARK)?,
-            results: owned_rows(payload, at, holder, &[])?,
+            inputs: owned_rows(payload, at, holder, &INPUT_MARK, state_len)?,
+            results: owned_rows(payload, at, holder, &[], state_len)?,
         })
     })
 }
 
-/// The objects of the rows `class, object, mark, number, state[15]`.
-fn owned_rows(bytes: &[u8], at: &mut usize, holder: usize, mark: &[u8]) -> Option<Vec<usize>> {
+/// The objects of the rows `class, object, mark, number, state[state_len]`.
+fn owned_rows(
+    bytes: &[u8],
+    at: &mut usize,
+    holder: usize,
+    mark: &[u8],
+    state_len: usize,
+) -> Option<Vec<usize>> {
     let len = optional_len(bytes, at)?;
     let class = *bytes.get(*at)?;
     (0..len)
@@ -238,10 +331,16 @@ fn owned_rows(bytes: &[u8], at: &mut usize, holder: usize, mark: &[u8]) -> Optio
             let row = object(bytes, at, holder)?;
             literal(bytes, at, mark)?;
             read_state_object_id(bytes, at)?;
-            let state = bytes.get(*at..*at + STATE_LEN)?;
-            *at += STATE_LEN;
+            let state = bytes.get(*at..*at + state_len)?;
+            *at += state_len;
             state.iter().all(|value| *value <= STATE_MAX).then_some(row)
         })
+        .collect()
+}
+
+fn read_seed_list(payload: &[u8], at: &mut usize, holder: usize) -> Option<Vec<usize>> {
+    (0..read_list_len(payload, at)?)
+        .map(|_| object(payload, at, holder))
         .collect()
 }
 
@@ -250,9 +349,19 @@ fn pattern_seeds(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
     let at = &mut 1;
     literal(payload, at, &HEADER)?;
     literal(payload, at, &[0x00, 0x01])?;
-    (0..read_list_len(payload, at)?)
-        .map(|_| object(payload, at, holder))
-        .collect()
+    read_seed_list(payload, at, holder)
+}
+
+/// The seeds at the head of a `Mirror Feature` payload. Both consecutive seed
+/// lists must match.
+fn mirror_seeds(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
+    let at = &mut 1;
+    literal(payload, at, &HEADER)?;
+    literal(payload, at, &[0x00, 0x01])?;
+    let first = read_seed_list(payload, at, holder)?;
+    literal(payload, at, &[0x01])?;
+    let second = read_seed_list(payload, at, holder)?;
+    (first == second).then_some(first)
 }
 
 /// The place of each instance of a `Pattern Feature` payload, by its key.

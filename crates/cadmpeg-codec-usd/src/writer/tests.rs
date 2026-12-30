@@ -1144,6 +1144,102 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
+
+    let mut tracked_shared = decode(&format!(
+        "#usda 1.0\n\
+         class \"Proto\"\n{{\n\
+             def Mesh \"Part\"\n{{\n        {MESH}\n    }}\n\
+         }}\n\
+         def Xform \"Root\"\n{{\n\
+             def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+             def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+         }}\n"
+    ))
+    .ir()
+    .clone();
+    let root_occ = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("Root"))
+        .expect("Root occurrence");
+    let root_def = root_occ.prototype.clone();
+    let i1 = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("I1"))
+        .expect("I1 occurrence");
+    let i1_id = i1.id.clone();
+    let proto_def = i1.prototype.clone();
+    bind_color(
+        &mut tracked_shared,
+        AppearanceTarget::Definition(proto_def),
+        "Mat",
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    );
+    let mut scope = cadmpeg_ir::design::scope::DesignScope::new(root_def);
+    scope.occurrences.insert(
+        i1_id,
+        cadmpeg_ir::design::scope::OccurrenceDesign {
+            grounded: Some(true),
+            ..Default::default()
+        },
+    );
+    tracked_shared.design.scopes.push(scope);
+    check(&tracked_shared, false);
+    let (tracked_text, _) = encode(&tracked_shared);
+    assert!(
+        !tracked_text.contains("over \"Root\""),
+        "unexpected duplicate over spec for Root:\n{tracked_text}"
+    );
+    let proto_pos = tracked_text
+        .find("class \"Prototypes\"")
+        .unwrap_or_else(|| panic!("expected Prototypes class before Root:\n{tracked_text}"));
+    let root_pos = tracked_text
+        .find("def Xform \"Root\"")
+        .unwrap_or_else(|| panic!("expected Root prim:\n{tracked_text}"));
+    assert!(
+        proto_pos < root_pos,
+        "expected class \"Prototypes\" before def Xform \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("defaultPrim = \"Root\""),
+        "expected explicit defaultPrim = \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("rel material:binding = </Root/Looks/Mat>"),
+        "expected prototype material binding to point into /Root/Looks:\n{tracked_text}"
+    );
+    let round = decode(&tracked_text);
+    assert!(
+        round
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDA round-trip:\n{tracked_text}"
+    );
+
+    let usdc_plan = crate::UsdCodec
+        .plan(
+            EncodeInput::new(&tracked_shared, None)
+                .with_target(TargetRequest::Explicit("usdc-0.8.0")),
+        )
+        .expect("usdc plan for tracked single-root scene with shared prototypes");
+    let mut usdc_bytes = Vec::new();
+    usdc_plan.write_to(&mut usdc_bytes).expect("usdc write");
+    let usdc_decoded = crate::test_support::decode_bytes(&usdc_bytes);
+    assert!(
+        usdc_decoded
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDC round-trip"
+    );
 }
 
 #[test]

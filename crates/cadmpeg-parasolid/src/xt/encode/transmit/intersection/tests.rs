@@ -763,7 +763,7 @@ fn a_second_support_lane_alone_states_the_sentinel_on_the_first_support() {
     assert!(first
         .iter()
         .flat_map(|pair| pair.iter())
-        .all(|value| value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()));
+        .all(|value| value.to_bits() == crate::records::fields::NULL_REAL.to_bits()));
     assert!(states_plane_lane(
         intersection.support_uv[1].as_deref().expect("a lane"),
         &lanes[1]
@@ -800,8 +800,8 @@ fn an_incomplete_lane_is_not_stated() {
     };
     let mut points = nurbs.control_points();
     points[1] = cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(
-        crate::xt::driver::MISSING_TOLERANCE,
-        crate::xt::driver::MISSING_TOLERANCE,
+        crate::records::fields::NULL_REAL,
+        crate::records::fields::NULL_REAL,
     ))
     .unwrap();
     let nurbs = PcurveNurbs::from_lanes(1, nurbs.knots().as_slice().to_vec(), points, None, false)
@@ -915,7 +915,7 @@ fn a_lane_of_a_raised_cache_tolerance_beyond_the_chordal_error_is_not_stated() {
     assert!(first
         .iter()
         .flat_map(|pair| pair.iter())
-        .all(|value| value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()));
+        .all(|value| value.to_bits() == crate::records::fields::NULL_REAL.to_bits()));
     assert!(states_plane_lane(
         intersection.support_uv[1].as_deref().expect("a lane"),
         &lanes[1]

@@ -96,7 +96,7 @@ fn resolve_base<'a>(
             match current {
                 Some(current) => Ok(Some(
                     resolver
-                        .geometry_extent(&current.bodies, true)
+                        .geometry_extent(&current.bodies, true)?
                         .slots
                         .into_iter()
                         .filter_map(|slot| {
@@ -338,6 +338,7 @@ fn chained_base<'a>(ir: &'a CadIr, resolver: &Resolver<'a, 'a, '_>, at: usize) -
                 true,
                 Bottom::Current(evaluation.scope.as_str(), PositionKey::of(position)),
             )
+            .unwrap()
             .unwrap(),
         StateBase::Evaluation(base) => {
             let base = ir
@@ -420,7 +421,7 @@ fn a_region_that_reaches_the_work_cap_on_a_worker_is_read_whole() {
     let resolved = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let (serial, parallel) = with_evaluation_cap(64, || (resolved(1), resolved(4)));
@@ -447,7 +448,7 @@ fn a_batch_read_again_on_its_walk_thread_reports_each_finding_once() {
     let resolved = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let (serial, parallel) = with_evaluation_cap(64, || (resolved(1), resolved(4)));
@@ -513,7 +514,7 @@ fn independent_roots_report_in_record_order_under_a_worker_limit() {
     let resolved = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let (serial, parallel) =

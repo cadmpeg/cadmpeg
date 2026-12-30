@@ -45,6 +45,7 @@ pub(super) fn offset(bytes: &[u8], floor: usize, name_at: usize) -> Option<usize
 /// prefix `prefix`.
 pub(crate) fn precedes_closing_table(prefix: &[u8]) -> bool {
     closing_table(prefix).is_some_and(|table| table.entries != 0)
+        || super::dimension_frames::is_grouped_prefix_with_table(prefix)
 }
 
 /// The Design reference by which a face pick with the recipe `recipe` and the

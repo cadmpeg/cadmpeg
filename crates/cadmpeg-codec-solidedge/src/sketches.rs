@@ -6,6 +6,7 @@
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -32,7 +33,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
-    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+    construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
@@ -142,12 +143,16 @@ const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUN
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
+const POLE_LEN: usize = 2 * REAL;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
 /// A member identifier that marks construction geometry in the first member
 /// table (§5.1).
 const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 const WORD: usize = 4;
+const KNOT_ENTRY_LEN: usize = WORD + REAL;
+const NORMAL_OFFSET: usize = profile::NORMAL - profile::ORIGIN;
+const X_AXIS_OFFSET: usize = profile::X_AXIS - profile::ORIGIN;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
 const SPLINE_KNOT_COUNT: usize = 1;
 
@@ -286,13 +291,6 @@ pub(crate) fn extrusion_profiles(
         return Err("the extrusion lists a profile twice".to_owned());
     }
     Ok(profiles)
-}
-
-pub(crate) fn sketch_id(profile: u32) -> SketchId {
-    SketchId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
-        profile,
-    )
 }
 
 pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
@@ -544,8 +542,8 @@ fn frame(bytes: &[u8]) -> Option<FrameValue> {
 
 fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
-    let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
-    let x_axis = vector(bytes, at.checked_add(profile::X_AXIS - profile::ORIGIN)?)?;
+    let normal = vector(bytes, at.checked_add(NORMAL_OFFSET)?)?;
+    let x_axis = vector(bytes, at.checked_add(X_AXIS_OFFSET)?)?;
     let [normal, x_axis] = unit_axes([normal, x_axis], EPS_AXIS_UNIT, EPS_AXIS_ORTHO)?;
     FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
@@ -689,26 +687,33 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         bytes,
         bsp_curve_2d::POLE_COUNT,
         bsp_curve_2d::FIRST_POLE_X,
-        2 * REAL,
+        POLE_LEN,
     )?;
-    let pole_count = pole_rows.len() / (2 * REAL);
+    let pole_count = pole_rows.chunks_exact(POLE_LEN).len();
     let mut poles = Vec::new();
-    for index in 0..pole_count {
-        poles.push(point(bytes, bsp_curve_2d::FIRST_POLE_X + 2 * REAL * index)?);
+    for index in 0_usize..pole_count {
+        let offset = index
+            .checked_mul(POLE_LEN)
+            .and_then(|step| bsp_curve_2d::FIRST_POLE_X.checked_add(step))?;
+        poles.push(point(bytes, offset)?);
     }
-    let knot_count_at = poles_end + SPLINE_KNOT_COUNT;
-    let multiplicities_at = knot_count_at + WORD;
-    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, WORD + REAL)?;
-    let knot_count = knot_rows.len() / (WORD + REAL);
-    let values_at = multiplicities_at + WORD * knot_count;
+    let knot_count_at = poles_end.checked_add(SPLINE_KNOT_COUNT)?;
+    let multiplicities_at = knot_count_at.checked_add(WORD)?;
+    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, KNOT_ENTRY_LEN)?;
+    let knot_count = knot_rows.chunks_exact(KNOT_ENTRY_LEN).len();
+    let values_at = knot_count
+        .checked_mul(WORD)
+        .and_then(|len| multiplicities_at.checked_add(len))?;
     let mut knots = Vec::new();
-    let mut order = 0;
-    let mut max_knots = 0;
+    let mut order = 0_usize;
+    let mut max_knots = 0_usize;
     let mut total_knots = 0_usize;
     let mut previous = None;
-    for index in 0..knot_count {
-        let multiplicity =
-            usize::try_from(View::u32_le_at(bytes, multiplicities_at + WORD * index)?).ok()?;
+    for index in 0_usize..knot_count {
+        let mult_at = index
+            .checked_mul(WORD)
+            .and_then(|step| multiplicities_at.checked_add(step))?;
+        let multiplicity = usize::try_from(View::u32_le_at(bytes, mult_at)?).ok()?;
         if multiplicity == 0 || multiplicity > pole_count {
             return None;
         }
@@ -720,7 +725,10 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         if total_knots > max_knots {
             return None;
         }
-        let value = View::f64_le_at(bytes, values_at + REAL * index)?;
+        let value_at = index
+            .checked_mul(REAL)
+            .and_then(|step| values_at.checked_add(step))?;
+        let value = View::f64_le_at(bytes, value_at)?;
         if previous.is_some_and(|previous| value <= previous) {
             return None;
         }
@@ -804,16 +812,18 @@ fn profile_list<'a>(
         const LEGACY_PROFILE_2D: [u8; 18] = [
             b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0, b'd', 0,
         ];
+        const LEGACY_PROFILE_2D_END: usize =
+            profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len();
         let has_plane_markers = View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
             == Some(profile_extended::PLANE_MARKER_A_VALUE)
             && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
                 == Some(profile_extended::PLANE_MARKER_B_VALUE);
         let is_legacy_named = View::u32_le_at(object.bytes, profile_extended::LEGACY_NAME_BYTES)
             == Some(profile_extended::LEGACY_NAME_BYTES_VALUE)
-            && object.bytes.get(
-                profile_extended::LEGACY_NAME
-                    ..profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len(),
-            ) == Some(&LEGACY_PROFILE_2D[..]);
+            && object
+                .bytes
+                .get(profile_extended::LEGACY_NAME..LEGACY_PROFILE_2D_END)
+                == Some(&LEGACY_PROFILE_2D[..]);
         if has_plane_markers || is_legacy_named {
             if let Some(list) =
                 View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
@@ -826,6 +836,13 @@ fn profile_list<'a>(
         }
     }
     Err("its member list is not a profile-2d object".to_owned())
+}
+
+fn inc(counter: &mut usize, what: &str) -> Result<(), String> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| format!("the profile {what} count overflows"))?;
+    Ok(())
 }
 
 fn read_profile(
@@ -896,23 +913,23 @@ fn read_profile(
             continue;
         }
         if !seen.insert(member_id) {
-            profile.unread += 1;
+            inc(&mut profile.unread, "unread")?;
             continue;
         }
         if cluster.is_freed(member_id) {
-            profile.deleted += 1;
+            inc(&mut profile.deleted, "deleted")?;
             continue;
         }
         match member(cluster, types, member_id) {
             Member::Curve(curve) => {
                 if matches!(&curve, PlanarCurve::Nurbs(_)) {
-                    profile.polynomial_assumed += 1;
+                    inc(&mut profile.polynomial_assumed, "polynomial")?;
                 }
                 if matches!(&curve, PlanarCurve::Ellipse { .. }) {
-                    profile.elliptical_assumed += 1;
+                    inc(&mut profile.elliptical_assumed, "elliptical")?;
                 }
                 if direction_assumed(cluster, types, member_id) {
-                    profile.direction_assumed += 1;
+                    inc(&mut profile.direction_assumed, "arc direction")?;
                 }
                 if let Some(source) = first_entry.filter(|&source| {
                     source != member_id
@@ -957,7 +974,7 @@ fn read_profile(
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.relations.push(member_id),
-            Member::Unread => profile.unread += 1,
+            Member::Unread => inc(&mut profile.unread, "unread")?,
         }
     }
     if !sentinel_lines.is_empty() {
@@ -980,7 +997,7 @@ fn read_profile(
             continue;
         }
         if cluster.is_freed(member_id) {
-            profile.deleted += 1;
+            inc(&mut profile.deleted, "deleted")?;
             continue;
         }
         match member(cluster, types, member_id) {
@@ -1377,7 +1394,7 @@ fn emit_sketch_group(
     let mut seen_relations = BTreeSet::new();
     let mut seen_extra = BTreeSet::new();
 
-    for (index, (profile_id, profile)) in group_profiles.into_iter().enumerate() {
+    for (rank, (profile_id, profile)) in (1_usize..).zip(group_profiles) {
         let claim = claims.get(&profile_id);
         let feature_obj = claim.map_or(owner_object, |c| c.feature_object);
         let direct = claim.is_some_and(|c| c.direct);
@@ -1497,10 +1514,10 @@ fn emit_sketch_group(
                     profile.direction_assumed
                 )));
         }
-        let suffix = if index == 0 {
+        let suffix = if rank == 1 {
             String::new()
         } else {
-            format!("-{}", index + 1)
+            format!("-{rank}")
         };
         if let Some(plane) = profile.plane_reference {
             if let Some(key) = CodecName::new(&codec, &format!("profile-plane-object{suffix}")) {
@@ -1671,7 +1688,6 @@ pub(crate) fn project(
     let mut claimed = BTreeMap::<u32, u32>::new();
     let mut groups = Vec::<ProfileGroup>::new();
     let mut group_of_set = BTreeMap::<u32, usize>::new();
-    let mut claim_order = 0_usize;
     let mut state = EmitState {
         feature_indices: &feature_indices,
         ir,
@@ -1760,13 +1776,13 @@ pub(crate) fn project(
                 }
                 continue;
             }
+            let order = claimed.len();
             claimed.insert(profile_id, entry.object);
             let claim = Claim {
                 feature_object: entry.object,
                 direct,
-                order: claim_order,
+                order,
             };
-            claim_order += 1;
             if let Some(set) = profile_sets.get(profile_id) {
                 if let Some(&index) = group_of_set.get(&set.id) {
                     groups[index].claims.insert(profile_id, claim);

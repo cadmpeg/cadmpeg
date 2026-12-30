@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::serde_erase::json;
@@ -257,8 +259,8 @@ impl Reader<'_> {
             .rest
             .char_indices()
             .take_while(|(i, c)| matches!(c, '0'..='9' | 'a'..='f') || (*i == 0 && *c == '-'))
-            .map(|(i, _)| i + 1)
             .last()
+            .and_then(|(i, _)| i.checked_add(1))
             .ok_or_else(refused)?;
         let (number, rest) = self.rest.split_at(end);
         self.rest = rest;
@@ -323,10 +325,11 @@ impl Reader<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Reading<Expanded> {
-        self.nodes += 1;
+        self.nodes = self.nodes.checked_add(1).ok_or_else(refused)?;
         if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the compressed query exceeds the nesting or row limit".into());
         }
+        let next_depth = depth.checked_add(1).ok_or_else(refused)?;
         let tag = self.rest.chars().next().ok_or_else(refused)?;
         self.rest = self.rest.get(1..).ok_or_else(refused)?;
         if matches!(tag, 'B' | 'C') {
@@ -341,10 +344,10 @@ impl Reader<'_> {
                     "this compressed query value type is not supported yet",
                 ));
             }
-            return self.value(depth + 1);
+            return self.value(next_depth);
         }
-        let mut size = 2;
-        let mut height = 0;
+        let mut size: usize = 2;
+        let mut height: usize = 0;
         let value = match tag {
             'S' => Value::String(self.string()?),
             'T' => Value::Bool(true),
@@ -360,9 +363,12 @@ impl Reader<'_> {
                 let count = self.count()?;
                 let mut array = Vec::new();
                 for _ in 0..count {
-                    let child = self.value(depth + 1)?;
-                    size += child.bytes + usize::from(!array.is_empty());
-                    height = height.max(child.height + 1);
+                    let child = self.value(next_depth)?;
+                    size = size
+                        .checked_add(child.bytes)
+                        .and_then(|n| n.checked_add(usize::from(!array.is_empty())))
+                        .ok_or_else(refused)?;
+                    height = height.max(child.height.checked_add(1).ok_or_else(refused)?);
                     array.push(child.value);
                 }
                 Value::Array(array)
@@ -375,13 +381,18 @@ impl Reader<'_> {
                         value: Value::String(key),
                         bytes: key_bytes,
                         ..
-                    } = self.value(depth + 1)?
+                    } = self.value(next_depth)?
                     else {
                         return Err(refused());
                     };
-                    let child = self.value(depth + 1)?;
-                    size += key_bytes + 1 + child.bytes + usize::from(!map.is_empty());
-                    height = height.max(child.height + 1);
+                    let child = self.value(next_depth)?;
+                    size = size
+                        .checked_add(key_bytes)
+                        .and_then(|n| n.checked_add(1))
+                        .and_then(|n| n.checked_add(child.bytes))
+                        .and_then(|n| n.checked_add(usize::from(!map.is_empty())))
+                        .ok_or_else(refused)?;
+                    height = height.max(child.height.checked_add(1).ok_or_else(refused)?);
                     if map.insert(key, child.value).is_some() {
                         return Err("the compressed query repeats a field".into());
                     }

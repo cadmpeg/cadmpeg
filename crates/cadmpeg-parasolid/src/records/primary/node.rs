@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field access by schema name over one framed node.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{has_base_layout, has_mesh_body_layout, PrimaryEnd, PrimaryRecord, PrimaryRecords};
 use crate::records::{BaseVersion, DataType, SchemaField, SchemaPlan};
 use cadmpeg_core::decode::View;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES;
 
 #[derive(Debug)]
 pub(crate) struct FieldLayout {
@@ -98,13 +100,13 @@ impl<'a> PrimaryRecords<'a> {
                     schema_slots[slot] = Some(std::rc::Rc::clone(&record.definition));
                 }
                 if image.layout.get().is_none() {
+                    let field_start = record
+                        .fields
+                        .first()
+                        .map_or(record.range.end, |field| field.start);
                     let layout = FieldLayout {
                         count: record.variable_length,
-                        identity_width: record
-                            .fields
-                            .first()
-                            .map_or(record.range.end, |field| field.start)
-                            - record.identity_at,
+                        identity_width: field_start.checked_sub(record.identity_at)?,
                         widths: record.fields.iter().map(ExactSizeIterator::len).collect(),
                     };
                     drop(image.layout.set(layout));
@@ -253,14 +255,18 @@ impl<'r> Node<'r> {
     }
 
     pub(crate) fn field_layout(&self) -> FieldLayout {
+        let field_start = self
+            .record
+            .fields
+            .first()
+            .map_or(self.record.range.end, |field| field.start);
+        let identity_width = self
+            .source
+            .get(self.record.identity_at..field_start)
+            .map_or(0, <[u8]>::len);
         FieldLayout {
             count: self.record.variable_length,
-            identity_width: self
-                .record
-                .fields
-                .first()
-                .map_or(self.record.range.end, |field| field.start)
-                - self.record.identity_at,
+            identity_width,
             widths: self
                 .record
                 .fields
@@ -550,14 +556,14 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn is_null(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Real)?;
-        Some(view.take(NULL_REAL.len())? == NULL_REAL)
+        Some(view.take(NULL_REAL_BYTES.len())? == NULL_REAL_BYTES)
     }
 
     #[must_use]
     pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Vector)?;
         for _ in 0..3 {
-            if view.take(NULL_REAL.len())? != NULL_REAL {
+            if view.take(NULL_REAL_BYTES.len())? != NULL_REAL_BYTES {
                 return Some(false);
             }
         }

@@ -284,6 +284,7 @@ fn run_travel(
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
+        &mut Vec::new(),
     )
     .unwrap()
 }

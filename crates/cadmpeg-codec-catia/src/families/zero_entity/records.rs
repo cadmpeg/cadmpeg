@@ -28,6 +28,11 @@ use crate::layout::zero_entity_pcurve_2171 as pcurve_2171;
 use crate::layout::zero_entity_vertex_owner_5d06 as vertex_5d06;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector};
 
+/// The element at one-based `ordinal` in `records`.
+pub(crate) fn by_ordinal<T>(records: &[T], ordinal: u32) -> Option<&T> {
+    records.get(usize::try_from(ordinal.checked_sub(1)?).ok()?)
+}
+
 /// A directly decoded analytic carrier in the zero-entity `a9 03` stream.
 #[derive(Debug, Clone)]
 pub(in crate::families::zero_entity) struct ZeroEntitySurface {
@@ -1422,6 +1427,10 @@ pub(super) fn zero_entity_neutral_pcurve(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
     let [u_scale, v_scale] = zero_entity_chart_scale(surface)?;
+    let map = crate::analytic::ChartMap {
+        factor: [u_scale, v_scale],
+        ..crate::analytic::ChartMap::IDENTITY
+    };
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
@@ -1431,14 +1440,14 @@ pub(super) fn zero_entity_neutral_pcurve(
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
             for point in points {
                 let point = point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
             for pole in points {
                 let point = pole.point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }

@@ -1580,6 +1580,16 @@ axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` 
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
 `feature.array-layout-unstated` with the reason.
 
+When another object takes a `PathArray`'s stored `Shape` as an operand (such as a `Part::Cut`
+tool), it is not stated as a `ComponentPattern`. Instead, where `Shape` holds a
+readable compound of copies agreeing with the line-path rule above (with `Count` at least 1,
+`ExpandArray` absent or false, `Fuse` readable, and a single local `Base` link to a design
+object), it projects as a design `Pattern` feature with `WholeShape` seed (`join` from `Fuse`),
+`PatternLayout::Path`, `Spacing::Span` (`Count` bound when driven by an expression; span `0`
+when `Count` is `1`, and `length − StartOffset − EndOffset` when `Count` is at least `2`), and
+`InstanceOrientation::Fixed`, without emitting `feature.array-copies-unstated`. When any of
+those checks fails, the array continues to emit `feature.array-copies-unstated`.
+
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
@@ -3000,9 +3010,15 @@ FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can us
 place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
 with one `LinkSub` value, which is a list of one link. A sketch of an early version has such a
 link and no `MapMode`: the link names the flat face of the sketch, and the mode is `FlatFace`. An
-object that has both names keeps
-`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
-emit `feature.primitive-placement-unresolved`; the design operation is typed.
+object that has both names restores them in file order (`src/App/PropertyContainer.cpp`,
+`Restore`; `src/Mod/Part/App/AttachExtension.cpp`, `extensionHandleChangedPropertyName`): a
+non-dynamic legacy `Support` of type `PropertyLinkSub` or `PropertyLinkSubList` overwrites
+`AttachmentSupport` only when it is non-empty (and a `PropertyLinkSub` form also sets `MapMode`
+to `FlatFace`, which a later `MapMode` overwrites). A dynamic `Support` is a user property and
+is ignored. When both non-dynamic properties are present and name different links, the decoder
+takes the later non-empty one in file order and emits `metadata.persistence-property-repeated`
+naming which property was taken and which was dropped. Primitive placement resolution applies
+the same rule.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
 `Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`, `ObjectYZ`, `FlatFace`, `TangentPlane`,

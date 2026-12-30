@@ -352,7 +352,7 @@ Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and construct
 | `record.undecoded` | Warning | — | Valid part with no decoder mapping, or cut by §2.5 depth or `ResourceLimit` (`scope: Part`) |
 | `read/spelling.normalized` | Info | Info | Non-canonical JSON spelling normalized on CADIR read |
 | `read/value.normalized` | Warning | Info | Non-canonical value (unnormalized unit vector, invalid UTF-8) repaired on read |
-| `read/record.repeated` | Error | Error | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
+| `read/record.repeated` | Error | Info | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
 | `read/member.ignored` | Warning | — | Unrecognized root member or arena ignored on CADIR read |
 | `decode/id.repeated` | Error | Error | Conflicting duplicate IDs emitted by a decoder in one arena |
 | `decode/normalize.incomplete` | Warning | — | Normalizer pass could not finish canonicalization |
@@ -4614,6 +4614,7 @@ pub struct Joint {
     pub connectors: [JointConnector; 2],
     pub kind: JointKind,
     pub alignment: Option<Alignment>,
+    pub outside_articulation: Option<bool>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
@@ -4720,6 +4721,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
+- **Articulation.** `outside_articulation` states whether the joint is kept out of the tree of joints that an articulation (§8) solves together, as a USD joint states (`physics:excludeFromArticulation`). The joint still applies. `None` states nothing.
 - **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. On a native motion, a range of `[0, 0]` states a locked axis. `Distance` and `Angle` limits are SolidWorks limit mates.
 - **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`). Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first.
   - **`Linear`** states that the second joint's coordinate is `ratio` times the first's plus `offset`. `axes` names the coupled coordinate of each joint. The two may be of unlike kinds, so `ratio` is in radians or millimetres per radian or millimetre. It is the form of a link that the source gives no mechanism (a SolidCraft link without a `coupling`).
@@ -5995,6 +5997,7 @@ pub enum HardnessScale { Brinell, Vickers, RockwellB, RockwellC, ShoreA, ShoreD 
 pub enum MaterialBasis { Minimum, Typical, Nominal, Characteristic, ABasis, BBasis, Maximum }
 pub struct MaterialConditions {
     pub temperature: Option<PositiveReal>,
+    pub temperature_range: Option<[Option<PositiveReal>; 2]>,
     pub moisture: Option<NonNegativeReal>,
     pub strain_rate: Option<NonNegativeReal>,
     pub state: Option<String>,
@@ -6038,7 +6041,7 @@ pub enum ColliderShape {
     Sphere { center: FinitePoint3, radius: PositiveReal },
     Cuboid { placement: Transform, size: [PositiveReal; 3] },
 }
-pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget> }
+pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget>, pub joint: Option<FeatureId> }
 pub struct PhysicsScene {
     pub id: PhysicsSceneId,
     pub name: Option<String>,
@@ -6071,7 +6074,7 @@ pub enum SolverValue {
 
 - A material holds the bulk and contact properties of a substance: its density, its static and dynamic friction, and its restitution. Densities are kilograms per cubic millimetre (§2.3).
 - Mass properties describe one target: its mass, its density, its centre of mass in the target's coordinates, its principal moments of inertia with the frame of their axes, and its material. A stated mass takes precedence over a density, and a density over the material's. The base material of a definition or body (§5.11) is the `material` of the mass-properties record that targets it. A source's stored mass and centre of mass (a SolidWorks part's) are `MassProperties`; its stored volume is a declared measure (below).
-- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
+- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. Its `joint` is the joint that holds the root to the world as a part of the tree: the base of a robot that stands on the floor. Without it, the document does not state that a joint of the tree holds the root. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
 - Solver settings hold the properties that one solver schema (`physx`, with an instance name where the schema applies more than once, as in `PhysxLimitAPI:angular`) states for one target, by schema name: one engine's settings, with no neutral home by scope (Rule N case (c)). A `Real` or `Reals` value is in canonical units of its `dimension`, a `Quantity` (§5.12). A solver setting that targets a joint names the `FeatureId` of a `Joint` feature (`SolverTarget::Joint`); `JointId` and the `assembly_joints` arena do not exist (D30).
 
 **Assets and declared measures.**
@@ -6089,7 +6092,20 @@ pub struct DeclaredMeasure {
     pub native_ref: Option<Identity>,
 }
 pub enum MeasureBasis { Validation, Cache }
-pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, State(StateRef), Unresolved }
+pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, Occurrence { occurrence: OccurrenceId }, State(StateRef), Unresolved }
+pub enum CountSubject {
+    Children,
+    Annotations,
+    DimensionalLocations,
+    DimensionalSizes,
+    GeometricTolerances,
+    CompositeTolerances,
+    Datums,
+    DatumTargets,
+    Views,
+    Attributes,
+    Plies,
+}
 pub enum DeclaredQuantity {
     Volume { value: FiniteReal },
     SolidArea { value: FiniteReal },
@@ -6097,11 +6113,12 @@ pub enum DeclaredQuantity {
     SolidCentroid { value: FinitePoint3 },
     SheetArea { value: FiniteReal },
     SheetCentroid { value: FinitePoint3 },
+    Count { subject: CountSubject, value: u64 },
 }
 ```
 
 - An asset is a resource that model, drawing, or presentation records name: bytes embedded in the document, or an external resource by its URI, with its display name and IANA media type. The URI is the path that the source states, read from the decoded file: where a second file states a path, the path of that file precedes it. No document or written file states where the machine that decodes the source keeps a file.
-- A declared measure states a quantity that the source stores for its own bodies, so that a reader can compare it with what it measures on the geometry: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, or the centroid of the sheets' area. Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
+- A declared measure states a quantity that the source stores for its own bodies, occurrences, or definitions, so that a reader can compare it with what it measures or counts on the decoded model: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, the centroid of the sheets' area, or an exact nonnegative whole `Count` of a `CountSubject` (children, annotations, dimensional locations, dimensional sizes, geometric tolerances, composite tolerances, datum features excluding datum targets, datum targets, views, attributes, or plies). Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a placed `Occurrence` in the root chain's coordinates, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
 - **Material data.** `PhysicalMaterial.data` holds the engineering data of a material: its designation and family, the sources of its values, and its properties. Each property is one value with the conditions it holds under, the statistical `basis` of the value, and the `key` of its source. A material may state one property several times under different conditions. Density is in kg/mm³ and `thickness` in millimetres, as elsewhere in the document. Every other quantity is in SI units: pressures in pascals, temperatures in kelvins, conductivity in W/(m·K), specific heat in J/(kg·K), and expansion per kelvin. `PhysicalMaterial.density` is the density that mass properties use, and a `Density` property is a value of the data sheet; the two may differ. Orthotropic values are in the order of the axes that `axes` names: moduli E₁, E₂, E₃ and G₁₂, G₂₃, G₃₁, and ratios ν₁₂, ν₂₃, ν₃₁ with νᵢⱼ = −εⱼ/εᵢ under stress along i. `similar_to` names materials that the source compares with this one, and states no equality.
 
 **Saved views.** Cameras and section planes that the source saves under a name.

@@ -17,7 +17,7 @@ mod wire_body;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
@@ -42,9 +42,9 @@ use crate::wire::records::{
 };
 
 use super::interval_parameter;
+use super::standard_carriers::{bridge_radius, near, CHART_TOLERANCE};
 use roster::{Member, RecordKey};
 
-const CHART_TOLERANCE: f64 = 1.0e-9;
 const GAP_MM: f64 = 0.001;
 // resource-cap: MAX_FIT_CANDIDATES_FLOOR = 4
 const MAX_FIT_CANDIDATES_FLOOR: usize = 512;
@@ -157,61 +157,6 @@ fn resolve(
     .then_some(target)
 }
 
-fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let mut tail = View::over_retained(bytes.get(at..)?);
-    if tail.remaining() == 28 {
-        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
-            return None;
-        }
-        let radius = tail.f64_le()?;
-        let s1 = tail.i16_le()?;
-        let s2 = tail.i16_le()?;
-        let zero = tail.take(8)?;
-        let order = tail.u16_le()?;
-        let closure = tail.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || closure != 1
-            || !tail.is_empty()
-            || !radius.is_finite()
-            || radius <= 0.0
-        {
-            return None;
-        }
-        return Some((carrier, radius));
-    }
-    if tail.take(2)? != [0x11, 0x05] {
-        return None;
-    }
-    let radius = tail.f64_le()?;
-    let controls = tail.take(2)?;
-    let zero = tail.take(8)?;
-    let terminal = tail.take(2)?;
-    let valid_terminal =
-        terminal == [0x01, 0x05] || sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
-    if (!sheet && controls != [0x03, 0x05])
-        || (sheet && !matches!(controls, [0x01 | 0x03 | 0x05, 0x03 | 0x05]))
-        || zero != [0; 8]
-        || !valid_terminal
-        || tail.remaining() != 0
-        || !radius.is_finite()
-        || radius <= 0.0
-    {
-        return None;
-    }
-    Some((carrier, radius))
-}
-
 fn boundary(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -316,14 +261,12 @@ fn boundary(
             radius,
         });
     }
-    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] || tail[37] != 1 {
+    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] {
         return None;
     }
-    let mut limits = View::over_retained(tail.get(5..37)?);
-    let u_min = limits.f64_le()?;
-    let v_min = limits.f64_le()?;
-    let u_max = limits.f64_le()?;
-    let v_max = limits.f64_le()?;
+    let parsed = crate::families::b2::counted_owner_tail::read_owner_numeric_bounds(tail, 5)?;
+    let [u_min, v_min] = parsed.lower;
+    let [u_max, v_max] = parsed.upper;
     if !u_min.is_finite()
         || !u_max.is_finite()
         || u_min >= u_max
@@ -338,10 +281,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= CHART_TOLERANCE
 }
 
 #[derive(Clone, Copy)]

@@ -833,14 +833,16 @@ pub(in super::super) fn agreed_generated_cylinder_extent<'a>(
     let mut frames = frames.into_iter();
     let first = *frames.next()?;
     let length = first.length()?;
+    let midpoint = first.origin_at_midpoint();
     let direction = unit_length(*first.frame().orthonormal_frame().axis());
     let close = |left: f64, right: f64| {
         (left - right).abs() <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
     };
     let agrees = |frame: &PositionalCylinderFrame| {
-        frame
-            .length()
-            .is_some_and(|candidate| close(candidate.get(), length.get()))
+        frame.origin_at_midpoint() == midpoint
+            && frame
+                .length()
+                .is_some_and(|candidate| close(candidate.get(), length.get()))
             && unit_length(*frame.frame().orthonormal_frame().axis())
                 .iter()
                 .zip(direction)
@@ -857,10 +859,12 @@ pub(in super::super) fn agreed_generated_cylinder_extent<'a>(
     };
     (agrees(&first) && frames.all(agrees)).then_some(())?;
     close(dot(direction, normal).abs(), 1.0).then_some(())?;
-    Some((
-        ExtrudeExtent::OneSided(NonZeroLength::from(length)),
-        direction,
-    ))
+    let extent = if midpoint {
+        ExtrudeExtent::Symmetric(NonZeroLength::from(length))
+    } else {
+        ExtrudeExtent::OneSided(NonZeroLength::from(length))
+    };
+    Some((extent, direction))
 }
 
 #[cfg(test)]

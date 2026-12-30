@@ -21,6 +21,8 @@ use super::{si_prefix, unique_scale};
 
 const UNRESOLVED_MESSAGE: &str =
     "the document length unit did not resolve; coordinates are unscaled and reported as millimetres";
+const CONFLICTING_CONTEXTS_MESSAGE: &str =
+    "representation contexts declare conflicting length units; each valid context scales its own scoped geometry and only unscoped or ambiguous coordinates remain unscaled as millimetres";
 const ASSUMED_MESSAGE: &str =
     "no length unit was declared; coordinates are unscaled and millimetre default (factor 1.0 to millimetres) was assumed";
 const ASSUMED_DEFAULT_NAME: &str = "millimeter";
@@ -237,7 +239,8 @@ pub(super) fn resolve_document_length_unit(
                 .first()
                 .and_then(|context| context.context_entity.strip_prefix('#')?.parse().ok())
         });
-        let mut note = StepLossCode::DocumentLengthUnitUnresolved.note(UNRESOLVED_MESSAGE);
+        let mut note =
+            StepLossCode::DocumentLengthUnitUnresolved.note(CONFLICTING_CONTEXTS_MESSAGE);
         if let Some(conflict_id) = conflict_id {
             note =
                 with_record_provenance(note, exchange, conflict_id, "GLOBAL_UNIT_ASSIGNED_CONTEXT");
@@ -501,18 +504,13 @@ fn describe_length_unit_inner(
             Value::String(bytes) => exchange.decode_string(bytes.as_ref()).ok(),
             _ => None,
         });
-        let factor_id = unit.parameters.get(1).and_then(Value::reference);
+        let factor_id = super::super::measures::conversion_record(record);
         let factor_record = factor_id.and_then(|fid| exchange.records().get(fid));
         let raw_value =
             factor_record.and_then(|factor| record_values(factor).find_map(ValueExt::typed_number));
         let finite_value = raw_value.filter(|v| v.is_finite()).map(|v| v + 0.0);
-        let base_id = factor_record.and_then(|factor| {
-            factor
-                .partials
-                .iter()
-                .flat_map(|partial| &partial.parameters)
-                .find_map(Value::reference)
-        });
+        let base_id =
+            factor_record.and_then(|factor| record_values(factor).find_map(Value::reference));
         let (base_decl, base_scale) = match base_id {
             Some(base_id) => {
                 let (decl, scale) = describe_length_unit(base_id, exchange, active, ctx)?;

@@ -4,8 +4,9 @@
 //! class identifier. Edge and face picks carry their stored analytic geometry.
 //!
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -73,7 +74,7 @@ const WORD: usize = 4;
 const POLE: usize = 3 * REAL;
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeLine {
     pub(crate) start: Vector3,
     pub(crate) direction: Vector3,
@@ -82,7 +83,12 @@ pub(crate) struct EdgeLine {
 
 impl EdgeLine {
     pub(crate) fn end(&self) -> Vector3 {
-        self.start + self.direction.scale(self.length)
+        let offset = self.direction.scale(self.length);
+        Vector3::new(
+            self.start.x + offset.x,
+            self.start.y + offset.y,
+            self.start.z + offset.z,
+        )
     }
 }
 
@@ -93,7 +99,7 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .windows(GEOMETRY_TAIL.len())
         .enumerate()
         .filter(|(_, window)| *window == GEOMETRY_TAIL)
-        .map(|(at, _)| at + GEOMETRY_TAIL.len())
+        .map_while(|(at, _)| at.checked_add(GEOMETRY_TAIL.len()))
 }
 
 fn geometry_at(bytes: &[u8]) -> Option<usize> {
@@ -189,7 +195,7 @@ pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
 /// Whether a proxy selects one edge and holds each record that it states.
 pub(crate) fn selects_one_edge(proxy: &Object<'_>) -> bool {
     let (picks, unread, count_matches) = edge_picks(proxy);
-    count_matches && picks.len() + unread.len() == 1
+    count_matches && picks.len().checked_add(unread.len()) == Some(1)
 }
 
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
@@ -299,7 +305,14 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let endpoints = match angles {
         Some((start, end)) => {
             let axis = *curve.frame().axis();
-            let at = |angle| FinitePoint3::new(origin + Turn::new(axis, angle).vector(radial));
+            let at = |angle| {
+                let offset = Turn::new(axis, angle).vector(radial);
+                FinitePoint3::new(Point3::new(
+                    origin.x + offset.x,
+                    origin.y + offset.y,
+                    origin.z + offset.z,
+                ))
+            };
             Some([at(start)?, at(end)?])
         }
         None => None,
@@ -388,7 +401,7 @@ fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         POLE,
     )?;
     let coordinates = finite_reals(poles)?;
-    let count = poles.len() / POLE;
+    let count = poles.len().checked_div(POLE)?;
     if View::u32_le_at(bytes, flag_at)? != 0 {
         return None;
     }
@@ -626,15 +639,15 @@ pub(crate) fn counted_name_ends<'a>(
     bytes
         .windows(name.len())
         .enumerate()
-        .filter_map(move |(at, value)| {
-            (value == name
+        .filter(move |&(at, value)| {
+            value == name
                 && at
                     .checked_sub(4)
                     .and_then(|start| View::u32_le_at(bytes, start))
                     .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at.checked_add(name.len())?)
+                    == Some(name.len())
         })
+        .map_while(move |(at, _)| at.checked_add(name.len()))
 }
 
 pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
@@ -678,6 +691,7 @@ pub(crate) fn curve_path(
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
+    let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
     let count_matches = stated_records(proxy.bytes) == Some(records.len());
     let monikers = framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::Edge);
@@ -692,7 +706,10 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
                         value: NativeNameValue::Bytes(Base64Bytes(bytes.to_vec())),
                     });
                 let pick = native_pick(native, Some(witness));
-                if !picks.contains(&pick) {
+                let key = format!("{pick:?}").replace("-0.0", "0.0");
+                let bucket = seen.entry(key).or_default();
+                if !bucket.iter().any(|&at| picks.get(at) == Some(&pick)) {
+                    bucket.push(picks.len());
                     picks.push(pick);
                 }
             }

@@ -5,7 +5,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Color;
 
 pub(crate) fn requires_alpha_conversion(program_version: Option<&str>) -> bool {
-    program_version.is_some_and(|version| version.starts_with('0') || version.starts_with("1.0"))
+    program_version
+        .and_then(crate::native::freecad_program_version)
+        .is_some_and(|version| version < (1, 1))
 }
 
 pub(super) fn decode_color(value: u32, transparency: Option<f32>) -> Result<Color, CodecError> {

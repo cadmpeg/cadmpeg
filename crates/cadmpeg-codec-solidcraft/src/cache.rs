@@ -15,6 +15,8 @@
 //! body; one that starts with `SCMESH01` is a mesh body, written as a body
 //! with its triangles as a tessellation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod brep;
 mod carrier;
 mod emit;
@@ -31,11 +33,10 @@ use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::names::{NameEntry, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::TessellationId;
-use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, IdentityKey, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{Body, BodyKind, Color};
@@ -58,6 +59,9 @@ pub(crate) struct Outcome<'a> {
     pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
     pub(crate) components: BTreeMap<u64, Vec<BodyId>>,
+    /// Per-body `(face_id, raw_name)` pairs for final-state bodies whose
+    /// `face_names` length matched their decoded face count.
+    pub(crate) final_face_names: BTreeMap<BodyId, Vec<(FaceId, String)>>,
     pub(crate) history: Option<CachedHistory<'a>>,
 }
 
@@ -87,8 +91,8 @@ impl CachedHistory<'_> {
     ) {
         losses.extend(self.tally.notes());
         unread.insert(ArenaClass::Design);
-        let earlier = if self.total_states > 0 {
-            self.total_states - 1
+        let earlier = if self.total_states >= 1 {
+            self.total_states.abs_diff(1)
         } else {
             0
         };
@@ -235,14 +239,15 @@ pub(crate) fn decode<'a>(
             steps,
         }) => {
             if states > 1 && ctx.depth() < DecodeDepth::Design {
-                outcome.unread.insert(ArenaClass::Design);
-                outcome
-                    .losses
-                    .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
-                    "{} of the {states} cached model states, those before the final state, are \
-                     retained without decoding",
-                    states - 1
-                )));
+                if let Some(earlier) = states.checked_sub(1) {
+                    outcome.unread.insert(ArenaClass::Design);
+                    outcome
+                        .losses
+                        .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
+                            "{earlier} of the {states} cached model states, those before the final \
+                             state, are retained without decoding"
+                        )));
+                }
             }
             (bodies, states, steps)
         }
@@ -301,7 +306,10 @@ pub(crate) fn decode<'a>(
                         },
                     );
                     ir.geometry.bodies.push(record);
-                    outcome.bodies += 1;
+                    outcome.bodies = outcome
+                        .bodies
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("body count overflow"))?;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => undecoded.push(format!(
@@ -334,7 +342,20 @@ pub(crate) fn decode<'a>(
                     .entry(body.component)
                     .or_default()
                     .push(id.clone());
-                if let Some(mismatch) = name_faces(&mut geometry, &body) {
+                let mismatch = name_faces(&mut geometry, &body);
+                if mismatch.is_none() && ctx.depth() >= DecodeDepth::Design {
+                    let named: Vec<(FaceId, String)> = geometry
+                        .faces
+                        .iter()
+                        .zip(&body.face_names)
+                        .filter(|(_, name)| !name.is_empty())
+                        .map(|(face, name)| (face.id.clone(), name.clone()))
+                        .collect();
+                    if !named.is_empty() {
+                        outcome.final_face_names.insert(id.clone(), named);
+                    }
+                }
+                if let Some(mismatch) = mismatch {
                     mismatched_names.push(mismatch);
                 }
                 let faces: Vec<String> = geometry
@@ -358,7 +379,10 @@ pub(crate) fn decode<'a>(
                 ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
-                outcome.bodies += 1;
+                outcome.bodies = outcome
+                    .bodies
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("body count overflow"))?;
             }
             Ok(None) => undecoded.push(format!(
                 "{} (no shells)",
@@ -409,9 +433,60 @@ pub(crate) fn decode<'a>(
     Ok(outcome)
 }
 
+/// Inserts parsed `EntityRef::Face` entries for final-state cached bodies
+/// into `ir.design.names`, skipping any body not owned by a product definition
+/// or any name mentioning a feature absent from `ir.design.features`.
+pub(crate) fn name_final_faces(
+    ir: &mut CadIr,
+    final_face_names: &BTreeMap<BodyId, Vec<(FaceId, String)>>,
+    catalog: &crate::history::names::FaceNameCatalog,
+) {
+    if final_face_names.is_empty() {
+        return;
+    }
+    let owned: BTreeSet<&BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| definition.bodies.iter())
+        .collect();
+    let known_features: BTreeSet<&str> = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect();
+    let mut entries = ir.design.names.entries().clone();
+    for (body_id, faces) in final_face_names {
+        if !owned.contains(body_id) {
+            continue;
+        }
+        for (face_id, raw_name) in faces {
+            let Some(topo) = catalog.parse_face(raw_name) else {
+                continue;
+            };
+            if !topo
+                .features()
+                .all(|feature| known_features.contains(feature.as_str()))
+            {
+                continue;
+            }
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name: Some(topo),
+                    ..NameEntry::new()
+                },
+            );
+        }
+    }
+    ir.design.names = NameTable::from(entries);
+}
+
 pub(crate) fn decode_evaluations(
     ctx: &DecodeContext<'_>,
     history: CachedHistory<'_>,
+    face_catalog: &crate::history::names::FaceNameCatalog,
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
@@ -490,7 +565,9 @@ pub(crate) fn decode_evaluations(
             continue;
         }
         if bases.room() == 0 {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
         let mut target_keys = BTreeSet::new();
@@ -511,7 +588,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if duplicate_key || has_new_mesh {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -592,7 +671,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if step_failed {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -627,6 +708,40 @@ pub(crate) fn decode_evaluations(
             );
             if known_defs.contains(&def) {
                 next_owners.insert(id.clone(), def);
+                if let Some(emitted_body) = next_bodies.get(&id) {
+                    let face_ids: Vec<&FaceId> = emitted_body
+                        .refs
+                        .iter()
+                        .filter_map(|record_ref| match record_ref {
+                            RecordRef::Face(face_id) => Some(face_id),
+                            _ => None,
+                        })
+                        .collect();
+                    if body.face_names.len() == face_ids.len() {
+                        for (face_id, raw_name) in face_ids.into_iter().zip(&body.face_names) {
+                            if raw_name.is_empty() {
+                                continue;
+                            }
+                            let Some(topo) = face_catalog.parse_face(raw_name) else {
+                                continue;
+                            };
+                            if !topo.features().all(|feature| {
+                                feature_index
+                                    .get(feature.as_str())
+                                    .is_some_and(|(_, _, ordinal)| *ordinal <= step_ordinal)
+                            }) {
+                                continue;
+                            }
+                            next_names.insert(
+                                EntityRef::Face(face_id.clone()),
+                                NameEntry {
+                                    name: Some(topo),
+                                    ..NameEntry::new()
+                                },
+                            );
+                        }
+                    }
+                }
                 if let Some(maker) = body.feature {
                     if let Some((maker_id, maker_stateless, maker_ordinal)) = feature_lookup(maker)
                     {
@@ -639,7 +754,9 @@ pub(crate) fn decode_evaluations(
                                     ..NameEntry::new()
                                 },
                             );
-                            *index += 1;
+                            *index = index
+                                .checked_add(1)
+                                .ok_or_else(|| malformed("body index overflow"))?;
                         }
                     }
                 }

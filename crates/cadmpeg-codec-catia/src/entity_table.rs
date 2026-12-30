@@ -838,39 +838,10 @@ fn graph_root_after(data: &[u8], run: &[EntityRecordCandidates]) -> Option<usize
     (data.get(end) == Some(&0xde)).then_some(end + 1)
 }
 
-pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
-    let mut roots = std::collections::HashMap::new();
-    for candidates in parse_candidate_runs(data) {
-        if unique_monotone_run(&candidates).is_none() {
-            continue;
-        }
-        if let Some(root) = graph_root_after(data, &candidates) {
-            roots.insert(root, candidates.len());
-        }
-    }
-    roots
-}
-
 fn parse_candidate_runs(data: &[u8]) -> Vec<Vec<EntityRecordCandidates>> {
-    let mut roots = Vec::new();
-    let mut enclosing_end = 0usize;
-    for pos in memchr::memmem::find_iter(data, &[0x7c, 0x05]) {
-        let Some(total_len) =
-            View::u32_le_at(data, pos + 2).and_then(|len| usize::try_from(len).ok())
-        else {
-            continue;
-        };
-        let Some(end) = pos.checked_add(total_len).filter(|end| *end <= data.len()) else {
-            continue;
-        };
-        if end <= enclosing_end {
-            continue;
-        }
-        if let Some(candidate) = parse_candidate_variants(data, pos) {
-            enclosing_end = enclosing_end.max(end);
-            roots.push(candidate);
-        }
-    }
+    let roots = crate::wire::source_frame::blocks(data, 0x05, 0, |frame| {
+        parse_candidate_variants(data, frame.start)
+    });
     let mut candidate_runs = Vec::<Vec<EntityRecordCandidates>>::new();
     for candidate in roots {
         if let Some(run) = candidate_runs.last_mut().filter(|run| {

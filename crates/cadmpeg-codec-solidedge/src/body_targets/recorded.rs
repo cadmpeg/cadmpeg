@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boolean targets from owner records and cutout operands (§12.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::body_count::BodyEffect;
@@ -156,7 +158,7 @@ fn reading(
         (bodies, holding != *picked)
     } else {
         let effects = listed
-            .get(at + 1..)?
+            .get(at.checked_add(1)?..)?
             .iter()
             .filter(|entry| !creates_recorded_body(entry, records))
             .map(effect)

@@ -83,16 +83,10 @@ struct DecodedFilletSpline {
 }
 
 fn constant_bits(selector: u8) -> Option<u64> {
-    match selector {
-        0x04 => Some(0x3fef_ffff_ffff_ffff),
-        0x05 => Some(0xbfef_ffff_ffff_ffff),
-        0x0d => Some(0x3fd0_0000_0000_0000),
-        0x0e => Some(0x3fe0_0000_0000_0000),
-        0x0f => Some(0x3ff0_0000_0000_0000),
-        0x10 => Some(0xbff0_0000_0000_0000),
-        0x18 => Some(0),
-        _ => None,
-    }
+    matches!(selector, 0x04 | 0x05 | 0x0d..=0x10 | 0x18)
+        .then(|| scalar::named_constant(selector))
+        .flatten()
+        .map(f64::to_bits)
 }
 
 #[derive(Clone, Copy)]
@@ -105,11 +99,10 @@ impl ScalarLane {
     fn constant(self, selector: u8) -> Option<u64> {
         constant_bits(selector).or_else(|| match self {
             Self::Fillet => None,
-            Self::SurfaceRow => match selector {
-                0x0b => Some(0.06_f64.to_bits()),
-                0x0c => Some(0.1_f64.to_bits()),
-                _ => scalar::sweep::angle(selector).map(f64::to_bits),
-            },
+            Self::SurfaceRow => matches!(selector, 0x0b..=0x0c | 0x11..=0x17)
+                .then(|| scalar::named_constant(selector))
+                .flatten()
+                .map(f64::to_bits),
         })
     }
 }
@@ -128,12 +121,8 @@ fn decode_scalar_run(
     }
     let value = match head {
         0x00..=0x02 => {
-            let selector = view.u8()?;
-            let mut raw = lane.constant(selector)?.to_be_bytes();
-            let tail_len = usize::from(head) + 1;
-            let tail = view.take(tail_len)?;
-            raw.get_mut(8 - tail_len..)?.copy_from_slice(tail);
-            scalar::be_f64(raw)
+            let base = f64::from_bits(lane.constant(view.u8()?)?);
+            scalar::replace_constant_tail(base, &mut view, usize::from(head) + 1)?
         }
         0x03..=0x18 => f64::from_bits(lane.constant(head)?),
         0xeb if matches!(lane, ScalarLane::Fillet) => return None,

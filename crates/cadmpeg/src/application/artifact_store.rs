@@ -87,6 +87,13 @@ impl ReportDestination {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionalFileDestination(pub Option<FileDestination>);
 
+pub(crate) fn bool_flag(id: &'static str, long: &'static str, help: &'static str) -> clap::Arg {
+    clap::Arg::new(id)
+        .long(long)
+        .help(help)
+        .action(clap::ArgAction::SetTrue)
+}
+
 impl clap::Args for OptionalFileDestination {
     fn augment_args(command: clap::Command) -> clap::Command {
         command
@@ -98,12 +105,11 @@ impl clap::Args for OptionalFileDestination {
                     .help("Output file; omit it or pass - for standard output")
                     .value_parser(clap::value_parser!(PathBuf)),
             )
-            .arg(
-                clap::Arg::new("force")
-                    .long("force")
-                    .help("Replace an existing output or report file")
-                    .action(clap::ArgAction::SetTrue),
-            )
+            .arg(bool_flag(
+                "force",
+                "force",
+                "Replace an existing output or report file",
+            ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -179,12 +185,11 @@ impl clap::Args for ReportFile {
     fn augment_args(command: clap::Command) -> clap::Command {
         command
             .arg(report_arg("Write the JSON command report to this file"))
-            .arg(
-                clap::Arg::new("force")
-                    .long("force")
-                    .help("Replace an existing report file")
-                    .action(clap::ArgAction::SetTrue),
-            )
+            .arg(bool_flag(
+                "force",
+                "force",
+                "Replace an existing report file",
+            ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -414,21 +419,66 @@ fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
 }
 
-fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+fn create_temp(output: &Path) -> Result<tempfile::NamedTempFile> {
     let parent = parent_dir(output);
-    let temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
-    write(&mut buffered)
-        .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    buffered
-        .into_inner()
-        .map_err(io::IntoInnerError::into_error)
-        .with_context(|| format!("writing temporary output for {}", output.display()))?
+    tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("creating temporary output in {}", parent.display()))
+}
+
+fn persist_temp(temporary: tempfile::NamedTempFile, output: &Path) -> Result<()> {
+    temporary
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
     Ok(())
+}
+
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let temporary = create_temp(output)?;
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?;
+    let temporary = buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?;
+    persist_temp(temporary, output)
+}
+
+fn write_pipelined<T>(
+    output: &Path,
+    label: &str,
+    capacity: usize,
+    hash: bool,
+    write: impl FnOnce(&mut dyn Write) -> Result<T>,
+) -> Result<(T, Option<Sha256Digest>)> {
+    let mut temporary = create_temp(output)?;
+    let (value, temporary, sha256) = if cadmpeg_core::parallelism() > 1 {
+        let mut writer = SpoolWriter::start(temporary, Vec::new(), hash)
+            .with_context(|| format!("starting {label} writer for {}", output.display()))?;
+        let value = write(&mut writer)
+            .with_context(|| format!("writing {label} for {}", output.display()))?;
+        let (temporary, sha256) = writer
+            .finish_with_digest()
+            .with_context(|| format!("flushing {label} for {}", output.display()))?;
+        (value, temporary, sha256)
+    } else {
+        let mut sink = TempFileWriter {
+            file: &mut temporary,
+            hasher: hash.then(Sha256::new),
+        };
+        let mut writer = BufWriter::with_capacity(capacity, &mut sink);
+        let value = write(&mut writer)
+            .with_context(|| format!("writing {label} for {}", output.display()))?;
+        writer
+            .flush()
+            .with_context(|| format!("flushing {label} for {}", output.display()))?;
+        drop(writer);
+        let sha256 = sink.finish();
+        (value, temporary, sha256)
+    };
+    persist_temp(temporary, output)?;
+    Ok((value, sha256))
 }
 
 pub(crate) struct WrittenFile {
@@ -667,6 +717,14 @@ impl PayloadSpool {
         }
     }
 
+    fn write_nonempty(&self, empty: bool, write: impl FnOnce(&mut SpoolStorage) -> io::Result<()>) {
+        if self.failure.borrow().is_some() || empty {
+            return;
+        }
+        self.holds.set(true);
+        self.record(write(&mut self.storage.borrow_mut()));
+    }
+
     fn persist(self, output: &Path) -> Result<()> {
         let written = match self.failure.into_inner() {
             Some(error) => Err(error),
@@ -676,10 +734,7 @@ impl PayloadSpool {
             .with_context(|| format!("writing temporary output for {}", output.display()))?;
         file.flush()
             .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        file.persist(output)
-            .map_err(|error| error.error)
-            .with_context(|| format!("persisting temporary output to {}", output.display()))?;
-        Ok(())
+        persist_temp(file, output)
     }
 }
 
@@ -698,19 +753,11 @@ impl Spool for PayloadSpool {
     }
 
     fn append(&self, bytes: &[u8]) {
-        if self.failure.borrow().is_some() || bytes.is_empty() {
-            return;
-        }
-        self.holds.set(true);
-        self.record(self.storage.borrow_mut().append(bytes));
+        self.write_nonempty(bytes.is_empty(), |storage| storage.append(bytes));
     }
 
     fn append_shared(&self, chunk: std::sync::Arc<Vec<u8>>) {
-        if self.failure.borrow().is_some() || chunk.is_empty() {
-            return;
-        }
-        self.holds.set(true);
-        self.record(self.storage.borrow_mut().append_shared(chunk));
+        self.write_nonempty(chunk.is_empty(), |storage| storage.append_shared(chunk));
     }
 }
 
@@ -768,44 +815,10 @@ pub(crate) fn write_plan_atomic(
         })?;
         return Ok((report, written));
     }
-    let parent = parent_dir(output);
-    let temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let (report, temporary, sha256) = if cadmpeg_core::parallelism() > 1 {
-        let mut writer = SpoolWriter::start(temporary, Vec::new(), true)
-            .with_context(|| format!("starting spool writer for {}", output.display()))?;
-        let report = plan
-            .write_to(&mut writer)
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        let (temporary, sha256) = writer
-            .finish_with_digest()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        (
-            report,
-            temporary,
-            sha256.ok_or_else(|| anyhow!("spool writer did not compute digest"))?,
-        )
-    } else {
-        let mut temporary = temporary;
-        let mut sink = TempFileWriter {
-            file: &mut temporary,
-            hasher: Sha256::new(),
-        };
-        let mut writer = BufWriter::with_capacity(1 << 20, &mut sink);
-        let report = plan
-            .write_to(&mut writer)
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        writer
-            .flush()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        drop(writer);
-        let sha256 = sink.finish();
-        (report, temporary, sha256)
-    };
-    temporary
-        .persist(output)
-        .map_err(|error| error.error)
-        .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+    let (report, sha256) = write_pipelined(output, "temporary output", 1 << 20, true, |writer| {
+        Ok(plan.write_to(writer)?)
+    })?;
+    let sha256 = sha256.ok_or_else(|| anyhow!("spool writer did not compute digest"))?;
     let written = WrittenFile {
         path: output.to_owned(),
         entities: entities.first().copied().unwrap_or_default(),
@@ -874,36 +887,11 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
             cadir_path.display()
         ));
     };
-    let parent = parent_dir(path);
-    let temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let temporary = if cadmpeg_core::parallelism() > 1 {
-        let mut writer = SpoolWriter::start(temporary, Vec::new(), false)
-            .with_context(|| format!("starting sidecar writer for {}", path.display()))?;
-        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .write_all(b"\n")
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .finish()
-            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
-    } else {
-        let mut writer = BufWriter::with_capacity(2 << 20, temporary);
-        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .write_all(b"\n")
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .into_inner()
-            .map_err(io::IntoInnerError::into_error)
-            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
-    };
-    temporary
-        .persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("persisting temporary output to {}", path.display()))?;
+    write_pipelined(path, "decode sidecar", 2 << 20, false, |writer| {
+        DecodeSidecar::write_bound(writer, cadir_sha256, report, fidelity, annotations)?;
+        writer.write_all(b"\n")?;
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -916,19 +904,22 @@ pub(crate) enum SidecarPersistOutcome {
 
 struct TempFileWriter<'a> {
     file: &'a mut tempfile::NamedTempFile,
-    hasher: Sha256,
+    hasher: Option<Sha256>,
 }
 
 impl TempFileWriter<'_> {
-    fn finish(self) -> Sha256Digest {
-        Sha256Digest::from_bytes(self.hasher.finalize().into())
+    fn finish(self) -> Option<Sha256Digest> {
+        self.hasher
+            .map(|hasher| Sha256Digest::from_bytes(hasher.finalize().into()))
     }
 }
 
 impl Write for TempFileWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let written = self.file.write(bytes)?;
-        self.hasher.update(&bytes[..written]);
+        if let Some(hasher) = &mut self.hasher {
+            hasher.update(&bytes[..written]);
+        }
         Ok(written)
     }
 

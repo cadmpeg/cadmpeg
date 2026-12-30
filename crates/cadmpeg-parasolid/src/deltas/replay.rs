@@ -6,6 +6,7 @@
 //! node-index space, so one step removes the nodes the delta's map lists, adds
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -542,7 +543,7 @@ impl<'r> MainLine<'r> {
         Ok(Self {
             source: records.source(),
             #[cfg(any(test, feature = "test-support"))]
-            off_line: by_xmt.len() - marks.len(),
+            off_line: by_xmt.len().abs_diff(marks.len()),
             marks,
             deltas,
         })
@@ -902,8 +903,11 @@ impl<'r> Replay<'_, 'r> {
         let Some(delta) = self.line.deltas.get(self.applied) else {
             return Ok(None);
         };
+        let Some(next_applied) = self.applied.checked_add(1) else {
+            return Ok(None);
+        };
         self.state.apply(delta)?;
-        self.applied += 1;
+        self.applied = next_applied;
         Ok(Some(self.mark()))
     }
 
@@ -954,7 +958,8 @@ impl<'r> Replay<'_, 'r> {
             } else {
                 written.insert(kind, plan);
                 if slot >= seen_kinds.len() {
-                    seen_kinds.resize(slot + 1, None);
+                    let needed = slot.checked_add(1).ok_or(TransmitError::Reframe)?;
+                    seen_kinds.resize(needed, None);
                 }
                 seen_kinds[slot] = Some(plan);
                 out.extend_from_slice(declaration.ok_or(TransmitError::Reframe)?);

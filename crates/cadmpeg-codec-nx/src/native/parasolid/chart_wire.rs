@@ -3,9 +3,8 @@
 
 use super::ParasolidChartRecord;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{
-    ChartPreamble, SourceChartData, MISSING_PARAMETER,
-};
+use cadmpeg_parasolid::records::fields::NULL_REAL;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, SourceChartData};
 use cadmpeg_parasolid::xt::carrier::intersection::{ChartFraming, ChartPointLayout, SupportUvLane};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
@@ -84,10 +83,10 @@ impl Serialize for ParasolidChartRecord {
             &self
                 .preamble
                 .chordal_error()
-                .map_or(MISSING_PARAMETER, cadmpeg_ir::scalar::NonNegativeReal::get),
+                .map_or(NULL_REAL, cadmpeg_ir::scalar::NonNegativeReal::get),
         )?;
         wire.serialize_field("angular_error", &self.preamble.angular_error())?;
-        wire.serialize_field("parameter_errors", &[MISSING_PARAMETER, MISSING_PARAMETER])?;
+        wire.serialize_field("parameter_errors", &[NULL_REAL, NULL_REAL])?;
         wire.serialize_field("points", &points)?;
         wire.serialize_field("native_parameters", &native_parameters)?;
         wire.serialize_field("ext_support_uv", &support_uv)?;
@@ -100,7 +99,7 @@ impl Serialize for ParasolidChartRecord {
 impl TryFrom<ChartWire> for ParasolidChartRecord {
     type Error = &'static str;
     fn try_from(wire: ChartWire) -> Result<Self, Self::Error> {
-        if wire.parameter_errors != [MISSING_PARAMETER, MISSING_PARAMETER] {
+        if wire.parameter_errors != [NULL_REAL, NULL_REAL] {
             return Err("parameter_errors: both slots must encode the missing-parameter value");
         }
         let points = wire

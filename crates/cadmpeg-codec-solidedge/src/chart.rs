@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native intersection chart caches and parameter intervals.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
@@ -159,15 +161,21 @@ pub(crate) fn project(
         parameters.reverse();
         points.reverse();
     }
-    let last = points.len() - 1;
+    let last = points
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| invalid("intersection chart has no points"))?;
     let range = [parameters[0], parameters[last]];
     let knot_count = points
         .len()
         .checked_add(2)
         .ok_or_else(|| invalid("intersection chart knot count overflows"))?;
+    let last_knot = knot_count
+        .checked_sub(1)
+        .ok_or_else(|| invalid("intersection chart has no knots"))?;
     let mut knots = ctx.alloc_filled(knot_count, range[0], "project intersection chart knots")?;
     knots[1..=points.len()].copy_from_slice(&parameters);
-    knots[knot_count - 1] = range[1];
+    knots[last_knot] = range[1];
     let curve = NurbsCurve::from_lanes(1, knots, points, None, false)
         .map_err(|_| invalid("intersection chart curve is invalid"))?;
     let fit = LegacyCache::try_new(allowance + displacement)
@@ -260,7 +268,7 @@ pub(crate) fn closed_trim_range(
     if !matches_chart && !matches_arc {
         return ClosedTrim::NotOneTurn;
     }
-    let target = chart_low + (t0 - chart_low).rem_euclid(chart_span);
+    let target = chart_low + f64::rem_euclid(t0 - chart_low, chart_span);
     let point = if (target - chart_low).abs() <= param_allowance
         || (chart_high - target).abs() <= param_allowance
     {
@@ -268,14 +276,15 @@ pub(crate) fn closed_trim_range(
     } else {
         let pts = loaded.samples.points();
         let mut found = start_pt;
-        for (i, pair) in params.windows(2).enumerate() {
+        for (pair, pt_pair) in params.windows(2).zip(pts.windows(2)) {
             let [a, b] = [pair[0], pair[1]];
             if (a - target) * (b - target) <= 0.0 && a != b {
                 let u = ((target - a) / (b - a)).clamp(0.0, 1.0);
+                let [p0, p1] = [pt_pair[0], pt_pair[1]];
                 found = Point3::new(
-                    pts[i].x + (pts[i + 1].x - pts[i].x) * u,
-                    pts[i].y + (pts[i + 1].y - pts[i].y) * u,
-                    pts[i].z + (pts[i + 1].z - pts[i].z) * u,
+                    p0.x + (p1.x - p0.x) * u,
+                    p0.y + (p1.y - p0.y) * u,
+                    p0.z + (p1.z - p0.z) * u,
                 );
                 break;
             }
@@ -507,7 +516,7 @@ mod tests {
 
     #[test]
     fn null_chordal_error_uses_linear_resolution_as_fit_tolerance() {
-        use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::MISSING_PARAMETER;
+        use cadmpeg_parasolid::records::fields::NULL_REAL_BYTES;
         let mut bytes = crate::test_support::chart_partition(1.0);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
@@ -518,7 +527,7 @@ mod tests {
             .expect("chart")
             .field_range("chordal_error")
             .expect("chordal_error");
-        bytes[err].copy_from_slice(&MISSING_PARAMETER.to_be_bytes());
+        bytes[err].copy_from_slice(&NULL_REAL_BYTES);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
             .expect("partition");

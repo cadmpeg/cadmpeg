@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source control counts compared with decoded products and PMI.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::declared_measures::{
+    CountSubject, DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
+};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::pmi::PmiDefinition;
 
+use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 use crate::reader::claims::Claims;
@@ -34,6 +39,19 @@ enum Count {
 }
 
 impl Count {
+    fn subject(self) -> CountSubject {
+        match self {
+            Self::Children => CountSubject::Children,
+            Self::Annotations => CountSubject::Annotations,
+            Self::Locations => CountSubject::DimensionalLocations,
+            Self::Sizes => CountSubject::DimensionalSizes,
+            Self::Tolerances => CountSubject::GeometricTolerances,
+            Self::CompositeTolerances => CountSubject::CompositeTolerances,
+            Self::Datums => CountSubject::Datums,
+            Self::DatumTargets => CountSubject::DatumTargets,
+        }
+    }
+
     fn named(name: &str) -> Option<Self> {
         Some(match name {
             "number of children" => Self::Children,
@@ -78,7 +96,7 @@ impl Counts {
 pub(in crate::reader) fn decode(
     exchange: &Exchange,
     products: &ProductData,
-    ir: &CadIr,
+    ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
     let mut outcome = StageOutcome {
@@ -99,6 +117,7 @@ pub(in crate::reader) fn decode(
         .iter()
         .map(|occurrence| &occurrence.id)
         .collect::<BTreeSet<_>>();
+    let mut declared = BTreeMap::<DeclaredMeasureId, DeclaredMeasure>::new();
     for (property_id, record) in exchange.entities("PROPERTY_DEFINITION") {
         let Some(property) = record.partial("PROPERTY_DEFINITION") else {
             continue;
@@ -180,6 +199,27 @@ pub(in crate::reader) fn decode(
                 } else {
                     counts.get(definition).map_or(0, |counts| counts.get(count))
                 };
+                if matches!(count, Count::Children) {
+                    if let Some(value) = stated.as_u64() {
+                        let id = DeclaredMeasureId::from(ids::data(
+                            kind!("declared_measure"),
+                            IdentityKey::from(property_id).dash(item_id),
+                        ));
+                        let measure = DeclaredMeasure::new(
+                            id.clone(),
+                            DeclaredTarget::Definition {
+                                definition: definition.clone(),
+                            },
+                            DeclaredQuantity::Count {
+                                subject: count.subject(),
+                                value,
+                            },
+                        )
+                        .with_basis(MeasureBasis::Validation)
+                        .with_label(name.clone());
+                        declared.insert(id, measure);
+                    }
+                }
                 if !stated.agrees(actual) {
                     let code = if matches!(count, Count::Children) {
                         StepLossCode::AssemblyChildCountDiffers
@@ -196,15 +236,17 @@ pub(in crate::reader) fn decode(
             }
         }
     }
+    if !declared.is_empty() {
+        ir.model.declared_measures.extend(declared.into_values());
+        ir.model
+            .declared_measures
+            .sort_by(|left, right| left.id.cmp(&right.id));
+    }
     Ok(outcome)
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    record
-        .partial("REPRESENTATION_ITEM")
-        .or_else(|| record.partial("INTEGER_REPRESENTATION_ITEM"))?
-        .parameters
-        .first()
+    super::super::item_name_value(record, &["INTEGER_REPRESENTATION_ITEM"])
 }
 
 enum Whole {
@@ -213,6 +255,15 @@ enum Whole {
 }
 
 impl Whole {
+    fn as_u64(&self) -> Option<u64> {
+        match *self {
+            Self::Integer(value) => Some(value),
+            Self::Real(value) => cadmpeg_core::convert::truncate_f64_to_i64(value)
+                .filter(|_| value.fract() == 0.0 && value >= 0.0)
+                .and_then(|v| u64::try_from(v).ok()),
+        }
+    }
+
     fn agrees(&self, actual: usize) -> bool {
         match *self {
             Self::Integer(value) => u64::try_from(actual).ok() == Some(value),
@@ -444,24 +495,31 @@ fn decoded_counts(
         for owner in owners.get(&source).into_iter().flatten() {
             let count = counts.entry(owner.clone()).or_default();
             match &annotation.definition {
-                PmiDefinition::Presentation(_) => count.annotations += 1,
-                PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {
-                    count.datums += 1;
+                PmiDefinition::Presentation(_) => {
+                    count.annotations = count
+                        .annotations
+                        .checked_add(1)
+                        .unwrap_or(count.annotations);
                 }
-                PmiDefinition::DatumTarget { .. } => count.targets += 1,
+                PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {
+                    count.datums = count.datums.checked_add(1).unwrap_or(count.datums);
+                }
+                PmiDefinition::DatumTarget { .. } => {
+                    count.targets = count.targets.checked_add(1).unwrap_or(count.targets);
+                }
                 PmiDefinition::Dimension(_) => {
                     let location = record
                         .partials
                         .iter()
                         .any(|part| part.name.contains("LOCATION"));
                     if location {
-                        count.locations += 1;
+                        count.locations = count.locations.checked_add(1).unwrap_or(count.locations);
                     } else {
-                        count.sizes += 1;
+                        count.sizes = count.sizes.checked_add(1).unwrap_or(count.sizes);
                     }
                 }
                 PmiDefinition::GeometricTolerance { composite_of, .. } => {
-                    count.tolerances += 1;
+                    count.tolerances = count.tolerances.checked_add(1).unwrap_or(count.tolerances);
                     if let Some(upper) = composite_of {
                         if let Some(upper) = upper
                             .as_str()

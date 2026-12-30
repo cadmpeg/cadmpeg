@@ -6,6 +6,7 @@
 //! subassembly (`alibre.md` §5.2.2). That member can itself name a component
 //! of a further subassembly, by the same attribute. A member thus names one
 //! component through a path of occurrences.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -31,9 +32,7 @@ pub(crate) struct Reached {
 
 impl Reached {
     pub(crate) fn through(&self, outer: &OccurrenceId, placement: Option<Transform>) -> Self {
-        let mut path = Vec::with_capacity(self.path.len() + 1);
-        path.push(outer.clone());
-        path.extend(self.path.iter().cloned());
+        let path = std::iter::once(outer).chain(&self.path).cloned().collect();
         Self {
             path,
             placement: placement

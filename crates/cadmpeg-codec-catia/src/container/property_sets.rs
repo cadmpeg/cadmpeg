@@ -2,9 +2,10 @@
 //! Typed property-set parser for outer `CATPropertySets` streams (§3.3).
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::decode::{bounded_len, index_from_u32};
 
 use crate::layout::property_sets_header as header;
+use crate::wire::tokens::ByteOrder;
 
 /// Little-endian byte-order marker opening a `CATPropertySets` stream.
 const LITTLE_ENDIAN_MARKER: [u8; 3] = [0x01, 0x01, 0x00];
@@ -25,41 +26,6 @@ const MIN_LIST_ITEM_BYTES: usize = 5;
 /// Maximum list nesting depth.
 // resource-cap: MAX_LIST_DEPTH = 2
 const MAX_LIST_DEPTH: usize = 4;
-
-/// Integer byte order declared by the `CATPropertySets` header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Endian {
-    Little,
-    Big,
-}
-
-impl Endian {
-    fn from_marker(bytes: &[u8]) -> Option<Self> {
-        let marker: [u8; 3] = bytes
-            .get(header::BYTE_ORDER..header::SET_COUNT)?
-            .try_into()
-            .ok()?;
-        match marker {
-            LITTLE_ENDIAN_MARKER => Some(Self::Little),
-            BIG_ENDIAN_MARKER => Some(Self::Big),
-            _ => None,
-        }
-    }
-
-    fn u16_at(self, data: &[u8], at: usize) -> Option<u16> {
-        match self {
-            Self::Little => View::u16_le_at(data, at),
-            Self::Big => View::u16_be_at(data, at),
-        }
-    }
-
-    fn u32_at(self, data: &[u8], at: usize) -> Option<u32> {
-        match self {
-            Self::Little => View::u32_le_at(data, at),
-            Self::Big => View::u32_be_at(data, at),
-        }
-    }
-}
 
 /// One typed property value inside a `CATPropertySets` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +116,7 @@ impl SummaryInformation {
 
 struct Reader<'a> {
     data: &'a [u8],
-    endian: Endian,
+    endian: ByteOrder,
     at: usize,
 }
 
@@ -237,7 +203,15 @@ pub(crate) fn parse_property_sets(data: &[u8]) -> Option<Vec<PropertySet<'_>>> {
     if data.len() < header::LEN {
         return None;
     }
-    let endian = Endian::from_marker(data)?;
+    let marker: [u8; 3] = data
+        .get(header::BYTE_ORDER..header::SET_COUNT)?
+        .try_into()
+        .ok()?;
+    let endian = match marker {
+        LITTLE_ENDIAN_MARKER => ByteOrder::Little,
+        BIG_ENDIAN_MARKER => ByteOrder::Big,
+        _ => return None,
+    };
     let raw_count = endian.u32_at(data, header::SET_COUNT)?;
     let remaining = data.len().checked_sub(header::LEN)?;
     let set_count = bounded_len(u64::from(raw_count), MIN_SET_HEADER_BYTES, remaining)?;

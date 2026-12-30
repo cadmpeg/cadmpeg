@@ -3444,6 +3444,7 @@ pub(super) fn project(
             records: &records,
             global,
             sequences,
+            trailing_pointer_analysis,
         },
         &mut decoded,
         &mut losses,

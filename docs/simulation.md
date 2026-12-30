@@ -1,0 +1,77 @@
+# Simulation records
+
+`cadmpeg convert INPUT --simulation -o OUTPUT` adds to a document the physical records that a rigid-body simulator needs and the source does not state. The writer of the target then writes them as it writes the records of any source. `cadmpeg edit` takes the same flags.
+
+The crate `cadmpeg-mechanism` derives the records. It changes nothing that the document states, and a second run adds nothing.
+
+## Parts
+
+A part is what moves as one rigid body. A joint, a rigid group, or a rigid body of the source names a component, and each named component is a part. A grounded component that holds a named one is a part, too.
+
+- Geometry is in the part of the innermost named component that holds it.
+- Geometry that no named component holds is in the outermost component that holds no named one.
+- A body that the source states to be rigid by itself is a part of its own.
+- The bodies of the root definition are the fixed world of an assembly. They take a collider and no rigid body. In a document without components, they are the one part.
+
+A side of a joint can name the definition that owns the joint. That side is the world where no component places the definition, and is that component where one does.
+
+A component moves with the component that holds it where the source says so. A component with a stated rigid body holds each component inside it that has none. A subassembly that is stated not to be flexible holds each component inside it.
+
+## Records
+
+| Record | For | Content |
+| --- | --- | --- |
+| Rigid body | Each part | Enabled, not kinematic, awake. |
+| Mass properties | Each part whose stated mass, center of mass, or inertia is absent | The absent properties, in the coordinates of the part. A mass record of the document keeps its identity and each property that it states. |
+| Collider | Each body without a collider | The convex hull of the body. It has the material of the body where that states a friction or a restitution: USD reads a material that states none as frictionless. A body of the fixed world collides with its own faces. |
+| Rigid joint | One grounded part of each group that joints connect | From the world to the part, at the place of the part. That part is the base of the group. |
+| Rigid joint | Each other grounded part of the group | From the base to the part, at its place. |
+| Rigid joint | Each member of a rigid group after the first, and each pair of components of a rigid joint without frames | From the first member to the member, at its place. |
+| Articulation | Each group of parts that joints connect, where the document states no articulation | The base of the group as `root`. The joint that holds the base to the world as `joint`. |
+| Physics scene | A document without one | Gravity of the simulator's default: standard gravity against the up axis. |
+
+A rigid group that holds its own definition grounds its other members.
+
+A grounded component of a subassembly is fixed to the world where each component above it is also fixed. A component above it is fixed where it is grounded, or where no joint names it, it is not stated to be free, and nothing beside it is grounded. Otherwise, the grounded component is held to the component above it that moves, or, where that component is no part, to the other grounded components in it.
+
+An assembly without a grounded component falls. Ground a component in the CAD system to hold it.
+
+## Joint trees
+
+`cadmpeg_ir::queries::joint_trees` puts the joints of a document into trees. Each component has one joint that holds it, and each other joint of the group closes a loop.
+
+- One joint holds a tree to the world, a rigid joint in preference to a joint that moves. Each other joint of the group to the world closes a loop.
+- The trees that a joint holds to the world come first.
+- A rigid joint is in a tree in preference to a joint that moves.
+- Among equal joints, the joint nearer to the base is in the tree.
+- A joint that the source keeps out of an articulation closes a loop.
+- A joint whose first frame carries a motion of its own, or a limit or a drive off its free axis, holds its second component only. Where its first component is the one that it must hold, the joint closes no loop but stays outside the articulation. PhysX enforces it there. The MuJoCo solver of Newton does not, and that component falls.
+
+## Mass
+
+The mass properties of a part are the sum over its bodies. The volume, the centroid, and the inertia of a body are measured on its exact geometry, at the scale of its placement. A sheet or a wire body has no mass.
+
+- A stated mass of a component holds for all that is inside it. Where parts inside it move apart, each takes its own mass, and the stated one is not divided. The measured geometry gives the center of mass and the inertia that the source leaves out, scaled to the stated mass.
+- A record of a placed component holds before a record of its definition.
+- The density of a body is the nearest one stated of it or of a component that holds it. A density is that of a mass record or of its material. A body without one takes `--density`, or 1000 kg/m³.
+
+## Losses
+
+| Code | Meaning |
+| --- | --- |
+| `mechanism/density.assumed` | A body states no density and `--density` is absent. The body takes 1000 kg/m³. |
+| `mechanism/mass.unmeasured` | The volume of a part is not measured, or a part of its geometry is a mesh or is in a file that is not read. The part states no mass. |
+| `mechanism/mesh.without-body` | A definition has a mesh that is no body. The mesh takes no collider. |
+| `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
+| `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, for example a mate of two faces. Nothing holds the components that it relates. |
+| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
+| `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |
+| `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no rigid joint holds it. |
+
+The losses are on standard error and in `simulation` of the command report. `--reject-lossy` for the export refuses the write where one of them is at or above its floor.
+
+A target that holds no rigid bodies refuses `--simulation`. USD and CADIR hold them.
+
+## Check in a simulator
+
+[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX or in Newton with the MuJoCo solver, and verifies the motion that their joints leave.
