@@ -1252,10 +1252,12 @@ pub(crate) fn parse_block_construction(
         read_const(&mut at)?,
         read_const(&mut at)?,
     ];
+    let size_tokens = super::read_fixed_array::<_, 3>(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        Some((tok, tok.raw().len()))
+    })?;
     let mut size_exps = Vec::with_capacity(3);
-    for _ in 0..3 {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
+    for tok in size_tokens {
         size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
     }
     for _ in 0..6 {
