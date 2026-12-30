@@ -414,10 +414,14 @@ pub(crate) fn decode(
             Ok(None)
         }
         1 => {
-            let chunk = anonymous_chunk(&reader, archive, "SubDimple")?;
-            let mut child = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-            let major = child.i32()?;
-            let minor = child.i32()?;
+            let (chunk, mut child, (major, minor)) = open_versioned_anonymous(
+                data,
+                reader.position(),
+                reader.end(),
+                archive,
+                "SubDimple is not anonymous",
+            )
+            .map_err(framing_as_subd)?;
             if major != 1 || minor < 0 {
                 return Err(SubdError::UnsupportedVersion {
                     offset: chunk.body().start,
@@ -703,11 +707,14 @@ fn read_level(
     unmapped: &mut BTreeSet<UnmappedSubdContent>,
     warnings: &mut Diagnostics,
 ) -> Result<RawLevel, SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD level")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, mut reader, (major, minor)) = open_versioned_anonymous(
+        parent.backing_bytes(),
+        parent.position(),
+        parent.end(),
+        archive,
+        "SubD level is not anonymous",
+    )
+    .map_err(framing_as_subd)?;
     if major != 1 || minor < 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,

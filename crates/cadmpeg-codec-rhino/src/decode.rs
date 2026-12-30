@@ -937,10 +937,18 @@ impl<'a> DecodeContext<'a> {
                                     }
                                 }
                                 Ok(None) => self.scan_warning(source_order, format_args!("SubD mesh proxy failed its validity or parent-mesh identity checks; parent mesh retained")),
-                                Err(crate::subd::SubdError::Resource(limit)) => {
-                                    return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+                                Err(error) => {
+                                    match crate::loss::admit_non_resource(Err::<(), _>(error)) {
+                                        Err(crate::subd::SubdError::Resource(limit)) => {
+                                            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+                                        }
+                                        Err(error) | Ok(Err(error)) => self.scan_warning(
+                                            source_order,
+                                            format_args!("SubD mesh proxy dropped: {error}; parent mesh retained"),
+                                        ),
+                                        Ok(Ok(())) => {}
+                                    }
                                 }
-                                Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
                             }
                     }
                     if !proxy_transferred && self.commit_mesh(source_order, mesh)? {

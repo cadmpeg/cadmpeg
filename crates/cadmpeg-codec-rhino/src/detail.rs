@@ -44,7 +44,7 @@ fn anonymous<'a>(
         format!("{family} is not anonymous"),
     )?;
     let version_offset = chunk.body().start;
-    if major != 1 {
+    if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,
             message: format!("unsupported {family} version {major}.{minor}"),
@@ -81,10 +81,15 @@ pub(crate) fn decode(
         archive,
         "detail boundary",
     )?;
-    warn_checksum(data, &boundary_chunk, &[], "detail boundary", &mut warnings)?;
     let geometry = crate::surfaces::read_nurbs_curve(&mut boundary, scale)?;
-    boundary.skip_remaining()?;
-    outer.advance_past(&boundary_chunk)?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut outer,
+        &boundary_chunk,
+        &boundary,
+        &[],
+        "detail boundary",
+        &mut warnings,
+    )?;
     let page_per_model_ratio = if minor >= 1 {
         let ratio_offset = outer.position();
         let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {

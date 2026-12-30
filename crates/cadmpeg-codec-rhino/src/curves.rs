@@ -710,11 +710,7 @@ fn read_cloud(
         let value_count = crate::wire::element_count(reader, 8)?;
         has_channels |= value_count != 0;
         for _ in 0..value_count {
-            let value_offset = reader.position();
-            let value = reader.f64()?;
-            if !value.is_finite() {
-                return Err(error(value_offset, "point-cloud value is not finite"));
-            }
+            crate::wire::read_finite(reader, "point-cloud value")?;
         }
         if value_count != 0 && value_count != point_count {
             warnings.push_coded(
@@ -756,6 +752,7 @@ fn read_line(
     let to = crate::settings::scaled_point(native_point(reader)?.0.get(), scale)
         .map_err(|unscaled| unscaled.charge(error(to_offset, "scaled line coordinate is invalid")))?
         .get();
+    let domain_offset = reader.position();
     let domain = interval(reader)?.0;
     let dimension = reader.i32()?;
     if expected_dimension.is_some_and(|expected| dimension != expected)
@@ -765,7 +762,7 @@ fn read_line(
         return Err(error(reader.position(), "invalid bounded line"));
     }
     let domain =
-        crate::wire::increasing_interval(domain, reader.position(), "invalid bounded line")?.get();
+        crate::wire::increasing_interval(domain, domain_offset, "invalid bounded line")?.get();
     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
         1,
         vec![domain[0], domain[0], domain[1], domain[1]],
@@ -810,19 +807,14 @@ fn read_polyline(
     }
     let mut parameters = Vec::new();
     for _ in 0..parameter_count {
-        let value = reader.f64()?;
-        let Some(value) = FiniteReal::new(value) else {
-            return Err(error(
-                reader.position(),
-                "polyline parameters are not increasing",
-            ));
-        };
+        let value_offset = reader.position();
+        let value = crate::wire::read_finite(reader, "polyline parameter")?;
         if parameters
             .last()
             .is_some_and(|previous: &FiniteReal| value.get() <= previous.get())
         {
             return Err(error(
-                reader.position(),
+                value_offset,
                 "polyline parameters are not increasing",
             ));
         }
@@ -861,6 +853,7 @@ fn read_arc(
     let mut warnings = Diagnostics::new();
     let circle = read_circle(reader, scale, &mut warnings)?;
     let angle = interval(reader)?.0;
+    let domain_offset = reader.position();
     let domain = interval(reader)?.0;
     let dimension = reader.i32()?;
     if expected_dimension.is_some_and(|expected| dimension != expected) {
@@ -1825,5 +1818,36 @@ mod tests {
         assert_eq!(joined.curve.control_points()[2], Point3::new(2.0, 0.0, 0.0));
         assert_eq!(joined.warnings.len(), 1);
         assert!(joined.warnings[0].contains("gap 2"));
+    }
+
+    #[test]
+    fn polyline_nonfinite_parameter_reports_error_at_first_byte() {
+        let mut bytes = crate::test_support::test_archive::polyline_payload(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, f64::NAN],
+        );
+        let expected_offset = 1 + 4 + 2 * 24 + 4 + 8;
+        assert_eq!(
+            bytes[expected_offset..expected_offset + 8],
+            f64::NAN.to_le_bytes()
+        );
+        let error = super::decode(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &bytes,
+            ON_POLYLINE_CURVE,
+            0..bytes.len(),
+            CurveSpace::Model(MillimeterScale::IDENTITY),
+            ArchiveVersion::V8,
+        )
+        .expect_err("non-finite polyline parameter must fail");
+        assert!(
+            matches!(
+                error,
+                GeometryError::Malformed(crate::chunks::FramingError::Structural { offset, .. })
+                    if offset == expected_offset
+            ),
+            "expected Structural error at offset {expected_offset}, got {error:?}"
+        );
+        bytes.clear();
     }
 }

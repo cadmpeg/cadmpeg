@@ -200,13 +200,7 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
         u = [u[0].min(trace_u[0]), u[1].max(trace_u[1])];
         v = [v[0].min(trace_v[0]), v[1].max(trace_v[1])];
     }
-    if FiniteVector::new(u)
-        .and_then(|u| crate::wire::increasing_interval(u, 0, "U span").ok())
-        .is_none()
-        || FiniteVector::new(v)
-            .and_then(|v| crate::wire::increasing_interval(v, 0, "V span").ok())
-            .is_none()
-    {
+    if !crate::wire::is_increasing_interval(u) || !crate::wire::is_increasing_interval(v) {
         return Err("its edges span no parameter area of its surface".into());
     }
     for _ in 0..=MAX_HULL_WIDENINGS {

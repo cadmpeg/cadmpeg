@@ -320,9 +320,8 @@ impl DecodeContext<'_> {
                 one_unit: self.layouts.one_unit(self.neutral_scale()),
             },
         );
-        let projected = match projected {
+        let projected = match crate::loss::admit_non_resource(projected)? {
             Ok(projected) => projected,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 self.scan_warning(source_order, format_args!("{error}"));
                 return Ok(());

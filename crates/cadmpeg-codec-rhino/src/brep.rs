@@ -2322,14 +2322,17 @@ fn read_regions(
             outer.skip_remaining()?;
             return Ok((Vec::new(), Vec::new(), None, false));
         }
-        let nested_chunk = anonymous_chunk(&mut outer, archive)?;
-        let mut topology = body_reader(bytes, &nested_chunk)?;
-        let topology_version_offset = topology.position();
-        let topology_major = topology.i32()?;
-        let topology_minor = topology.i32()?;
+        let (nested_chunk, mut topology, (topology_major, topology_minor)) =
+            crate::chunks::open_versioned_anonymous(
+                bytes,
+                outer.position(),
+                outer.end(),
+                archive,
+                "invalid Brep region topology chunk",
+            )?;
         if topology_major != 1 || topology_minor < 0 {
             return Err(GeometryError::unsupported(
-                topology_version_offset,
+                nested_chunk.body().start,
                 "unsupported Brep region-topology version",
             ));
         }
@@ -2382,15 +2385,16 @@ fn read_region_topology_userdata(
     face_count: usize,
     warnings: &mut Diagnostics,
 ) -> Result<RegionRead, GeometryError> {
-    let mut parent = BoundedReader::new(bytes, extra.payload_range.start, extra.payload_range.end)?;
-    let topology_chunk = anonymous_chunk(&mut parent, archive)?;
-    let mut topology = body_reader(bytes, &topology_chunk)?;
-    let version_offset = topology.position();
-    let major = topology.i32()?;
-    let minor = topology.i32()?;
+    let (topology_chunk, mut topology, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        bytes,
+        parent.position(),
+        parent.end(),
+        archive,
+        "invalid Brep userdata region topology chunk",
+    )?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::unsupported(
-            version_offset,
+            topology_chunk.body().start,
             "unsupported Brep userdata region-topology version",
         ));
     }
@@ -2536,10 +2540,13 @@ fn region_element(
             class.class_data_range.start,
             class.class_data_range.end,
         )?;
-        let payload = anonymous_chunk(&mut class_data, archive)?;
-        let mut body = body_reader(bytes, &payload)?;
-        let major = body.i32()?;
-        let minor = body.i32()?;
+        let (payload, body, (major, minor)) = crate::chunks::open_versioned_anonymous(
+            bytes,
+            class_data.position(),
+            class_data.end(),
+            archive,
+            "invalid Brep region element chunk",
+        )?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
                 payload.body().start,

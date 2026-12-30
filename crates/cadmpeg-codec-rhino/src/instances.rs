@@ -558,15 +558,7 @@ fn skip_object_array(
     archive: ArchiveVersion,
     ranges: &mut Vec<Range<usize>>,
 ) -> Result<(), FramingError> {
-    let count = reader.i32()?;
-    let count = usize::try_from(count)
-        .map_err(|_| FramingError::structural(reader.position(), "negative object count"))?;
-    if count > MAX_MEMBERS {
-        return Err(FramingError::unsupported(
-            reader.position(),
-            "object array exceeds item limit",
-        ));
-    }
+    let count = reader.checked_count(1, MAX_MEMBERS)?;
 
     for _ in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
@@ -963,6 +955,15 @@ fn apply_idef_alternative_path(
     }
 
     let mut degraded = false;
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        userdata,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        UserdataSource::StatedOrNone(OPENNURBS5_APPLICATION),
+        format_args!("instance definition {}", definition.id),
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(RhinoLossCode::DuplicateRecordResolved, note.message);
+    }
     for item in userdata_records(
         userdata,
         IDEF_ALTERNATIVE_PATH_USERDATA,

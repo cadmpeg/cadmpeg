@@ -163,12 +163,16 @@ pub(crate) fn read_finite_array<const N: usize, T: FiniteWireScalar>(
     Ok(values)
 }
 
+pub(crate) fn is_increasing_interval(interval: [f64; 2]) -> bool {
+    interval[0].is_finite() && interval[1].is_finite() && interval[0] < interval[1]
+}
+
 pub(crate) fn increasing_interval(
     value: FiniteVector<2>,
     offset: usize,
     label: &str,
 ) -> Result<FiniteVector<2>, GeometryError> {
-    if value[0] < value[1] {
+    if is_increasing_interval(value.get()) {
         Ok(value)
     } else {
         Err(crate::geometry_error::error(offset, label))

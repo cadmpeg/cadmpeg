@@ -442,19 +442,16 @@ fn layer(
     let mut seen = std::collections::HashSet::new();
     children(data, reader, |child, body| {
         let mut known = true;
-        match child.typecode {
-            LAYER_NAME => layer.name = Some(v1_string(body, "layer name")?),
-            RGB => layer.color = Some(color(child)?),
-            LAYER_STATE => layer.state = Some(value(child)?),
-            _ => known = false,
-        }
-        if known && !seen.insert(child.typecode) {
-            losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                "duplicate V1 layer child {:#010x}; later record wins",
-                child.typecode
-            )));
-        }
-        Ok(())
+        let parsed = (|| -> Result<(), CodecError> {
+            match child.typecode {
+                LAYER_NAME => layer.name = Some(v1_string(body, "layer name")?),
+                RGB => layer.color = Some(color(child)?),
+                LAYER_STATE => layer.state = Some(value(child)?),
+                _ => known = false,
+            }
+            Ok(())
+        })();
+        handle_child(losses, "layer", child.typecode, known, &mut seen, parsed)
     })?;
     Ok(layer)
 }
@@ -516,26 +513,34 @@ fn view(
             }
             Ok(())
         })();
-        match parsed {
-            Ok(()) => {
-                if known && !seen.insert(child.typecode) {
-                    losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                        "duplicate V1 view child {:#010x}; later record wins",
-                        child.typecode
-                    )));
-                }
-            }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(RhinoLossCode::PresentationRecordDropped.note(format_args!(
-                    "V1 view child {:#010x} dropped: {error}",
-                    child.typecode
+        handle_child(losses, "view", child.typecode, known, &mut seen, parsed)
+    })?;
+    Ok(view)
+}
+
+fn handle_child(
+    losses: &mut Vec<LossNote>,
+    kind: &str,
+    typecode: u32,
+    known: bool,
+    seen: &mut std::collections::HashSet<u32>,
+    parsed: Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    match crate::loss::admit_non_resource(parsed)? {
+        Ok(()) => {
+            if known && !seen.insert(typecode) {
+                losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+                    "duplicate V1 {kind} child {typecode:#010x}; later record wins",
                 )));
             }
         }
-        Ok(())
-    })?;
-    Ok(view)
+        Err(error) => {
+            losses.push(RhinoLossCode::PresentationRecordDropped.note(format_args!(
+                "V1 {kind} child {typecode:#010x} dropped: {error}",
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn spotlight(
@@ -558,19 +563,23 @@ fn spotlight(
     let mut seen = std::collections::HashSet::new();
     children(data, reader, |child, body| {
         let mut known = true;
-        match child.typecode {
-            NAME => light.name = Some(v1_string(body, "spotlight name")?),
-            LAYER_REFERENCE => light.layer_index = Some(value(child)?),
-            RGB => light.color = Some(color(child)?),
-            _ => known = false,
-        }
-        if known && !seen.insert(child.typecode) {
-            losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                "duplicate V1 spotlight child {:#010x}; later record wins",
-                child.typecode
-            )));
-        }
-        Ok(())
+        let parsed = (|| -> Result<(), CodecError> {
+            match child.typecode {
+                NAME => light.name = Some(v1_string(body, "spotlight name")?),
+                LAYER_REFERENCE => light.layer_index = Some(value(child)?),
+                RGB => light.color = Some(color(child)?),
+                _ => known = false,
+            }
+            Ok(())
+        })();
+        handle_child(
+            losses,
+            "spotlight",
+            child.typecode,
+            known,
+            &mut seen,
+            parsed,
+        )
     })?;
     Ok(light)
 }

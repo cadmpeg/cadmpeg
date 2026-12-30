@@ -1130,15 +1130,14 @@ pub(crate) fn validate_eof(
         return Err(FramingError::MissingEof);
     }
     let chunk = chunk_at(bytes, offset, bytes.len(), archive, false)?;
+    require_long(&chunk, TCODE_ENDOFFILE).map_err(|_| FramingError::MissingEof)?;
     let body = chunk.body();
-    if chunk.typecode != TCODE_ENDOFFILE
-        || chunk.short()
-        || body.len()
-            < if archive.uses_eight_byte_values() {
-                8
-            } else {
-                4
-            }
+    if body.len()
+        < if archive.uses_eight_byte_values() {
+            8
+        } else {
+            4
+        }
     {
         return Err(FramingError::MissingEof);
     }

@@ -625,6 +625,8 @@ impl Values<'_, '_, '_, '_> {
         if value.class_id == crate::curves::curve_on_surface::CLASS {
             let value =
                 crate::curves::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
+            Unread::bump(&mut self.unread.repairs, value.warnings.len())
+                .map_err(GeometryError::Codec)?;
             let options = &mut self.options;
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")

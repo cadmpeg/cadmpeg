@@ -264,17 +264,13 @@ pub(crate) fn parse_user_string_list(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<(String, String)>, FramingError> {
-    let list = chunk_at(
+    let (list, mut reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         bytes,
         payload_range.start,
         payload_range.end,
         archive,
-        false,
+        "user-string list is not anonymous",
     )?;
-    require_long(&list, ANONYMOUS)?;
-    let mut reader = BoundedReader::new(bytes, list.body().start, list.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             list.body().start,
@@ -285,13 +281,16 @@ pub(crate) fn parse_user_string_list(
     let mut values = Vec::new();
     let mut entry_ranges = Vec::new();
     for _ in 0..count {
-        let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
-        require_long(&entry, ANONYMOUS)?;
+        let (entry, mut entry_reader, (entry_major, entry_minor)) =
+            crate::chunks::open_versioned_anonymous(
+                bytes,
+                reader.position(),
+                list.body().end,
+                archive,
+                "user-string entry is not anonymous",
+            )?;
         warn_checksum(bytes, &entry, &[], "user-string entry", warnings)?;
         entry_ranges.push(entry.range());
-        let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
-        let entry_major = entry_reader.i32()?;
-        let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
             return Err(FramingError::unsupported(
                 entry.body().start,
@@ -304,8 +303,15 @@ pub(crate) fn parse_user_string_list(
         values.push((key, value));
         reader.advance_past(&entry)?;
     }
-    reader.skip_remaining()?;
-    warn_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
+    let mut parent = BoundedReader::new(bytes, payload_range.start, payload_range.end)?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut parent,
+        &list,
+        &reader,
+        &entry_ranges,
+        "user-string list",
+        warnings,
+    )?;
     Ok(values)
 }
 
@@ -1056,17 +1062,13 @@ fn parse_per_object_mesh_userdata(
     let payload_range = descriptor.payload_range.clone();
     let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
-        let outer = chunk_at(
+        let (outer, mut outer_reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
             bytes,
             payload_range.start,
             payload_range.end,
             archive,
-            false,
+            "per-object mesh userdata is not anonymous",
         )?;
-        require_long(&outer, ANONYMOUS)?;
-        let mut outer_reader = BoundedReader::new(bytes, outer.body().start, outer.body().end)?;
-        let major = outer_reader.i32()?;
-        let minor = outer_reader.i32()?;
         if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(
                 outer.body().start,

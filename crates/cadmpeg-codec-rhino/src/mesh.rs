@@ -181,6 +181,7 @@ impl MeshId {
 #[derive(Default)]
 struct MeshChannels {
     vertices: Vec<[FiniteBinary32; 3]>,
+    vertices_offset: usize,
     normals: Option<Vec<FiniteVector3>>,
     channels: Vec<TessellationChannel>,
     warnings: Diagnostics,
@@ -503,16 +504,16 @@ pub(crate) fn decode(
         None
     };
     let mut vertices = Vec::new();
-    let mut append = |point: [f64; 3]| -> Result<(), GeometryError> {
+    let mut append = |point: [f64; 3], offset: usize| -> Result<(), GeometryError> {
         vertices.push(FinitePoint3::from_coordinates(
             crate::settings::scaled_coordinate(point[0], scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+                unscaled.charge(error(offset, "scaled mesh vertex is invalid"))
             })?,
             crate::settings::scaled_coordinate(point[1], scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+                unscaled.charge(error(offset, "scaled mesh vertex is invalid"))
             })?,
             crate::settings::scaled_coordinate(point[2], scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+                unscaled.charge(error(offset, "scaled mesh vertex is invalid"))
             })?,
         ));
         Ok(())
@@ -520,11 +521,14 @@ pub(crate) fn decode(
     if let Some(double_vertices) = double_vertices {
         for point in double_vertices {
             let point = point.get();
-            append([point.x, point.y, point.z])?;
+            append([point.x, point.y, point.z], range.start)?;
         }
     } else {
         for point in decoded.vertices {
-            append(point.map(|value| f64::from(value.get())))?;
+            append(
+                point.map(|value| f64::from(value.get())),
+                decoded.vertices_offset,
+            )?;
         }
     }
     let quad_count = quad_face_count(&faces);
@@ -578,23 +582,10 @@ fn parse_mesh_correspondence_userdata(
         reader.f64()?;
     }
     if mapping {
-        let count_offset = reader.position();
-        let raw_count = reader.i32()?;
-        let count = usize::try_from(raw_count).map_err(|_| {
-            error(
-                count_offset,
-                "mesh correspondence face-source count is negative",
-            )
-        })?;
-        if count > MAX_MESH_FACE_SOURCE_IDS {
-            return Err(GeometryError::undecoded(
-                count_offset,
-                "mesh correspondence face-source count exceeds cap",
-            ));
-        }
+        let count = reader.checked_count(4, MAX_MESH_FACE_SOURCE_IDS)?;
         let byte_count = count.checked_mul(4).ok_or_else(|| {
             error(
-                count_offset,
+                reader.position(),
                 "mesh correspondence face-source size overflow",
             )
         })?;
@@ -886,6 +877,7 @@ fn read_compressed_channels(
         let expected = vertices
             .checked_mul(item_bytes)
             .ok_or_else(|| error(reader.position(), "mesh channel size overflow"))?;
+        let buffer_offset = reader.position();
         let bytes = read_buffer(
             expand,
             reader,
@@ -900,6 +892,7 @@ fn read_compressed_channels(
         let Some(bytes) = bytes else { continue };
         match spec.action {
             MeshChannelAction::Vertices => {
+                decoded.vertices_offset = buffer_offset;
                 decoded.vertices = parse_f32_points(&bytes)?;
             }
             MeshChannelAction::Normals => {
@@ -1216,13 +1209,10 @@ fn read_mapping_tag(
         |child, minor| {
             uuid(child)?;
             child.i32()?;
-            for _ in 0..16 {
-                let value_offset = child.position();
-                let value = child.f64()?;
-                if !value.is_finite() {
-                    return Err(error(value_offset, "mapping transform is not finite"));
-                }
-            }
+            crate::wire::read_finite_array::<16, cadmpeg_ir::scalar::FiniteReal>(
+                child,
+                "mapping transform",
+            )?;
             if minor >= 1 {
                 child.u32()?;
             }
@@ -1320,20 +1310,16 @@ fn read_v5_double_vertices(
     archive: ArchiveVersion,
     float_vertices: &[[FiniteBinary32; 3]],
 ) -> Result<Option<Vec<FinitePoint3>>, GeometryError> {
-    let (_, mut reader) = open_long_chunk(
+    let (chunk, mut reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "V5 mesh double-precision userdata is not anonymous",
     )?;
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::undecoded(
-            version_offset,
+            chunk.body().start,
             "unsupported V5 mesh double-precision userdata version",
         ));
     }
@@ -1377,12 +1363,11 @@ fn read_v4v5_ngon_userdata(
     vertex_count: usize,
     face_count: usize,
 ) -> Result<Option<usize>, GeometryError> {
-    let chunk = long_chunk_at(
+    let (chunk, mut reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "V4/V5 mesh n-gon userdata is not anonymous",
     )?;
     if matches!(
@@ -1391,13 +1376,9 @@ fn read_v4v5_ngon_userdata(
     ) {
         return Ok(None);
     }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::unsupported(
-            version_offset,
+            chunk.body().start,
             "unsupported V4/V5 mesh n-gon userdata version",
         ));
     }

@@ -528,10 +528,10 @@ fn decode_dot(
             "text-dot version is unsupported",
         ));
     }
-    let raw_center = [reader.f64()?, reader.f64()?, reader.f64()?];
     let mut center = [FiniteReal::ZERO; 3];
-    for (target, value) in center.iter_mut().zip(raw_center) {
-        *target = scaled_framing_coordinate(value, scale, range.start, "text-dot center")?;
+    for target in &mut center {
+        let offset = reader.position();
+        *target = scaled_framing_coordinate(reader.f64()?, scale, offset, "text-dot center")?;
     }
     let height_points = reader.i32()?;
     let primary_text = utf16_retained(ctx, &mut reader, "Rhino text dot primary text")?;
@@ -1573,23 +1573,15 @@ mod tests {
 
     #[test]
     fn legacy_leader_reuses_dimension_annotation_grammar() {
-        let mut common = 7_i32.to_le_bytes().to_vec();
-        common.extend(2_i32.to_le_bytes());
-        common.extend(plane());
-        common.extend(2_i32.to_le_bytes());
-        for value in [1.0_f64, 2.0, 4.0, 8.0] {
-            common.extend(value.to_le_bytes());
+        let inner = crate::test_support::test_dump::LegacyAnnotation {
+            kind: 7,
+            plane: plane(),
+            points: &[[1.0, 2.0], [4.0, 8.0]],
+            text: "leader",
+            user_positioned: 0,
+            style_index: 12,
         }
-        common.extend(utf16_bytes("leader"));
-        common.extend(0_i32.to_le_bytes());
-        common.extend(12_i32.to_le_bytes());
-        common.extend(1.5_f64.to_le_bytes());
-        common.extend(0_i32.to_le_bytes());
-        common.push(1);
-        common.extend(utf16_bytes("formula"));
-        common.extend((-1_i32).to_le_bytes());
-        common.extend(12_i32.to_le_bytes());
-        let inner = anonymous_chunk(ArchiveVersion::V5, 3, &common);
+        .chunk(ArchiveVersion::V5, 2, true, "formula", [-1, 12]);
         let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &inner);
         let value = decode_legacy(&bytes, ArchiveVersion::V8, "valid legacy leader");
         assert_eq!(value.rich_text, "leader");

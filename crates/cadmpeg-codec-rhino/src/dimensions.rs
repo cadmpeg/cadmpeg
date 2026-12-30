@@ -271,25 +271,11 @@ fn text_content(
     let (mut text, next, _version) = anonymous(data, reader.position(), reader.end(), archive)?;
     let rich_text = utf16_retained(ctx, &mut text, "Rhino dimension rich text")?;
     plane(&mut text)?;
-    let rectangle_width = text.f64()?;
-    let rotation_radians = text.f64()?;
-    let (Some(rectangle_width), Some(rotation_radians)) = (
-        FiniteReal::new(rectangle_width),
-        FiniteReal::new(rotation_radians),
-    ) else {
-        return Err(FramingError::structural(
-            field_offset(text.position(), 16),
-            "text layout contains a nonfinite value",
-        ));
-    };
+    let [rectangle_width, rotation_radians] =
+        read_finite_array::<2, FiniteReal>(&mut text, "text layout")?;
     let horizontal_alignment = text.i32()?;
     let vertical_alignment = text.i32()?;
-    if !text.f64()?.is_finite() {
-        return Err(FramingError::structural(
-            field_offset(text.position(), 8),
-            "obsolete text height is not finite",
-        ));
-    }
+    let _obsolete_text_height = crate::wire::read_finite(&mut text, "obsolete text height")?;
     let wrapped = text.bool()?;
     text.skip_remaining()?;
     let skip = next.checked_sub(reader.position()).ok_or_else(|| {
@@ -353,10 +339,13 @@ pub(crate) fn annotation(
                             ctx,
                             data,
                             wrapper.class_data_range,
-                            archive,
-                            writer_version,
+                            crate::presentation::DimensionStyleStamp {
+                                archive,
+                                writer_version,
+                            },
                             scale,
                             wrapper_offset,
+                            warnings,
                         ),
                     )? {
                         Ok(parsed) => style_override = Some(parsed),
@@ -1359,7 +1348,13 @@ pub(crate) fn decode(
     outer.skip_remaining()?;
     let measurement = match &definition {
         Definition::Angular { .. } => definition.measurement(),
-        _ => definition.measurement() * distance_scale.get(),
+        _ => crate::settings::scaled_framing_coordinate(
+            definition.measurement(),
+            MillimeterScale::new(distance_scale),
+            range.start,
+            "dimension measurement",
+        )?
+        .get(),
     };
     if !measurement.is_finite() {
         return Err(FramingError::structural(
@@ -2394,5 +2389,65 @@ pub(crate) mod tests {
                 ..
             } if kink_offsets.map(FiniteReal::get) == [12.5, 5.0]
         ));
+    }
+
+    #[test]
+    fn dimension_style_override_crc_warning_is_preserved() {
+        let mut style_body = Vec::new();
+        style_body.extend([0_u8; 4]);
+        let mut style_wrapper = crate::test_support::test_dump::class_wrapper(
+            ArchiveVersion::V5,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &style_body,
+        );
+        // Corrupt the class wrapper CRC so parse_class_wrapper records an IntegrityFailure warning.
+        let last = style_wrapper.len() - 1;
+        style_wrapper[last] ^= 1;
+        let mut override_body = vec![1_u8];
+        override_body.extend(style_wrapper);
+        let override_chunk = anonymous_chunk(ArchiveVersion::V5, 1, &override_body);
+
+        let mut text = utf16_bytes("<>\n");
+        text.extend(self::plane());
+        text.extend(0.0_f64.to_le_bytes());
+        text.extend(0.0_f64.to_le_bytes());
+        text.extend(0_i32.to_le_bytes());
+        text.extend(0_i32.to_le_bytes());
+        text.extend(1.0_f64.to_le_bytes());
+        text.push(0);
+
+        let mut annotation = anonymous_chunk(ArchiveVersion::V5, 0, &text);
+        annotation.extend([0x11; 16]);
+        annotation.extend(self::plane());
+        annotation.extend(1_i32.to_le_bytes());
+        annotation.extend(override_chunk);
+        annotation.extend(1.0_f64.to_le_bytes());
+        annotation.extend(0.0_f64.to_le_bytes());
+        annotation.push(1);
+
+        let mut common = anonymous_chunk(ArchiveVersion::V5, 4, &annotation);
+        common.extend(utf16_bytes(""));
+        common.extend(0.0_f64.to_le_bytes());
+        common.push(1);
+        common.extend(0.0_f64.to_le_bytes());
+        common.extend(0.0_f64.to_le_bytes());
+        common.extend(0_i32.to_le_bytes());
+        common.extend(0_i32.to_le_bytes());
+        common.extend([0.0_f64; 4].into_iter().flat_map(f64::to_le_bytes));
+        let dim = test_decode(
+            &common,
+            LINEAR,
+            0..common.len(),
+            crate::test_support::millimeter_scale(1.0),
+            ArchiveVersion::V5,
+        )
+        .expect("CRC warning on dimstyle override wrapper should not abort dimension decode");
+        assert!(
+            dim.warnings
+                .iter()
+                .any(|warning| warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+            "expected IntegrityFailure warning from dimstyle override wrapper: {:?}",
+            dim.warnings
+        );
     }
 }

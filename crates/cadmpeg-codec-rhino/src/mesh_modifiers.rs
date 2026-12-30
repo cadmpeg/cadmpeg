@@ -223,6 +223,26 @@ pub(crate) fn parse_attribute_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<MeshModifiers>, FramingError> {
+    for (class, label) in [
+        (DISPLACEMENT_CLASS, "displacement"),
+        (EDGE_SOFTENING_CLASS, "edge-softening"),
+        (THICKENING_CLASS, "thickening"),
+        (CURVE_PIPING_CLASS, "curve-piping"),
+        (SHUT_LINING_CLASS, "shut-lining"),
+    ] {
+        if let Some(note) = crate::class_wrapper::repeated_userdata(
+            descriptors,
+            class,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+            format_args!("mesh modifier {label}"),
+            "first serialized record wins",
+        ) {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                note.message,
+            );
+        }
+    }
     let displacement = parse_modifier(
         ctx,
         bytes,

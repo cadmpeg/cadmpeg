@@ -358,11 +358,10 @@ impl<'a> CompoundIndex<'a> {
         if parameters.len() != components.len() + 1 {
             return Err("the compound states no interval for each component".into());
         }
-        if parameters.windows(2).any(|pair| {
-            cadmpeg_ir::scalar::FiniteVector::new([pair[0], pair[1]])
-                .and_then(|pair| crate::wire::increasing_interval(pair, 0, "interval").ok())
-                .is_none()
-        }) {
+        if parameters
+            .windows(2)
+            .any(|pair| !crate::wire::is_increasing_interval([pair[0], pair[1]]))
+        {
             return Err("the compound's component intervals are out of order".into());
         }
         let (first, last) = (parameters[0], parameters[components.len()]);
@@ -386,10 +385,7 @@ impl<'a> CompoundIndex<'a> {
         for (index, (id, same_sense)) in components.into_iter().enumerate() {
             let [start, end] = [parameters[index], parameters[index + 1]];
             let span = [lo.max(start), hi.min(end)];
-            if cadmpeg_ir::scalar::FiniteVector::new(span)
-                .and_then(|span| crate::wire::increasing_interval(span, 0, "span").ok())
-                .is_none()
-            {
+            if !crate::wire::is_increasing_interval(span) {
                 continue;
             }
             let component = self
@@ -762,9 +758,7 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
     let Ok(interval) = use_interval(use_, pcurve, edge_range).map(increasing) else {
         return false;
     };
-    if cadmpeg_ir::scalar::FiniteVector::new(interval)
-        .and_then(|interval| crate::wire::increasing_interval(interval, 0, "interval").ok())
-        .is_none()
+    if !crate::wire::is_increasing_interval(interval)
         || stated.is_some_and(|stated| stated != interval)
     {
         return false;

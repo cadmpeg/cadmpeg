@@ -221,3 +221,22 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_valid(&result);
 }
+
+#[test]
+fn repeated_gradient_userdata_charges_duplicate_record_resolved() {
+    let archive = ArchiveVersion::V8;
+    let first = gradient_userdata(archive, 1);
+    let second = gradient_userdata(archive, 1);
+    let hatch = hatch_record(archive, &[first, second].concat());
+    let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for repeated GRADIENT_COLOR_DATA: {:?}",
+        result.report().losses
+    );
+    assert_valid(&result);
+}

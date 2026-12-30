@@ -354,11 +354,9 @@ fn v1_count(
     label: &str,
     maximum: usize,
 ) -> Result<usize, CodecError> {
-    let count = reader.i32().map_err(|error| malformed(&error))?;
-    usize::try_from(count)
-        .ok()
-        .filter(|value| *value <= maximum)
-        .ok_or_else(|| CodecError::malformed(format_args!("invalid V1 {label} count {count}")))
+    reader
+        .checked_count(1, maximum)
+        .map_err(|error| CodecError::malformed(format_args!("invalid V1 {label} count: {error}")))
 }
 
 fn v1_string(reader: &mut BoundedReader<'_>, label: &str) -> Result<V1String, CodecError> {
@@ -2071,13 +2069,9 @@ fn v1_units(data: &[u8], chunk: &crate::chunks::Chunk) -> Result<(i32, [f64; 2])
 }
 
 fn legacy_mates(reader: &mut BoundedReader<'_>, label: &str) -> Result<Vec<usize>, CodecError> {
-    let count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
-        .map_err(|_| CodecError::malformed(format_args!("invalid V1 {label} count")))?;
-    if count > reader.remaining() / 2 {
-        return Err(CodecError::malformed(format_args!(
-            "V1 {label} count exceeds the remaining bytes"
-        )));
-    }
+    let count = reader.checked_count(2, usize::MAX).map_err(|error| {
+        CodecError::malformed(format_args!("invalid V1 {label} count: {error}"))
+    })?;
     let mut mates = Vec::new();
     for _ in 0..count {
         mates.push(usize::from(
@@ -2167,6 +2161,7 @@ fn transfer_brep(
         .commit(ir, annotations, ctx)?
         .map_err(CodecError::malformed)?;
     let mut losses = staged.typed_losses;
+    losses.extend(brep.raw().losses.iter().cloned());
     losses.extend(diagnostic_losses(brep.warnings()));
     losses.extend(diagnostic_losses(&staged.warnings));
     Ok(losses)
@@ -2210,9 +2205,10 @@ fn legacy_mesh(
         .ok_or_else(|| CodecError::Malformed("V1 mesh has no compressed geometry".to_string()))?;
     let mut reader = BoundedReader::new(data, geometry.body().start, geometry.body().end)
         .map_err(|error| malformed(&error))?;
-    let point_count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
+    let point_count = reader
+        .checked_count(6, usize::MAX)
         .ok()
-        .filter(|count| *count > 0 && *count <= reader.remaining() / 6)
+        .filter(|count| *count > 0)
         .ok_or_else(|| CodecError::Malformed("invalid V1 mesh point count".to_string()))?;
     let face_count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
         .ok()
@@ -2683,7 +2679,7 @@ pub(crate) fn decode_v1(
             match v1_direct_record(data, &chunk, scale) {
                 Ok(record) => {
                     ctx.charge_entities(1, "Rhino V1 direct record")?;
-                    match transfer_direct(
+                    match crate::loss::admit_non_resource(transfer_direct(
                         expand,
                         &mut ir,
                         &mut annotations,
@@ -2691,13 +2687,12 @@ pub(crate) fn decode_v1(
                         &record,
                         &format!("legacy-direct-{:06}", direct_records.len()),
                         scale,
-                    ) {
+                    ))? {
                         Ok(mut losses) => {
                             direct_losses.append(&mut losses);
                             direct_geometry |=
                                 !matches!(record.payload, V1DirectPayload::Annotation(_));
                         }
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                         Err(error) => {
                             direct_losses.push(RhinoLossCode::ObjectFamilyNotTransferred.note(
                                 format_args!(
@@ -2772,11 +2767,12 @@ pub(crate) fn decode_v1(
                         let can_join = segments.iter().all(|segment| !segment.periodic())
                             && contiguous.iter().all(|meeting| *meeting);
                         let joined = if can_join {
-                            match legacy_curve(data, chunk.body().clone(), scale) {
-                                Ok(joined) => Some(joined),
-                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                                Err(_) => None,
-                            }
+                            crate::loss::admit_non_resource(legacy_curve(
+                                data,
+                                chunk.body().clone(),
+                                scale,
+                            ))?
+                            .ok()
                         } else {
                             None
                         };
@@ -4253,6 +4249,74 @@ mod tests {
             "{:?}",
             validated.raw().losses
         );
+    }
+
+    #[test]
+    fn v1_preclass_brep_transfer_reports_dropped_face_and_remaps_faces() {
+        let brep_chunk = rhinoio_square_brep();
+        let parsed = chunk_at(&brep_chunk, 0, brep_chunk.len(), ArchiveVersion::V1, false)
+            .expect("preclass chunk");
+        let mut brep = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
+        // Put a dropped face before the kept face, plus a stale loop pointing to it.
+        let mut kept = brep.faces.pop().expect("square face");
+        kept.index = 5;
+        for boundary in &mut brep.loops {
+            boundary.face_index = 5;
+        }
+        brep.faces.push(super::V1BrepFace {
+            index: 0,
+            loop_indices: Vec::new(),
+            surface_index: 0,
+            reversed: false,
+        });
+        brep.faces.push(kept);
+        brep.loops.push(super::V1BrepLoop {
+            index: 99,
+            trim_indices: Vec::new(),
+            loop_type: 1,
+            face_index: 0,
+        });
+        let validated = super::preclass::brep(&brep, &parsed, super::MillimeterScale::IDENTITY)
+            .expect("valid brep");
+        assert_eq!(validated.raw().faces.len(), 1);
+        assert_eq!(validated.raw().loops.len(), 1);
+        assert_eq!(validated.raw().loops[0].face, 0);
+
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::desktop();
+        let (ctx, root) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&brep_chunk, &arena, &policy)
+                .expect("ctx");
+        let mut ir = CadIr::default();
+        let mut annotations = cadmpeg_ir::Annotations::default();
+        let record = UnknownId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "legacy", "brep"),
+            cadmpeg_ir::identity_key!("0"),
+        );
+        let losses = super::transfer_brep(
+            crate::mesh::MeshExpand::new(&ctx, root),
+            &mut ir,
+            &mut annotations,
+            &validated,
+            "v1-preclass-brep",
+            &record,
+        )
+        .expect("transfer brep");
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == RhinoLossCode::TopologyBrepFallback.kind()),
+            "transfer_brep must forward preclass brep losses: {losses:?}"
+        );
+        // Out-of-order face indices with no drop must also remap loops.
+        let mut reordered = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse brep");
+        reordered.faces[0].index = 1;
+        reordered.loops[0].face_index = 1;
+        let validated_reordered =
+            super::preclass::brep(&reordered, &parsed, super::MillimeterScale::IDENTITY)
+                .expect("valid reordered brep");
+        assert_eq!(validated_reordered.raw().faces[0].index, 0);
+        assert_eq!(validated_reordered.raw().loops[0].face, 0);
     }
 
     #[test]

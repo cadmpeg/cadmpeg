@@ -144,13 +144,11 @@ fn shown(
                     text: Some(V2Text {
                         face_name: text.face_name.text.clone(),
                         font_weight: text.face_weight,
-                        text_height: scaled_coordinate(text.height.get(), scale).map_err(
-                            |unscaled| {
-                                unscaled.charge(FramingError::structural(
-                                    offset,
-                                    "scaled V1 text height is invalid",
-                                ))
-                            },
+                        text_height: crate::settings::scaled_framing_coordinate(
+                            text.height.get(),
+                            scale,
+                            offset,
+                            "V1 text height",
                         )?,
                     }),
                 },

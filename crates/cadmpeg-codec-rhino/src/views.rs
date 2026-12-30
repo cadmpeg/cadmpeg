@@ -772,23 +772,10 @@ fn parse_attributes(
         ));
     }
     let view_type = reader.i32()?;
-    let width = reader.f64()?;
-    let height = reader.f64()?;
-    let [Some(width), Some(height)] = [width, height].map(FiniteReal::new) else {
-        return Err(FramingError::structural(
-            reader_back(&reader, 16)?,
-            "view page size is not finite",
-        ));
-    };
+    let [width, height] =
+        crate::wire::read_finite_array::<2, FiniteReal>(&mut reader, "view page size")?;
     let _obsolete_parent = uuid(&mut reader)?;
-    for _ in 0..6 {
-        if !reader.f64()?.is_finite() {
-            return Err(FramingError::structural(
-                reader_back(&reader, 8)?,
-                "view bounds are not finite",
-            ));
-        }
-    }
+    let _bounds = crate::wire::read_finite_array::<6, FiniteReal>(&mut reader, "view bounds")?;
     let display = if version[1] >= 2 {
         let id = uuid(&mut reader)?;
         (!id.is_nil()).then(|| format!("{id}"))

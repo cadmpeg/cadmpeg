@@ -307,22 +307,26 @@ fn read_clipping_plane_surface(
         ANONYMOUS,
         "invalid clipping-plane carrier chunk",
     )?;
-    let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
-    plane_reader.skip_remaining()?;
-    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
-    payload.advance_past(&plane_chunk)?;
+    let plane_geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut payload,
+        &plane_chunk,
+        &plane_reader,
+        &[],
+        "clipping-plane carrier",
+        warnings,
+    )?;
     let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
-    payload.skip_remaining()?;
-    warn_checksum(
-        data,
+    crate::chunks::finish_anonymous_direct_chunk(
+        reader,
         &outer,
+        &payload,
         &[plane_chunk.range(), clipping_plane_range],
         "clipping-plane surface",
         warnings,
     )?;
-    reader.advance_past(&outer)?;
     Ok(DecodedSurface::Typed {
-        geometry,
+        geometry: plane_geometry,
         derived: scale != MillimeterScale::IDENTITY,
     })
 }
@@ -380,15 +384,14 @@ fn read_clipping_plane(
     if minor >= 5 {
         read_clipping_participation(&mut payload)?;
     }
-    payload.skip_remaining()?;
-    warn_checksum(
-        data,
+    crate::chunks::finish_anonymous_direct_chunk(
+        reader,
         &chunk,
+        &payload,
         uuid_list_range.as_slice(),
         "clipping plane",
         warnings,
     )?;
-    reader.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 
@@ -469,9 +472,10 @@ fn read_revolution(
         ));
     }
     let parameter_interval = if major >= 2 {
+        let param_offset = reader.position();
         increasing_interval(
             interval(reader)?.0,
-            reader.position(),
+            param_offset,
             "revolution parameter interval",
         )?
         .get()

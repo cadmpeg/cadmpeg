@@ -457,8 +457,8 @@ impl From<CodecError> for PatternTransferError {
 
 fn pattern_unless_limit(error: PatternTransferError) -> Result<PatternTransferError, CodecError> {
     match error {
-        PatternTransferError::Framing(FramingError::Resource(limit)) => {
-            Err(CodecError::ResourceLimit(limit))
+        PatternTransferError::Framing(error) => {
+            error.unless_limit().map(PatternTransferError::Framing)
         }
         other => Ok(other),
     }
@@ -1168,6 +1168,13 @@ fn first_user_string_records(
     )
     .next()
     .map(|value| value.payload_range.clone());
+    losses.extend(crate::class_wrapper::repeated_userdata(
+        class_userdata,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+        format_args!("object at offset {source_offset}"),
+        "first serialized record wins",
+    ));
     let geometry = read_user_string_records(
         ctx,
         data,
@@ -1185,6 +1192,13 @@ fn first_user_string_records(
     )
     .next()
     .map(|value| value.payload_range.clone());
+    losses.extend(crate::class_wrapper::repeated_userdata(
+        attribute_userdata,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+        format_args!("object attributes at offset {source_offset}"),
+        "first serialized record wins",
+    ));
     let mut attributes = read_user_string_records(
         ctx,
         data,
@@ -1838,7 +1852,22 @@ fn parse_light_record_attributes(
             warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
+    let drain_warnings = |losses: &mut Vec<LossNote>, warnings: Diagnostics| {
+        for warning in warnings {
+            push_presentation_loss(
+                losses,
+                warning
+                    .code
+                    .unwrap_or(RhinoLossCode::ObjectDecodeDiagnostic),
+                format_args!(
+                    "light record attributes at offset {}: {}",
+                    record.range.start, warning.message
+                ),
+            );
+        }
+    };
     let Some(attributes) = attributes.as_mut() else {
+        drain_warnings(losses, warnings);
         return Ok(None);
     };
     apply_attribute_userdata(
@@ -1863,18 +1892,7 @@ fn parse_light_record_attributes(
         losses,
     )
     .map_err(FramingError::from)?;
-    for warning in warnings {
-        push_presentation_loss(
-            losses,
-            warning
-                .code
-                .unwrap_or(RhinoLossCode::ObjectDecodeDiagnostic),
-            format_args!(
-                "light record attributes at offset {}: {}",
-                record.range.start, warning.message
-            ),
-        );
-    }
+    drain_warnings(losses, warnings);
     Ok(Some(LightAttributesRecord {
         source_offset: cadmpeg_core::decode::u64_from_index(
             attributes_chunk
@@ -2064,16 +2082,7 @@ fn texture_array(
             "texture array version is unsupported",
         ));
     }
-    let count_offset = values.position();
-    let count = values.i32()?;
-    let count = usize::try_from(count)
-        .map_err(|_| FramingError::structural(count_offset, "negative texture count"))?;
-    if count > 1 << 16 {
-        return Err(FramingError::unsupported(
-            count_offset,
-            "texture count exceeds limit",
-        ));
-    }
+    let count = values.checked_count(1, 1 << 16)?;
     let mut textures = Vec::new();
     let mut item_ranges = Vec::new();
     for _ in 0..count {
@@ -2861,15 +2870,7 @@ fn parse_hatch_pattern(
             crate::settings::utf16_retained(ctx, &mut reader, "Rhino hatch description")?;
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
         let mut line_reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-        let count_offset = line_reader.position();
-        let count = line_reader.i32()?;
-        let count = usize::try_from(count)
-            .map_err(|_| FramingError::structural(count_offset, "negative hatch-line count"))?;
-        if count > 1 << 16 {
-            return Err(
-                FramingError::unsupported(count_offset, "hatch-line count exceeds limit").into(),
-            );
-        }
+        let count = line_reader.checked_count(1, 1 << 16)?;
         let mut lines = Vec::new();
         let mut line_ranges = Vec::new();
         for _ in 0..count {
@@ -3786,24 +3787,12 @@ pub(crate) fn parse_dimension_style_override(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     range: Range<usize>,
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
+    stamp: DimensionStyleStamp,
     scale: MillimeterScale,
     source_offset: usize,
+    warnings: &mut Diagnostics,
 ) -> Result<DimStyleOverride, FramingError> {
-    let mut warnings = Diagnostics::new();
-    let record = parse_dimension_style(
-        ctx,
-        data,
-        range,
-        DimensionStyleStamp {
-            archive,
-            writer_version,
-        },
-        scale,
-        source_offset,
-        &mut warnings,
-    )?;
+    let record = parse_dimension_style(ctx, data, range, stamp, scale, source_offset, warnings)?;
     let DimensionStyleDetails::Modern { controls, .. } = record.details else {
         return Ok(DimStyleOverride::default());
     };
@@ -3903,25 +3892,13 @@ pub(crate) fn parse_dimension_style_override(
 }
 
 fn xform(reader: &mut BoundedReader<'_>) -> Result<[[FiniteReal; 4]; 4], FramingError> {
-    let offset = reader.position();
-    let mut rows = [[0.0; 4]; 4];
-    for value in rows.iter_mut().flatten() {
-        *value = reader.f64()?;
-    }
-    finite_rows(rows)
-        .ok_or_else(|| FramingError::structural(offset, "texture transform is not finite"))
-}
-
-fn finite_rows(rows: [[f64; 4]; 4]) -> Option<[[FiniteReal; 4]; 4]> {
-    let mut admitted = [[FiniteReal::ZERO; 4]; 4];
-    for (target, value) in admitted
-        .iter_mut()
-        .flatten()
-        .zip(rows.into_iter().flatten())
-    {
-        *target = FiniteReal::new(value)?;
-    }
-    Some(admitted)
+    let flat = read_finite_array::<16, FiniteReal>(reader, "texture transform")?;
+    Ok([
+        [flat[0], flat[1], flat[2], flat[3]],
+        [flat[4], flat[5], flat[6], flat[7]],
+        [flat[8], flat[9], flat[10], flat[11]],
+        [flat[12], flat[13], flat[14], flat[15]],
+    ])
 }
 
 fn parse_embedded_image(
@@ -4253,10 +4230,11 @@ fn parse_texture_mapping(
     reader.advance_past(&object)?;
     let texture_space = if version.1 >= 1 { reader.u32()? } else { 0 };
     let capped = version.1 >= 1 && reader.bool()?;
-    reader.skip_remaining()?;
-    warn_checksum(
-        data,
+    let mut parent = BoundedReader::new(data, range.start, range.end)?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut parent,
         &chunk,
+        &reader,
         std::slice::from_ref(&object.range()),
         "texture mapping",
         warnings,
@@ -4765,6 +4743,16 @@ pub(crate) fn install(
                     state_in(&mut failure),
                 )? {
                     let mut material_requires_opaque = false;
+                    if rdk_material_records(&userdata).nth(1).is_some() {
+                        push_presentation_loss(
+                            &mut losses,
+                            RhinoLossCode::DuplicateRecordResolved,
+                            format_args!(
+                                "material record at offset {} has duplicate RDK userdata; last valid record wins",
+                                record.range.start
+                            ),
+                        );
+                    }
                     let legacy_rdk_instance_id =
                         legacy_rdk_material_instance_id(ctx, scan.data, &userdata)?;
                     if rdk_material_userdata_requires_opaque(ctx, scan.data, &userdata)? {

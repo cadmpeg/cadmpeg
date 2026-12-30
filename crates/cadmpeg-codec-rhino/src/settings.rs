@@ -151,14 +151,12 @@ impl Plane {
         let origin = self.origin.get();
         let mut scaled = [FiniteReal::ZERO; 3];
         for index in 0..3 {
-            scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(offset, origin_refusal))
-            })?;
+            scaled[index] =
+                scaled_framing_coordinate(origin[index], scale, offset, origin_refusal)?;
         }
         self.origin = CoordinateLane::Admitted(scaled.into());
-        let constant = scaled_coordinate(self.equation[3], scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(offset, equation_refusal))
-        })?;
+        let constant =
+            scaled_framing_coordinate(self.equation[3], scale, offset, equation_refusal)?;
         self.equation = self.equation.with_fourth(constant);
         Ok(self)
     }
@@ -1053,16 +1051,15 @@ fn parse_layer_extensions(
     let mut entry_ranges = Vec::new();
 
     for _ in 0..count {
-        let entry = crate::chunks::anonymous_chunk(
-            &outer_reader,
+        let (entry, mut entry_reader, (entry_major, entry_minor)) = open_versioned_anonymous(
+            data,
+            outer_reader.position(),
+            outer_reader.end(),
             archive,
             "layer extensions entry is not a long anonymous chunk",
         )?;
         warn_checksum(data, &entry, &[], "layer extensions entry", warnings)?;
         entry_ranges.push(entry.range());
-        let mut entry_reader = BoundedReader::new(data, entry.body().start, entry.body().end)?;
-        let entry_major = entry_reader.i32()?;
-        let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
             return Err(FramingError::unsupported(
                 entry.body().start,

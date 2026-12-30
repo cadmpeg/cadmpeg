@@ -544,3 +544,34 @@ fn v1_view_drops_only_bad_target_child_and_keeps_name_and_plane() {
         "bad VIEW child must be reported"
     );
 }
+
+#[test]
+fn v1_layer_and_spotlight_drop_only_bad_child_and_keep_siblings() {
+    let bad_layer = parent(
+        LAYER,
+        &[
+            chunk(LAYER_NAME, &v1_string("kept-layer")),
+            chunk(LAYER_STATE, &[]),
+        ],
+    );
+    let mut spot_body = v1_plane();
+    spot_body.extend(f64s(&[1.0, 2.0, 0.5]));
+    let bad_spotlight = parent(
+        SPOTLIGHT,
+        &[
+            spot_body,
+            chunk(NAME, &v1_string("kept-spot")),
+            chunk(LAYER_REFERENCE, &[]),
+        ],
+    );
+    let result = decoded(&[bad_layer, bad_spotlight]);
+    let recs = payloads(&result);
+    assert_eq!(recs.len(), 2, "layer and spotlight must survive: {recs:?}");
+    assert_eq!(recs[0]["fields"]["name"]["text"], "kept-layer");
+    assert_eq!(recs[1]["fields"]["name"]["text"], "kept-spot");
+    assert!(
+        result.report().losses.len() >= 2,
+        "expected dropped-child losses for layer and spotlight: {:?}",
+        result.report().losses
+    );
+}
