@@ -332,7 +332,7 @@ fn skip_trivia(bytes: &[u8], at: &mut usize) -> bool {
         }
         if *at >= bytes.len() {
             return false;
-        };
+        }
         if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, *at, bytes.len(), false)
         {
             let Ok(next) = comment else {

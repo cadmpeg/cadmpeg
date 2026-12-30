@@ -742,14 +742,14 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SolidCraft",
             "omits appearance metadata fields that the format does not hold",
-            reduced_appearances.into_iter(),
+            reduced_appearances,
         ),
     );
     losses.extend(
         cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SolidCraft",
             "does not represent appearance binding precedence",
-            precedence_bindings.into_iter(),
+            precedence_bindings,
         ),
     );
     let coverage = if !complete {
