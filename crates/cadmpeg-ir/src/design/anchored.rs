@@ -11,16 +11,17 @@ use super::selection::Anchor;
 /// # Errors
 ///
 /// Returns the error from `is_stateless`.
-pub fn walk_back_stateless<T, R, E>(
+pub fn walk_back_stateless<C, T, R, E>(
+    ctx: &mut C,
     items: impl DoubleEndedIterator<Item = T>,
-    mut visit: impl FnMut(&T) -> Option<R>,
-    mut is_stateless: impl FnMut(&T) -> Result<bool, E>,
+    mut visit: impl FnMut(&mut C, &T) -> Option<R>,
+    mut is_stateless: impl FnMut(&mut C, &T) -> Result<bool, E>,
 ) -> Result<Option<R>, E> {
     for item in items.rev() {
-        if let Some(found) = visit(&item) {
+        if let Some(found) = visit(ctx, &item) {
             return Ok(Some(found));
         }
-        if !is_stateless(&item)? {
+        if !is_stateless(ctx, &item)? {
             return Ok(None);
         }
     }

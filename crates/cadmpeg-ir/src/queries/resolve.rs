@@ -460,14 +460,15 @@ impl CadIr {
     ) -> Result<Option<&'f FeatureId>, EditError> {
         let mut found = None;
         crate::design::anchored::walk_back_stateless(
+            &mut found,
             features,
-            |_| None::<()>,
-            |feature| {
+            |_, _| None::<()>,
+            |found, feature| {
                 let stateless = self.is_stateless(feature, configuration)?;
                 if !stateless {
-                    found = Some(*feature);
+                    **found = Some(*feature);
                 }
-                Ok(stateless)
+                Ok::<_, EditError>(stateless)
             },
         )?;
         Ok(found)
