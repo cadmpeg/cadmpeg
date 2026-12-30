@@ -47,7 +47,7 @@ pub(crate) struct LinkedFacePayload(
 cadmpeg_core::validated_field!(
     deserialize_payload,
     NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
-    |bytes: NativeBytes<Vec<u8>>| read(&bytes).map(|_| bytes),
+    |bytes: NativeBytes<Vec<u8>>| read(&bytes).is_some().then_some(bytes),
     "linked_face_payload: invalid named cache prefix in bounded payload"
 );
 impl LinkedFacePayload {

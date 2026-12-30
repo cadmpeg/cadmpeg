@@ -88,7 +88,7 @@ pub(super) fn unite(native: &mut F3dNative) -> Result<(), CodecError> {
     }
     for row in &mut native.sketch_texts {
         let mut stored = row.raw_bytes.to_vec();
-        if row.class_tag.len() == 3
+        if row.class_tag.as_bytes().len() == 3
             && cadmpeg_core::bytes::overwrite(&mut stored, 4, row.class_tag.as_bytes()).is_ok()
         {
             row.raw_bytes = stored.into();
