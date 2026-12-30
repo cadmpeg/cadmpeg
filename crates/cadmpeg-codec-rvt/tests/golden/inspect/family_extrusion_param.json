@@ -1,0 +1,159 @@
+{
+  "container_kind": "cfb",
+  "entries": [
+    {
+      "attributes": {
+        "directory_id": "1"
+      },
+      "kind": "storage",
+      "name": "Global",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "2",
+        "start_sector": "0"
+      },
+      "kind": "stored",
+      "name": "Global/History",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 71
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "3",
+        "start_sector": "2"
+      },
+      "kind": "stored",
+      "name": "Global/ElemTable",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 93
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "4",
+        "start_sector": "4"
+      },
+      "kind": "stored",
+      "name": "Global/DocumentIncrementTable",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 56
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "5"
+      },
+      "kind": "storage",
+      "name": "Formats",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "6",
+        "start_sector": "5"
+      },
+      "kind": "stored",
+      "name": "Formats/Latest",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 1333
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "7",
+        "start_sector": "26"
+      },
+      "kind": "stored",
+      "name": "PartAtom",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 516
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "8"
+      },
+      "kind": "storage",
+      "name": "Partitions",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "9",
+        "start_sector": "35"
+      },
+      "kind": "stored",
+      "name": "Partitions/0",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 778
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "10",
+        "start_sector": "48"
+      },
+      "kind": "stored",
+      "name": "BasicFileInfo",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 919
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "11",
+        "start_sector": "63"
+      },
+      "kind": "stored",
+      "name": "RevitPreview4.0",
+      "role": "preview-image",
+      "size": {
+        "kind": "exact",
+        "size": 120
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "basic_file_info_version": "14",
+          "format_version": "2024"
+        },
+        "dialect": "rvt:family"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}
