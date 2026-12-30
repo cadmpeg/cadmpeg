@@ -3860,6 +3860,36 @@ fn emit_support_slot(
                 cache: None,
             }
         }
+        SupportSlot::Extrusion(extrusion) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_extrusion_surface(
+                out,
+                format,
+                construction_key,
+                ExtrusionParts {
+                    directrix: extrusion.directrix,
+                    parameter_interval: extrusion.parameter_interval,
+                    direction: extrusion.direction,
+                    native_position: extrusion.native_position,
+                    revision_form: Some(extrusion.revision_form),
+                },
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
     };
     Some(push_surface(out, id, geometry))
 }

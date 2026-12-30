@@ -116,3 +116,21 @@ fn a_map_blocked_relation_with_an_unresolved_operand_stays_refused() {
     )
     .is_none());
 }
+
+#[test]
+fn a_sketch_with_a_missing_member_keeps_its_read_entities_open() {
+    let (mut inventory, _) = closed_square_inventory();
+    inventory.sketches[0].edit(|payload| {
+        let (marker, metadata, mut references) = payload.entities.clone().into_parts();
+        references.push(PmDcReference::from_packed(999));
+        payload.entities =
+            PmDcReferenceList::new(marker, metadata, references).expect("extended entity list");
+    });
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("projection context");
+    let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+    assert_eq!(projected.unresolved_sketches, 1);
+    assert!(projected.reads.entities.is_empty());
+    assert_eq!(projected.reads.open_entities.len(), 8);
+}
