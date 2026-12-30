@@ -570,7 +570,8 @@ fn relation_display_parameter_value(
                 ParameterValue::Length(millimetres),
                 Some(DimensionDisplay::Diameter),
                 format!(
-                    "<MOD-DIAM>{}",
+                    "{}{}",
+                    crate::equation::Mark::Diameter.tokens()[0],
                     crate::history::literals::format_length_mm(millimetres)
                 ),
             )
@@ -727,7 +728,8 @@ pub(crate) fn type_display_relation_parameters(
                         })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {
@@ -751,7 +753,8 @@ pub(crate) fn type_display_relation_parameters(
                     })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {

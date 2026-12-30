@@ -129,11 +129,8 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
-        let children = match owner.properties.get("DissectableChildren") {
-            Some(children) => children
-                .split(',')
-                .filter_map(|source| source.trim().parse().ok())
-                .collect(),
+        let children = match owner.dissectable_children() {
+            Some(children) => children.filter_map(|source| source.parse().ok()).collect(),
             None => self.walked_children(owner),
         };
         children

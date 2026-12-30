@@ -386,6 +386,13 @@ impl Feature {
         self.object_identity().and_then(FeatureSource::value)
     }
 
+    /// The entries of the comma-separated `DissectableChildren` list, trimmed.
+    /// `None` where the feature states no list.
+    pub(crate) fn dissectable_children(&self) -> Option<impl Iterator<Item = &str>> {
+        let list = self.properties.get("DissectableChildren")?;
+        Some(list.split(',').map(str::trim))
+    }
+
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
         keys.iter().any(|key| self.properties.contains_key(*key))
     }

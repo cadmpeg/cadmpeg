@@ -224,11 +224,9 @@ impl Lookup<'_> {
         }
         match sole(
             feature
-                .properties
-                .get("DissectableChildren")
+                .dissectable_children()
                 .into_iter()
-                .flat_map(|children| children.split(','))
-                .map(str::trim)
+                .flatten()
                 .filter(|source| !source.is_empty()),
         ) {
             Some(source) => self.record(source),

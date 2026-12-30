@@ -2,6 +2,7 @@
 //! Semantic dimension records stored in `PMISemanticDataDB`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::equation::Mark;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
@@ -202,7 +203,7 @@ fn dimension_expression(
     Some(match subtype {
         PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate => format!("{millimetres}mm"),
         PmiDimensionSubtype::Angle => record.value.get().to_string(),
-        PmiDimensionSubtype::Diameter => format!("<MOD-DIAM>{millimetres}mm"),
+        PmiDimensionSubtype::Diameter => format!("{}{millimetres}mm", Mark::Diameter.tokens()[0]),
         PmiDimensionSubtype::Radial => format!("R{millimetres}mm"),
         PmiDimensionSubtype::Count => exact_count(record.value.get())?.to_string(),
         PmiDimensionSubtype::Native(_) => return None,
