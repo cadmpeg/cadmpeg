@@ -596,7 +596,7 @@ fn hex_type(text: &str) -> Option<[u8; 16]> {
 }
 
 fn slot(source: &PmDcPatternFeature, slot: usize) -> Option<crate::pmdc::PmDcReference> {
-    source.property_slots.get(slot).copied()
+    super::slot_reference(source, slot)
 }
 
 fn property_at<'a>(
@@ -604,11 +604,7 @@ fn property_at<'a>(
     slot_number: usize,
     index: &'a ProjectionIndex<'a>,
 ) -> Option<&'a PmDcFeatureProperty> {
-    resolve_property(
-        source.identity.segment_token.as_str(),
-        slot(source, slot_number)?.index(),
-        index,
-    )
+    index.slot_property(source, slot_number)
 }
 
 fn bool_at(
@@ -616,10 +612,7 @@ fn bool_at(
     slot_number: usize,
     index: &ProjectionIndex<'_>,
 ) -> Option<bool> {
-    match property_at(source, slot_number, index)?.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
+    index.slot_boolean(source, slot_number)
 }
 
 fn count_at(
