@@ -4271,6 +4271,26 @@ mod route_tests {
         )
     }
 
+    fn boundary_curve(
+        surface: &SurfaceGeometry,
+        native: &E5Pcurve,
+        pcurve: &PcurveGeometry,
+        range: [f64; 2],
+        ends: [Point3; 2],
+    ) -> Option<(CurveGeometry, [f64; 2])> {
+        crate::test_support::with_service_context(|ctx| {
+            e5_boundary_curve(
+                ctx,
+                &fixture_carrier(surface, finite_pair([1.0, 1.0])),
+                native,
+                pcurve,
+                (range, ends),
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("build the E5 boundary curve")
+    }
+
     fn fixture_carrier(
         geometry: &SurfaceGeometry,
         uv_scale: [cadmpeg_ir::scalar::FiniteReal; 2],
@@ -5150,20 +5170,13 @@ mod route_tests {
                 direction: finite_pair([1.0, 0.0]),
             },
         };
-        let (curve, range) = crate::test_support::with_service_context(|ctx| {
-            e5_boundary_curve(
-                ctx,
-                &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-                &native,
-                &pcurve,
-                (
-                    [0.0, std::f64::consts::FRAC_PI_2],
-                    [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
-                ),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("build the E5 boundary curve")
+        let (curve, range) = boundary_curve(
+            &surface,
+            &native,
+            &pcurve,
+            [0.0, std::f64::consts::FRAC_PI_2],
+            [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
+        )
         .expect("cylinder boundary circle");
         assert!(
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))
@@ -5203,17 +5216,13 @@ mod route_tests {
                     direction: finite_pair([direction.u, 0.0]),
                 },
             };
-            crate::test_support::with_service_context(|ctx| {
-                e5_boundary_curve(
-                    ctx,
-                    &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-                    &native,
-                    &PcurveGeometry::Line(line.expect("chart line")),
-                    ([0.0, turn.abs()], [Point3::new(2.0, 0.0, 3.0), end]),
-                    &mut crate::nurbs::LaneRefusals::new(),
-                )
-            })
-            .expect("no limit")
+            boundary_curve(
+                &surface,
+                &native,
+                &PcurveGeometry::Line(line.expect("chart line")),
+                [0.0, turn.abs()],
+                [Point3::new(2.0, 0.0, 3.0), end],
+            )
         };
         for (turn, end) in [
             (TAU, Point3::new(2.0, 0.0, 3.0)),
@@ -5270,17 +5279,13 @@ mod route_tests {
                 },
             };
             let start = Point3::new(2.0, 0.0, 0.0);
-            let (curve, range) = crate::test_support::with_service_context(|ctx| {
-                e5_boundary_curve(
-                    ctx,
-                    &fixture_carrier(&SurfaceGeometry::Solved(surface), finite_pair([1.0, 1.0])),
-                    &native,
-                    &pcurve,
-                    ([0.0, 3.0], [start, end]),
-                    &mut crate::nurbs::LaneRefusals::new(),
-                )
-            })
-            .expect("build the E5 boundary curve")
+            let (curve, range) = boundary_curve(
+                &SurfaceGeometry::Solved(surface),
+                &native,
+                &pcurve,
+                [0.0, 3.0],
+                [start, end],
+            )
             .expect("near-isoparametric ruling");
             let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = curve else {
                 panic!("line boundary: {curve:?}");
@@ -5314,23 +5319,16 @@ mod route_tests {
                 direction: finite_pair([direction, 0.0]),
             },
         };
-        let (curve, _) = crate::test_support::with_service_context(|ctx| {
-            e5_boundary_curve(
-                ctx,
-                &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-                &native,
-                &pcurve,
-                (
-                    [0.0, direction * parameter_end],
-                    [
-                        Point3::new(2.0, 0.0, 3.0),
-                        Point3::new(2.0 * 1.0f64.cos(), 2.0 * 1.0f64.sin(), 3.0),
-                    ],
-                ),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("build the E5 boundary curve")
+        let (curve, _) = boundary_curve(
+            &surface,
+            &native,
+            &pcurve,
+            [0.0, direction * parameter_end],
+            [
+                Point3::new(2.0, 0.0, 3.0),
+                Point3::new(2.0 * 1.0f64.cos(), 2.0 * 1.0f64.sin(), 3.0),
+            ],
+        )
         .expect("cylinder boundary circle");
         assert!(
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
@@ -5347,20 +5345,13 @@ mod route_tests {
             },
         };
         let tiny_endpoint = Point3::new(direction, 0.0, 0.0);
-        let (curve, range) = crate::test_support::with_service_context(|ctx| {
-            e5_boundary_curve(
-                ctx,
-                &fixture_carrier(&plane, finite_pair([1.0, 1.0])),
-                &plane_native,
-                &plane_pcurve,
-                (
-                    [0.0, direction],
-                    [Point3::new(0.0, 0.0, 0.0), tiny_endpoint],
-                ),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("build the E5 boundary curve")
+        let (curve, range) = boundary_curve(
+            &plane,
+            &plane_native,
+            &plane_pcurve,
+            [0.0, direction],
+            [Point3::new(0.0, 0.0, 0.0), tiny_endpoint],
+        )
         .expect("finite nonzero plane line");
         assert!(matches!(
             curve,

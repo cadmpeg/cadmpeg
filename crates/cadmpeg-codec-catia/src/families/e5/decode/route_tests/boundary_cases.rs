@@ -2,35 +2,16 @@
 //! boundary cases tests.
 
 use super::{
-    e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep, equivalent_e5_curve_carriers,
-    finite_pair, fixture_carrier, fixture_pcurve_on_surface, jet_pcurve, positive,
-    quintic_jet_pcurve, rational_pcurve_arc, CurveGeometry, PcurveGeometry, PcurveNurbs, Point2,
-    Point3, SolvedCurveGeometry, SurfaceGeometry, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
+    boundary_curve, e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep,
+    equivalent_e5_curve_carriers, finite_pair, fixture_carrier, fixture_pcurve_on_surface,
+    jet_pcurve, positive, quintic_jet_pcurve, rational_pcurve_arc, CurveGeometry, PcurveGeometry,
+    PcurveNurbs, Point2, Point3, SolvedCurveGeometry, SurfaceGeometry, Vector3,
+    EPS_E5_DECODE_EXACT_GEOMETRY,
 };
 use crate::families::e5::graph::{E5Pcurve, E5PcurveKind};
 use crate::test_support::test_geometry::{
     self, circle_curve, cone_surface, line_curve, line_pcurve, torus_surface,
 };
-
-fn boundary_curve(
-    surface: &SurfaceGeometry,
-    native: &E5Pcurve,
-    pcurve: &PcurveGeometry,
-    range: [f64; 2],
-    ends: [Point3; 2],
-) -> Option<(CurveGeometry, [f64; 2])> {
-    crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(surface, finite_pair([1.0, 1.0])),
-            native,
-            pcurve,
-            (range, ends),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
-}
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_end() {
