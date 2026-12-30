@@ -803,6 +803,72 @@ class PatternFilters(unittest.TestCase):
 
 
 
+class MessageDecisions(unittest.TestCase):
+    def lines(self, body: str) -> list[int]:
+        source = "fn production() {\n" + body + "\n}\n"
+        findings = policy.scan_patterns(policy.ROOT / "source.rs", source)
+        return [item.line for item in findings if item.rule == "message_decision"]
+
+    def test_a_decision_from_the_words_is_rejected(self) -> None:
+        for body in [
+            "losses.retain(|loss| !loss.message.contains(&id));",
+            "losses.retain(|loss| loss.code != code || !names(&loss.message, id));",
+            "losses.retain(|loss| !cleared.contains(&loss.message));",
+            "losses.retain_mut(|loss| self.leaves(&mut loss.message));",
+            "let seen = notes.iter().any(|&at| names(&findings[at].message, id));",
+            "let seen = notes.iter().any(|held| held.message == note.message);",
+            "let seen = text == note.message;",
+            "let count = note.message.split(' ').next()?.parse().ok();",
+            "let listed = loss.message.as_str().strip_prefix(HEAD);",
+            "if names(&report.losses[0].message, id) { keep = false; }",
+            "if first && (second || names(&loss.message, id)) { keep = false; }",
+            "while names(&loss.message, id) { step(); }",
+            "match loss.message.find(':') { Some(_) => keep(), None => drop() }",
+            "if loss.message.starts_with(HEAD) { keep = false; }\nloss.message = text;",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [2])
+
+    def test_one_statement_is_reported_once(self) -> None:
+        self.assertEqual(self.lines("let id = loss\n    .message\n    .split_once(a)?.1.split_once(b)?.0;"), [3])
+
+    def test_a_rewrite_for_display_passes(self) -> None:
+        for body in [
+            "loss.message = match loss.message.strip_prefix(HEAD) {\n"
+            "    Some(rest) => format!(\"{file}/{rest}\"),\n    None => format!(\"{file}\"),\n};",
+            "if let Some((head, _)) = loss.message.rsplit_once(TAIL) {\n"
+            "    loss.message = format!(\"{head}{left}\");\n}",
+            "if let Some(head) = loss.message.strip_suffix(&old).map(str::len) {\n"
+            "    loss.message.truncate(head);\n}",
+            "loss.message = moved(&loss.message, prefix);",
+            "if let Some(text) = moved(&loss.message, prefix) { loss.message = text; }",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_printing_length_and_order_pass(self) -> None:
+        for body in [
+            "writeln!(out, \"{}\", loss.message)?;",
+            "if verbose { print(&loss.message); }",
+            "if let Some(loss) = losses.first() { print(&loss.message); }",
+            "ctx.retain_bytes(size(loss.message.len()), WHERE)?;",
+            "notes.sort_by(|a, b| a.code.cmp(&b.code).then(a.message.cmp(&b.message)));",
+            "let text = losses.iter().map(|loss| loss.message.as_str()).collect();",
+            "let refused = Refusal { message: loss.message };",
+            "let part = outer.message().parse();",
+            "let same = left.message_id == right.message_id;",
+            "// losses.retain(|loss| loss.message.contains(id));",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_a_type_that_reads_its_own_message_and_a_test_pass(self) -> None:
+        self.assertEqual(self.lines("self.message == other"), [])
+        source = "#[cfg(test)]\nmod tests {\n    fn t() { assert!(loss.message.contains(id)); }\n}\n"
+        self.assertEqual(policy.scan_patterns(policy.ROOT / "source.rs", source), [])
+        self.assertFalse(policy.is_production_rs(Path("crates/c/src/records/records_tests/angles.rs")))
+
+
 class CheckoutLocationTests(unittest.TestCase):
     """The directories that hold the checkout do not classify its files."""
 
