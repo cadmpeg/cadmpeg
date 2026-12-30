@@ -322,7 +322,7 @@ pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
     references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> bool {
-    View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
+    is_standard_recipe_reference_frame(prefix)
         && cadmpeg_f3d_native::records::dimensions::reference_lanes(references).len()
             == references.len()
         && references
