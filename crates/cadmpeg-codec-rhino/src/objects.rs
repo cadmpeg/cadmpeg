@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{
-    bounded_count, checksum_note, chunk_at, require_long, require_short_zero, warn_checksum,
-    ArchiveVersion, BoundedReader, Chunk, FramingError,
+    checksum_note, chunk_at, require_long, require_short_zero, warn_checksum, ArchiveVersion,
+    BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, parse_userdata, userdata_records, AttributeUserdata,
@@ -281,11 +281,10 @@ pub(crate) fn parse_user_string_list(
             "user-string list version is unsupported",
         ));
     }
-    let count = reader.i32()?;
-    let count_bytes = bounded_count(&reader, count, 1)?;
+    let count = reader.checked_count(1, 1 << 16)?;
     let mut values = Vec::new();
     let mut entry_ranges = Vec::new();
-    for _ in 0..count_bytes {
+    for _ in 0..count {
         let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
         require_long(&entry, ANONYMOUS)?;
         warn_checksum(bytes, &entry, &[], "user-string entry", warnings)?;
@@ -602,10 +601,9 @@ pub(crate) fn parse_attributes(
         let name = settings::utf16_retained(ctx, &mut reader, "Rhino object name")?;
         let url = settings::utf16_retained(ctx, &mut reader, "Rhino object URL")?;
         let groups = if version.1 >= 1 {
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 4)?;
+            let count = reader.checked_count(4, 1 << 16)?;
             let mut values = Vec::new();
-            for _ in 0..bytes / 4 {
+            for _ in 0..count {
                 values.push(reader.i32()?);
             }
             values
@@ -618,10 +616,9 @@ pub(crate) fn parse_attributes(
             object_mode & 0x0f != HIDDEN_OBJECT_MODE
         };
         let display_materials = if version.1 >= 3 {
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 32)?;
+            let count = reader.checked_count(32, 1 << 16)?;
             let mut values = Vec::new();
-            for _ in 0..bytes / 32 {
+            for _ in 0..count {
                 values.push((uuid(&mut reader)?, uuid(&mut reader)?));
             }
             values
@@ -643,11 +640,10 @@ pub(crate) fn parse_attributes(
         let linetype_index = if version.1 >= 5 { reader.i32()? } else { -1 };
         let (active_space, page_viewport_id, explicit_display_materials) = if version.1 >= 6 {
             let active_space = reader.u8()?;
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 32)?;
+            let count = reader.checked_count(32, 1 << 16)?;
             let mut viewport_id = Uuid::nil();
             let mut values = Vec::new();
-            for _ in 0..bytes / 32 {
+            for _ in 0..count {
                 let (viewport, material) = (uuid(&mut reader)?, uuid(&mut reader)?);
                 if material == PAGE_SPACE_OBJECT {
                     viewport_id = viewport;
@@ -788,10 +784,9 @@ pub(crate) fn parse_attributes(
             AttributeItem::MaterialSource => attributes.material_source = reader.u8()?,
             AttributeItem::LinetypeSource => attributes.linetype_source = reader.u8()?,
             AttributeItem::Groups => {
-                let count = reader.i32()?;
-                let bytes = bounded_count(&reader, count, 4)?;
+                let count = reader.checked_count(4, 1 << 16)?;
                 attributes.groups = Vec::new();
-                for _ in 0..bytes / 4 {
+                for _ in 0..count {
                     attributes.groups.push(reader.i32()?);
                 }
             }
@@ -801,10 +796,9 @@ pub(crate) fn parse_attributes(
             }
             AttributeItem::ViewportId => attributes.viewport_id = uuid(&mut reader)?,
             AttributeItem::DisplayMaterials => {
-                let count = reader.i32()?;
-                let bytes = bounded_count(&reader, count, 32)?;
+                let count = reader.checked_count(32, 1 << 16)?;
                 attributes.display_materials = Vec::new();
-                for _ in 0..bytes / 32 {
+                for _ in 0..count {
                     attributes
                         .display_materials
                         .push((uuid(&mut reader)?, uuid(&mut reader)?));

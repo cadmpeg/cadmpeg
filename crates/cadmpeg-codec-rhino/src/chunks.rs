@@ -450,7 +450,7 @@ bounded_readers!(
     (f64, f64_le, f64, 8),
 );
 
-pub(crate) fn checked_count_bytes(
+fn checked_count_bytes(
     count: i32,
     element_size: usize,
     remaining: usize,
@@ -483,14 +483,6 @@ pub(crate) fn checked_count_bytes(
         return Err(FramingError::OutOfBounds { offset, end, bound });
     }
     Ok(bytes)
-}
-
-pub(crate) fn bounded_count(
-    reader: &crate::chunks::BoundedReader<'_>,
-    count: i32,
-    width: usize,
-) -> Result<usize, FramingError> {
-    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
