@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The straight parameter curve that a writer states for an edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::ResourceLimit;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;

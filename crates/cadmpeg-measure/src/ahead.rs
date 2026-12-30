@@ -20,6 +20,8 @@
 //!
 //! [`ItemBudget::admits`]: crate::budget::ItemBudget::admits
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
@@ -197,6 +199,7 @@ struct Reader<'r, 'env, 'ctx, 'ir, 'm, const N: usize> {
 
 impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
     fn panels(&mut self, splits: usize, a: f64, b: f64) -> Option<usize> {
+        const PANEL_NODE_DIVISOR: usize = 2 * RULE_ORDER.len();
         let schedule = Schedule::now_for(self.expensive_chart);
         if splits < schedule.splits_in_order {
             return None;
@@ -207,11 +210,21 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
         }
         let threads = schedule.idle.checked_add(1)?;
         let nodes = threads.checked_mul(NODES_PER_THREAD)?;
-        (threads > 1).then(|| nodes.div_ceil(2 * RULE_ORDER.len()))
+        if threads <= 1 {
+            return None;
+        }
+        nodes
+            .checked_sub(1_usize)?
+            .checked_div(PANEL_NODE_DIVISOR)?
+            .checked_add(1_usize)
     }
 
     fn evaluate(&mut self, panels: &[[f64; 2]]) {
-        let mut nodes = Vec::with_capacity(panels.len() * 2 * RULE_ORDER.len());
+        const PANEL_NODE_DIVISOR: usize = 2 * RULE_ORDER.len();
+        let mut nodes = panels
+            .len()
+            .checked_mul(PANEL_NODE_DIVISOR)
+            .map_or_else(Vec::new, Vec::with_capacity);
         for &[a, b] in panels {
             let middle = a.midpoint(b);
             if middle <= a || middle >= b {

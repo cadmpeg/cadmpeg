@@ -15,7 +15,7 @@ use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
-use super::read::{selects_together, Read};
+use super::read::{held_entity, unheld_face_edges};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
@@ -1349,12 +1349,17 @@ enum ExpectedKind {
 }
 
 impl ExpectedKind {
-    const fn of_seeds(self, rule: &SelectionRule) -> Self {
-        match rule {
+    fn of_seeds(self, rule: &SelectionRule) -> Self {
+        let of_faces = matches!(
+            rule,
             SelectionRule::Of {
                 kind: NameKind::Edge | NameKind::Body,
-            } => Self::Face,
-            _ => self,
+            }
+        );
+        if of_faces || *rule == unheld_face_edges() {
+            Self::Face
+        } else {
+            self
         }
     }
 }
@@ -1375,35 +1380,10 @@ fn extrude_point_limits(scope: &DesignParameterScope) -> impl Iterator<Item = &D
 
 type OperandKey<'a> = (&'a str, u32, u32);
 
-struct GroupSelected<'a> {
+struct GroupSelected {
     entity: DesignGroupEntity,
     slots: Vec<i64>,
-    witnesses: Vec<Option<&'a Witness>>,
     inferred: bool,
-}
-
-impl GroupSelected<'_> {
-    fn slots_of(&self, picks: &[Picked]) -> Option<Vec<i64>> {
-        if self.slots.len() != picks.len() {
-            return None;
-        }
-        let named = picks
-            .iter()
-            .map(|pick| {
-                let witness = pick.witness.as_ref()?;
-                let mut held = self
-                    .witnesses
-                    .iter()
-                    .zip(&self.slots)
-                    .filter(|(held, _)| **held == Some(witness));
-                match (held.next(), held.next()) {
-                    (Some((_, &slot)), None) => Some(slot),
-                    _ => None,
-                }
-            })
-            .collect::<Option<Vec<_>>>();
-        Some(named.unwrap_or_else(|| self.slots.clone()))
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1567,8 +1547,9 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>>,
-    joint_groups: FastMap<(&'a str, u32), Option<u32>>,
+    /// What each operand group of a scope selects, keyed by `(stream,
+    /// scope_record_index)`.
+    group_selected: FastMap<(&'a str, u32), Vec<GroupSelected>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: FastSet<OperandKey<'a>>,
     member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)>,
@@ -1584,7 +1565,7 @@ impl<'a> OperandSlots<'a> {
         scope_histories: &HashMap<String, String>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
+        let mut bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none() {
@@ -1752,12 +1733,7 @@ impl<'a> OperandSlots<'a> {
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
-        let scopes = unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
-            let stream = native_stream(&scope.id)?;
-            Some(((stream, scope.record_index), scope))
-        }));
-        let mut group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>> = FastMap::default();
-        let mut joint_groups: FastMap<(&'a str, u32), Option<u32>> = FastMap::default();
+        let mut group_selected: FastMap<(&'a str, u32), Vec<GroupSelected>> = FastMap::default();
         let mut member_aliases: FastSet<OperandKey<'a>> = FastSet::default();
         let mut member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)> =
             FastMap::default();
@@ -1768,25 +1744,25 @@ impl<'a> OperandSlots<'a> {
             let Some(stream) = native_stream(&group.id) else {
                 continue;
             };
-            if let Some(first) = group.members().first() {
-                let scope_key = (stream, group.scope_record_index);
-                let scope = scopes.get(&scope_key).copied().flatten();
-                let key = (stream, group.scope_record_index, first.value);
-                group_selected.entry(key).or_insert_with(|| GroupSelected {
+            group_selected
+                .entry((stream, group.scope_record_index))
+                .or_default()
+                .push(GroupSelected {
                     entity: selected.entity,
                     slots: selected.slots.clone(),
-                    witnesses: selected
-                        .slots
-                        .iter()
-                        .map(|&slot| {
-                            Read::input(scope?, selected.state_id, selected.entity, slot)
-                                .map(|held| &held.witness)
-                        })
-                        .collect(),
                     inferred: selected.inferred,
                 });
-                if selects_together(selected) {
-                    cadmpeg_core::decode::insert_unique(&mut joint_groups, scope_key, first.value);
+            // No member slots: the members name a body of several faces. A
+            // body recipe member selects every face of that body, so one
+            // candidate face of the recipe does not state where a limit ends.
+            if selected.member_slots.is_empty() {
+                for member in group.members() {
+                    let key = (stream, group.scope_record_index, member.value);
+                    if let Some(Some(recipe)) = bodies.get_mut(&key) {
+                        if recipe.body.is_some() {
+                            recipe.face = None;
+                        }
+                    }
                 }
             }
             for (ordinal, (member, slot)) in group
@@ -2078,7 +2054,6 @@ impl<'a> OperandSlots<'a> {
             edge_sources,
             vertices,
             group_selected,
-            joint_groups,
             changed_reference_candidates,
             member_aliases,
             member_unresolved,
@@ -3451,7 +3426,7 @@ impl FeatureWalker<'_, '_> {
                     .iter()
                     .flat_map(Members::as_slice)
                     .filter(|pick| {
-                        pick.native.is_none()
+                        (pick.native.is_none() || held_entity(pick).is_some())
                             && pick.resolved.is_none()
                             && pick.context.is_none()
                             && pick.target == (PickTarget::Native { within: None })
@@ -4284,17 +4259,10 @@ impl FeatureWalker<'_, '_> {
         &mut self,
         stored: &[&LiveState],
         path_prefix: &str,
-        first_seed_record: Option<u32>,
         members: &mut Members<Picked, O>,
         expected: ExpectedKind,
     ) {
-        let group = first_seed_record.and_then(|record| {
-            self.slots
-                .group_selected
-                .get(&(self.stream, self.scope_record_index, record))
-        });
         let mut picks = members.as_slice().to_vec();
-        let group = group.and_then(|group| Some((group, group.slots_of(&picks)?)));
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -4313,14 +4281,27 @@ impl FeatureWalker<'_, '_> {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
-                || pick.native.is_some()
             {
                 continue;
             }
-            let Some((group, slots)) = &group else {
+            let Some((entity_kind, slot)) = held_entity(pick) else {
                 continue;
             };
-            let kind = match group.entity {
+            // Any group of the scope can hold the entity. It is inferred where
+            // every one that holds it is.
+            let mut holding = self
+                .slots
+                .group_selected
+                .get(&(self.stream, self.scope_record_index))
+                .into_iter()
+                .flatten()
+                .filter(|group| group.entity == entity_kind && group.slots.contains(&slot))
+                .peekable();
+            if holding.peek().is_none() {
+                continue;
+            }
+            let inferred = holding.all(|group| group.inferred);
+            let kind = match entity_kind {
                 DesignGroupEntity::Face => EntityKind::Face,
                 DesignGroupEntity::Edge => EntityKind::Edge,
             };
@@ -4338,7 +4319,7 @@ impl FeatureWalker<'_, '_> {
             }
             let Some(entity) =
                 self.states
-                    .match_slot(stored, self.prefix, self.brep_source, kind, slots[index])
+                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)
             else {
                 continue;
             };
@@ -4347,7 +4328,7 @@ impl FeatureWalker<'_, '_> {
             new_marks.push(Mark {
                 owner: MarkOwner::Feature(self.feature.clone()),
                 field: format!("{path_prefix}.{index}.resolved"),
-                exactness: if group.inferred {
+                exactness: if inferred {
                     Exactness::Inferred
                 } else {
                     Exactness::Derived
@@ -4422,19 +4403,6 @@ impl FeatureWalker<'_, '_> {
                 excluded,
                 resolved,
             } => {
-                let first_seed_record = match terms.first() {
-                    Some(term) => term
-                        .seeds
-                        .as_slice()
-                        .first()
-                        .and_then(integer_native_record),
-                    None => self
-                        .slots
-                        .joint_groups
-                        .get(&(self.stream, self.scope_record_index))
-                        .copied()
-                        .flatten(),
-                };
                 for (t, term) in terms.iter_mut().enumerate() {
                     self.resolve_members(
                         &stored,
@@ -4457,7 +4425,6 @@ impl FeatureWalker<'_, '_> {
                     self.resolve_together(
                         &stored,
                         &format!("value.{at}.picks.value.resolved"),
-                        first_seed_record,
                         members,
                         expected,
                     );
