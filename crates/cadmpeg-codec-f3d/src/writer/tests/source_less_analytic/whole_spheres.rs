@@ -15,7 +15,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_vertex};
 
-use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::native_fixture::{decode_full, f3d_native};
 use crate::test_support::round_trip;
 
 const RADIUS: f64 = 4.0;
@@ -85,19 +85,16 @@ fn sphere_between_pole_edges(kind: BodyKind) -> CadIr {
 
 #[track_caller]
 fn kind_and_containment(kind: BodyKind) -> (BodyKind, Option<FaceContainment>) {
-    let read = round_trip::write_and_decode(
+    let read = decode_full(&round_trip::write(
         &sphere_between_pole_edges(kind),
         "source-less sphere between pole edges encode",
-        "source-less sphere between pole edges round trip",
-    );
+    ));
     let geometry = &read.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.faces.len(), 1);
     let sidedness = f3d_native(read.ir()).face_sidedness;
-    (
-        geometry.bodies[0].kind,
-        sidedness.first().and_then(|side| side.containment),
-    )
+    assert_eq!(sidedness.len(), 1);
+    (geometry.bodies[0].kind, sidedness[0].containment)
 }
 
 #[test]
