@@ -23,7 +23,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
-use crate::canonical::column::{curve_knot_span, CurveSpanPower};
+use crate::canonical::column::{cubic_degree, curve_knot_span, knots_domain, CurveSpanPower};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
@@ -113,13 +113,10 @@ impl<'curve> CurveInverter<'curve> {
         if self.curve.periodic() {
             return None;
         }
-        let degree = usize::try_from(self.curve.degree()).ok()?;
-        if !(1..=3).contains(&degree) {
-            return None;
-        }
+        let degree = cubic_degree(self.curve.degree())?;
         let knots = self.curve.knots();
         let count = self.curve.pole_count();
-        let (low, high) = (knots.get(degree).copied()?, knots.get(count).copied()?);
+        let (low, high) = knots_domain(knots, degree, count)?;
         if !(low..=high).contains(&t) {
             return None;
         }

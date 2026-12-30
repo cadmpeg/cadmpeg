@@ -909,6 +909,11 @@ pub(in super::super) fn transfer_sketches(
             definition.identity.id(),
             radii,
         );
+        source_carriers.record_resolved_trim_vertex_coordinates(
+            definition.offset,
+            definition.identity.id(),
+            trim_vertex_coordinates,
+        );
         let length_scale_mm = source_carriers.length_scale_mm();
         source_carriers.admit_section(Section {
             id: sketch_id.clone(),

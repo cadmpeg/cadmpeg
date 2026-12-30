@@ -3,8 +3,10 @@
 
 use super::super::occurrence_transfer::{paste_prefix_table, PasteKind};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::feature::derived_base;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use std::sync::OnceLock;
 
 const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
@@ -341,21 +343,209 @@ const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("86133A9B-B604-4283-B9BA-C5D365F72763", "MeshTessellate"),
 ];
 
-pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
-    if let Some((_, family)) = NATIVE_FAMILIES
-        .iter()
-        .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
-    {
-        return Some(DesignFeatureKind::native(family));
+const INVALID_NIBBLE: u8 = 0xFF;
+
+#[rustfmt::skip]
+const HEX_NIBBLE: [u8; 256] = [
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    10, 11, 12, 13, 14, 15,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE,
+    10, 11, 12, 13, 14, 15,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE, INVALID_NIBBLE,
+    INVALID_NIBBLE,
+];
+
+fn parse_uuid_u128(guid: &str) -> Option<u128> {
+    const HEX_POSITIONS: [usize; 32] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 24, 25, 26, 27, 28,
+        29, 30, 31, 32, 33, 34, 35,
+    ];
+    let bytes: &[u8; 36] = guid.as_bytes().try_into().ok()?;
+    if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
+        return None;
     }
-    FAMILIES
-        .iter()
-        .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
-        .map(|(_, kind)| kind.clone())
-        .or_else(|| {
+    let mut value = 0_u128;
+    for pos in HEX_POSITIONS {
+        let nibble = HEX_NIBBLE[usize::from(bytes[pos])];
+        if nibble == INVALID_NIBBLE {
+            return None;
+        }
+        value = value.checked_shl(4)? | u128::from(nibble);
+    }
+    Some(value)
+}
+
+fn guid_table() -> &'static FastMap<u128, DesignFeatureKind> {
+    static TABLE: OnceLock<FastMap<u128, DesignFeatureKind>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = FastMap::default();
+        for &(registered, family) in NATIVE_FAMILIES {
+            if let Some(key) = parse_uuid_u128(registered) {
+                table
+                    .entry(key)
+                    .or_insert_with(|| DesignFeatureKind::native(family));
+            }
+        }
+        for (registered, kind) in FAMILIES {
+            if let Some(key) = parse_uuid_u128(registered) {
+                table.entry(key).or_insert_with(|| kind.clone());
+            }
+        }
+        for (registered, _, kind) in
             cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
-                .iter()
-                .find(|(registered, _, _)| registered.eq_ignore_ascii_case(guid))
-                .map(|(_, _, kind)| kind.clone())
-        })
+        {
+            if let Some(key) = parse_uuid_u128(registered) {
+                table.entry(key).or_insert_with(|| kind.clone());
+            }
+        }
+        table
+    })
+}
+
+pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
+    guid_table().get(&parse_uuid_u128(guid)?).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn linear_from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
+        if let Some((_, family)) = NATIVE_FAMILIES
+            .iter()
+            .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+        {
+            return Some(DesignFeatureKind::native(family));
+        }
+        FAMILIES
+            .iter()
+            .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+            .map(|(_, kind)| kind.clone())
+            .or_else(|| {
+                cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
+                    .iter()
+                    .find(|(registered, _, _)| registered.eq_ignore_ascii_case(guid))
+                    .map(|(_, _, kind)| kind.clone())
+            })
+    }
+
+    fn mixed_case(guid: &str) -> String {
+        guid.chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                if i % 2 == 0 {
+                    ch.to_ascii_lowercase()
+                } else {
+                    ch.to_ascii_uppercase()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn guid_table_matches_linear_scan_exhaustively() {
+        let all = NATIVE_FAMILIES
+            .iter()
+            .map(|(guid, _)| *guid)
+            .chain(FAMILIES.iter().map(|(guid, _)| *guid))
+            .chain(
+                cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
+                    .iter()
+                    .map(|(guid, _, _)| *guid),
+            );
+        for registered in all {
+            assert!(
+                parse_uuid_u128(registered).is_some(),
+                "registered GUID must parse: {registered}"
+            );
+            for variant in [
+                registered.to_ascii_uppercase(),
+                registered.to_ascii_lowercase(),
+                mixed_case(registered),
+            ] {
+                assert_eq!(
+                    from_type_guid(&variant),
+                    linear_from_type_guid(&variant),
+                    "mismatch for {variant}"
+                );
+            }
+        }
+        for invalid in [
+            "",
+            "00000000-0000-0000-0000-000000000000",
+            "EC187027-FF97-48A3-8031-F923807E630",
+            "EC187027-FF97-48A3-8031-F923807E630B0",
+            "EC187027_FF97-48A3-8031-F923807E630B",
+            "EC187027-FF97_48A3-8031-F923807E630B",
+            "EC187027-FF97-48A3_8031-F923807E630B",
+            "EC187027-FF97-48A3-8031_F923807E630B",
+            "EC187027-FF97-48A3-8031-F923807E630G",
+            "éééééééé-éééé-éééé-éééé-éééééé",
+            "EC187027-FF97-48A3-8031-F923807E63é",
+        ] {
+            assert_eq!(
+                from_type_guid(invalid),
+                linear_from_type_guid(invalid),
+                "invalid mismatch for {invalid:?}"
+            );
+        }
+        assert_eq!(parse_uuid_u128("éééééééé-éééé-éééé-éééé-éééééé"), None);
+    }
 }

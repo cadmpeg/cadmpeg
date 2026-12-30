@@ -284,7 +284,11 @@ impl<'ir> Piece<'ir> {
             };
             count = next_count;
         }
-        Ok(self)
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationWorkExhausted,
+            None,
+            "the piece's parameter image could not be unwrapped within the sample cap",
+        ))
     }
 
     fn pcurve_uv(&self, raw: [f64; 2], t: f64) -> [f64; 2] {
@@ -1039,7 +1043,7 @@ impl<'ir> Piece<'ir> {
 
 fn principal_branch(geometry: &PcurveGeometry) -> bool {
     match geometry {
-        PcurveGeometry::PolarHarmonic(_) => true,
+        PcurveGeometry::PolarHarmonic(_) | PcurveGeometry::PolarNurbs { .. } => true,
         PcurveGeometry::Transformed(placed) => principal_branch(placed.basis()),
         PcurveGeometry::Offset(offset) => principal_branch(offset.basis()),
         PcurveGeometry::Trimmed(trimmed) => principal_branch(trimmed.basis()),
