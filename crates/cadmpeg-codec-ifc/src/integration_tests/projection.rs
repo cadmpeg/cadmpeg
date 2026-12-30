@@ -25,7 +25,7 @@ fn decode_ir(bytes: &[u8]) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::
     (ir, losses)
 }
 
-fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
+pub(super) fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
     let roots: Vec<_> = ir
         .model
         .product_definitions

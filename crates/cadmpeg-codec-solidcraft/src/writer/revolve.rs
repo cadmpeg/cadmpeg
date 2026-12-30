@@ -4,8 +4,7 @@
 use super::lower::Lineage;
 use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::design::construction::{InputReference, PostStep};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
@@ -107,13 +106,8 @@ pub(super) fn record(
     let (sketch, sketch_id, profiles) =
         super::extrude::profile(ir, lineage, &revolve.profile, revolve.loops)?;
     let construction = revolve.axis.as_ref().ok_or_else(|| refuse("has no axis"))?;
-    let mut reversed = false;
-    for step in &construction.after {
-        match step {
-            PostStep::Flip(Dimension::Literal(value)) => reversed ^= *value,
-            _ => return Err(refuse("has unsupported axis steps")),
-        }
-    }
+    let mut reversed = super::planes::literal_flip(&construction.after)
+        .ok_or_else(|| refuse("has unsupported axis steps"))?;
     let (axis, axis_origin, axis_dir) = if let [input] = construction.inputs.as_slice() {
         if input.value.is_some() {
             return Err(refuse("has unsupported axis input"));
