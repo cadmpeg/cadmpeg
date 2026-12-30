@@ -159,6 +159,7 @@ pub(super) struct GeometryData {
     pub(super) transformation_operators: BTreeMap<u64, Transform>,
     pub(super) units: UnitScales,
     pub(super) length_unit_record: crate::native::StepLengthUnitRecord,
+    pub(super) locally_refined: Vec<crate::locally_refined::StepLocallyRefinedSplineRecord>,
     pub(super) uncertainties: ContextUncertainties,
     pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
@@ -1270,6 +1271,12 @@ pub(super) fn decode(
             );
         }
     }
+
+    let locally_refined =
+        super::locally_refined::decode_carriers(exchange, &points, ir, &mut typed, &mut losses);
+    invalid_curves.extend(locally_refined.invalid_curves);
+    invalid_surfaces.extend(locally_refined.invalid_surfaces);
+    let locally_refined_records = locally_refined.records;
 
     let mut carrier_index = CarrierIndex::from_ir(ir);
     let mut deferred = DeferredQueue::new(
@@ -2637,6 +2644,7 @@ pub(super) fn decode(
                 transformation_operators,
                 units: unit_scales,
                 length_unit_record,
+                locally_refined: locally_refined_records,
                 uncertainties,
                 unplaced_curve_sets,
             },

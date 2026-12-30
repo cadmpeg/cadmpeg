@@ -16,8 +16,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
-    write_step_member_with_refs, write_step_outcome_overlay, write_step_outcome_overlay_sink,
-    EdgeRecoveryOverlay,
+    write_step_member_with_refs, write_step_outcome_overlay_sink_with_local_splines,
+    write_step_outcome_overlay_with_local_splines, EdgeRecoveryOverlay,
 };
 use crate::loss::StepLossCode;
 use crate::stpx::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
@@ -54,34 +54,43 @@ pub(crate) fn plan(
         }
     };
     let mut bytes = Vec::new();
+    let local_splines = crate::export::locally_refined::load_records(input.ir.native.own(token));
+    let local_spline_losses = crate::export::locally_refined::plan_losses(
+        &local_splines,
+        schema,
+        codec.options.refuse_lossy_local_splines,
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-        let outcome = write_step_outcome_overlay_sink(
+        let outcome = write_step_outcome_overlay_sink_with_local_splines(
             &placed,
             &mut sink,
             schema,
             &codec.options,
             recovered.overlay,
+            &local_splines,
             context,
         )?;
         (outcome, Some(sink.finish()))
     } else {
-        let outcome = write_step_outcome_overlay(
+        let outcome = write_step_outcome_overlay_with_local_splines(
             &placed,
             &mut bytes,
             schema,
             &codec.options,
             recovered.overlay,
+            &local_splines,
             context,
         )?;
         (outcome, None)
     };
     let mut losses = outcome.losses;
     losses.extend(placement_losses);
+    losses.extend(local_spline_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -94,6 +103,13 @@ pub(crate) fn plan(
             crate::native::LENGTH_UNITS_ARENA,
             NativeDisposition::Regenerated,
         );
+        if schema.supports_locally_refined_splines() {
+            native_dispositions.arena(
+                "step",
+                crate::native::LOCALLY_REFINED_SPLINES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
         if let Some(arena) = input
             .ir
             .native
