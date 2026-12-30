@@ -63,6 +63,8 @@ pub(super) struct Out {
     pattern_centers: Vec<FeatureId>,
     /// The structural members.
     members: Vec<FeatureId>,
+    weld_beads: Vec<FeatureId>,
+    gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -703,6 +705,22 @@ impl Out {
                 "{} deforms and freeforms name the faces that they shape; the curves, points and \
                  control values that state the new shape stay in the native records: {}",
                 self.deformations.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.gussets.is_empty() {
+            let features = self.gussets.iter();
+            notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
+                "{} gussets keep the dimensions of their shape as native options: {}",
+                self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.weld_beads.is_empty() {
+            let features = self.weld_beads.iter();
+            notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
+                "{} weld beads keep their face sets, sizes and side words as native options: {}",
+                self.weld_beads.len(),
                 NamedCount::of(features),
             )));
         }

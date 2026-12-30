@@ -319,6 +319,18 @@ impl ExactProfiles {
         parts.get(first..last).unwrap_or_default()
     }
 
+    /// The weld beads in `span` of the lane `lane`, in stream order.
+    pub(crate) fn weld_beads(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        let beads = self.slice(lane, |walk| &walk.weld_beads);
+        let [first, last] =
+            [span.start, span.end].map(|at| beads.partition_point(|bead| bead.0 < at));
+        beads.get(first..last).unwrap_or_default()
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,

@@ -124,6 +124,7 @@ pub(crate) struct Walk {
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// What the walk read of the surface features.
     pub(crate) surfaces: surface_words::WalkedSurfaces,
+    pub(crate) weld_beads: Vec<(usize, Option<references::WalkedBead>)>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -447,6 +448,7 @@ fn finish(
         }
     }
     let reference_lists = references::lists(&r);
+    let weld_beads = references::weld_beads(&r);
     let made_bodies = r.made_bodies.iter();
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
@@ -517,6 +519,7 @@ fn finish(
         thread_values: r.thread_values,
         reference_lists,
         surfaces,
+        weld_beads,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
