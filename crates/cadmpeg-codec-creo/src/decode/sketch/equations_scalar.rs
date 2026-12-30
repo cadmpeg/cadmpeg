@@ -1063,19 +1063,38 @@ fn scalar_equality_values_for_components(
             .or_default()
             .push(row.value);
     }
+    let value_by_variable = lanes_by_variable
+        .into_iter()
+        .map(|(variable, lanes)| {
+            (
+                variable,
+                crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
 
     let mut resolved = BTreeMap::new();
     for component in components {
-        let value = crate::feature::definitions::reconcile_scalar_rows(component.iter().flat_map(
-            |variable| {
-                lanes_by_variable
-                    .get(variable)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-            },
-        ))
-        .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get));
+        let mut has_error = false;
+        let mut values = Vec::new();
+        for variable in component {
+            match value_by_variable.get(variable) {
+                Some(Ok(Some(value))) => {
+                    values.push(crate::feature::definitions::ScalarLane::Value(value.get()));
+                }
+                Some(Ok(None)) | None => {}
+                Some(Err(())) => {
+                    has_error = true;
+                    break;
+                }
+            }
+        }
+        let value = if has_error {
+            Err(())
+        } else {
+            crate::feature::definitions::reconcile_scalar_rows(values.into_iter())
+                .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get))
+        };
         for variable in component.iter().copied() {
             resolved.insert(variable, value);
         }

@@ -587,7 +587,8 @@ fn chord_crossings_keeps_crossing_rounded_just_outside_arc_end() {
 #[test]
 fn segment_circle_crossings_treats_both_sides_of_tangent_within_tolerance_as_touch() {
     let circle = arc_of((0.0, 0.0), 1.0, 0.0, TAU);
-    for y in [1.0 + 1.0e-12, 1.0 - 1.0e-12] {
+    // EPS_CROSSING is 128 * f64::EPSILON (~2.84e-14), so +/-1e-14 lies inside contact.
+    for y in [1.0 + 1.0e-14, 1.0 - 1.0e-14] {
         let found = crossings(&circle, (Point2::new(-2.0, y), Point2::new(2.0, y)));
         assert_eq!(found.len(), 1, "y={y}: {found:?}");
     }

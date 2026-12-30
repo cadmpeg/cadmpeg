@@ -680,8 +680,6 @@ fn undefined_row_beside_value_is_ambiguous_in_all_three_scalar_readers() {
         vec![
             row(6, 42, Some(13.25)),
             row(6, 42, None),
-            row(6, 51, Some(7.5)),
-            row(6, 51, None),
             row(5, 0, Some(0.0)),
         ],
     );

@@ -2923,7 +2923,7 @@ pub(crate) fn decode_stateful_scalar_run(
 pub(crate) fn pcurve_chart_coordinate(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     match *body.get(cursor)? {
         0x41 => ieee8(body, cursor, 0xbf),
-        head @ (0x58 | 0x59 | 0x5a) => ieee7_dict(body, cursor, dict_head(head)?),
+        head @ 0x58..=0x5a => ieee7_dict(body, cursor, dict_head(head)?),
         _ => None,
     }
 }

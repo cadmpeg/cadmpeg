@@ -3472,25 +3472,23 @@ pub(crate) fn resolve_trim_vertex_segment_id(
 }
 
 pub(crate) fn unique_common_point<'a>(
-    incident: impl IntoIterator<Item = &'a FeatureSegment> + Clone,
+    incident: impl IntoIterator<Item = &'a FeatureSegment>,
 ) -> Option<u32> {
-    let mut iter = incident.clone().into_iter();
+    let mut iter = incident.into_iter();
     let first = iter.next()?;
-    let mut common = None;
-    for point_id in first.point_ids() {
-        if incident
-            .clone()
-            .into_iter()
-            .all(|segment| segment.point_ids().contains(&point_id))
-            && common != Some(point_id)
-        {
-            if common.is_some() {
-                return None;
+    let [first_a, first_b] = first.point_ids();
+    let mut candidates = [Some(first_a), (first_b != first_a).then_some(first_b)];
+    for segment in iter {
+        let points = segment.point_ids();
+        for slot in &mut candidates {
+            if let Some(point_id) = *slot {
+                if !points.contains(&point_id) {
+                    *slot = None;
+                }
             }
-            common = Some(point_id);
         }
     }
-    common
+    cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
 }
 
 #[derive(Clone, Copy)]
@@ -5675,17 +5673,18 @@ fn named_saved_entity_close(
     search_start: usize,
     named_end: usize,
 ) -> Option<(usize, u32, usize)> {
-    let mut from = search_start;
-    while let Some(close) = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], from, named_end) {
-        let after_prefix = close.checked_add(2)?;
-        if let Ok((reference, next)) = psb::reference_id(payload, after_prefix) {
-            if next < named_end && payload.get(next) == Some(&0xe3) {
-                return Some((close, reference, next.checked_add(1)?));
-            }
-        }
-        from = after_prefix;
-    }
-    None
+    let close = find_bytes(
+        payload,
+        &[0xf1, psb::token::ENTITY_REF],
+        search_start,
+        named_end,
+    )?;
+    let (reference, next) = psb::reference_id(payload, close.checked_add(2)?).ok()?;
+    (next < named_end && payload.get(next) == Some(&0xe3)).then_some((
+        close,
+        reference,
+        next.checked_add(1)?,
+    ))
 }
 
 fn named_saved_line(
