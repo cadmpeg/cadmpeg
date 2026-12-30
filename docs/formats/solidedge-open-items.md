@@ -796,7 +796,13 @@ structured?
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JIntersect2d` (38 bytes), and for one fixed point of a line, circle, arc
+or hole position in `CLSID_JFix2d` (30 bytes). The point number of a hole
+position, a sketch point, an elliptical arc or a spline end, and a point number
+with the whole-curve selector, are assumptions that charge
+`sketch.fixed-point-assumed`. A fixed point with another number or selector
+stays unread. Section 5.5 also defines
+`CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
 centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
 states the older named constraint classes at the current record lengths; their
@@ -852,7 +858,8 @@ ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
 place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines. Compare the changed selector
+place a chamfer constraint between two lines; fix the centre of a hole, the
+end of a spline and the end of an elliptical arc. Compare the changed selector
 words, reference direction vectors, proxy headers and operand identifiers.
 Extend the neutral IR if projected model-edge keypoints must be stated.
 

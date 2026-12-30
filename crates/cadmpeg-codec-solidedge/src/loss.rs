@@ -91,6 +91,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchStandaloneAssumed,
     SketchRelationsUnread,
     SketchRelationDisagrees,
+    SketchFixedPointAssumed,
     SketchDimensionDrivingAssumed,
     SketchDimensionFormulaUnread,
     SketchPolynomialAssumed,
@@ -532,6 +533,9 @@ impl SolidEdgeLossCode {
             }
             Self::SketchRelationDisagrees => {
                 ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchFixedPointAssumed => {
+                ("sketch.fixed-point-assumed", LossTaxonomy::DecodeDiagnostic)
             }
             Self::SketchDimensionDrivingAssumed => (
                 "sketch.dimension-driving-assumed",
@@ -1249,6 +1253,7 @@ mod tests {
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
+            SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1367,6 +1372,13 @@ mod tests {
                 .code
                 .local_code(),
             "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::SketchFixedPointAssumed
+                .note("")
+                .code
+                .local_code(),
+            "sketch.fixed-point-assumed"
         );
         assert_eq!(
             SolidEdgeLossCode::FeatureBodyPatternAssumed

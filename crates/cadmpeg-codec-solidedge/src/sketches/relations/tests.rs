@@ -44,6 +44,7 @@ const CLASSES: &[&str] = &[
     "CLSID_JDim",
     "CLSID_JHole2d",
     "CLSID_JEllipArc2d",
+    "CLSID_JBspCurve2d",
     "CLSID_JPoint2d",
     "Concentric Constraint",
     "Equal Constraint",
@@ -1072,6 +1073,7 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
     );
 }
 
+mod point_fix;
 mod sketch_dimensions;
 
 #[test]
