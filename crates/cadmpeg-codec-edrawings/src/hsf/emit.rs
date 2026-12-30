@@ -81,6 +81,7 @@ struct Totals {
     t_junction_splits: usize,
     crack_merged_points: usize,
     fine_weld_bodies: usize,
+    nesting_budget_exhausted_bodies: usize,
     reversed_bodies: Vec<String>,
     reversed_components: usize,
 }
@@ -1071,6 +1072,8 @@ pub(super) fn emit(
                 totals.t_junction_splits += summary.t_junction_splits;
                 totals.crack_merged_points += summary.crack_merged_points;
                 totals.fine_weld_bodies += usize::from(summary.fine_weld);
+                totals.nesting_budget_exhausted_bodies +=
+                    usize::from(summary.nesting_budget_exhausted);
                 if summary.reversed {
                     totals.reversed_bodies.push(name.clone());
                     totals.reversed_components += summary.reversed_components;
@@ -1259,6 +1262,12 @@ pub(super) fn emit(
         clauses.push(format!(
             "{} bodies welded finer to keep features as thin as the weld tolerance",
             totals.fine_weld_bodies
+        ));
+    }
+    if totals.nesting_budget_exhausted_bodies > 0 {
+        clauses.push(format!(
+            "{} bodies hit the nesting ray-test budget; remaining shells were left unnested",
+            totals.nesting_budget_exhausted_bodies
         ));
     }
     let repairs = if clauses.is_empty() {

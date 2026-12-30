@@ -154,7 +154,7 @@ pub(super) fn douglas_peucker(
         let a = *mesh.pos.slot(to_usize(*chain.slot(low)?)?)?;
         let b = *mesh.pos.slot(to_usize(*chain.slot(high)?)?)?;
         let mut worst = None;
-        let mut worst_distance = COLLINEAR_TOLERANCE_MM;
+        let mut worst_distance = COLLINEAR_TOLERANCE_MM.max(mesh.tolerance);
         for index in low + 1..high {
             let p = *mesh.pos.slot(to_usize(*chain.slot(index)?)?)?;
             let distance = segment_distance(p, a, b);

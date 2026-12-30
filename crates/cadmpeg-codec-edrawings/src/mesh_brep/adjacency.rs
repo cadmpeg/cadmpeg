@@ -282,6 +282,7 @@ mod tests {
             min_cos: Vec::new(),
             dropped: 0,
             signed_volume: 0.0,
+            tolerance: 0.001,
         };
         let group = [(0, 1, 0), (0, 1, 3), (0, 1, 6), (0, 1, 9)];
         let ordered = angular_order(&large_mesh, 0, 1, &group, false)
@@ -305,6 +306,7 @@ mod tests {
             min_cos: Vec::new(),
             dropped: 0,
             signed_volume: 0.0,
+            tolerance: 0.001,
         };
         assert!(angular_order(&overflow_mesh, 0, 1, &group, false)
             .expect("no error")

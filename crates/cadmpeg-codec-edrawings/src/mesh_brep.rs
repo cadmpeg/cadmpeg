@@ -248,6 +248,7 @@ pub(crate) struct MeshBrepSummary {
     pub(crate) closed: bool,
     pub(crate) signed_volume_mm3: f64,
     pub(crate) fine_weld: bool,
+    pub(crate) nesting_budget_exhausted: bool,
     pub(crate) face_groups: Vec<u32>,
 }
 
@@ -356,7 +357,7 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
         let referenced = welded.map.iter().filter(|&&m| m != geom::NONE).count();
         referenced - welded.positions.len()
     };
-    let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups)?;
+    let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups, tolerance)?;
     if mesh.tris.is_empty() {
         return Err(
             if input
@@ -415,6 +416,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
             let group_slice = (!groups.is_empty()).then_some(groups.as_slice());
             if mesh.replace_triangles(&tris, group_slice)? {
                 adjacency = adjacency::build(&mesh.tris)?;
+            }
+            if mesh.tris.is_empty() {
+                return Err(MeshBrepError::Collapsed);
             }
         } else {
             mesh.tris = tris;
@@ -488,6 +492,7 @@ fn finish_mesh(
     } = prepared;
     let mut before = nesting::components(&mesh, &adjacency.twin)?;
     before.nest(&mesh)?;
+    let nesting_budget_exhausted = before.budget_exhausted;
     let mut reversed_components = 0;
     let mut deduped_double_sided = 0;
     let mut old_of_new = None;
@@ -594,6 +599,7 @@ fn finish_mesh(
         closed,
         signed_volume_mm3: mesh.signed_volume,
         fine_weld: false,
+        nesting_budget_exhausted,
         face_groups: emitted.face_groups,
     })
 }
