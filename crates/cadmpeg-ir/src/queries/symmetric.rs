@@ -638,6 +638,23 @@ impl<'a> PlaneTopoState<'a> {
             .collect()
     }
 
+    /// The cap planes of the faces that `other` does not hold.
+    fn caps_beside(
+        &self,
+        other: &Self,
+        axis: UnitVector3,
+        ref_origin: FinitePoint3,
+        angular_sin_tol: f64,
+    ) -> Vec<(f64, Option<&'a BodyId>)> {
+        let ids = self.faces.keys().copied();
+        self.cap_planes(
+            ids.filter(|id| !other.faces.contains_key(id)),
+            axis,
+            ref_origin,
+            angular_sin_tol,
+        )
+    }
+
     fn check_planes_near(
         &self,
         queries: &[(f64, Option<&'a BodyId>)],
@@ -973,18 +990,9 @@ impl<'a> StateSources<'a> {
             |face_id| before.face_plane(face_id.as_str()),
         )?;
         let (linear_tol, angular_sin_tol) = cap_match_tolerances(self.ir);
-        let caps_of = |state: &PlaneTopoState<'_>, other: &PlaneTopoState<'_>| {
-            let ids = state.faces.keys().copied();
-            state.cap_planes(
-                ids.filter(|id| !other.faces.contains_key(id)),
-                axis,
-                origin_point,
-                angular_sin_tol,
-            )
-        };
         let new_caps = without_renamed(
-            caps_of(&after, &before),
-            caps_of(&before, &after),
+            after.caps_beside(&before, axis, origin_point, angular_sin_tol),
+            before.caps_beside(&after, axis, origin_point, angular_sin_tol),
             linear_tol,
         );
         match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
