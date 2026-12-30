@@ -1970,68 +1970,66 @@ fn collect_dim_subtree<'t>(
         {
             continue;
         }
-        match record.kind {
-            RecordKind::Slot {
-                id, closed_segment, ..
-            } => {
-                let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
-                let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
-                if state.collect_texts
-                    && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
-                {
-                    let child_matrix =
-                        closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
-                    let mat = match child_matrix {
-                        Some(inner) => out.composed(inner, state.matrix),
-                        None => state.matrix,
-                    };
-                    if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
-                        out.non_rigid_matrices += 1;
-                    }
-                    let (entry, undecoded) =
-                        read_text_slot(tree, id, mat, state.text_align, state.text_rgb, unit_scale);
-                    out.undecoded_texts += undecoded;
-                    if let Some(entry) = entry {
-                        claimed.texts.insert(id);
-                        out.texts.push(entry);
-                    } else if undecoded > 0 {
-                        claimed.texts.insert(id);
-                    }
+        if let RecordKind::Slot {
+            id, closed_segment, ..
+        } = record.kind
+        {
+            let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
+            let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
+            if state.collect_texts
+                && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
+            {
+                let child_matrix =
+                    closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                let mat = match child_matrix {
+                    Some(inner) => out.composed(inner, state.matrix),
+                    None => state.matrix,
+                };
+                if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
+                    out.non_rigid_matrices += 1;
                 }
-                if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
-                    let slot_layer = state.layer.or_else(|| {
-                        closed_seg
-                            .map(|s| s.name.as_str())
-                            .filter(|n| n.starts_with("layer"))
-                    });
-                    if let Some(layer_name) = slot_layer {
-                        if out.seen_curve_slots.insert(id) {
-                            let child_matrix = closed_seg
-                                .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
-                            let mat = match child_matrix {
-                                Some(inner) => out.composed(inner, state.matrix),
-                                None => state.matrix,
-                            };
-                            if let Some(geom) = read_dim_geometry(
-                                ctx,
-                                tree,
-                                id,
-                                CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
-                                unit_scale,
-                                true,
-                            )? {
-                                if !geom.curves.is_empty() {
-                                    out.curves.push((id, layer_name.to_owned(), geom.curves));
-                                }
-                                if !geom.points.is_empty() {
-                                    out.points.push((id, layer_name.to_owned(), geom.points));
-                                }
+                let (entry, undecoded) =
+                    read_text_slot(tree, id, mat, state.text_align, state.text_rgb, unit_scale);
+                out.undecoded_texts += undecoded;
+                if let Some(entry) = entry {
+                    claimed.texts.insert(id);
+                    out.texts.push(entry);
+                } else if undecoded > 0 {
+                    claimed.texts.insert(id);
+                }
+            }
+            if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
+                let slot_layer = state.layer.or_else(|| {
+                    closed_seg
+                        .map(|s| s.name.as_str())
+                        .filter(|n| n.starts_with("layer"))
+                });
+                if let Some(layer_name) = slot_layer {
+                    if out.seen_curve_slots.insert(id) {
+                        let child_matrix = closed_seg
+                            .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                        let mat = match child_matrix {
+                            Some(inner) => out.composed(inner, state.matrix),
+                            None => state.matrix,
+                        };
+                        if let Some(geom) = read_dim_geometry(
+                            ctx,
+                            tree,
+                            id,
+                            CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
+                            unit_scale,
+                            true,
+                        )? {
+                            if !geom.curves.is_empty() {
+                                out.curves.push((id, layer_name.to_owned(), geom.curves));
+                            }
+                            if !geom.points.is_empty() {
+                                out.points.push((id, layer_name.to_owned(), geom.points));
                             }
                         }
                     }
                 }
             }
-            _ => {}
         }
     }
     for &child in &segment.children {

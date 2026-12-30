@@ -1087,7 +1087,7 @@ fn nesting_budget_exhaustion_does_not_turn_separate_cube_into_void() {
         .iter()
         .position(|c| (c.volume.abs() - 8.0).abs() < 1e-6)
         .expect("separate cube component");
-    assert!(nesting.budget_exhausted);
+    assert!(nesting.budget_exhausted > 0);
     assert_eq!(
         nesting.components[cube_idx].depth, 0,
         "exhausted budget must not classify a separate cube as a cavity"
@@ -1107,7 +1107,9 @@ fn large_oblique_box_rounded_to_f32_metres_keeps_six_faces() {
         // Round to f32 metres and convert back to mm, matching HSF stream storage.
         let round_m = |mm: f64| {
             let m = mm / 1000.0;
-            let bytes = (m as f32).to_le_bytes();
+            let bytes = cadmpeg_core::convert::f32_from_f64(m)
+                .unwrap()
+                .to_le_bytes();
             f64::from(f32::from_le_bytes(bytes)) * 1000.0
         };
         [round_m(rx), round_m(ry), round_m(rz)]

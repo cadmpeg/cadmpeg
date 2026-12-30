@@ -248,7 +248,7 @@ pub(crate) struct MeshBrepSummary {
     pub(crate) closed: bool,
     pub(crate) signed_volume_mm3: f64,
     pub(crate) fine_weld: bool,
-    pub(crate) nesting_budget_exhausted: bool,
+    pub(crate) nesting_budget_exhausted: usize,
     pub(crate) face_groups: Vec<u32>,
 }
 

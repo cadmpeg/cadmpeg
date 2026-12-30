@@ -1073,7 +1073,7 @@ pub(super) fn emit(
                 totals.crack_merged_points += summary.crack_merged_points;
                 totals.fine_weld_bodies += usize::from(summary.fine_weld);
                 totals.nesting_budget_exhausted_bodies +=
-                    usize::from(summary.nesting_budget_exhausted);
+                    usize::from(summary.nesting_budget_exhausted > 0);
                 if summary.reversed {
                     totals.reversed_bodies.push(name.clone());
                     totals.reversed_components += summary.reversed_components;

@@ -54,7 +54,7 @@ pub(super) struct Nesting {
     pub(super) components: Vec<Component>,
     plane_tol: f64,
     bbox_slack: f64,
-    pub(super) budget_exhausted: bool,
+    pub(super) budget_exhausted: usize,
 }
 
 pub(super) struct Rewrite {
@@ -127,7 +127,7 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
         components: list,
         plane_tol: mesh.plane_tolerance(),
         bbox_slack: NESTING_BBOX_SLACK_MM.max(mesh.tolerance),
-        budget_exhausted: false,
+        budget_exhausted: 0,
     })
 }
 
@@ -362,12 +362,12 @@ impl Nesting {
                     .get(start..end)
                     .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
                 let enclosed = if budget == 0 {
-                    self.budget_exhausted = true;
+                    self.budget_exhausted += 1;
                     false
                 } else if let Some(hit) = Self::inside(mesh, probe, outer_tris, &mut budget) {
                     hit
                 } else {
-                    self.budget_exhausted = true;
+                    self.budget_exhausted += 1;
                     false
                 };
                 if enclosed {
