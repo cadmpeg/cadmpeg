@@ -28,7 +28,9 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_search, differentiate_window, differentiate_window_const};
+use super::basis::{
+    bspline_span_search, differentiate_window, differentiate_window_const, ClampedBezierUnit,
+};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::sum::two_sum;
@@ -291,92 +293,36 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         if !width.is_normal() || width.to_bits().trailing_zeros() < 52 {
             return false;
         }
-        let right = high - t;
-        let left = t - low;
-        let denom = right + left;
-        if !right.is_finite() || !left.is_finite() || denom != width {
+        let Some(unit) = ClampedBezierUnit::of(low, high, t) else {
             return false;
-        }
-        let (rem, param, inv) = if width == 1.0 {
-            (right, left, 1.0)
-        } else {
-            let inv = 1.0 / width;
-            if !inv.is_normal() {
-                return false;
-            }
-            (right * inv, left * inv, inv)
         };
-        if !(0.0..=1.0).contains(&rem) || !(0.0..=1.0).contains(&param) {
-            return false;
-        }
         let Some((values, rest)) = self.levels.split_first_mut() else {
             return false;
         };
         match degree {
             2 => {
-                let r2 = rem * rem;
-                let rs = rem * param;
-                let rs2 = rs + rs;
-                let s2 = param * param;
-                values[0] = r2;
-                values[1] = rs2;
-                values[2] = s2;
+                values[..3].copy_from_slice(&unit.degree_2_values());
                 if ORDER >= 1 && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    let f0 = 2.0 * rem * inv;
-                    let f1 = 2.0 * param * inv;
-                    slopes[0] = -f0;
-                    slopes[1] = f0 - f1;
-                    slopes[2] = f1;
+                    rest[0][..3].copy_from_slice(&unit.degree_2_slopes());
                 } else if SAVE_LOWER && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    slopes[0] = rem;
-                    slopes[1] = param;
+                    rest[0][0] = unit.rem;
+                    rest[0][1] = unit.param;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    let curvatures = &mut rest[1];
-                    let inv2 = inv * inv;
-                    let curv = 2.0 * inv2;
-                    curvatures[0] = curv;
-                    curvatures[1] = -curv - curv;
-                    curvatures[2] = curv;
+                    rest[1][..3].copy_from_slice(&unit.degree_2_curvs());
                 }
             }
             3 => {
-                let r2 = rem * rem;
-                let rs = rem * param;
-                let rs2 = rs + rs;
-                let s2 = param * param;
-                values[0] = r2 * rem;
-                values[1] = r2 * param + rs2 * rem;
-                values[2] = rs2 * param + s2 * rem;
-                values[3] = s2 * param;
+                values[..4].copy_from_slice(&unit.degree_3_values());
                 if ORDER >= 1 && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    let f0 = 3.0 * r2 * inv;
-                    let f1 = 3.0 * rs2 * inv;
-                    let f2 = 3.0 * s2 * inv;
-                    slopes[0] = -f0;
-                    slopes[1] = f0 - f1;
-                    slopes[2] = f1 - f2;
-                    slopes[3] = f2;
+                    rest[0][..4].copy_from_slice(&unit.degree_3_slopes());
                 } else if SAVE_LOWER && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    slopes[0] = r2;
-                    slopes[1] = rs2;
-                    slopes[2] = s2;
+                    rest[0][0] = unit.r2;
+                    rest[0][1] = unit.rs2;
+                    rest[0][2] = unit.s2;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    let curvatures = &mut rest[1];
-                    let d0 = 2.0 * rem * inv;
-                    let d1 = 2.0 * param * inv;
-                    let c0 = 3.0 * (-d0) * inv;
-                    let c1 = 3.0 * (d0 - d1) * inv;
-                    let c2 = 3.0 * d1 * inv;
-                    curvatures[0] = -c0;
-                    curvatures[1] = c0 - c1;
-                    curvatures[2] = c1 - c2;
-                    curvatures[3] = c2;
+                    rest[1][..4].copy_from_slice(&unit.degree_3_curvs());
                 }
             }
             _ => return false,

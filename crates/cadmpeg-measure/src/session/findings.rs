@@ -44,7 +44,7 @@ use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 use super::cut::{Every, MeasureRun};
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
 use super::{face_weight, faces_by_inverted_boundary, placement_in, MeasureSession};
-use crate::body::{shell_closed, BodyInput};
+use crate::body::{body_shells_open, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
 use crate::cached_values::Placement;
@@ -522,7 +522,11 @@ impl<'ir> Stage<'_, 'ir> {
         let bodies = &self.measurer.input.ir.geometry.bodies;
         bodies
             .iter()
-            .filter(|body| member(body.id.as_str()) && all_shells_closed(owners, edges, body))
+            .filter(|body| {
+                member(body.id.as_str())
+                    && body_shells_open(owners, edges, body)
+                        .is_some_and(|(shells, open)| !shells.is_empty() && open.is_empty())
+            })
             .map(|body| body.id.as_str())
             .collect()
     }
@@ -689,23 +693,6 @@ impl<'ir> Stage<'_, 'ir> {
         )?;
         Ok(())
     }
-}
-
-fn all_shells_closed<'ir>(
-    owners: &Owners<'_, 'ir>,
-    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
-    body: &cadmpeg_ir::topology::Body,
-) -> bool {
-    let Some(regions) = owners.complete_body_shells(&body.id) else {
-        return false;
-    };
-    let no_faces = crate::fast_map();
-    let mut shells = regions
-        .into_iter()
-        .flatten()
-        .filter_map(|shell| owners.shell(shell.as_str()))
-        .peekable();
-    shells.peek().is_some() && shells.all(|shell| shell_closed(owners, &no_faces, edges, shell))
 }
 
 fn can_settle_by_sign(
