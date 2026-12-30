@@ -9,7 +9,8 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{dummy_fast_carrier, OWNER_CLASS};
 use crate::feature_list::{
-    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS,
+    carrier_candidates, construction_function, function_name, function_span, Kind, Listed,
+    CONSTRUCTION_CLASS, GROUP_CLASS, PART_CLASS,
 };
 use crate::layout::{
     feature_predecessor, part_owner_body_entry, procedure_owner, section_view_owner,
@@ -60,8 +61,21 @@ pub(super) fn reachable_atomic(
     (reached.len() == named.len()).then_some(reached)
 }
 
+fn copy_predecessor(types: &TypeTable, object: &Object<'_>) -> Option<u32> {
+    let (_, end) = match types.class_name(object.form, object.flags)? {
+        PART_CLASS => function_span(object)?,
+        CONSTRUCTION_CLASS => construction_function(object.bytes)?,
+        _ => return None,
+    };
+    View::u32_le_at(
+        object.bytes,
+        end.checked_add(feature_predecessor::PREVIOUS)?,
+    )
+}
+
 /// Read the result parts of a mirror copy group (§8.2, §8.3): its copy list
-/// and each unlisted `CLSID_JMPart` it names with its predecessor.
+/// and each unlisted `CLSID_JMPart` or `CLSID_JMConstruction` it names with
+/// its predecessor.
 fn mirror_candidates(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -69,13 +83,11 @@ fn mirror_candidates(
     group: &Object<'_>,
 ) -> Option<(u32, BTreeMap<u32, u32>)> {
     let (result_id, entries) = mirror_copy_entries(cluster, types, listed_ids, group)?;
-    let named = entries
-        .into_iter()
-        .filter_map(|(_, copy_id)| {
-            let part = cluster.object_of_class(types, copy_id, PART_CLASS)?;
-            Some((part.id, predecessor(&part)?))
-        })
-        .collect();
+    let mut named = BTreeMap::new();
+    for (_, copy_id) in entries {
+        let obj = cluster.object_of_classes(types, copy_id, &[PART_CLASS, CONSTRUCTION_CLASS])?;
+        named.insert(obj.id, copy_predecessor(types, &obj)?);
+    }
     Some((result_id, named))
 }
 

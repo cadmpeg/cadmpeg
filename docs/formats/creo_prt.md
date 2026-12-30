@@ -1006,11 +1006,13 @@ and do not by themselves materialize a surface row or a face.
 A named `envlp f9 02 02` body stores the parameter-space box
 `[u0, v0, u1, v1]`, with `u0 <= u1` and `v0 <= v1`. Its four slots use the
 member-frame slot lane of §9.1, including the `e4`, `e5`, and `e6` repeats of
-the preceding slot. The lane adds the angular literals `11` positive pi, `12`
-positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15` negative pi,
-and `16` negative pi/2. The form `<n> <K> <b...>`, with `n` in `00..02` and
-`K` one of these angular literals, is the angle with its last `n + 1`
-IEEE-754 bytes replaced by the `n + 1` bytes `b...`.
+the preceding slot. The lane adds `0d` (`0.25`) and the angular literals `11`
+positive pi, `12` positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15`
+negative pi, and `16` negative pi/2. The form `<n> <K> <b...>`, with `n` in
+`00..02` and `K` one of these angular literals, is the angle with its last
+`n + 1` IEEE-754 bytes replaced by the `n + 1` bytes `b...`. The complete
+declared slot span owns compound-close (`e3`) bytes inside its scalar tokens;
+those bytes do not terminate the field.
 count-prefixed compact-integer array is typed as such only when exactly the
 declared number of compact integers consumes the entire bounded field body;
 trailing bytes make the field opaque.
@@ -2695,13 +2697,20 @@ consecutively. Each declared slot consumes one complete scalar token; an
 unresolved seven-byte DICT token remains one opaque slot and its payload is not
 searched for nested scalar openers. The complete declared scalar span owns
 header-shaped and compound-close bytes inside its scalar tokens; those bytes do
-not terminate the field. `i_points` uses eight-byte `28` and `41`
-positive sub-unit forms in addition to eight-byte `2d`/`46` world coordinates,
-the positive DICT lattice, and the `b3`/`b9` negative forms. `end_v_tangts`
-uses the signed coordinate DICT lattice defined for the second directrix
-coordinate lane. `u_params` and the seven-byte `v_params` forms use the
-positive DICT lattice. `v_params` also uses the eight-byte `28` positive
-sub-unit form.
+not terminate the field. In `splsrf` prototypes and positional `splsrf`
+prototype replays, `i_points`, `end_u_tangts`, `end_v_tangts`, `end_uv_deriv`,
+`u_params`, and `v_params` use the member-frame slot lane of §9.1, `e4..e6`
+repeats of the preceding slot, and `00 <constant_tag> <low_byte>` constant
+overrides (including `0b` = `0.06` and `12` = π/2). In that lane, `2d` and `46` are positive and
+negative eight-byte `>= 2` values, `31` is seven-byte positive `0x40`,
+`4b..df` use the signed DICT high words (for example `b9` = `bf e6`), and
+`0f`/`10`/`18` are `1.0`, `-1.0`, and `0.0`. In `fillet_srf`, `i_points` uses
+eight-byte `28` and `41` positive sub-unit forms in addition to eight-byte
+`2d`/`46` world coordinates, the positive DICT lattice, and the `b3`/`b9`
+negative forms, and `end_v_tangts` uses the signed coordinate DICT lattice
+defined for the second directrix coordinate lane. `u_params` and the seven-byte
+`v_params` forms of `fillet_srf` use the positive DICT lattice, and `v_params`
+also uses the eight-byte `28` positive sub-unit form.
 
 A curved-edge fillet carrier has three splines. `pnt_spline` defines `P(v)`,
 the `u = 0` boundary; `ctr_spline` defines `C(v)`, the locus of arc centers;
@@ -6067,9 +6076,15 @@ does not use this unoriented-axis reconstruction.
 When a class-911 hole owns exactly two complete outline-backed plane rows, their
 stored order is the entry and termination order. The planes are parallel.
 Projecting the second origin minus the first origin onto the first unit normal
-gives the signed blind depth; its magnitude is the hole depth and its sign
+gives the signed geometric span; its magnitude is the measured hole depth and its sign
 orients the hole axis from the entry plane toward the termination plane. The
 first plane row is the hole's native placement-face selection.
+Reading that geometric span as a blind design depth is an assumption and
+charges `feature.hole-depth-computed` only when no stored depth supplies the
+value and no through-all choice replaces the extent. A depth reconstructed
+from cylinder/cone boundaries uses the same assumption. A stored drilled-hole
+depth does not charge this note. A numeric depth adjusted to the stored start
+charges the computed-depth note when the adjustment changes its value.
 When that surface is a transferred B-rep face, the surface identifier selects
 the face with the same native identifier.
 
@@ -6084,7 +6099,7 @@ midpoints. Both cylinder uses share this carrier. Layouts with additional
 entries do not use this simple-hole rule. The midpoint of the entry square is
 the neutral hole position, twice the square half-span is its diameter, and the
 four-entry form is a simple cylindrical hole.
-The termination plane is the flat blind bottom of that simple hole. The vector from the entry
+For a blind simple hole, the termination plane is its flat bottom. The vector from the entry
 plane to the termination plane states the drilling sense. Design projection
 states one resolved direction when every placement has a drilling direction
 and all normalized directions agree. The direction of a compact simple hole is
@@ -6094,6 +6109,13 @@ retains each placement. Position and direction constructions retain unread
 inputs until the defining references are read. A hole with unread construction
 inputs or an unread target remains partial. The target is selected at input
 and unread until a record names its body.
+
+In a straight class-911 row (`feat_type_ptr.form = 1`), the parameter-choice
+body starts with `83 df f6 e3`. The sequence `00 d0 10 00 00` that follows
+selects inactive blend and through-all depth. The parameter-choice prefix is unique in the bounded row head. All owned
+class-911 rows must agree. This choice states a through-all extent and leaves the bottom absent;
+the measured cylinder span remains geometric context only. Other choice
+productions remain unread.
 
 In the paired-replay form of a class-911 table-class-29 generated table, an
 adjacent class-204 and class-203 pair opens a replay run of the contiguous
@@ -6356,6 +6378,39 @@ dimension type `1`. Bore and counterbore diameters are twice their stored
 radii. A replay supplies neutral hole dimensions only when its ID-3 radius
 equals a generated larger-cylinder radius for that hole and all matching
 replays agree.
+
+Counterbore dimension selection first uses the unique class-911 section whose
+owner is the hole, including an owner supplied by a positive join. Schema
+identity and owner identity are separate. A section owned by another hole
+cannot supply the tuple. Multiple owned sections leave the selection unread. An unbound geometric
+selection in `FeatDefs` is restricted to the current keyed definition entry.
+An unread entry bound leaves that selection unread. When the entry holds no
+class-911 dimension table, or the file has no `FeatDefs` section, every section without
+an owner can supply the tuple, and only when the generated geometry proves it.
+An unowned positional section can name its model dimension slots in the
+`dim_id_tab` array after the complete order table. The last order row stores
+external ID, internal ID and bitmask, followed by optional `f6`, `f2` or `f3`,
+class reference `f7 <id>`, optional zero, and `f8 <count> <slot IDs>`.
+The next attribute starts with `eb`. All slot IDs are distinct. Each slot
+selects one `dim_array` element from `FullMData` or `BasFullData`. A complete
+section table has distinct increasing external IDs. The list pairs with the
+stored dimension-row order, including gaps in external IDs. Its listed
+elements belong to one feature, and their magnitudes equal the row values
+or, for a radius row of type 2, twice the row values. A type-10 angular row
+matches an angular model element after conversion from radians to degrees. This join supplies that
+feature's section only when one section matches. A conflicting owner or value
+leaves the join unread and excludes the section from unbound selection. Sections with no positive owner retain the existing
+geometric tuple-selection rules below.
+
+For a unique owned counterbore section, a complete four-row table with types
+`[1, 2, 2, 2]` and external IDs `[0, 1, 2, 3]` can supply an assumed hole
+length. The radii must satisfy the counterbore tuple rules. Exactly one
+relation per dimension, of type 0 and sign 1, binds dimension 0 and dimension 3 to distinct point pairs with exactly one common point. The
+magnitude of row 3 must exceed the counterbore depth and cover the measured
+wall span from the reconciled stored start within the length tolerance. Reading row 3 as the hole length is an
+assumption and charges `feature.hole-length-inferred`. A failed condition
+retains measured depth with `feature.hole-depth-computed`; a stored through-all
+choice takes precedence over both numeric paths.
 
 A complete five-row envelope-bound counterbore table assigns external ID `0`
 to the counterbore depth, ID `1` to the bore radius, ID `2` to the included

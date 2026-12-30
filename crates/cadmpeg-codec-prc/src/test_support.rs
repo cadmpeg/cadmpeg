@@ -326,3 +326,121 @@ pub(crate) fn build_3d_pdf_u3d_only() -> Vec<u8> {
     pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
     pdf
 }
+
+/// Joins PDF indirect object strings with a standard header and EOF marker.
+pub(crate) fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+    for obj in objects {
+        pdf.extend_from_slice(obj);
+        if !obj.ends_with(b"\n") {
+            pdf.push(b'\n');
+        }
+    }
+    pdf.extend_from_slice(b"%%EOF\n");
+    pdf
+}
+
+/// Builds a PDF indirect object wrapping a dictionary string.
+pub(crate) fn pdf_dict_obj(obj_num: u32, gen_num: u32, dict: &str) -> Vec<u8> {
+    format!("{obj_num} {gen_num} obj\n{dict}\nendobj\n").into_bytes()
+}
+
+/// Builds a PDF indirect stream object carrying raw or `FlateDecode` bytes.
+pub(crate) fn pdf_stream_obj(
+    obj_num: u32,
+    gen_num: u32,
+    extra_entries: &str,
+    payload: &[u8],
+    flate: bool,
+) -> Vec<u8> {
+    let body = if flate {
+        zlib_compress(payload)
+    } else {
+        payload.to_vec()
+    };
+    let filter = if flate { " /Filter /FlateDecode" } else { "" };
+    let mut out = format!(
+        "{obj_num} {gen_num} obj\n<< {extra_entries}{filter} /Length {} >>\nstream\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(&body);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    out
+}
+
+/// Builds a synthetic ECMA-363-like U3D header prefix for mixed-payload tests.
+pub(crate) fn build_minimal_u3d_payload() -> Vec<u8> {
+    let mut out = Vec::with_capacity(36);
+    out.extend_from_slice(b"U3D\0");
+    out.extend_from_slice(&24_u32.to_le_bytes()); // data_size
+    out.extend_from_slice(&0_u32.to_le_bytes()); // meta_size
+    out.extend_from_slice(&0_i16.to_le_bytes()); // major
+    out.extend_from_slice(&0_i16.to_le_bytes()); // minor
+    out.extend_from_slice(&0_u32.to_le_bytes()); // profile
+    out.extend_from_slice(&36_u32.to_le_bytes()); // decl_size
+    out.extend_from_slice(&36_u64.to_le_bytes()); // file_size
+    out.extend_from_slice(&106_u32.to_le_bytes()); // UTF-8
+    out
+}
+
+/// Builds a two-occurrence review PDF object list with identical view display
+/// names, distinct clipping planes, opposite visibility sets, and a graphic
+/// callout on the first copy.
+pub(crate) fn build_two_occurrence_review_objects(prc_bytes: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        pdf_dict_obj(1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        pdf_stream_obj(10, 0, "/Type /3D /Subtype /PRC", prc_bytes, true),
+        pdf_dict_obj(
+            20,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            21,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            22,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            23,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            30,
+            0,
+            "<< /Type /3DCrossSection /C [20.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            31,
+            0,
+            "<< /Type /3DCrossSection /C [80.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            40,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 20 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [20 0 R 21 0 R] /SA [30 0 R] >>",
+        ),
+        pdf_dict_obj(
+            41,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 80 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [22 0 R 23 0 R] /SA [31 0 R] >>",
+        ),
+        pdf_dict_obj(
+            50,
+            0,
+            "<< /Type /Annot /Subtype /3D /NM (ReviewAnnot) /3DD 10 0 R /3DA << /A /PO /D /PI /TB true /NP false >> /3DV 40 0 R /3DVA [40 0 R 41 0 R] >>",
+        ),
+        pdf_dict_obj(
+            60,
+            0,
+            "<< /Type /Annot /Subtype /FreeText /NM (CalloutCopy1) /Contents (POS 0.1 A B) /3DV 40 0 R /3DNode 20 0 R >>",
+        ),
+    ]
+}

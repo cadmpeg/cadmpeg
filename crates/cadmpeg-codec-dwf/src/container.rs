@@ -2,6 +2,8 @@
 //! Autodesk `DWF` / `DWFx` detection, ZIP/OPC/stream opening, member
 //! classification, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
@@ -637,11 +639,14 @@ fn open_zip_snapshot<'a>(
                 if bytes.len() > DWF_HEADER_LEN
                     && ArchiveSnapshot::starts_with_member(&bytes[DWF_HEADER_LEN..])
                 {
-                    if let Some(after_prefix) =
-                        root.child(root.start() + DWF_HEADER_LEN, root.start() + bytes.len())
-                    {
-                        return ArchiveSnapshot::new(ctx, after_prefix)
-                            .map(|snapshot| (snapshot, after_prefix));
+                    if let (Some(start), Some(end)) = (
+                        root.start().checked_add(DWF_HEADER_LEN),
+                        root.start().checked_add(bytes.len()),
+                    ) {
+                        if let Some(after_prefix) = root.child(start, end) {
+                            return ArchiveSnapshot::new(ctx, after_prefix)
+                                .map(|snapshot| (snapshot, after_prefix));
+                        }
                     }
                 }
             }

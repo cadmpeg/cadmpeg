@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly::DesignAssemblyOperandPath;
 use super::scope::DesignParameterScope;
 use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
@@ -53,12 +55,14 @@ pub fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
 }
 
 impl DesignPositionVersion {
-    fn suffix_len(self, zeros: usize) -> usize {
-        let word = match self {
-            Self::V4 => 0,
-            Self::V5 | Self::V6 => suffix::IDENTITY_LENGTH,
+    fn suffix_len(self, zeros: usize) -> Option<usize> {
+        const V4_BASE: usize = suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH;
+        const V5_BASE: usize = suffix::ZERO_TAIL;
+        let base = match self {
+            Self::V4 => V4_BASE,
+            Self::V5 | Self::V6 => V5_BASE,
         };
-        suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + word + zeros
+        base.checked_add(zeros)
     }
 }
 
@@ -86,12 +90,14 @@ pub struct DesignCapturedFreedom {
 
 impl DesignCapturedJoint {
     fn encoded_len(&self) -> Option<usize> {
-        let mut length = 4 + 4;
+        let mut length = 8_usize;
         for reference in &self.references {
-            length += reference_len(reference)?;
+            length = length.checked_add(reference_len(reference)?)?;
         }
         for freedom in &self.freedoms {
-            length += reference_len(&freedom.reference)? + FREEDOM_FIXED_LEN;
+            length = length
+                .checked_add(reference_len(&freedom.reference)?)?
+                .checked_add(FREEDOM_FIXED_LEN)?;
         }
         Some(length)
     }
@@ -118,14 +124,16 @@ pub struct DesignCapturedPrefix {
 
 impl DesignCapturedPrefix {
     fn encoded_len(&self, version: DesignPositionVersion) -> Option<usize> {
-        let word = prefix::JOINT_COUNT - prefix::ZERO_WORD;
-        let words =
-            usize::from(self.flag) + usize::from(matches!(version, DesignPositionVersion::V6));
-        self.joints
-            .iter()
-            .try_fold(prefix::LEN - word + words * word, |length, joint| {
-                Some(length + joint.encoded_len()?)
-            })
+        const WORD: usize = prefix::JOINT_COUNT - prefix::ZERO_WORD;
+        const BASE: usize = prefix::LEN - WORD;
+        let words = usize::from(self.flag)
+            .checked_add(usize::from(matches!(version, DesignPositionVersion::V6)))?;
+        let init = words
+            .checked_mul(WORD)
+            .and_then(|extra| BASE.checked_add(extra))?;
+        self.joints.iter().try_fold(init, |length, joint| {
+            length.checked_add(joint.encoded_len()?)
+        })
     }
 }
 
@@ -193,7 +201,10 @@ impl DesignCapturedPositions {
             suffix_zero_counts(self.operation_base_version)
                 .iter()
                 .any(|zeros| {
-                    let suffix = u64_from_index(self.class_version.suffix_len(*zeros));
+                    let Some(suffix_len) = self.class_version.suffix_len(*zeros) else {
+                        return false;
+                    };
+                    let suffix = u64_from_index(suffix_len);
                     rows_end.checked_add(suffix) == Some(scope.reference_count_offset())
                 })
         };
@@ -217,7 +228,8 @@ impl DesignCapturedPositions {
     }
 
     fn rows_end(&self, start: u64, reference: usize) -> Option<u64> {
-        let fixed = row::LEN - 11 + reference;
+        const BASE: usize = row::LEN - 11;
+        let fixed = BASE.checked_add(reference)?;
         self.rows.iter().try_fold(start, |at, position| {
             let matrix_at = at.checked_add(u64_from_index(fixed))?;
             (at.checked_add(u64_from_index(row::TARGET)) == Some(position.target.offset)
@@ -233,7 +245,7 @@ impl DesignCapturedPositions {
     }
 
     fn paths_valid(&self, scope: &DesignParameterScope) -> bool {
-        let mut next_path = 0;
+        let mut next_path = 0_usize;
         let mut targets = std::collections::BTreeSet::new();
         for position in &self.rows {
             if position.occurrence.is_some() && position.path_index.is_none() {
@@ -259,7 +271,10 @@ impl DesignCapturedPositions {
                     {
                         return false;
                     }
-                    next_path += 1;
+                    let Some(advanced) = next_path.checked_add(1) else {
+                        return false;
+                    };
+                    next_path = advanced;
                 }
             }
         }

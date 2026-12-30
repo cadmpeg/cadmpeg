@@ -105,6 +105,7 @@ mod instances;
 mod item_names;
 pub(crate) mod locally_refined;
 mod loss_names;
+pub(crate) mod manufacturing;
 mod natural_bound;
 mod non_manifold;
 mod ownership;
@@ -178,6 +179,7 @@ pub(crate) fn write_step_outcome_with_workers(
             coedge_overrides: &[],
             extra_curves_doc: None,
             locally_refined: &[],
+            manufacturing_histories: &[],
         },
         context,
         WriteRun::new(workers),
@@ -205,6 +207,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             coedge_overrides: &[],
             extra_curves_doc: None,
             locally_refined: &[],
+            manufacturing_histories: &[],
         },
         context,
         WriteRun {
@@ -247,6 +250,7 @@ struct OverlayInput<'a> {
     coedge_overrides: &'a [cadmpeg_ir::topology::Coedge],
     extra_curves_doc: Option<&'a CadIr>,
     locally_refined: &'a [crate::locally_refined::StepLocallyRefinedSplineRecord],
+    manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
 }
 
 #[cfg(test)]
@@ -269,6 +273,7 @@ pub(crate) fn write_step_outcome(
             coedge_overrides: &[],
             extra_curves_doc: None,
             locally_refined: &[],
+            manufacturing_histories: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -287,24 +292,23 @@ pub(crate) fn write_step_outcome_overlay(
     write_step_outcome_overlay_sink(ir, w, schema, opts, overlay, context)
 }
 
-pub(crate) fn write_step_outcome_overlay_with_local_splines(
+#[derive(Clone, Copy)]
+pub(crate) struct StepNativeExportData<'a> {
+    pub(crate) locally_refined: &'a [crate::locally_refined::StepLocallyRefinedSplineRecord],
+    pub(crate) manufacturing_histories:
+        &'a [crate::manufacturing::StepManufacturingOperationHistory],
+}
+
+pub(crate) fn write_step_outcome_overlay_with_native(
     ir: &CadIr,
     w: &mut Vec<u8>,
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
-    locally_refined: &[crate::locally_refined::StepLocallyRefinedSplineRecord],
+    native: StepNativeExportData<'_>,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
-    write_step_outcome_overlay_sink_with_local_splines(
-        ir,
-        w,
-        schema,
-        opts,
-        overlay,
-        locally_refined,
-        context,
-    )
+    write_step_outcome_overlay_sink_with_native(ir, w, schema, opts, overlay, native, context)
 }
 
 #[cfg(test)]
@@ -316,16 +320,27 @@ pub(crate) fn write_step_outcome_overlay_sink(
     overlay: EdgeRecoveryOverlay,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
-    write_step_outcome_overlay_sink_with_local_splines(ir, w, schema, opts, overlay, &[], context)
+    write_step_outcome_overlay_sink_with_native(
+        ir,
+        w,
+        schema,
+        opts,
+        overlay,
+        StepNativeExportData {
+            locally_refined: &[],
+            manufacturing_histories: &[],
+        },
+        context,
+    )
 }
 
-pub(crate) fn write_step_outcome_overlay_sink_with_local_splines(
+pub(crate) fn write_step_outcome_overlay_sink_with_native(
     ir: &CadIr,
     w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
-    locally_refined: &[crate::locally_refined::StepLocallyRefinedSplineRecord],
+    native: StepNativeExportData<'_>,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
@@ -344,7 +359,8 @@ pub(crate) fn write_step_outcome_overlay_sink_with_local_splines(
             edge_overrides: &overlay.edge_overrides,
             coedge_overrides: &overlay.coedge_overrides,
             extra_curves_doc: extra_doc.as_ref(),
-            locally_refined,
+            locally_refined: native.locally_refined,
+            manufacturing_histories: native.manufacturing_histories,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -386,6 +402,7 @@ pub(crate) fn write_step_member_with_refs(
             coedge_overrides: &overlay.coedge_overrides,
             extra_curves_doc: extra_doc.as_ref(),
             locally_refined: &[],
+            manufacturing_histories: &[],
         },
         context,
         WriteRun {
@@ -489,6 +506,7 @@ fn write_step_outcome_core(
             }
         }
     }
+    b.manufacturing_histories = overlay.manufacturing_histories;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -966,6 +984,7 @@ pub(crate) struct Builder<'a> {
     region_shells: &'a [RegionShells],
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     locally_refined_volumes: Vec<&'a crate::locally_refined::StepLocallyRefinedSplineRecord>,
+    manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1605,6 +1624,7 @@ impl<'a> Builder<'a> {
             region_shells: &[],
             cage_bodies: Vec::new(),
             locally_refined_volumes: Vec::new(),
+            manufacturing_histories: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -1892,6 +1912,18 @@ impl<'a> Builder<'a> {
         self.emit_layer_visibility();
         self.emit_validation_properties(context);
         self.emit_part_properties(context);
+        if !self.manufacturing_histories.is_empty() {
+            let unit_ref = Some(self.emit_length_unit());
+            let pd_ref = self.default_product_definition.or_else(|| {
+                self.definition_refs
+                    .values()
+                    .find_map(|refs| refs.first().copied())
+            });
+            let histories = self.manufacturing_histories;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            manufacturing::emit_histories(&mut self.emitter, histories, schema, pd_ref, unit_ref);
+        }
     }
 
     fn used_surfaces(&self) -> FastSet<&'a str> {

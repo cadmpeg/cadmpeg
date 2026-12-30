@@ -723,13 +723,16 @@ grouped lattice (`0x19..=0x4a`, `0x4b..=0xdf`, `0xa4`, `0x0f`/`0x10`/`0x18`,
 and `0xe4..=0xe6` repeat runs) are now decoded when they consume the declared
 slots (and, for `local_sys`, form a strictly right-handed orthonormal upper
 3×3 matrix). That covers `0x19`, `0x1b`, `0x32`, `0x3b`, `0x4a`, and `0x4f`,
-`0x53`, `0x58` when un-truncated; `splsrf` `u_params`/`v_params` now also
-accept `0x18` before a positive DICT opener (`0x5b..=0xa3`),
-`0x00 <constant_tag> <low_byte>` constant overrides (including `0x12` = π/2),
-and trailing `f1 f7 <nonzero_ref>` block closes. Remaining open cases include
-`envlp` fields carrying undefined lead bytes (such as `0x0d` and `0xd7`, or
-`0xe3` mantissa bytes inside unbounded `envlp` payloads) and `end_tangts`
-payloads truncated before the sixth complete scalar slot. Lead byte `0x52` in
+`0x53`, `0x58` when un-truncated; `splsrf` `i_points`, `end_u_tangts`,
+`end_v_tangts`, `end_uv_deriv`, `u_params`, and `v_params` (and positional
+`splsrf` prototype replays) now use the §9.1 `frame_scalar` lane with
+`0xe4..=0xe6` repeats and `0x00 <constant_tag> <low_byte>` constant overrides
+(including `0x0b` = `0.06` and `0x12` = π/2), and `u_params`/`v_params` accept
+trailing `f1 f7 <nonzero_ref>` block closes. Named `envlp` fields now accept
+`0x0d` (`0.25`) and bound their declared slot count so `0xe3` mantissa bytes
+inside a complete scalar token (for example `0xd7`) do not truncate the field.
+Remaining open cases include `end_tangts` payloads truncated before the sixth
+complete scalar slot. Lead byte `0x52` in
 named `local_sys` bodies is the seven-byte positive dictionary form with high
 bytes `0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]`
 at slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
@@ -1272,7 +1275,15 @@ selecting a section or a history state by order.
 
 **Known.** Class-911 `feat_type_ptr.form` distinguishes straight/extruded construction from sketched/revolved construction. It does not declare the detailed entry treatment. `draft_choice` and `misc_choice` are separate fields; a bit position without the complete enclosing production does not identify an entry treatment. Generated conical bottom geometry alone does not identify a countersink. A positively owned entry profile can distinguish a planar shoulder from a conical entry transition. When both cylinders of a counterbore each carry two type-0 circular boundaries on axis-normal planes, `creo_prt.md` §6 selects the unique shared plane as the shoulder plane.
 
-**Need.** Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
+A positional hole section's dimension-slot list can bind its linear
+rows to one feature's `dim_array` elements. A complete four-row linear table
+and two distance relations with one shared point support the assumed length
+reading in §6. No field in that production assigns a hole-length role to row 3.
+
+**Need.** Save one counterbore with its shoulder depth held constant and its
+hole termination changed between blind, through all, and up to a face. Compare
+the row-3 dimension and its complete choice production to identify the stored
+length role. Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
 
 ### SP-43. Structural `e3` separator
 
@@ -1360,7 +1371,7 @@ conflict with an independently established model-feature definition.
 
 **Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, each construction carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
 
-**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
+**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The straight class-911 `00 d0 10 00 00` parameter-choice production states through all. Other depth-choice productions require complete ownership and start/termination semantics before projection. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
 
 ### DE-40. Chamfer dimension forms other than one distance
 

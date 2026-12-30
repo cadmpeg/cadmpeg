@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Maps USD joint records to design joints and their connector frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -85,7 +87,7 @@ impl Meeting {
         let along = |axis| DriveAxis::Translation { axis };
         let about = DriveAxis::Rotation { axis: FrameAxis::Z };
         let mut locked = [0.0; 4];
-        let mut unwritten = 0;
+        let mut unwritten = 0_usize;
         for (slot, (freedom, stated)) in locked.iter_mut().zip([
             (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
             (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
@@ -94,8 +96,8 @@ impl Meeting {
         ]) {
             if motion.leaves(freedom) == Some(false) {
                 *slot = stated?;
-            } else {
-                unwritten += usize::from(stated != Some(0.0));
+            } else if let Some(next) = unwritten.checked_add(usize::from(stated != Some(0.0))) {
+                unwritten = next;
             }
         }
         let [x, y, z, angle] = locked;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded header probes for embedded geometry streams, tessellation facets,
 //! and preview thumbnails inside `SpaceClaim` / Discovery OPC packages.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 const ACIS_BINARY_MAGIC: &[u8] = b"ACIS BinaryFile";
 const PARASOLID_TRANSMIT_MARKER: &[u8] = b": TRANSMIT FILE created by modeller version ";

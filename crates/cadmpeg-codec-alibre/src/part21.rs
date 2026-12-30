@@ -9,6 +9,7 @@
 //! mapping of ISO 10303-21, whose partial records follow one another with no
 //! separator. A statement that breaks the grammar is left out and named in
 //! [`Part21::unread`]. A text whose statements have no known end is refused.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
@@ -279,7 +280,11 @@ impl Part21 {
 
 fn text(stored: &[u8]) -> Result<String, CodecError> {
     let doubled_quotes = find_iter(stored, b"''").count();
-    if stored.len() - doubled_quotes > MAX_STRING_OCTETS {
+    if stored
+        .len()
+        .checked_sub(doubled_quotes)
+        .is_none_or(|len| len > MAX_STRING_OCTETS)
+    {
         return Err(CodecError::malformed(format_args!(
             "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
         )));
@@ -350,7 +355,10 @@ impl Reader<'_, '_, '_> {
                 Err(error) => return Err(error),
             }
         }
-        self.lexer.seek(data + DATA.len());
+        let body = data
+            .checked_add(DATA.len())
+            .ok_or_else(|| CodecError::malformed("STEP_DATA offset overflow"))?;
+        self.lexer.seek(body);
         Ok(schemas)
     }
 
@@ -373,7 +381,10 @@ impl Reader<'_, '_, '_> {
         if depth > MAX_DEPTH {
             return Err(CodecError::malformed("STEP_DATA nests lists too deeply"));
         }
-        self.parameters += 1;
+        self.parameters = self
+            .parameters
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("STEP_DATA parameter count overflow"))?;
         if self.parameters > MAX_INSTANCE_PARAMETERS {
             return Err(CodecError::malformed(format_args!(
                 "STEP_DATA instance holds more than {MAX_INSTANCE_PARAMETERS} parameters (MAX_INSTANCE_PARAMETERS)"
@@ -428,7 +439,10 @@ impl Reader<'_, '_, '_> {
             return Ok(items);
         }
         loop {
-            items.push(self.value(token, depth + 1)?);
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP_DATA nests lists too deeply"))?;
+            items.push(self.value(token, next_depth)?);
             let next = self.token()?;
             match next.kind {
                 TokenKind::Comma => token = self.token()?,

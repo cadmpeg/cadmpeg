@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Converts decoded classic MFC slots into [`crate::model::SkpModel`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 
@@ -936,8 +938,10 @@ fn convert_definition_geometry(
                     if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                         let start = def.edge_uses.len();
                         let len = use_records.len();
+                        let span = Span::from_usize(start, len).ok_or_else(|| {
+                            CodecError::malformed("classic edge-use arena exceeds u32 span")
+                        })?;
                         def.edge_uses.extend(use_records);
-                        let span = Span::from_usize(start, len).unwrap_or(Span::EMPTY);
                         loop_records.push(Loop { edge_uses: span });
                     }
                 }
@@ -945,8 +949,10 @@ fn convert_definition_geometry(
                 if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                     let lstart = def.loops.len();
                     let llen = loop_records.len();
+                    let loop_span = Span::from_usize(lstart, llen).ok_or_else(|| {
+                        CodecError::malformed("classic loop arena exceeds u32 span")
+                    })?;
                     def.loops.extend(loop_records);
-                    let loop_span = Span::from_usize(lstart, llen).unwrap_or(Span::EMPTY);
                     if let Some(fidx) = crate::model::FaceIdx::from_usize(def.faces.len()) {
                         def.faces.push(Face {
                             entity_id: u64::from(slot),
@@ -1151,8 +1157,10 @@ fn convert_definition_geometry(
             let (ordered, _closed) = order_and_check_curve_chain(ctx, &def.edges, edges)?;
             let start = def.curve_edges.len();
             let len = ordered.len();
+            let span = Span::from_usize(start, len).ok_or_else(|| {
+                CodecError::malformed("classic curve-edge arena exceeds u32 span")
+            })?;
             def.curve_edges.extend(ordered);
-            let span = Span::from_usize(start, len).unwrap_or(Span::EMPTY);
             if let Some(curve) = def.curves.get_mut(cidx.index()) {
                 curve.edges = span;
             }

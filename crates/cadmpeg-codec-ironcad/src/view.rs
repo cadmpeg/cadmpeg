@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `View` stream (`ironcad.md` §1.10).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -166,27 +168,32 @@ fn parse_body(
     display_flags: u32,
     reserved_offset: usize,
 ) -> Result<ViewRecord, ViewError> {
+    let at = |delta: usize| {
+        reserved_offset
+            .checked_add(delta)
+            .ok_or(ViewError::ShortHeader)
+    };
     if read_u32(bytes, reserved_offset)? != 0 {
         return Err(ViewError::NonZeroReserved);
     }
-    if bytes.get(reserved_offset + 4).copied() != Some(SENTINEL_FLAG) {
+    if bytes.get(at(4)?).copied() != Some(SENTINEL_FLAG) {
         return Err(ViewError::UnexpectedField("leading flag"));
     }
-    let param_0 = read_finite_f64(bytes, reserved_offset + 5, 0)?;
-    require_u32(bytes, reserved_offset + 13, MARKER_A, "marker word A")?;
-    require_u32(bytes, reserved_offset + 17, MARKER_B, "marker word B")?;
-    let param_1 = read_finite_f64(bytes, reserved_offset + 21, 1)?;
-    let param_2 = read_finite_f64(bytes, reserved_offset + 29, 2)?;
-    let param_3 = read_finite_f64(bytes, reserved_offset + 37, 3)?;
-    let param_4 = read_finite_f64(bytes, reserved_offset + 45, 4)?;
-    if bytes.get(reserved_offset + 53).copied() != Some(SENTINEL_FLAG) {
+    let param_0 = read_finite_f64(bytes, at(5)?, 0)?;
+    require_u32(bytes, at(13)?, MARKER_A, "marker word A")?;
+    require_u32(bytes, at(17)?, MARKER_B, "marker word B")?;
+    let param_1 = read_finite_f64(bytes, at(21)?, 1)?;
+    let param_2 = read_finite_f64(bytes, at(29)?, 2)?;
+    let param_3 = read_finite_f64(bytes, at(37)?, 3)?;
+    let param_4 = read_finite_f64(bytes, at(45)?, 4)?;
+    if bytes.get(at(53)?).copied() != Some(SENTINEL_FLAG) {
         return Err(ViewError::UnexpectedField("trailing flag"));
     }
-    let tail_zero = View::u64_le_at(bytes, reserved_offset + 54).ok_or(ViewError::ShortHeader)?;
+    let tail_zero = View::u64_le_at(bytes, at(54)?).ok_or(ViewError::ShortHeader)?;
     if tail_zero != 0 {
         return Err(ViewError::NonZeroReserved);
     }
-    let trailer = read_u32(bytes, reserved_offset + 62)?;
+    let trailer = read_u32(bytes, at(62)?)?;
     Ok(ViewRecord {
         version,
         header_words,

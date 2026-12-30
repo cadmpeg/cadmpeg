@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container opening and detection for ISO 16739 IFC (`.ifc`, `.ifczip`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::path::Path;
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
@@ -259,15 +261,23 @@ fn classify_file_schema_args(bytes: &[u8], mut at: usize) -> ExchangeSchemaKind 
     if !skip_trivia(bytes, &mut at) || bytes.get(at) != Some(&b'\'') {
         return ExchangeSchemaKind::Unknown;
     }
-    at += 1;
-    let start = at;
+    let Some(start) = at.checked_add(1) else {
+        return ExchangeSchemaKind::Unknown;
+    };
+    at = start;
     while let Some(&byte) = bytes.get(at) {
         if byte == b'\'' {
-            if bytes.get(at + 1) == Some(&b'\'') {
-                at += 2;
+            if at.checked_add(1).and_then(|next| bytes.get(next)) == Some(&b'\'') {
+                let Some(next) = at.checked_add(2) else {
+                    return ExchangeSchemaKind::Unknown;
+                };
+                at = next;
                 continue;
             }
-            let Ok(schema) = std::str::from_utf8(&bytes[start..at]) else {
+            let Some(raw_schema) = bytes.get(start..at) else {
+                return ExchangeSchemaKind::Unknown;
+            };
+            let Ok(schema) = std::str::from_utf8(raw_schema) else {
                 return ExchangeSchemaKind::NonIfc;
             };
             return if dialect::is_ifc_schema_identifier(schema) {
@@ -276,7 +286,10 @@ fn classify_file_schema_args(bytes: &[u8], mut at: usize) -> ExchangeSchemaKind 
                 ExchangeSchemaKind::NonIfc
             };
         }
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            return ExchangeSchemaKind::Unknown;
+        };
+        at = next;
     }
     ExchangeSchemaKind::Unknown
 }
@@ -287,13 +300,13 @@ pub(crate) fn starts_with_part21_magic(bytes: &[u8]) -> bool {
 }
 
 fn skip_part21_magic(bytes: &[u8]) -> Option<usize> {
-    let mut at = 0;
+    let mut at: usize = 0;
     if !skip_trivia(bytes, &mut at) {
         return None;
     }
     for &expected in b"ISO-10303-21;" {
         while bytes.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
+            at = at.checked_add(1)?;
         }
         if !bytes
             .get(at)
@@ -301,9 +314,17 @@ fn skip_part21_magic(bytes: &[u8]) -> Option<usize> {
         {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1)?;
     }
     Some(at)
+}
+
+fn advance(at: &mut usize, step: usize) -> bool {
+    let Some(next) = (*at).checked_add(step) else {
+        return false;
+    };
+    *at = next;
+    true
 }
 
 fn skip_trivia(bytes: &[u8], at: &mut usize) -> bool {
@@ -312,21 +333,29 @@ fn skip_trivia(bytes: &[u8], at: &mut usize) -> bool {
             .get(*at)
             .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
         {
-            *at += 1;
+            if !advance(at, 1) {
+                return false;
+            }
         }
-        if bytes.get(*at..*at + 2) == Some(b"/*") {
-            *at += 2;
-            let Some(rel) = bytes[*at..].windows(2).position(|window| window == b"*/") else {
+        let Some(rest) = bytes.get(*at..) else {
+            return false;
+        };
+        if let Some(after_open) = rest.strip_prefix(b"/*") {
+            let Some(rel) = after_open.windows(2).position(|window| window == b"*/") else {
                 return false;
             };
-            *at += rel + 2;
+            let Some(step) = rel.checked_add(4) else {
+                return false;
+            };
+            if !advance(at, step) {
+                return false;
+            }
             continue;
         }
-        if bytes
-            .get(*at..*at + 3)
-            .is_some_and(|prefix| prefix == b"\\N\\" || prefix == b"\\F\\")
-        {
-            *at += 3;
+        if rest.starts_with(b"\\N\\") || rest.starts_with(b"\\F\\") {
+            if !advance(at, 3) {
+                return false;
+            }
             continue;
         }
         return *at < bytes.len();
@@ -337,12 +366,7 @@ fn consume_byte(bytes: &[u8], at: &mut usize, expected: u8) -> bool {
     if !skip_trivia(bytes, at) {
         return false;
     }
-    if bytes.get(*at) == Some(&expected) {
-        *at += 1;
-        true
-    } else {
-        false
-    }
+    bytes.get(*at) == Some(&expected) && advance(at, 1)
 }
 
 fn consume_keyword(bytes: &[u8], at: &mut usize, keyword: &[u8]) -> bool {
@@ -361,9 +385,11 @@ fn read_ident<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
         .get(*at)
         .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-')
     {
-        *at += 1;
+        if !advance(at, 1) {
+            return None;
+        }
     }
-    (*at > start).then_some(&bytes[start..*at])
+    (*at > start).then(|| bytes.get(start..*at)).flatten()
 }
 
 fn skip_to_semicolon(bytes: &[u8], at: &mut usize) -> bool {
@@ -371,26 +397,40 @@ fn skip_to_semicolon(bytes: &[u8], at: &mut usize) -> bool {
         if !skip_trivia(bytes, at) {
             return false;
         }
-        match bytes[*at] {
+        let Some(&byte) = bytes.get(*at) else {
+            return false;
+        };
+        match byte {
             b';' => {
-                *at += 1;
-                return true;
+                return advance(at, 1);
             }
             b'\'' => {
-                *at += 1;
-                while *at < bytes.len() {
-                    if bytes[*at] == b'\'' {
-                        *at += 1;
+                if !advance(at, 1) {
+                    return false;
+                }
+                while let Some(&inner) = bytes.get(*at) {
+                    if inner == b'\'' {
+                        if !advance(at, 1) {
+                            return false;
+                        }
                         if bytes.get(*at) == Some(&b'\'') {
-                            *at += 1;
+                            if !advance(at, 1) {
+                                return false;
+                            }
                             continue;
                         }
                         break;
                     }
-                    *at += 1;
+                    if !advance(at, 1) {
+                        return false;
+                    }
                 }
             }
-            _ => *at += 1,
+            _ => {
+                if !advance(at, 1) {
+                    return false;
+                }
+            }
         }
     }
     false
@@ -425,55 +465,50 @@ fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     };
     loop {
         while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.checked_add(1)?;
         }
-        if bytes.get(cursor) != Some(&b'<') {
+        let rest = bytes.get(cursor..)?;
+        if !rest.starts_with(b"<") {
             return None;
         }
-        if bytes.get(cursor + 1) == Some(&b'?') {
-            let end = bytes
-                .get(cursor + 2..)?
-                .windows(2)
-                .position(|w| w == b"?>")?
-                + cursor
-                + 2;
-            cursor = end + 2;
+        if let Some(body) = rest.strip_prefix(b"<?") {
+            let rel = body.windows(2).position(|w| w == b"?>")?;
+            let step = rel.checked_add(4)?;
+            cursor = cursor.checked_add(step)?;
             continue;
         }
-        if bytes.get(cursor + 1..cursor + 4) == Some(b"!--") {
-            let end = bytes
-                .get(cursor + 4..)?
-                .windows(3)
-                .position(|w| w == b"-->")?
-                + cursor
-                + 4;
-            cursor = end + 3;
+        if let Some(body) = rest.strip_prefix(b"<!--") {
+            let rel = body.windows(3).position(|w| w == b"-->")?;
+            let step = rel.checked_add(7)?;
+            cursor = cursor.checked_add(step)?;
             continue;
         }
-        if bytes.get(cursor + 1) == Some(&b'!') {
-            let end = bytes.get(cursor + 2..)?.iter().position(|b| *b == b'>')? + cursor + 2;
-            cursor = end + 1;
+        if let Some(body) = rest.strip_prefix(b"<!") {
+            let rel = body.iter().position(|b| *b == b'>')?;
+            let step = rel.checked_add(3)?;
+            cursor = cursor.checked_add(step)?;
             continue;
         }
         break;
     }
-    let tag_end = find_xml_tag_end(bytes, cursor + 1)?;
-    let mut name_end = cursor + 1;
+    let name_start = cursor.checked_add(1)?;
+    let tag_end = find_xml_tag_end(bytes, name_start)?;
+    let mut name_end = name_start;
     while bytes
         .get(name_end)
         .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'/' && *b != b'>')
     {
-        name_end += 1;
+        name_end = name_end.checked_add(1)?;
     }
-    if name_end == cursor + 1 {
+    if name_end == name_start {
         return None;
     }
-    let name = &bytes[cursor + 1..name_end];
-    let local = name
-        .iter()
-        .rposition(|b| *b == b':')
-        .map_or(name, |sep| &name[sep + 1..]);
-    Some((local, &bytes[name_end..tag_end]))
+    let name = bytes.get(name_start..name_end)?;
+    let local = match name.iter().rposition(|b| *b == b':') {
+        Some(sep) => name.get(sep.checked_add(1)?..)?,
+        None => name,
+    };
+    Some((local, bytes.get(name_end..tag_end)?))
 }
 
 fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
@@ -486,7 +521,7 @@ fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
             None if byte == b'>' => return Some(cursor),
             None => {}
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
     }
     None
 }
@@ -495,7 +530,9 @@ fn has_namespace_value(attributes: &[u8], expected_prefix: &[u8]) -> bool {
     let mut cursor = 0;
     while cursor < attributes.len() {
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            if !advance(&mut cursor, 1) {
+                return false;
+            }
         }
         if attributes.get(cursor).is_none_or(|b| *b == b'/') {
             break;
@@ -505,18 +542,28 @@ fn has_namespace_value(attributes: &[u8], expected_prefix: &[u8]) -> bool {
             .get(cursor)
             .is_some_and(|b| !b.is_ascii_whitespace() && *b != b'=' && *b != b'/')
         {
-            cursor += 1;
+            if !advance(&mut cursor, 1) {
+                return false;
+            }
         }
-        let name = &attributes[name_start..cursor];
+        let Some(name) = attributes.get(name_start..cursor) else {
+            return false;
+        };
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            if !advance(&mut cursor, 1) {
+                return false;
+            }
         }
         if attributes.get(cursor) != Some(&b'=') {
             return false;
         }
-        cursor += 1;
+        if !advance(&mut cursor, 1) {
+            return false;
+        }
         while attributes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            if !advance(&mut cursor, 1) {
+                return false;
+            }
         }
         let Some(&delim) = attributes.get(cursor) else {
             return false;
@@ -524,12 +571,18 @@ fn has_namespace_value(attributes: &[u8], expected_prefix: &[u8]) -> bool {
         if delim != b'\'' && delim != b'"' {
             return false;
         }
-        cursor += 1;
+        if !advance(&mut cursor, 1) {
+            return false;
+        }
         let value_start = cursor;
         while attributes.get(cursor).is_some_and(|b| *b != delim) {
-            cursor += 1;
+            if !advance(&mut cursor, 1) {
+                return false;
+            }
         }
-        let value = &attributes[value_start..cursor];
+        let Some(value) = attributes.get(value_start..cursor) else {
+            return false;
+        };
         let Some(next) = cursor.checked_add(1) else {
             return false;
         };

@@ -7,6 +7,7 @@
 //! symbolic map stands for the identity map `0..active_count` and stores
 //! only the slots the walk has changed, so the walk takes `O(changes)` time
 //! and memory whatever the claimed count.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::{DeltaStateView, EntityVersionWalker, VersionMap};
 use crate::fast_hash::FastMap;
@@ -70,7 +71,10 @@ impl VersionMap for SymbolicVersions {
 
     fn set_slot(&mut self, slot: i64, record: i64) {
         if !self.contains_slot(slot) {
-            self.len += 1;
+            let Some(next) = self.len.checked_add(1) else {
+                return;
+            };
+            self.len = next;
         }
         self.overrides.insert(slot, Some(record));
     }
@@ -79,7 +83,10 @@ impl VersionMap for SymbolicVersions {
         if !self.contains_slot(slot) {
             return false;
         }
-        self.len -= 1;
+        let Some(next) = self.len.checked_sub(1) else {
+            return false;
+        };
+        self.len = next;
         if (0..self.active_count).contains(&slot) {
             self.overrides.insert(slot, None);
         } else {
