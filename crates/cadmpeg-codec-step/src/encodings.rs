@@ -16,11 +16,6 @@ fn advance(cursor: &mut usize, delta: usize) -> bool {
     true
 }
 
-#[inline]
-fn slice_from(bytes: &[u8], at: usize, len: usize) -> Option<&[u8]> {
-    bytes.get(at..at.checked_add(len)?)
-}
-
 pub(crate) fn starts_with_step_magic(bytes: &[u8]) -> bool {
     starts_with_exchange_magic(bytes, b"ISO-10303-21;", false)
         || draft_exchange_offset(bytes).is_some()
@@ -130,30 +125,16 @@ fn skip_part21_trivia(bytes: &[u8], at: &mut usize) -> bool {
                 return false;
             }
         }
-        if slice_from(bytes, *at, 2_usize) == Some(b"/*") {
-            if !advance(at, 2_usize) {
-                return false;
-            }
-            let Some(rel) = bytes
-                .get(*at..)
-                .and_then(|rest| rest.windows(2).position(|window| window == b"*/"))
-            else {
+        if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, *at, bytes.len(), false)
+        {
+            let Ok(next) = comment else {
                 return false;
             };
-            let Some(skip) = rel.checked_add(2_usize) else {
-                return false;
-            };
-            if !advance(at, skip) {
-                return false;
-            }
+            *at = next;
             continue;
         }
-        if slice_from(bytes, *at, 3_usize)
-            .is_some_and(|prefix| prefix == b"\\N\\" || prefix == b"\\F\\")
-        {
-            if !advance(at, 3_usize) {
-                return false;
-            }
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(bytes, *at) {
+            *at = end;
             continue;
         }
         return *at < bytes.len();
@@ -232,7 +213,10 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
         .count();
     (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        && matches!(slice_from(bytes, prefix_end, 2_usize), Some(b"/*" | b"!*"))
+        && matches!(
+            cadmpeg_ir::part21::lex::comment_end(bytes, prefix_end, bytes.len(), true),
+            Some(Ok(_))
+        )
         && starts_with_exchange_magic(&bytes[prefix_end..], b"STEP;", true))
     .then_some(prefix_end)
 }
@@ -248,32 +232,15 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
                 return false;
             }
         }
-        let pair = slice_from(bytes, at, 2_usize);
-        if pair == Some(b"/*") || (draft && pair == Some(b"!*")) {
-            let close = if bytes[at] == b'/' { b"*/" } else { b"*!" };
-            if !advance(&mut at, 2_usize) {
-                return false;
-            }
-            let Some(relative_end) = bytes
-                .get(at..)
-                .and_then(|rest| rest.windows(2).position(|window| window == close))
-            else {
+        if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, at, bytes.len(), draft) {
+            let Ok(next) = comment else {
                 return false;
             };
-            let Some(skip) = relative_end.checked_add(2_usize) else {
-                return false;
-            };
-            if !advance(&mut at, skip) {
-                return false;
-            }
+            at = next;
             continue;
         }
-        if slice_from(bytes, at, 3_usize)
-            .is_some_and(|prefix| prefix == b"\\N\\" || prefix == b"\\F\\")
-        {
-            if !advance(&mut at, 3_usize) {
-                return false;
-            }
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(bytes, at) {
+            at = end;
             continue;
         }
         break;
