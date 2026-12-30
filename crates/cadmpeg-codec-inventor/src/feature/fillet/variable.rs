@@ -193,7 +193,7 @@ mod tests {
     };
     use crate::feature::{project_fillet, PmDcFeatureProperty};
     use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_ir::scalar::{FiniteReal, Length};
 
     const SLOTS: [(usize, u32); 7] = [(1, 2), (11, 1), (2, 12), (3, 12), (4, 12), (5, 13), (8, 13)];
