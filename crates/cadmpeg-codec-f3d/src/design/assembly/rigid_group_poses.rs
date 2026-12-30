@@ -74,8 +74,11 @@ pub(crate) fn state_member_poses(
         instance_scopes,
     );
     let parents = tree.parent_ids(&ir.model.occurrences);
-    let children =
-        OperandKeys::new(&carriers, &references, &scopes).children(&ir.model.occurrences, &parents);
+    let keys = OperandKeys::new(&carriers, &references, &scopes);
+    let children = keys
+        .settled()
+        .unwrap_or(keys)
+        .children(&ir.model.occurrences, &parents);
     let primary = first_by_scope(joints);
     let mut by_scope: BTreeMap<&str, Vec<&ScopeJoint>> = BTreeMap::new();
     for joint in &*joints {

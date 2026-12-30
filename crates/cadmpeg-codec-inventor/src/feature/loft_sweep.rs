@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft section references and sweep controls.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -17,24 +18,19 @@ pub(crate) mod sweep;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
-    refused_surface_lofts: &std::collections::HashSet<String>,
+    refused: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use slots::Family;
 
-    let mut sweeps = 0_usize;
-    let mut lofts = 0_usize;
-    let mut surface_lofts = 0_usize;
-    for (node, kind) in nodes.native() {
-        if kind == Family::Sweep.native_name() {
-            sweeps += 1;
-        } else if kind == Family::SolidLoft.native_name() {
-            lofts += 1;
-        } else if kind == Family::SurfaceLoft.native_name()
-            && !refused_surface_lofts.contains(&node.record)
-        {
-            surface_lofts += 1;
-        }
-    }
+    let count_kind = |target: Family| {
+        nodes
+            .native()
+            .filter(|(node, kind)| !refused.contains(&node.record) && *kind == target.native_name())
+            .count()
+    };
+    let sweeps = count_kind(Family::Sweep);
+    let lofts = count_kind(Family::SolidLoft);
+    let surface_lofts = count_kind(Family::SurfaceLoft);
     let mut losses = Vec::new();
     losses.extend(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.counted(sweeps, |sweeps| format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
@@ -59,27 +55,40 @@ pub(crate) fn native_path_losses<'a>(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PathRead};
 
-    let (mut native_paths, mut wire_paths) = (0_usize, 0_usize);
+    let mut native_paths = Some(0_usize);
+    let mut wire_paths = Some(0_usize);
     for operation in operations {
         match operation {
             Operation::Sweep {
                 path: PathRead::Native(_),
                 ..
-            } => native_paths += 1,
+            } => native_paths = native_paths.and_then(|count| count.checked_add(1)),
             Operation::Sweep {
                 path: PathRead::Wire { .. },
                 ..
-            } => wire_paths += 1,
+            } => wire_paths = wire_paths.and_then(|count| count.checked_add(1)),
             _ => {}
         }
     }
     let mut losses = Vec::new();
-    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathNative.counted(native_paths, |native_paths| format!(
+    let native_loss = match native_paths {
+        Some(count) => crate::loss::InventorLossCode::FeatureSweepPathNative.counted(count, |native_paths| format!(
             "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
-        )));
-    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(wire_paths, |wire_paths| format!(
+        )),
+        None => Some(crate::loss::InventorLossCode::FeatureSweepPathNative.note(
+            "Retained native Inventor sweep path(s) (count overflows usize): the selected wire requires a complete directed sketch curve or input body edge join (DE-06).",
+        )),
+    };
+    let wire_loss = match wire_paths {
+        Some(count) => crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(count, |wire_paths| format!(
             "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
-        )));
+        )),
+        None => Some(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(
+            "Retained Inventor sweep path(s) (count overflows usize) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06).",
+        )),
+    };
+    losses.extend(native_loss);
+    losses.extend(wire_loss);
     losses
 }
 
@@ -119,19 +128,6 @@ pub(crate) const POINT_MAP_TYPE: [u8; 16] = [
 pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
     0xc0, 0x8e, 0xf7, 0xcd, 0xd6, 0x11, 0x68, 0x89, 0xbe, 0xf1, 0x47, 0xad, 0x7f, 0x45, 0x82, 0x82,
 ];
-
-pub(super) fn parse_sections(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft section list", |cursor| {
-        Ok(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::LoftSections,
-            items: reference_list(cursor, 2, "loft section list")?,
-        })
-    })
-}
 
 pub(super) fn parse_section(
     _: &DecodeContext<'_>,
@@ -227,30 +223,12 @@ pub(super) fn parse_face_loop_group(
     ))
 }
 
-pub(super) fn parse_point_map(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft mapped-point list", |cursor| {
-        let items = reference_list(cursor, 2, "loft mapped-point list")?;
-        Ok(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::MappedPoints,
-            items,
-        })
-    })
-}
-
 pub(super) fn parse_mapped_point(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft mapped point", |cursor| {
-        let curve = cursor.reference("loft mapped-point curve")?;
-        let endpoint = cursor.f64("loft mapped-point endpoint")?;
-        Ok(PmDcFeaturePropertyKind::MappedPoint { curve, endpoint })
-    })
+    cursor: &mut crate::reader::Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let curve = cursor.reference("loft mapped-point curve")?;
+    let endpoint = cursor.f64("loft mapped-point endpoint")?;
+    Ok(PmDcFeaturePropertyKind::MappedPoint { curve, endpoint })
 }
 
 pub(crate) fn valid_references<'a, 'b>(

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino V1 flat geometry and direct-record decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod annotations;
 mod document;
 mod preclass;
@@ -655,8 +657,12 @@ impl V1Records<'_, '_> {
     }
 }
 
-fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) {
-    *omitted.entry(typecode).or_default() += 1;
+fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) -> Result<(), CodecError> {
+    let entry = omitted.entry(typecode).or_default();
+    *entry = entry
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("V1 omitted record count overflow"))?;
+    Ok(())
 }
 
 fn child_with_type(
@@ -675,7 +681,10 @@ fn child_with_type(
         })
         .map_err(|error| malformed(&error))?;
     let end = if available >= SHARED_CRC16_LEN {
-        range.end + SHARED_CRC16_LEN
+        range
+            .end
+            .checked_add(SHARED_CRC16_LEN)
+            .ok_or_else(|| CodecError::malformed("V1 child chunk end offset overflow"))?
     } else {
         data.len()
     };
@@ -721,9 +730,10 @@ fn legacy_spline(
         ));
     }
     let _form = reader.u8().map_err(|error| malformed(&error))?;
-    reader
-        .skip(usize::from(dimension) * 16)
-        .map_err(|error| malformed(&error))?;
+    let bbox_bytes = usize::from(dimension)
+        .checked_mul(16)
+        .ok_or_else(|| CodecError::malformed("V1 spline bounds size overflow"))?;
+    reader.skip(bbox_bytes).map_err(|error| malformed(&error))?;
 
     let clamped = if order > 2 {
         reader.u8().map_err(|error| malformed(&error))?
@@ -735,12 +745,18 @@ fn legacy_spline(
             "invalid V1 spline clamp flag".to_string(),
         ));
     }
-    let knot_count = order + cv_count - 2;
+    let knot_count = order
+        .checked_add(cv_count)
+        .and_then(|sum| sum.checked_sub(2))
+        .ok_or_else(|| CodecError::malformed("V1 spline knot count overflow"))?;
     let mut stored_knots = Vec::<f64>::new();
     let first = reader.f64().map_err(|error| malformed(&error))?;
     stored_knots.push(first);
     if clamped & 1 != 0 {
-        while stored_knots.len() <= order - 2 {
+        let start_clamp_end = order
+            .checked_sub(2)
+            .ok_or_else(|| CodecError::malformed("V1 spline order underflow"))?;
+        while stored_knots.len() <= start_clamp_end {
             stored_knots.push(first);
         }
     }
@@ -752,7 +768,10 @@ fn legacy_spline(
         .copied()
         .ok_or_else(|| CodecError::malformed("V1 spline has no stored knots"))?;
     if clamped & 2 != 0 {
-        stored_knots.extend(std::iter::repeat_with(|| last).take(knot_count - stored_knots.len()));
+        let remaining = knot_count
+            .checked_sub(stored_knots.len())
+            .ok_or_else(|| CodecError::malformed("V1 spline knot count underflow"))?;
+        stored_knots.extend(std::iter::repeat_with(|| last).take(remaining));
     } else {
         while stored_knots.len() < knot_count {
             stored_knots.push(reader.f64().map_err(|error| malformed(&error))?);
@@ -791,15 +810,12 @@ fn legacy_spline(
                 })?);
         }
     }
-    NurbsCurve::from_checked_lanes(
-        u32::try_from(order - 1)
-            .map_err(|_| CodecError::Malformed("V1 spline degree overflow".to_string()))?,
-        knots,
-        control_points,
-        weights,
-        closed == 2,
-    )
-    .map_err(|error| CodecError::Malformed(error.to_string()))
+    let degree = order
+        .checked_sub(1)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| CodecError::Malformed("V1 spline degree overflow".to_string()))?;
+    NurbsCurve::from_checked_lanes(degree, knots, control_points, weights, closed == 2)
+        .map_err(|error| CodecError::Malformed(error.to_string()))
 }
 
 fn legacy_curve_segments(
@@ -828,9 +844,10 @@ fn legacy_curve_segments(
         return Err(CodecError::Malformed("empty V1 curve".to_string()));
     }
     let count = usize::from(count);
-    reader
-        .skip(usize::from(dimension) * 16)
-        .map_err(|error| malformed(&error))?;
+    let bbox_bytes = usize::from(dimension)
+        .checked_mul(16)
+        .ok_or_else(|| CodecError::malformed("V1 curve bounds size overflow"))?;
+    reader.skip(bbox_bytes).map_err(|error| malformed(&error))?;
     if count > reader.remaining() / 8 {
         return Err(CodecError::Malformed(
             "V1 curve segment count exceeds the remaining bytes".to_string(),
@@ -1003,8 +1020,9 @@ fn v1_nurbs_curve_data(
     let control_count = usize::try_from(control_count)
         .map_err(|_| CodecError::Malformed("V1 NURBS curve control count overflow".to_string()))?;
     let value_width = usize::try_from(dimension)
-        .map_err(|_| CodecError::Malformed("V1 NURBS curve dimension overflow".to_string()))?
-        + usize::from(rational);
+        .ok()
+        .and_then(|width| width.checked_add(usize::from(rational)))
+        .ok_or_else(|| CodecError::Malformed("V1 NURBS curve dimension overflow".to_string()))?;
     let value_count = control_count
         .checked_mul(value_width)
         .filter(|count| *count <= 1 << 20)
@@ -1136,8 +1154,9 @@ fn v1_nurbs_surface_data(
     let v_count = usize::try_from(control_counts[1])
         .map_err(|_| CodecError::Malformed("V1 V control count overflow".to_string()))?;
     let value_width = usize::try_from(dimension)
-        .map_err(|_| CodecError::Malformed("V1 NURBS surface dimension overflow".to_string()))?
-        + usize::from(rational);
+        .ok()
+        .and_then(|width| width.checked_add(usize::from(rational)))
+        .ok_or_else(|| CodecError::Malformed("V1 NURBS surface dimension overflow".to_string()))?;
     let pole_count = u_count
         .checked_mul(v_count)
         .filter(|count| {
@@ -1405,18 +1424,27 @@ fn legacy_surface(
         ));
     }
     let _form = reader.u8().map_err(|error| malformed(&error))?;
-    let orders = [
-        usize::from(reader.u8().map_err(|error| malformed(&error))?) + 1,
-        usize::from(reader.u8().map_err(|error| malformed(&error))?) + 1,
-    ];
+    let read_order = |reader: &mut BoundedReader<'_>| -> Result<usize, CodecError> {
+        usize::from(reader.u8().map_err(|error| malformed(&error))?)
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("V1 surface order overflow".to_string()))
+    };
+    let orders = [read_order(&mut reader)?, read_order(&mut reader)?];
     if orders.iter().any(|order| *order < 2) {
         return Err(CodecError::Malformed(
             "invalid V1 surface order".to_string(),
         ));
     }
+    let read_count = |order: usize, reader: &mut BoundedReader<'_>| -> Result<usize, CodecError> {
+        let spans = usize::from(reader.u16().map_err(|error| malformed(&error))?);
+        order
+            .checked_sub(1)
+            .and_then(|degree| degree.checked_add(spans))
+            .ok_or_else(|| CodecError::Malformed("V1 surface pole count overflow".to_string()))
+    };
     let counts = [
-        orders[0] - 1 + usize::from(reader.u16().map_err(|error| malformed(&error))?),
-        orders[1] - 1 + usize::from(reader.u16().map_err(|error| malformed(&error))?),
+        read_count(orders[0], &mut reader)?,
+        read_count(orders[1], &mut reader)?,
     ];
     if counts[0] < orders[0] || counts[1] < orders[1] {
         return Err(CodecError::Malformed(
@@ -1454,11 +1482,18 @@ fn legacy_surface(
             "invalid V1 surface singular flag".to_string(),
         ));
     }
-    reader
-        .skip(dimension * 16)
-        .map_err(|error| malformed(&error))?;
-    let u_count = orders[0] + counts[0] - 2;
-    let v_count = orders[1] + counts[1] - 2;
+    let bbox_bytes = dimension
+        .checked_mul(16)
+        .ok_or_else(|| CodecError::Malformed("V1 surface bounds size overflow".to_string()))?;
+    reader.skip(bbox_bytes).map_err(|error| malformed(&error))?;
+    let knot_count = |order: usize, count: usize| -> Result<usize, CodecError> {
+        order
+            .checked_add(count)
+            .and_then(|sum| sum.checked_sub(2))
+            .ok_or_else(|| CodecError::Malformed("V1 surface knot count overflow".to_string()))
+    };
+    let u_count = knot_count(orders[0], counts[0])?;
+    let v_count = knot_count(orders[1], counts[1])?;
     let mut stored_u = Vec::<f64>::new();
     for _ in 0..u_count {
         stored_u.push(reader.f64().map_err(|error| malformed(&error))?);
@@ -1512,19 +1547,15 @@ fn legacy_surface(
     }
     let row_len = counts[1];
 
+    let degree = |order: usize| -> Result<u32, CodecError> {
+        order
+            .checked_sub(1)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| CodecError::Malformed("V1 surface degree overflow".to_string()))
+    };
     NurbsSurface::from_checked_lanes(
-        NurbsSurfaceAxis::new(
-            u32::try_from(orders[0] - 1)
-                .map_err(|_| CodecError::Malformed("V1 surface degree overflow".to_string()))?,
-            u_knots,
-            closed[0] == 2,
-        ),
-        NurbsSurfaceAxis::new(
-            u32::try_from(orders[1] - 1)
-                .map_err(|_| CodecError::Malformed("V1 surface degree overflow".to_string()))?,
-            v_knots,
-            closed[1] == 2,
-        ),
+        NurbsSurfaceAxis::new(degree(orders[0])?, u_knots, closed[0] == 2),
+        NurbsSurfaceAxis::new(degree(orders[1])?, v_knots, closed[1] == 2),
         NurbsSurfaceLanes::new(
             control_points.chunks(row_len).map(<[_]>::to_vec).collect(),
             weights.map(|values| values.chunks(row_len).map(<[_]>::to_vec).collect()),
@@ -2125,6 +2156,7 @@ fn transfer_brep(
         mesh_budget: &mut crate::mesh::MeshBudget::new(),
     })
     .map_err(geometry_error)?;
+    let staged = crate::decode::admit_brep_draft(ctx, ir.tolerances, staged)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(staged.draft.entity_count()),
         "Rhino V1 Brep topology",
@@ -2319,8 +2351,12 @@ fn push_composite_wire_curve(
         CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition,
     };
 
+    let entity_count = segments
+        .len()
+        .checked_add(9)
+        .ok_or_else(|| CodecError::malformed("V1 composite curve entity count overflow"))?;
     ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(segments.len() + 9),
+        cadmpeg_core::decode::u64_from_index(entity_count),
         "Rhino V1 composite curve topology",
     )?;
     let count_u32 = u32::try_from(segments.len())
@@ -2342,11 +2378,12 @@ fn push_composite_wire_curve(
             child_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
         ));
-        let transition = if index > 0 && contiguous.get(index - 1) == Some(&true) {
-            CompositeCurveTransition::Continuous
-        } else {
-            CompositeCurveTransition::Discontinuous
-        };
+        let transition =
+            if index.checked_sub(1).and_then(|prev| contiguous.get(prev)) == Some(&true) {
+                CompositeCurveTransition::Continuous
+            } else {
+                CompositeCurveTransition::Discontinuous
+            };
         composite_segments.push(CompositeCurveSegment {
             curve: child_id,
             same_sense: true,
@@ -2369,7 +2406,13 @@ fn push_composite_wire_curve(
             }),
         )
     });
-    let wire_ends = [ends[0][0], ends[ends.len() - 1][1]];
+    let first = ends
+        .first()
+        .ok_or_else(|| CodecError::malformed("V1 composite curve has no segments"))?;
+    let last = ends
+        .last()
+        .ok_or_else(|| CodecError::malformed("V1 composite curve has no segments"))?;
+    let wire_ends = [first[0], last[1]];
     let wire = Wire {
         curve: id,
         ends: wire_ends,
@@ -2474,7 +2517,10 @@ pub(crate) fn decode_v1(
             "legacy decoder requires V1".to_string(),
         ));
     }
-    let mut offset = header.start_offset + file_header::LEN;
+    let mut offset = header
+        .start_offset
+        .checked_add(file_header::LEN)
+        .ok_or_else(|| CodecError::malformed("V1 archive header offset overflow"))?;
     let comment = chunk_at(data, offset, data.len(), ArchiveVersion::V1, false)
         .map_err(|error| malformed(&error))?;
     let comment_missing = comment.typecode != TCODE_COMMENT;
@@ -2521,6 +2567,12 @@ pub(crate) fn decode_v1(
     let mut direct_geometry = false;
     let mut annotations = cadmpeg_ir::Annotations::default();
     let mut scale = MillimeterScale::IDENTITY;
+    let bump_usize = |counter: &mut usize| -> Result<(), CodecError> {
+        *counter = counter
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("V1 record counter overflow"))?;
+        Ok(())
+    };
     while offset < data.len() {
         let chunk = chunk_at(data, offset, data.len(), ArchiveVersion::V1, false)
             .map_err(|error| malformed(&error))?;
@@ -2579,12 +2631,14 @@ pub(crate) fn decode_v1(
                         V1DirectPayload::Document(Box::new(payload)),
                     ));
                     records.keep_typed(&chunk)?;
-                    decoded_document_records += 1;
+                    bump_usize(&mut decoded_document_records)?;
                 }
                 Err(error) => records.refuse(&chunk, "document record", error)?,
             }
             // An unreadable layer keeps its index, so later layers keep theirs.
-            layer_count += i64::from(chunk.typecode == document::LAYER);
+            layer_count = layer_count
+                .checked_add(i64::from(chunk.typecode == document::LAYER))
+                .ok_or_else(|| CodecError::malformed("V1 layer counter overflow"))?;
         } else if chunk.typecode == TCODE_RH_POINT && !chunk.short() {
             let position = match legacy_point(data, chunk.body(), scale) {
                 Ok(position) => position,
@@ -2614,7 +2668,7 @@ pub(crate) fn decode_v1(
             ir.geometry
                 .push_wire_body(object_body_ids(&key), Vec::new(), vec![vertex_id]);
             records.keep_typed(&chunk)?;
-            decoded += 1;
+            bump_usize(&mut decoded)?;
         } else if matches!(
             chunk.typecode,
             TCODE_TEXT_BLOCK
@@ -2663,13 +2717,13 @@ pub(crate) fn decode_v1(
                             | TCODE_ANGULAR_DIMENSION
                             | TCODE_RADIAL_DIMENSION
                     ) {
-                        decoded_annotations += 1;
+                        bump_usize(&mut decoded_annotations)?;
                     } else if chunk.typecode == TCODE_RHINOIO_OBJECT_NURBS_CURVE {
-                        decoded_nurbs_curves += 1;
+                        bump_usize(&mut decoded_nurbs_curves)?;
                     } else if chunk.typecode == TCODE_RHINOIO_OBJECT_NURBS_SURFACE {
-                        decoded_nurbs_surfaces += 1;
+                        bump_usize(&mut decoded_nurbs_surfaces)?;
                     } else {
-                        decoded_nurbs_breps += 1;
+                        bump_usize(&mut decoded_nurbs_breps)?;
                     }
                     direct_records.push(record);
                     records.keep_typed(&chunk)?;
@@ -2749,7 +2803,7 @@ pub(crate) fn decode_v1(
                             )?;
                         }
                     }
-                    decoded_curves += 1;
+                    bump_usize(&mut decoded_curves)?;
                     records.keep_typed(&chunk)?;
                 }
                 Err(error) => records.refuse(&chunk, "curve", error)?,
@@ -2772,7 +2826,7 @@ pub(crate) fn decode_v1(
                 Ok(mut losses) => {
                     brep_losses.append(&mut losses);
                     records.keep_typed(&chunk)?;
-                    decoded_breps += 1;
+                    bump_usize(&mut decoded_breps)?;
                 }
                 Err(error) => records.refuse(&chunk, "Brep", error)?,
             }
@@ -2794,12 +2848,12 @@ pub(crate) fn decode_v1(
                         ),
                     ));
                     records.keep_typed(&chunk)?;
-                    decoded_meshes += 1;
+                    bump_usize(&mut decoded_meshes)?;
                 }
                 Err(error) => records.refuse(&chunk, "mesh", error)?,
             }
         } else {
-            count_v1_omission(&mut omitted, chunk.typecode);
+            count_v1_omission(&mut omitted, chunk.typecode)?;
             records.keep_opaque(&chunk)?;
         }
         let bodies = ir.geometry.bodies[first_body..].iter();

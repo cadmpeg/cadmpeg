@@ -248,6 +248,29 @@ fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
     odd.is_empty()
 }
 
+fn push_withheld_faces(
+    refusal: &mut crate::nurbs::LaneRefusals,
+    withheld: &[u32],
+    kept_rest: bool,
+) {
+    let message = if kept_rest {
+        format!(
+            "{} b5 03 5f face record(s) have no admitted carrier sense or a flipped loop, by object id: {}. \
+             Those faces are withheld; the remaining closed faces are emitted.",
+            withheld.len(),
+            cadmpeg_core::text::NamedCount::of(withheld)
+        )
+    } else {
+        format!(
+            "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
+             carrier sense or a flipped loop, by object id: {}. The graph stays native.",
+            withheld.len(),
+            cadmpeg_core::text::NamedCount::of(withheld)
+        )
+    };
+    refusal.push_note(crate::loss::CatiaLossCode::TopologyB5FacesWithheld, message);
+}
+
 pub(in crate::families) fn transfer_groups(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -287,7 +310,14 @@ pub(in crate::families) fn transfer_groups(
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
         let plan = if graph.complete {
-            build_plan(admission.context(), graph, payload, refusal)?
+            match build_plan(admission.context(), graph, payload, refusal)? {
+                PlanOutcome::Planned(plan) => Some(*plan),
+                PlanOutcome::Withheld(withheld) => {
+                    push_withheld_faces(refusal, &withheld, false);
+                    None
+                }
+                PlanOutcome::Refused => None,
+            }
         } else {
             None
         };
@@ -354,10 +384,43 @@ pub(in crate::families) fn transfer(
     if !graph.complete {
         return Ok(false);
     }
-    let Some(plan) = build_plan(admission.context(), graph, payload, refusal)? else {
-        return Ok(false);
-    };
-    emit(ir, annotations, graph, plan, payload, refusal, admission)
+    match build_plan(admission.context(), graph, payload, refusal)? {
+        PlanOutcome::Planned(plan) => {
+            emit(ir, annotations, graph, *plan, payload, refusal, admission)
+        }
+        PlanOutcome::Withheld(withheld) => {
+            let bad: HashSet<u32> = withheld.iter().copied().collect();
+            let mut filtered = graph.clone();
+            filtered.faces.retain(|face| !bad.contains(&face.object_id));
+            let kept_loops: HashSet<u32> = filtered
+                .faces
+                .iter()
+                .flat_map(|face| face.loops.iter().copied())
+                .collect();
+            filtered.loops.retain(|id, _| kept_loops.contains(id));
+            filtered.chart_senses.retain(|id, _| !bad.contains(id));
+            filtered.complete = !filtered.faces.is_empty() && filtered.closes();
+            let emitted = if filtered.complete {
+                match build_plan(admission.context(), &filtered, payload, refusal)? {
+                    PlanOutcome::Planned(plan) => emit(
+                        ir,
+                        annotations,
+                        &filtered,
+                        *plan,
+                        payload,
+                        refusal,
+                        admission,
+                    )?,
+                    PlanOutcome::Withheld(_) | PlanOutcome::Refused => false,
+                }
+            } else {
+                false
+            };
+            push_withheld_faces(refusal, &withheld, emitted);
+            Ok(emitted)
+        }
+        PlanOutcome::Refused => Ok(false),
+    }
 }
 
 fn emit(
@@ -369,49 +432,46 @@ fn emit(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    match crate::families::pass_or_limit(vertices::emit_vertices(
-        ir,
-        annotations,
-        graph,
-        &plan,
-        admission,
-    )) {
+    match crate::families::pass_or_limit(
+        vertices::emit_vertices(ir, annotations, graph, &plan, admission),
+        refusal,
+        "b5 emit_vertices",
+    ) {
         Some(Ok(())) => {}
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     }
-    let surface_ids = match crate::families::pass_or_limit(surfaces::emit_surfaces(
-        ir,
-        annotations,
-        graph,
-        &mut plan,
+    let surface_ids = match crate::families::pass_or_limit(
+        surfaces::emit_surfaces(ir, annotations, graph, &mut plan, refusal, admission),
         refusal,
-        admission,
-    )) {
+        "b5 emit_surfaces",
+    ) {
         Some(Ok(ids)) => ids,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     };
-    let pcurve_uses = match crate::families::pass_or_limit(pcurves::emit_pcurves(
-        ir,
-        annotations,
-        graph,
-        &plan,
-        admission,
-    )) {
+    let pcurve_uses = match crate::families::pass_or_limit(
+        pcurves::emit_pcurves(ir, annotations, graph, &plan, admission),
+        refusal,
+        "b5 emit_pcurves",
+    ) {
         Some(Ok(uses)) => uses,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     };
-    let edge_id_map = match crate::families::pass_or_limit(edges::emit_edges(
-        ir,
-        annotations,
-        graph,
-        payload,
-        &mut plan,
-        &surface_ids,
-        admission,
-    )) {
+    let edge_id_map = match crate::families::pass_or_limit(
+        edges::emit_edges(
+            ir,
+            annotations,
+            graph,
+            payload,
+            &mut plan,
+            &surface_ids,
+            admission,
+        ),
+        refusal,
+        "b5 emit_edges",
+    ) {
         Some(Ok(ids)) => ids,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
@@ -472,13 +532,19 @@ fn referenced_surface_ids(
     referenced
 }
 
+enum PlanOutcome {
+    Planned(Box<TransferPlan>),
+    Withheld(Vec<u32>),
+    Refused,
+}
+
 fn build_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<TransferPlan>, cadmpeg_core::CodecError> {
-    (|| -> Option<Result<TransferPlan, cadmpeg_core::CodecError>> {
+) -> Result<PlanOutcome, cadmpeg_core::CodecError> {
+    match (|| -> Option<Result<PlanOutcome, cadmpeg_core::CodecError>> {
         macro_rules! admitted {
             ($result:expr) => {
                 match $result {
@@ -804,8 +870,17 @@ fn build_plan(
             }
         }
         let loop_orientation = match orient_loop_members(ctx, graph, loop_senses) {
-            Ok(Some(orientation)) => orientation,
-            Ok(None) => return None,
+            Ok(faces::LoopOrientation::Oriented(orientation)) => orientation,
+            Ok(faces::LoopOrientation::Withheld(bad_loops)) => {
+                let withheld_faces = graph
+                    .faces
+                    .iter()
+                    .filter(|face| face.loops.iter().any(|id| bad_loops.contains(id)))
+                    .map(|face| face.object_id)
+                    .collect();
+                return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+            }
+            Ok(faces::LoopOrientation::Refused) => return None,
             Err(error) => return Some(Err(error)),
         };
         let mut face_senses =
@@ -822,8 +897,7 @@ fn build_plan(
             }
         }
         if !withheld_faces.is_empty() {
-            refusal.push_b5_faces_withheld(&withheld_faces);
-            return None;
+            return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
         if !admitted!(stations_reach_vertices(
@@ -888,9 +962,18 @@ fn build_plan(
         }
 
         if !unspanned_pcurves.is_empty() {
-            refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
+            let ids = Vec::from_iter(unspanned_pcurves);
+            refusal.push_note(
+                crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred,
+                format!(
+                    "{} B5 pcurve(s) store an interval that is not a span of their curve or lie on a \
+                     rolling ball of unknown width, by object id: {}. The edge uses that name them state no pcurve.",
+                    ids.len(),
+                    cadmpeg_core::text::NamedCount::of(&ids)
+                ),
+            );
         }
-        Some(Ok(TransferPlan {
+        Some(Ok(PlanOutcome::Planned(Box::new(TransferPlan {
             ownership,
             face_senses,
             surface_plan,
@@ -903,9 +986,11 @@ fn build_plan(
             exact_support_edges,
             exact_support_curves,
             used_vertices,
-        }))
-    })()
-    .transpose()
+        }))))
+    })() {
+        Some(result) => result,
+        None => Ok(PlanOutcome::Refused),
+    }
 }
 
 fn resolved_neutral_surface(

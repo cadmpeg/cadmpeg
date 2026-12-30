@@ -39,7 +39,6 @@ use stats::Stats;
 mod topology;
 pub mod transfer;
 
-use crate::asm_header;
 use crate::fast_hash::FastMap;
 #[cfg(test)]
 use crate::fast_hash::FastSet;
@@ -635,7 +634,7 @@ pub fn decode_with_purpose_workers(
     purpose: DecodePurpose,
     workers: usize,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let header = asm_header::parse(bytes).map(|header| header.metadata);
+    let header = crate::kernel_header::BinaryHeader::parse(bytes).map(|header| header.metadata);
     let token_table = nurbs::toks::SubtypeTable::from_records(records).with_save_format_version(
         header
             .as_ref()
@@ -693,7 +692,7 @@ pub fn decode_history_with_subtypes(
     format: IdFormat,
     subtypes: &nurbs::toks::SubtypeTable,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let header = asm_header::parse(bytes).map(|header| header.metadata);
+    let header = crate::kernel_header::BinaryHeader::parse(bytes).map(|header| header.metadata);
     decode_history_with_header_and_subtypes(ctx, records, bytes, header.as_ref(), format, subtypes)
 }
 

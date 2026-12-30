@@ -8,18 +8,20 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 use cadmpeg_test_support::bytes::push_fields;
 
+use crate::assembly::OCCURRENCE_TYPE;
 use crate::design::ASSEMBLY_ROOT_TYPE;
 use crate::external_reference::tests::{
     fixture_for_kind, fixture_with_occurrence_patterns, fixture_with_pattern_states,
-    fixture_with_suffix_tail, stream_with_more_occurrences_without_a_table,
-    stream_without_references,
+    fixture_with_suffix_tail, stream_of_a_family_member, stream_with_a_placed_family_member,
+    stream_with_more_occurrences_without_a_table, stream_without_references, StoredReference,
 };
 use crate::feature::WORK_PLANE_TYPE;
 use crate::label::FEATURE_LABEL_TYPE;
 use crate::loss::InventorLossCode;
-use crate::native::ufrx::UfrxRecord;
+use crate::native::ufrx::{UfrxOccurrenceRecord, UfrxRecord};
 use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::test_support::base_envelope::{kind, label};
+use crate::test_support::native_findings;
 use crate::test_support::reference_list::push_reference_list;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, assembly_with_design_views, content,
@@ -196,8 +198,8 @@ fn a_level_of_detail_table_whose_form_the_count_does_not_settle_is_charged() {
 }
 
 #[test]
-fn an_own_entry_with_a_document_state_keeps_the_entries_after_it() {
-    let ufrx = crate::external_reference::tests::fixture_with_document_state_entry();
+fn an_own_entry_with_a_document_identifier_keeps_the_entries_after_it() {
+    let ufrx = crate::external_reference::tests::fixture_with_document_entry();
     let bytes = with_ufrx(assembly_with_design_views(&[], 18), &ufrx);
     let (ir, report, _) = InventorCodec
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
@@ -219,7 +221,7 @@ fn an_own_entry_with_a_document_state_keeps_the_entries_after_it() {
 fn a_stopped_occurrence_table_explains_as_many_missing_occurrences_as_it_leaves_unread() {
     // The table has one entry for the first reference and none for the second.
     // Its read ends before that entry unless the last record reads.
-    use crate::external_reference::tests::LastRecord::{NameBlock, Reads, Unknown};
+    use crate::external_reference::tests::LastRecord::{Reads, Unknown};
     for (declared, second, last, disagreeing) in [
         (1, None, Reads, &[][..]),
         (2, None, Reads, &[0]),
@@ -229,8 +231,6 @@ fn a_stopped_occurrence_table_explains_as_many_missing_occurrences_as_it_leaves_
         (2, None, Unknown, &[0]),
         (1, Some(1), Unknown, &[0, 1]),
         (1, Some(1), Reads, &[1]),
-        (1, None, NameBlock, &[]),
-        (2, None, NameBlock, &[0]),
     ] {
         let stops = last != Reads;
         let ufrx = crate::external_reference::tests::fixture_with_declared_occurrences(
@@ -646,6 +646,302 @@ fn a_pattern_whose_occurrences_have_other_prototypes_is_charged() {
     let version_assumed = InventorLossCode::AssemblyOccurrencePatternVersionAssumed.kind();
     assert_eq!(count(&losses, &version_assumed), 0);
     assert_eq!(pattern_losses(&losses), [("native", 1), ("id", 2)]);
+}
+
+#[test]
+fn a_family_member_keeps_its_name_in_the_record_of_the_factory() {
+    // The pattern names 11 and 13, then the factory record 12 and 13.
+    let stopped = InventorLossCode::AssemblyOccurrenceRecordUnread.kind();
+    for (pattern, expected) in [
+        ("11:13@1,0", vec![("native", 1)]),
+        ("12:13@1,0", vec![("native", 1), ("id", 1)]),
+    ] {
+        let table = pattern_table(&[([2, 1], &[pattern])]);
+        let whole = stream_of_a_family_member(&table);
+        let mut damaged = whole.clone();
+        let name = "bracket-02"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        let at = whole
+            .windows(name.len())
+            .position(|window| window == name)
+            .expect("the member name");
+        damaged[at] = 1;
+        for (stream, names, stops) in [
+            (&whole, vec![None, None, Some("bracket-02")], 0),
+            (&damaged, vec![None, None], 1),
+        ] {
+            let (losses, record) = decode_with_ufrx(stream);
+            assert_eq!(pattern_losses(&losses), expected);
+            assert_eq!(count(&losses, &stopped), stops);
+            let UfrxRecord::ParsedPrefix(prefix) = record else {
+                panic!("the UFRxDoc stream is read: {record:?}");
+            };
+            let stored = prefix.occurrences.iter();
+            assert_eq!(
+                stored
+                    .map(UfrxOccurrenceRecord::document_name)
+                    .collect::<Vec<_>>(),
+                names
+            );
+        }
+    }
+}
+
+/// An `AmDc` occurrence without a state.
+fn occurrence_record(occurrence_id: u32) -> ([u8; 16], Vec<u8>) {
+    let mut payload = Vec::new();
+    push_fields(
+        &mut payload,
+        "u32:0 u16:30 u32:0 u32:512 u32:2147483651 u32:9 ff*8 u32:805306370 u32:0 u32:1 \
+         u32:805306370 u32:0",
+    );
+    push_fields(&mut payload, "u32:2147483650 u16:512");
+    push_u32(&mut payload, occurrence_id);
+    push_fields(&mut payload, "u32:3 u16:68 u16:67 u16:120 u16:1");
+    (OCCURRENCE_TYPE, payload)
+}
+
+/// An assembly with the occurrences 11 of the reference 1 and 13 of the
+/// reference 5, both with an `AmDc` record, and the external references
+/// `references`.
+fn assembly_with_family(references: &[StoredReference]) -> Vec<u8> {
+    with_ufrx(
+        primary_envelope_fixture_with_amdc_design_version(
+            &acis_sphere_kernel_stream(21_800),
+            &[occurrence_record(11), occurrence_record(13)],
+            18,
+        ),
+        &stream_with_a_placed_family_member(references),
+    )
+}
+
+/// The reference `id` with its occurrence count and its flags. A member names
+/// the reference `member_value` as its factory.
+fn stored_reference(
+    id: u32,
+    occurrences: u32,
+    flags: u32,
+    member_value: Option<u32>,
+) -> StoredReference {
+    StoredReference {
+        id,
+        occurrences,
+        flags,
+        member_value,
+    }
+}
+
+#[test]
+fn a_family_member_counts_for_the_one_factory_that_it_names() {
+    const COUNT: &str =
+        "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32| {
+        format!("Inventor external references declare {declared} occurrences, but the typed assembly table contains 2")
+    };
+    let plain = |count, flags| stored_reference(1, count, flags, None);
+    let member = |count, factory| stored_reference(5, count, 0x21, Some(factory));
+    let factory = |count, flags| stored_reference(6, count, flags, None);
+    let unlinked = InventorLossCode::AssemblyFamilyMemberUnlinked.kind();
+    for (case, references, unlinked_stated, expected) in [
+        (
+            "the factory counts its member",
+            vec![plain(1, 1), member(1, 6), factory(1, 0x10)],
+            None,
+            vec![],
+        ),
+        (
+            "the factory counts too few",
+            vec![plain(1, 1), member(1, 6), factory(0, 0x10)],
+            None,
+            vec![COUNT.to_owned()],
+        ),
+        (
+            "the factory counts too many",
+            vec![plain(1, 1), member(1, 6), factory(2, 0x10)],
+            None,
+            vec![COUNT.to_owned(), sum(3)],
+        ),
+        (
+            "the member names no reference",
+            vec![plain(1, 1), member(1, 99), factory(0, 0x10)],
+            Some(2),
+            vec![],
+        ),
+        (
+            "the member names itself",
+            vec![plain(1, 1), member(2, 5), factory(0, 0x10)],
+            Some(2),
+            vec![COUNT.to_owned(), sum(3)],
+        ),
+        (
+            "the member names another member",
+            vec![
+                plain(1, 1),
+                member(1, 6),
+                stored_reference(6, 1, 0x20, Some(99)),
+            ],
+            Some(2),
+            vec![COUNT.to_owned(), sum(3)],
+        ),
+        (
+            "two references have the id that the member names",
+            vec![
+                plain(1, 1),
+                member(1, 6),
+                factory(0, 0x10),
+                factory(0, 0x10),
+            ],
+            Some(3),
+            vec!["Inventor native data repeats a external reference id".to_owned()],
+        ),
+        (
+            "the member names a reference without the factory flag",
+            vec![plain(2, 1), member(1, 1)],
+            Some(1),
+            vec![],
+        ),
+        (
+            "no member names the reference with the factory flag",
+            vec![plain(1, 0x11), member(1, 6), factory(1, 0x10)],
+            Some(1),
+            vec![],
+        ),
+    ] {
+        let bytes = assembly_with_family(&references);
+        let (ir, report, _) = InventorCodec
+            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("assembly decode")
+            .into_parts();
+        let stated = report.losses.iter().filter(|loss| loss.code == unlinked);
+        assert_eq!(
+            stated.map(|loss| loss.count).collect::<Vec<_>>(),
+            unlinked_stated.map(Some).into_iter().collect::<Vec<_>>(),
+            "{case}"
+        );
+        let found = native_findings(&bytes, &ir)
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected, "{case}");
+    }
+}
+
+#[test]
+fn a_family_member_is_read_with_its_row_and_the_id_of_its_factory() {
+    let bytes = assembly_with_family(&[
+        stored_reference(1, 1, 1, None),
+        stored_reference(5, 1, 0x21, Some(6)),
+        stored_reference(6, 1, 0x10, None),
+    ]);
+    let (ir, report, _) = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("assembly decode")
+        .into_parts();
+    let ctx = crate::native::test_ctx();
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("Inventor native records");
+    let record = UfrxRecord::read(&ctx, namespace).expect("the native record reads back");
+    let stored = record
+        .external_references()
+        .iter()
+        .map(|reference| {
+            let value = cadmpeg_core::serde_erase::json::to_value(reference)
+                .expect("a native external reference");
+            [
+                "reference_id",
+                "occurrence_count",
+                "flags",
+                "member_row",
+                "member_value",
+            ]
+            .map(|field| {
+                value
+                    .get(field)
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stored,
+        [
+            ["1", "1", "1", "", ""],
+            ["5", "1", "33", "\"bracket-02\"", "6"],
+            ["6", "1", "16", "", ""],
+        ]
+    );
+    assert_eq!(native_findings(&bytes, &ir), []);
+    let mut losses = report
+        .losses
+        .iter()
+        .map(|loss| (loss.code.to_string(), loss.count))
+        .collect::<Vec<_>>();
+    losses.sort();
+    // The two records that give no component are the occurrences 11 and 13, which have no
+    // placement.
+    let expected = [
+        ("decode/record.undecoded", None),
+        ("decode/record.undecoded", None),
+        ("inventor/assembly.component-external", Some(3)),
+        ("inventor/rse.auxiliary-section-untyped", None),
+        ("inventor/rse.segment-pair-untyped", None),
+    ];
+    assert_eq!(
+        losses,
+        expected.map(|(code, count)| (code.to_owned(), count))
+    );
+}
+
+#[test]
+fn an_assembly_record_of_a_document_or_without_a_reference_charges_a_loss() {
+    let member = stream_of_a_family_member(&[0; 4]);
+    let own_entry = crate::external_reference::tests::fixture_with_document_entry();
+    let unnamed = stream_without_references(&[0; 4], &[0x5a; 67], "References", [7, 42]);
+    for (ufrx, recorded, conflicts, unreferenced) in [
+        (&member, vec![11, 13], 0, 0),
+        (&member, vec![11, 12, 13], 1, 0),
+        (&own_entry, vec![7], 0, 0),
+        (&own_entry, vec![7, 8], 1, 1),
+        (&unnamed, vec![9], 0, 0),
+        (&unnamed, vec![7], 0, 1),
+    ] {
+        let records = recorded
+            .iter()
+            .map(|id| occurrence_record(*id))
+            .collect::<Vec<_>>();
+        let bytes = with_ufrx(
+            primary_envelope_fixture_with_amdc_design_version(
+                &acis_sphere_kernel_stream(21_800),
+                &records,
+                18,
+            ),
+            ufrx,
+        );
+        let (ir, report, _) = InventorCodec
+            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("assembly decode")
+            .into_parts();
+        let stored = ir
+            .native
+            .namespace_any("inventor")
+            .expect("native carrier")
+            .arena_as::<crate::native::AssemblyOccurrenceRecord>("assembly_occurrences")
+            .expect("occurrence arena");
+        assert_eq!(stored.len(), recorded.len(), "{recorded:?}");
+        let charged = |code: InventorLossCode| count(&report.losses, &code.kind());
+        assert_eq!(
+            (
+                charged(InventorLossCode::AssemblyOccurrenceKindConflict),
+                charged(InventorLossCode::AssemblyOccurrenceWithoutReference),
+            ),
+            (conflicts, unreferenced),
+            "{recorded:?}"
+        );
+    }
 }
 
 #[test]

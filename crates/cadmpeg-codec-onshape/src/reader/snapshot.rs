@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use serde_json::Value;
 
@@ -17,22 +18,33 @@ pub(super) fn decode(value: &Value, depth: usize) -> Mapping<Value> {
                 .filter(|v| v.len() <= crate::archive::ROWS)
                 .ok_or("typed map is invalid")?
             {
-                let key = decode(entry.get("key").ok_or("map key is missing")?, depth + 1)?;
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or("snapshot nesting depth overflow")?;
+                let key = decode(entry.get("key").ok_or("map key is missing")?, next_depth)?;
                 let key = key.as_str().ok_or("map key is not text")?;
-                let value = decode(entry.get("value").ok_or("map value is missing")?, depth + 1)?;
+                let value = decode(
+                    entry.get("value").ok_or("map value is missing")?,
+                    next_depth,
+                )?;
                 if result.insert(key.to_owned(), value).is_some() {
                     return Err("map key repeats".into());
                 }
             }
             Ok(Value::Object(result))
         }
-        Some("Array") => inner
-            .as_array()
-            .filter(|v| v.len() <= crate::archive::ROWS)
-            .ok_or("typed array is invalid")?
-            .iter()
-            .map(|v| decode(v, depth + 1))
-            .collect(),
+        Some("Array") => {
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or("snapshot nesting depth overflow")?;
+            inner
+                .as_array()
+                .filter(|v| v.len() <= crate::archive::ROWS)
+                .ok_or("typed array is invalid")?
+                .iter()
+                .map(|v| decode(v, next_depth))
+                .collect()
+        }
         Some(_) => Ok(inner.clone()),
         None => Err("typed value has no type".into()),
     }

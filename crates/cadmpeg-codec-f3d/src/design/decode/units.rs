@@ -417,7 +417,8 @@ pub(crate) mod tests {
     };
     use crate::design::decode::meta::AssetSettingsRegistration;
     use crate::metastream::IndexedRecordOffsets;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use crate::test_support::lp_utf16;
+    use cadmpeg_test_support::bytes::push_lp;
 
     use super::{
         assumption_note, decode_modeling_length_unit, state_document_units, stream_length_unit,
@@ -476,7 +477,7 @@ pub(crate) mod tests {
     pub(crate) fn stream(lengths: [&str; 6]) -> Vec<u8> {
         let mut out = Vec::new();
         header(&mut out, 1);
-        lp_ascii(&mut out, "UnitSystems");
+        push_lp(&mut out, "UnitSystems");
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&UNIT_SYSTEM_COUNT.to_le_bytes());
         for slot in 0..SYSTEMS.len() {
@@ -485,11 +486,11 @@ pub(crate) mod tests {
         for (slot, key) in SYSTEMS.iter().enumerate() {
             header(&mut out, 10 + u32::try_from(slot).unwrap());
             out.extend_from_slice(&[0u8; 10]);
-            lp_ascii(&mut out, key);
-            lp_ascii(&mut out, &format!("{key} label"));
+            push_lp(&mut out, key);
+            push_lp(&mut out, format!("{key} label"));
             out.push(1);
-            lp_ascii(&mut out, &format!("{key}UnitSystemName"));
-            lp_ascii(&mut out, SYSTEM_NAMESPACE);
+            push_lp(&mut out, format!("{key}UnitSystemName"));
+            push_lp(&mut out, SYSTEM_NAMESPACE);
             out.extend_from_slice(&[0u8; 4]);
             out.extend_from_slice(&UNIT_ENTRY_COUNT.to_le_bytes());
             for offset in 0..ENTRIES.len() {
@@ -500,11 +501,11 @@ pub(crate) mod tests {
             for (offset, entry) in ENTRIES.iter().enumerate() {
                 header(&mut out, entry_base(slot) + u32::try_from(offset).unwrap());
                 out.extend_from_slice(&[0u8; 10]);
-                lp_ascii(&mut out, entry);
-                lp_ascii(&mut out, &format!("{entry} label"));
+                push_lp(&mut out, entry);
+                push_lp(&mut out, format!("{entry} label"));
                 out.push(1);
-                lp_ascii(&mut out, &format!("{}Name", lower_camel(entry)));
-                lp_ascii(&mut out, ENTRY_NAMESPACE);
+                push_lp(&mut out, format!("{}Name", lower_camel(entry)));
+                push_lp(&mut out, ENTRY_NAMESPACE);
                 out.extend_from_slice(&[0u8; 4]);
                 lp_utf16(
                     &mut out,
@@ -552,11 +553,11 @@ pub(crate) mod tests {
             .copy_from_slice(&slot);
         header(out, system);
         out.extend_from_slice(&[0u8; 10]);
-        lp_ascii(out, key);
-        lp_ascii(out, &format!("{key} label"));
+        push_lp(out, key);
+        push_lp(out, format!("{key} label"));
         out.push(1);
-        lp_ascii(out, &format!("{key}UnitSystemName"));
-        lp_ascii(out, SYSTEM_NAMESPACE);
+        push_lp(out, format!("{key}UnitSystemName"));
+        push_lp(out, SYSTEM_NAMESPACE);
         settings_at
     }
 
@@ -708,7 +709,7 @@ pub(crate) mod tests {
     fn write_typed_unit_system(bytes: &mut [u8], settings_at: usize, type_guid: &str) {
         let mut typed = vec![1];
         typed.extend_from_slice(&30u64.to_le_bytes());
-        lp_ascii(&mut typed, type_guid);
+        push_lp(&mut typed, type_guid);
         typed.extend_from_slice(&[0, 0]);
         let at = settings_at + crate::layout::base_feature_asset_settings::UNIT_SYSTEM;
         bytes[at..at + typed.len()].copy_from_slice(&typed);

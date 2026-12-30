@@ -265,6 +265,17 @@ impl ExactProfiles {
         moves.next().filter(|_| moves.next().is_none())
     }
 
+    /// The one cut by a surface in `span` of the lane `lane`.
+    pub(crate) fn surface_cut(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
+        let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
+        cuts.next().filter(|_| cuts.next().is_none())
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
@@ -797,6 +808,20 @@ impl ExactProfiles {
             .map(|held| &held.guides[..])
     }
 
+    /// The parts of its sketch that the one profile feature named `name` that the walk of the
+    /// lane `lane` read takes.
+    pub(crate) fn selection(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSelection> {
+        sole::unanimous(
+            self.slice(lane, |walk| &walk.selections)
+                .iter()
+                .filter(|held| held.name == name),
+        )
+    }
+
     pub(crate) fn thread_values(
         &self,
         lane: &str,
@@ -910,15 +935,25 @@ impl ExactProfiles {
         sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
     }
 
-    /// The first record of each sketch object of the earlier stream `config` that profile features
-    /// of the lane `lane` have, with the name of the feature.
-    pub(crate) fn shared_sketch_owners(&self, lane: &str, config: &str) -> Vec<(usize, &str)> {
+    /// Each sketch object of the stream `config` that profile features of the lane `lane` name, with
+    /// the name of the feature.
+    pub(crate) fn shared_sketch_owners(
+        &self,
+        lane: &str,
+        config: &str,
+    ) -> Vec<(&crate::carchive::reader::WalkedSketch, &str)> {
         let shared = self.slice(lane, |walk| &walk.shared_sketches).iter();
         let owned = shared.filter_map(|(name, _)| {
             let sketch = self.shared_sketch(lane, config, name)?;
-            Some((sketch.records.first()?.0, name.as_str()))
+            Some((sketch, name.as_str()))
         });
         owned.collect()
+    }
+
+    /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
+    pub(crate) fn is_slot(&self, lane: &str, offset: u64) -> bool {
+        let mut slots = self.slice(lane, |walk| &walk.slots).iter();
+        slots.any(|&slot| u64_from_index(slot) == offset)
     }
 
     /// The sketches of the lane, where the walk reached its end.
@@ -1073,6 +1108,9 @@ impl<'a> SharedObject<'a> {
     ) -> SharedEntities {
         let payload = &self.lane.native_payload;
         let lane = self.lane.key();
+        let markers = self.lane.sketch_entities.iter();
+        let markers = markers.map(|marker| (marker.offset(), marker.id()));
+        let markers = markers.collect::<HashMap<_, _>>();
         let mut read = SharedEntities::default();
         for &(offset, _) in &self.sketch.records {
             if super::sketch_lists::external_record(payload, offset) {
@@ -1104,6 +1142,11 @@ impl<'a> SharedObject<'a> {
                 listed.construction,
             );
             let mut entity = SketchEntity::new(id, sketch.clone(), listed.geometry)
+                .with_native_ref(
+                    markers
+                        .get(&u64_from_index(offset))
+                        .map(|id| (*id).to_owned()),
+                )
                 .with_read_construction(construction);
             entity.helper = helper_record(payload, &self.lists, offset, self.classes);
             entity.list_record = Some(ListRecord {

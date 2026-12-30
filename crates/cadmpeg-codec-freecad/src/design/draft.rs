@@ -14,10 +14,13 @@ pub(super) fn is_feature(object: &ObjectRecord, properties: &[&PropertyRecord]) 
 }
 
 pub(super) fn is_legacy_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "Part::FeaturePython"
-        && property(properties, "Proxy")
-            .is_some_and(|proxy| proxy.is_python_class("Draft", "_Array"))
-        && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "Draft",
+        "_Array",
+    ) && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
         && property(properties, "Base").is_some_and(|base| {
             matches!(
                 base.links(),

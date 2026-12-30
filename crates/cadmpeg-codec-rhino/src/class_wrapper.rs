@@ -2,6 +2,8 @@
 //! openNURBS class wrappers and the user data that classes and object
 //! attributes carry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use crate::chunks::{checksum_note, chunk_at, ArchiveVersion, BoundedReader, Chunk, FramingError};
@@ -12,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
+pub(crate) const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 const CLASS_UUID: u32 = 0x0002_fffb;
 const CLASS_DATA: u32 = 0x0002_fffc;
 pub(crate) const CLASS_END: u32 = 0x8002_7fff;
@@ -21,7 +23,11 @@ fn class_uuid_wire(
     bytes: &[u8],
     uuid_chunk: &Chunk,
 ) -> Result<[u8; class_uuid_body::CRC32], FramingError> {
-    if uuid_chunk.declared_end() - uuid_chunk.body().start != class_uuid_body::LEN {
+    if uuid_chunk
+        .declared_end()
+        .checked_sub(uuid_chunk.body().start)
+        != Some(class_uuid_body::LEN)
+    {
         return Err(FramingError::structural(
             uuid_chunk.header_start,
             "class UUID chunk must have a 20-byte body",
@@ -347,7 +353,7 @@ pub(crate) fn parse_userdata(
         let item_uuid = uuid(&mut reader)?;
         let copy_count = reader.i32()?;
         let transform_start = reader.position();
-        reader.take(16 * 8)?;
+        reader.take(128)?;
         let transform_range = transform_start..reader.position();
         let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
         require_long(&payload, ANONYMOUS)?;
@@ -389,16 +395,17 @@ pub(crate) fn parse_userdata(
     let item_uuid = uuid(&mut header_reader)?;
     let copy_count = header_reader.i32()?;
     let transform_start = header_reader.position();
-    header_reader.take(16 * 8)?;
+    header_reader.take(128)?;
     let transform_range = transform_start..header_reader.position();
     let application_uuid = (version.1 >= 1)
         .then(|| uuid(&mut header_reader))
         .transpose()?;
     let save_context = if version.1 >= 2 {
+        let value_offset = header_reader.position();
         let value = header_reader.u8()?;
         if value > 1 {
             return Err(FramingError::structural(
-                header_reader.position() - 1,
+                value_offset,
                 "last-saved-as-goo must be encoded as 0 or 1",
             ));
         }

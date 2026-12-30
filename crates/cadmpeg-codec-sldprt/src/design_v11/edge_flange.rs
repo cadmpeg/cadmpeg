@@ -40,7 +40,6 @@ use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
 use super::sketch::selection;
 use super::swept::Context;
-use super::typed::counted_note;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
@@ -670,15 +669,6 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
         "operands of features that the decoder does not read: bend children of an edge flange \
          whose lanes name different children: {names}"
     )))
-}
-
-pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignSheetFlangeUnread,
-        unprojected,
-        format_args!("sheet-metal edge flanges stay native"),
-        |(feature, why)| format!("{} ({why})", feature.as_str()),
-    )
 }
 
 #[cfg(test)]

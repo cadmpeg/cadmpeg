@@ -787,3 +787,34 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
         .expect("admitted")
         .is_none());
 }
+
+#[test]
+fn symmetric_cylinder_frame_gives_symmetric_extent_not_one_sided() {
+    let transform = crate::placement::FeatureSectionTransform::new(
+        1,
+        Some(7),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("section transform through midpoint");
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+        Some(10.0),
+    )
+    .expect("cylinder frame")
+    .with_midpoint_origin();
+    let result = super::agreed_generated_cylinder_extent(&transform, std::iter::once(&frame));
+    assert_eq!(
+        result,
+        Some((
+            ExtrudeExtent::Symmetric(NonZeroLength::new(10.0).expect("positive length")),
+            [0.0, 1.0, 0.0],
+        ))
+    );
+    assert!(crate::decode::sweep::extent::bounded_cylinder_span(frame, &[]).is_none());
+}

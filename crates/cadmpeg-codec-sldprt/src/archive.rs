@@ -125,10 +125,11 @@ pub(crate) fn coverage(
     scan: &ContainerScan<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Coverage, CodecError> {
-    let mut streams = HashMap::<String, &[u8]>::new();
+    let mut streams = HashMap::<String, Option<&[u8]>>::new();
     for section in scan.sections() {
         if let Some(name) = section.name() {
-            streams.insert(
+            cadmpeg_core::collections::insert_consistent(
+                &mut streams,
                 name.replace('\\', "/").to_ascii_lowercase(),
                 section.payload(),
             );
@@ -138,10 +139,17 @@ pub(crate) fn coverage(
     let mut reconciled = 0_usize;
     let mut declarations = 0_usize;
     for (name, payload) in &streams {
+        let Some(payload) = *payload else {
+            continue;
+        };
         if !crate::container::is_configuration(name) {
             continue;
         }
-        let Some(features) = streams.get(&format!("{name}-resolvedfeatures")).copied() else {
+        let Some(features) = streams
+            .get(&format!("{name}-resolvedfeatures"))
+            .copied()
+            .flatten()
+        else {
             continue;
         };
         let Some(count) = resolved_count(features) else {

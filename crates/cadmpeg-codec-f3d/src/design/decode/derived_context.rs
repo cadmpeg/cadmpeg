@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
+use crate::design::decode::component_bodies::{charge_type_index, owner_container_is_empty};
 use crate::design::decode::external_derive::{
     after_header, external_element, results, ExternalDeriveVersion, BODY_TYPE,
     EXTERNAL_DERIVE_TYPE, KIND as OPERATION_KIND, SKETCH_TYPE,
@@ -25,6 +26,7 @@ use crate::layout::indexed_design_record_header;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
@@ -354,6 +356,8 @@ impl Fields<'_> {
 /// What a frame states of the document that it names and of its scopes.
 #[derive(Debug, PartialEq, Eq)]
 struct Parsed {
+    /// The Body-container owner record that a `DerivedContext` record names.
+    owner_record: Option<u32>,
     ordinal: u32,
     source_name: String,
     source_asset: Option<String>,
@@ -393,7 +397,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     fields.zeros(10)?;
     fields.guid()?;
     fields.reference()?;
-    fields.reference()?;
+    let owner_record = fields.reference()?;
     fields.guid()?;
     fields.long()?;
     fields.zeros(match form {
@@ -486,6 +490,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     }
     fields.zeros(1)?;
     (fields.at == frame.len()).then_some(Parsed {
+        owner_record: Some(owner_record),
         ordinal,
         source_name,
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
@@ -611,6 +616,7 @@ fn parse_operation(
     fields.literal(&[0xFF; 4])?;
     fields.text().filter(|kind| kind == OPERATION_KIND)?;
     let parsed = Parsed {
+        owner_record: None,
         ordinal: fields.number()?,
         source_name,
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
@@ -696,6 +702,20 @@ pub(crate) fn decode(
         let Some(records) = readable(RecordIndex::new(bytes, &meta))? else {
             continue;
         };
+        let registered = if rows
+            .iter()
+            .any(|(_, _, layout)| matches!(layout, Layout::Context(_)))
+        {
+            charge_type_index(ctx, meta.types.iter(), "F3D derived context type index")?;
+            meta.registrations()
+        } else {
+            FastMap::default()
+        };
+        let whole_record = |entity: u64| {
+            let record = records.record(entity, registered.get(&entity).copied().flatten()?)?;
+            let frame = bytes.get(record.frame.start..record.frame.end)?;
+            Some((frame, record.design_type))
+        };
         for (ordinal, row, layout) in rows {
             for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {
                 let read = records.record(entity, ordinal).and_then(|record| {
@@ -708,6 +728,10 @@ pub(crate) fn decode(
                             (parsed, Some(layout.assumed(form)))
                         }
                     };
+                    let empty_body_container = parsed.scopes.is_empty()
+                        && parsed.owner_record.is_some_and(|owner| {
+                            owner_container_is_empty(u64::from(owner), whole_record)
+                        });
                     let byte_offset = u64::try_from(record.frame.start).ok()?;
                     let context = DesignDerivedContext::try_from(Wire {
                         id: super::text::design_record_id(
@@ -716,6 +740,7 @@ pub(crate) fn decode(
                             byte_offset,
                         ),
                         external_derived: assumed.is_some(),
+                        empty_body_container,
                         byte_offset,
                         record_index,
                         ordinal: parsed.ordinal,

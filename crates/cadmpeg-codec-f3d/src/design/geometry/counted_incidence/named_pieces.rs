@@ -7,13 +7,14 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
+    collinear_line_segments, curve_part, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
@@ -540,6 +541,125 @@ pub(in crate::design) fn members_of_whole_curves(
     Some(members)
 }
 
+/// A part of a curve that an entry of a ring names.
+pub(in crate::design) struct NamedPart {
+    pub(in crate::design) curve: SketchEntityId,
+    /// Whether the entry runs against its curve, with the area of the ring on
+    /// the right of the curve.
+    pub(in crate::design) reversed: bool,
+    range: [f64; 2],
+    periodic: bool,
+}
+
+impl NamedPart {
+    pub(in crate::design) fn holds(&self, parameter: f64) -> bool {
+        let [low, high] = self.range;
+        let turn = if self.periodic { TAU } else { 0.0 };
+        [parameter - turn, parameter, parameter + turn]
+            .into_iter()
+            .any(|parameter| (low..=high).contains(&parameter))
+    }
+}
+
+/// What the entries of a ring name.
+#[derive(Default)]
+pub(in crate::design) struct NamedParts {
+    pub(in crate::design) parts: Vec<NamedPart>,
+    /// The curves that today have another number of pieces in the ring than
+    /// their entries count, or whose pieces are not read.
+    pub(in crate::design) unread: Vec<SketchEntityId>,
+}
+
+/// The parts of the curves of a Sketch that the entries of `ring` name. An
+/// entry counts the pieces into which the curves of its ring cut a curve. A
+/// curve that was one piece is named from end to end. `None` when the work
+/// budget is exhausted.
+pub(in crate::design) fn parts_of_ring(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<NamedParts> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return None;
+    }
+    let mut held = Vec::<&SketchEntity>::new();
+    for (use_, _) in ring {
+        if held.iter().all(|curve| curve.id() != &use_.entity) {
+            let entity = work.find_entity(entities, &use_.entity);
+            held.extend(entity.filter(|entity| !entity.construction));
+        }
+    }
+    let curves = held
+        .iter()
+        .filter_map(|curve| Some((*curve, curve.geometry.whole_segment()?)))
+        .collect::<Vec<RingCurve<'_>>>();
+    let mut named = NamedParts::default();
+    for curve in held {
+        let read = parts_of_curve(ring, curve, &curves, tolerance);
+        match read {
+            Some(parts) => named.parts.extend(parts),
+            None => named.unread.push(curve.id().clone()),
+        }
+    }
+    Some(named)
+}
+
+/// The parts of `curve` that the entries of `ring` name. `None` when the curves
+/// do not cut it into the pieces that the entries count, or when their near cuts
+/// divide it at other places than their crossings.
+fn parts_of_curve(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curve: &SketchEntity,
+    curves: &[RingCurve<'_>],
+    tolerance: f64,
+) -> Option<Vec<NamedPart>> {
+    let part = |range: [f64; 2], periodic: bool, reversed: bool| NamedPart {
+        curve: curve.id().clone(),
+        reversed,
+        range,
+        periodic,
+    };
+    let mut entries = ring.iter().filter(|(use_, _)| &use_.entity == curve.id());
+    if let (Some((use_, [1, 1])), None) = (entries.next(), entries.next()) {
+        let whole = CurvePieces::of(curve, &[], tolerance)?;
+        let ranges = whole.ranges.iter();
+        return Some(
+            ranges
+                .map(|range| part(*range, whole.periodic, use_.reversed))
+                .collect(),
+        );
+    }
+    let index = curves
+        .iter()
+        .position(|(other, _)| other.id() == curve.id())?;
+    let read = |order| named_pieces(ring, curves, index, (tolerance, order));
+    let (partition, directions) = match (read(AS_CROSSED[0]), read(AS_CROSSED[1])) {
+        (Some(crossing), Some(near)) => {
+            let [left, right] = [&crossing.0, &near.0];
+            let agree = left
+                .ranges
+                .iter()
+                .flatten()
+                .zip(right.ranges.iter().flatten())
+                .all(|(a, b)| (a - b).abs() <= left.parameter_tolerance);
+            agree.then_some(crossing)?
+        }
+        (crossing, near) => crossing.or(near)?,
+    };
+    let named = partition.ranges.iter().zip(directions);
+    Some(
+        named
+            .filter_map(|(range, reversed)| Some(part(*range, partition.periodic, reversed?)))
+            .collect(),
+    )
+}
+
 /// The pieces of the curve `index` of `curves`, and the direction in which an
 /// entry of `ring` names each one, by the first cuts of `order` that give it
 /// the number of pieces that its entries count. `None` when none does.
@@ -555,6 +675,38 @@ fn named_pieces(
         let named = named_directions(ring, curve, &partition)?;
         Some((partition, named))
     })
+}
+
+/// The piece that the one entry of `curve` in `ring` names. `None` when the
+/// ring has several entries of the curve, when a curve is not read, or when the
+/// curves do not cut `curve` into the pieces that the entry counts.
+pub(in crate::design) fn named_piece(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curve: &SketchEntityId,
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<PlanarSegment> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return None;
+    }
+    let curves = ring_curves(ring, entities, work)?;
+    let index = curves.iter().position(|(held, _)| held.id() == curve)?;
+    let (partition, named) = named_pieces(ring, &curves, index, (tolerance, AS_TOUCHED[0]))?;
+    let mut listed = partition
+        .ranges
+        .iter()
+        .zip(&named)
+        .filter(|(_, entry)| entry.is_some());
+    let (Some((&range, _)), None) = (listed.next(), listed.next()) else {
+        return None;
+    };
+    curve_part(&curves[index].0.geometry, range)
 }
 
 /// Whether two orders of the cuts divide a curve of the ring at different
@@ -853,7 +1005,7 @@ fn separate_loops(
 mod tests {
     use super::*;
     use crate::design::test_support::sketch_with_loops;
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::scalar::{Angle, Length};
 
     const BUDGET: usize = 10_000;
@@ -998,6 +1150,67 @@ mod tests {
         for budget in [used / 2, used - 1] {
             assert!(!is_read(5, budget).0, "{budget}");
         }
+    }
+
+    /// The bottom line of three cells is cut into three pieces in the ring of
+    /// the middle cell, and into two in the ring of the first one.
+    #[test]
+    fn an_entry_counts_the_pieces_among_the_curves_of_its_ring() {
+        let id = SketchId::mint("synthetic:test:id#ring-parts").unwrap();
+        let entities = [
+            [(0.0, 0.0), (12.0, 0.0)],
+            [(0.0, 1.0), (0.0, 0.0)],
+            [(4.0, 0.0), (4.0, 1.0)],
+            [(8.0, 0.0), (8.0, 1.0)],
+        ]
+        .into_iter()
+        .zip(["bottom", "left", "first", "second"])
+        .map(|(ends, name)| {
+            let [start, end] = ends.map(|(u, v)| Point2::new(u, v));
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:id#ring-parts-{name}")).unwrap(),
+                id.clone(),
+                SketchGeometry::line(start, end).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+        let named_at = |entries: &[(usize, bool, [u32; 2])], parameter: f64| {
+            let ring = entries
+                .iter()
+                .map(|(index, reversed, piece)| {
+                    let use_ = SketchEntityUse {
+                        entity: entities[*index].id().clone(),
+                        reversed: *reversed,
+                    };
+                    (use_, *piece)
+                })
+                .collect::<CountedMembers>();
+            let work = ProfileGeometryWork::with_arrangement_work(BUDGET);
+            let named = parts_of_ring(&ring, &entities, TOLERANCE, &work).unwrap();
+            let on_bottom = named
+                .parts
+                .iter()
+                .filter(|part| part.curve == *entities[0].id() && part.holds(parameter))
+                .map(|part| part.reversed)
+                .collect::<Vec<_>>();
+            (on_bottom, named.unread.len())
+        };
+        let middle = [(0, true, [2, 3]), (2, true, [1, 1]), (3, false, [1, 1])];
+        assert_eq!(named_at(&middle, 0.5), (vec![true], 0));
+        assert_eq!(named_at(&middle, 0.2), (Vec::new(), 0));
+        let first = [(0, false, [1, 2]), (2, false, [1, 1]), (1, false, [1, 1])];
+        assert_eq!(named_at(&first, 0.2), (vec![false], 0));
+        assert_eq!(named_at(&first, 0.5), (Vec::new(), 0));
+        let whole = [(0, false, [1, 1]), (2, false, [1, 1])];
+        assert_eq!(named_at(&whole, 0.9), (vec![false], 0));
+        let changed = [(0, false, [2, 3]), (2, false, [1, 1])];
+        assert_eq!(named_at(&changed, 0.5), (Vec::new(), 1));
+        let work = ProfileGeometryWork::with_arrangement_work(0);
+        let use_ = SketchEntityUse {
+            entity: entities[0].id().clone(),
+            reversed: false,
+        };
+        assert!(parts_of_ring(&[(use_, [1, 1])], &entities, TOLERANCE, &work).is_none());
     }
 
     #[test]

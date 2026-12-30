@@ -174,6 +174,8 @@ fn axial_test_component_scope(record_index: u32, role: &str) -> DesignParameterS
             neutron_role: role.into(),
             neutron_role_offset: 0,
             occurrence_key: None,
+            carrier_moved: false,
+            key_yields: false,
             placement: Some(DesignComponentInsertMatrix {
                 scope: Located {
                     value: SketchPlacementMatrix::IDENTITY,

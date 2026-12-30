@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode of an Alibre part: the ACIS body of `SAB_DATA`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -334,13 +335,11 @@ fn from_kernel(
         )));
     }
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
     if !geometry_transferred {
         losses.push(
             AlibreLossCode::GeometryFramedWithoutCarriers
-                .note("the stream framed but its records decoded no surfaces, points, or faces"),
+                .note("the stream framed but its records decoded no geometry carriers"),
         );
     }
     losses.extend(settle_losses(

@@ -111,12 +111,8 @@ impl<B> SurfaceBranch<B> {
     }
 
     fn terminal_relative_offset(&self) -> u64 {
-        let token_bytes = self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
+        let token_bytes =
+            super::branch_items::byte_len_sum(self.members.as_slice(), |(t, _)| t.raw().len());
         let state_bytes = if self.witnessed {
             u64::from(self.members.declared_count()) + 5
         } else {
@@ -143,13 +139,10 @@ impl SurfaceBranch<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<SurfaceBranch<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let members = self
-            .members
-            .map_indexed(|_, (token, ())| (token, target(token)));
+        let members = self.members.resolve_tokens(&mut target);
         let terminal = (self.terminal.0, target(self.terminal.0));
         SurfaceBranch::new(
-            offset,
+            self.offset.checked_add(file_base)?,
             self.mode,
             self.witnessed,
             members,

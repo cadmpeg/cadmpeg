@@ -90,10 +90,14 @@ The `model` records hold `features` (each with `id`, `skipped`, and the
 index of its `state`), `states` (each with its model bodies as runs of
 `[first, count]`), and `model_bodies` (each with its `body` entry, its
 persistent `key`, its `name`, and its `component`). The final state is the
-state of the last feature whose `skipped` is false. At design depth, earlier
-states of non-stateless features decode as evaluations chained back from the
-final state up to the session state-chain depth limit; states beyond that
-limit, or states at model depth, stay in the retained cache
+state of the last feature whose `skipped` is false. Persistent face names
+from each model body's `names.faces` list (when its length matches the
+body's face count) that parse as neutral topological names enter
+`design.names` for the final state and evaluation `delta.names` for earlier
+states, provided every referenced feature exists in that state. At design
+depth, earlier states of non-stateless features decode as evaluations chained
+back from the final state up to the session state-chain depth limit; states
+beyond that limit, or states at model depth, stay in the retained cache
 (`solidcraft/cache.model-undecoded`). A manifest whose `document` is not the
 digest of the `document.json` that the container holds belongs to another
 document.
@@ -435,14 +439,24 @@ written components that a feature makes. The names that an import states are
 certain and cause no report where no other feature changes a body and no
 `new_body` comes before the import; suppressed features do not count there. The
 writer counts no copy that a pattern or a move makes, and gives no such report
-where it writes one before the rollback position.
+where it writes one before the rollback position. A part beside an external
+document that no occurrence places is an exception: the writer gives the report
+where another feature, or a pattern that joins its instances, can also make
+bodies that it does not count. It reports
+`solidcraft/writer.feature-bodies-assumed` for such a part, where a feature can
+make the bodies that the writer does not count. The count for this report
+includes a rolled-back `new_body`.
 
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. A named view is an orbit
+occurrence ids, with other hidden and shown sets. CADIR decision: the
+writer does not state a hidden state where a step of its path has no record or
+is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
+where a suppressed occurrence, or one inside a component that only suppressed
+occurrences reach, gives the state. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
 pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic,
 with an image height of 0.8 times `distance`. `roll` turns the image about the

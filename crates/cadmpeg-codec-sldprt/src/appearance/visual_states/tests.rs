@@ -494,6 +494,85 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
 }
 
 #[test]
+fn resolved_face_scope_keeps_sibling_face_appearance() {
+    use crate::brep::attrib::NativeIdentity;
+    use crate::test_support::container::{make_block, outer_header, scan};
+    let face_a = FaceId::mint("sldprt:brep:face#17").unwrap();
+    let face_b = FaceId::mint("sldprt:brep:face#23").unwrap();
+    let body_id = cadmpeg_ir::ids::BodyId::mint("sldprt:brep:body#1").unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let body =
+        cadmpeg_ir::topology::Body::new(body_id.clone(), cadmpeg_ir::topology::BodyKind::Solid);
+    let shell_id = cadmpeg_ir::ids::ShellId::mint("sldprt:brep:shell#1").unwrap();
+    let region_id = cadmpeg_ir::ids::RegionId::mint("sldprt:brep:region#1").unwrap();
+    let shell = cadmpeg_ir::topology::Shell::new(shell_id.clone(), region_id.clone());
+    let region = cadmpeg_ir::topology::Region::new(region_id, body_id, vec![shell_id]);
+    ir.geometry.bodies.push(body);
+    ir.geometry.regions.push(region);
+    ir.geometry.shells.push(shell);
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0x00, 0x00])));
+    ir.geometry
+        .faces
+        .push(topology_face(23, Some([0x00, 0xff, 0x00])));
+    let mut vs = Vec::new();
+    let push_class = |out: &mut Vec<u8>, name: &str| {
+        out.extend([0xff, 0xff, 1, 0]);
+        out.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        out.extend(name.as_bytes());
+    };
+    push_class(&mut vs, "visStateKeyData_c");
+    let key = "<Default>_Display";
+    let units: Vec<_> = key.encode_utf16().collect();
+    vs.extend([0xff, 0xfe, 0xff, u8::try_from(units.len()).unwrap()]);
+    vs.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    push_class(&mut vs, "moFromSktEntSurfIdRep_c");
+    vs.extend(face_record(37, 0x5856_43d3, &[2], 0x0000_00ff));
+    vs.extend(face_record(37, 0x5856_43d3, &[3], 0x0000_ff00));
+    let mut source = outer_header();
+    source.extend(make_block(0x41, "ThirdPtyStore/VisualStates", &vs));
+    let scan = scan(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &source,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let read = crate::design_read::DesignRead {
+        configurations: vec![configuration(1, "Default", true)],
+        ..crate::design_read::DesignRead::default()
+    };
+    let faces = [
+        NativeIdentity {
+            target: face_a.clone(),
+            values: vec![74, 37, 0x5856_43d3, 0, 2],
+        },
+        NativeIdentity {
+            target: face_b.clone(),
+            values: vec![74, 37, 0x5856_43d3, 0, 3],
+        },
+    ];
+    let plan = super::resolve(
+        &ctx,
+        &scan,
+        super::Inputs {
+            geometry: &ir.geometry,
+            read: &read,
+            histories: &[],
+            lanes: &[],
+            faces: &faces,
+            bodies: &[],
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.unresolved, 0);
+    assert!(plan.faces[&face_a].definition.is_some());
+    assert!(plan.faces[&face_b].definition.is_some());
+}
+
+#[test]
 fn face_scope_record_needs_one_face_and_the_class_its_declaration_gives() {
     use crate::brep::attrib::NativeIdentity;
     let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();

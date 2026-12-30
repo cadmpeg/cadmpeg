@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Notes: the `semantic text` properties of parts and shape aspects.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -11,9 +12,7 @@ use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::{
-    decode_text, named_parameter, representation, string_text, RecordExt, ValueExt,
-};
+use super::super::{named_parameter, representation, string_text, RecordExt, ValueExt};
 use super::annotations::{AnnotationDraft, Annotations};
 use super::aspects::{unresolved, Aspects};
 use super::shape_aspect_parameter;
@@ -208,7 +207,11 @@ impl Reader<'_, '_> {
                 Err(why) => return Ok(Err(why)),
             };
             let name = self.item_name(record, id);
-            ctx.retain_bytes(u64_from_index(line.len() + 1), "STEP note text")?;
+            let line_bytes = line
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP note text length overflow"))?;
+            ctx.retain_bytes(u64_from_index(line_bytes), "STEP note text")?;
             if !read.items.is_empty() {
                 read.text.push('\n');
             }
@@ -223,18 +226,7 @@ impl Reader<'_, '_> {
     }
 
     fn item_name(&mut self, record: &RawRecord, id: u64) -> String {
-        named_parameter(record, "REPRESENTATION_ITEM", 0)
-            .or_else(|| record.simple_name().and_then(|_| record.parameter(0)))
-            .and_then(|name| {
-                decode_text(
-                    self.exchange,
-                    name,
-                    self.losses,
-                    id,
-                    "note name",
-                    StepLossCode::MetadataStringInvalid,
-                )
-            })
+        super::super::decode_metadata_name(self.exchange, record, id, &[], "note name", self.losses)
             .unwrap_or_default()
     }
 

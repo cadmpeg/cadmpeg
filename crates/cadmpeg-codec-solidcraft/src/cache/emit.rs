@@ -8,6 +8,8 @@
 //! counterclockwise about the face's oriented normal. Each coedge's radial
 //! partner is the next use in its edge's radial order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -39,19 +41,27 @@ use crate::loss::SolidcraftLossCode;
 
 #[derive(Debug, Default)]
 pub(super) struct Tally {
-    counts: BTreeMap<SolidcraftLossCode, usize>,
+    counts: BTreeMap<SolidcraftLossCode, Option<usize>>,
 }
 
 impl Tally {
     fn add(&mut self, code: SolidcraftLossCode, count: usize) {
         if count > 0 {
-            *self.counts.entry(code).or_default() += count;
+            self.counts
+                .entry(code)
+                .and_modify(|slot| *slot = slot.and_then(|current| current.checked_add(count)))
+                .or_insert(Some(count));
         }
     }
 
     pub(super) fn merge(&mut self, other: Self) {
         for (code, count) in other.counts {
-            self.add(code, count);
+            match count {
+                Some(count) => self.add(code, count),
+                None => {
+                    self.counts.insert(code, None);
+                }
+            }
         }
     }
 
@@ -59,6 +69,10 @@ impl Tally {
         self.counts
             .into_iter()
             .map(|(code, count)| {
+                let count = match count {
+                    Some(count) => count.to_string(),
+                    None => "more than usize::MAX".to_owned(),
+                };
                 code.note(match code {
                     SolidcraftLossCode::CurveUntyped => format!(
                         "{count} cached edges have a curve with no neutral carrier and are \
@@ -197,15 +211,19 @@ pub(super) fn emit(
     sink: &mut Sink<'_>,
 ) -> Result<Option<BodyId>, CodecError> {
     let ids = Ids { scope };
-    let records = brep.vertices.len()
-        + brep.edges.len()
-        + brep.faces.len()
-        + brep.shells.len()
-        + brep.regions.len();
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(records),
-        "solidcraft cached body",
-    )?;
+    let records = [
+        brep.vertices.len(),
+        brep.edges.len(),
+        brep.faces.len(),
+        brep.shells.len(),
+        brep.regions.len(),
+    ]
+    .into_iter()
+    .try_fold(0_u64, |acc, len| {
+        acc.checked_add(cadmpeg_core::decode::u64_from_index(len))
+    })
+    .ok_or_else(|| CodecError::malformed("solidcraft cached body record count overflow"))?;
+    ctx.charge_entities(records, "solidcraft cached body")?;
     if brep.shells.is_empty() {
         return Ok(None);
     }
@@ -226,14 +244,18 @@ pub(super) fn emit(
         .collect();
 
     let mut face_use: Vec<Option<(usize, bool)>> = vec![None; brep.faces.len()];
-    let mut shared = 0;
+    let mut shared = 0_usize;
     for (shell, record) in brep.shells.iter().enumerate() {
         if let NativeShell::Faces { faces, .. } = record {
             for oriented in faces {
                 let face = index(oriented.face, brep.faces.len(), "face")?;
                 match face_use[face] {
                     None => face_use[face] = Some((shell, oriented.forward)),
-                    Some(_) => shared += 1,
+                    Some(_) => {
+                        shared = shared.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("solidcraft shared face count overflow")
+                        })?;
+                    }
                 }
             }
         }
@@ -276,7 +298,9 @@ pub(super) fn emit(
             uses.push(key);
         }
         if !valid {
-            invalid_rings += 1;
+            invalid_rings = invalid_rings
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("solidcraft invalid ring count overflow"))?;
         } else if uses.len() > 1 {
             stated_rings.push((ids.edge(edge), uses));
         }
@@ -300,8 +324,8 @@ pub(super) fn emit(
         positions.push(record.point);
     }
 
-    let mut untyped_curves = 0;
-    let mut approximated = 0;
+    let mut untyped_curves = 0_usize;
+    let mut approximated = 0_usize;
     let mut edge_carriers: Vec<Option<(usize, [f64; 2])>> = Vec::with_capacity(brep.edges.len());
     for (edge, record) in brep.edges.iter().enumerate() {
         let start = index(record.vertices[0], positions.len(), "vertex")?;
@@ -317,7 +341,9 @@ pub(super) fn emit(
                     ));
                     sink.annotations.exactness(&curve, Exactness::Derived);
                     if found.approximated {
-                        approximated += 1;
+                        approximated = approximated.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("solidcraft approximated curve count overflow")
+                        })?;
                     }
                     match ParameterInterval::new(found.interval) {
                         Ok(interval) => {
@@ -331,7 +357,9 @@ pub(super) fn emit(
                     }
                 }
                 Err(_) => {
-                    untyped_curves += 1;
+                    untyped_curves = untyped_curves.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("solidcraft untyped curve count overflow")
+                    })?;
                     edge_carriers.push(None);
                     EdgeCarrier::Free
                 }
@@ -348,8 +376,8 @@ pub(super) fn emit(
         .add(SolidcraftLossCode::CurveApproximated, approximated);
 
     let coedge_start = sink.geometry.coedges.len();
-    let mut untyped_surfaces = 0;
-    let mut omitted = 0;
+    let mut untyped_surfaces = 0_usize;
+    let mut omitted = 0_usize;
     for (face, record) in brep.faces.iter().enumerate() {
         let Some((shell, forward)) = face_use[face] else {
             return Err(CodecError::malformed(format_args!(
@@ -364,7 +392,9 @@ pub(super) fn emit(
                 (found.geometry, found.transfer, found.agrees)
             }
             Err(_) => {
-                untyped_surfaces += 1;
+                untyped_surfaces = untyped_surfaces.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft untyped surface count overflow")
+                })?;
                 (
                     SolvedSurfaceGeometry::Unknown { record: None },
                     Transfer::Omit,
@@ -420,7 +450,13 @@ pub(super) fn emit(
                                             ..PcurveUse::new(pcurve)
                                         });
                                     }
-                                    Err(_) => omitted += 1,
+                                    Err(_) => {
+                                        omitted = omitted.checked_add(1).ok_or_else(|| {
+                                            CodecError::malformed(
+                                                "solidcraft omitted pcurve count overflow",
+                                            )
+                                        })?;
+                                    }
                                 }
                             }
                             Transfer::Omit if record.nurbs.is_some() => {
@@ -467,7 +503,13 @@ pub(super) fn emit(
                                             });
                                         }
                                     }
-                                    None => omitted += 1,
+                                    None => {
+                                        omitted = omitted.checked_add(1).ok_or_else(|| {
+                                            CodecError::malformed(
+                                                "solidcraft omitted pcurve count overflow",
+                                            )
+                                        })?;
+                                    }
                                 }
                             }
                             Transfer::Omit => {}
@@ -533,17 +575,25 @@ pub(super) fn emit(
             let mut positions_by_id: HashMap<&CoedgeId, usize, FastBuildHasher> =
                 HashMap::with_capacity_and_hasher(body_coedges.len(), FastBuildHasher::default());
             for (at, coedge) in body_coedges.iter().enumerate() {
-                *counts.entry(&coedge.edge).or_default() += 1;
+                let entry = counts.entry(&coedge.edge).or_default();
+                *entry = entry.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("solidcraft coedge ring count overflow")
+                })?;
                 positions_by_id.insert(&coedge.id, at);
             }
             let mut updates = Vec::new();
             for (edge_id, uses) in stated_rings {
                 if counts.get(&edge_id).copied() != Some(uses.len()) {
-                    invalid_rings += 1;
+                    invalid_rings = invalid_rings.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("solidcraft invalid ring count overflow")
+                    })?;
                     continue;
                 }
                 for (at, key) in uses.iter().enumerate() {
-                    let next = uses[(at + 1) % uses.len()];
+                    let next_at = at.checked_add(1).filter(|&i| i < uses.len()).unwrap_or(0);
+                    let Some(next) = uses.get(next_at) else {
+                        continue;
+                    };
                     if let (Some(&idx), Some(&next_idx)) = (
                         positions_by_id.get(&ids.coedge(key.0, key.1, key.2)),
                         positions_by_id.get(&ids.coedge(next.0, next.1, next.2)),

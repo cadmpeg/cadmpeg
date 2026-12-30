@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Loft definitions with source selections and parameter bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -11,10 +13,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
-use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Operands, Partial, Records};
-use super::Reads;
-use crate::design::PmDcParameter;
+use super::operations::selections::{resolved_selection, SelectionKind};
+use super::partial_operands::{Kind, Operands, Partial};
+use super::FinishIndex;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -26,24 +27,15 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     inventory: &FeatureInventory,
-    parameters: &[PmDcParameter],
-    reads: Reads<'_>,
+    index: &FinishIndex<'_>,
     selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let sketches = SketchData {
-        sketches: &reads.sketches.sketches,
-        entities: &reads.sketches.entities,
-        arrangements: None,
-    };
+    let sketches = index.sketches;
     super::partial_operands::project(
         ctx,
         ir,
-        Records {
-            inventory,
-            parameters,
-            reads: reads.parameters,
-        },
+        index,
         &Kind {
             native: "inventor:Loft",
             word: "loft",
@@ -89,11 +81,17 @@ pub(super) fn project(
             let mut sections = Vec::with_capacity(partial.sections.len());
             let mut unread_sections = 0_usize;
             for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
-                let Some((profile, read)) = profile_selection(record, selection_reads, sketches)
+                let Some((profile, read)) =
+                    resolved_selection(record, selection_reads, SelectionKind::Profile(sketches))
                 else {
                     continue;
                 };
-                unread_sections += usize::from(!read);
+                unread_sections =
+                    unread_sections
+                        .checked_add(usize::from(!read))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor loft unread section count overflow")
+                        })?;
                 sections.push(Section {
                     condition: condition.clone(),
                     ..Section::new(SectionForm::Profile(profile))
@@ -105,10 +103,14 @@ pub(super) fn project(
             let mut guides = Vec::with_capacity(partial.rails.len());
             let mut read_rails = 0_usize;
             for rail in &partial.rails {
-                let Some((path, read)) = path_selection(rail, selection_reads) else {
+                let Some((path, read)) =
+                    resolved_selection(rail, selection_reads, SelectionKind::Path)
+                else {
                     continue;
                 };
-                read_rails += usize::from(read);
+                read_rails = read_rails.checked_add(usize::from(read)).ok_or_else(|| {
+                    CodecError::malformed("Inventor loft guide-rail count overflow")
+                })?;
                 guides.push(Guide::new(path));
             }
             if guides.len() != partial.rails.len() {
@@ -117,7 +119,9 @@ pub(super) fn project(
             let mut centerline_read = false;
             let spine = match partial.centerline {
                 Some(record) => {
-                    let Some((path, read)) = path_selection(record, selection_reads) else {
+                    let Some((path, read)) =
+                        resolved_selection(record, selection_reads, SelectionKind::Path)
+                    else {
                         return Ok(None);
                     };
                     centerline_read = read;
@@ -189,10 +193,14 @@ pub(super) fn project(
                 read_rails
             )));
             if read_rails != partial.rails.len() {
+                let unread_rails =
+                    partial.rails.len().checked_sub(read_rails).ok_or_else(|| {
+                        CodecError::malformed("Inventor loft guide-rail count overflow")
+                    })?;
                 losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
                 source.id(),
-                partial.rails.len() - read_rails
+                unread_rails
             )));
             }
             if partial.centerline.is_some() {
@@ -296,56 +304,11 @@ fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     operands: &Operands<'a, P>,
     record: &PmDcFeatureProperty,
 ) -> Option<u16> {
-    if record.identity.type_id.as_str()
-        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_TYPE)
-    {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::LoftSection {
-        entity_link,
-        value: 0,
-        condition,
-        parameters,
-        map_value: 0,
-        source_value,
-        option,
-    } = record.kind
-    else {
-        return None;
-    };
-    if entity_link.index() == 0
-        || (source_value != 1 && source_value != record.header.source_index)
-        || parameters.iter().any(|reference| reference.index() == 0)
-    {
-        return None;
-    }
-    let condition_record = operands.record(condition)?;
-    if condition_record.identity.type_id.as_str()
-        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_CONDITION_TYPE)
-    {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::Auxiliary,
-        type_value: 2,
-        value: condition,
-    } = condition_record.kind
-    else {
-        return None;
-    };
-    if condition > 2 {
-        return None;
-    }
-    if option.index() != 0 {
-        let option_record = operands.record(option)?;
-        if !matches!(
-            option_record.kind,
-            PmDcFeaturePropertyKind::Boolean { value: false, .. }
-        ) {
-            return None;
-        }
-    }
-    Some(condition)
+    let section =
+        crate::feature::loft_sweep::controls::read_loft_section(record, |r| operands.record(r))
+            .ok()?;
+    (section.condition <= 2 && section.parameters.iter().all(|r| r.index() != 0))
+        .then_some(section.condition)
 }
 
 pub(super) fn loft_sections<'a>(
@@ -413,7 +376,7 @@ pub(super) fn loft_sections<'a>(
     for (index, member) in members.iter().enumerate() {
         let record = operands.record(*member)?;
         let condition = section_condition(&operands, record)?;
-        let interior = index != 0 && index + 1 != members.len();
+        let interior = index != 0 && index.checked_add(1)? != members.len();
         interior_condition_assumed |= interior && condition == 1;
         conditions.push(native_condition(condition, interior));
         sections.push(record);

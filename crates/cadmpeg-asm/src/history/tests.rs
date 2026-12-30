@@ -338,3 +338,24 @@ fn a_string_token_holding_the_delta_state_marker_stays_framed() {
     assert_eq!(chain.states.len(), 1);
     assert_eq!(chain.states[0].header.state_id, 10);
 }
+
+#[test]
+fn active_span_frames_acis_binary_headers_at_history_boundary() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"ACIS BinaryFile");
+    bytes.extend_from_slice(&700_u32.to_le_bytes());
+    bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+    bytes[crate::layout::acisheader_binaryfile4::FLAGS] |= 1;
+    for _ in 0..3 {
+        bytes.extend_from_slice(&[0x07, 0]);
+    }
+    for _ in 0..3 {
+        crate::test_support::carrier::put_double(&mut bytes, 1.0);
+    }
+    let start = bytes.len();
+    crate::test_support::carrier::put_plain(&mut bytes, RefWidth::Four, "point", &[]);
+    let end = bytes.len();
+    crate::test_support::carrier::put_name(&mut bytes, "Begin-of-ACIS-History-Data");
+    bytes.push(0x11);
+    assert_eq!(active_span(&bytes), Some(start..end));
+}

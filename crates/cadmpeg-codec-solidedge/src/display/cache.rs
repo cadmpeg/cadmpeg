@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict sequential parser for Solid Edge `Display/Cache<n>` `Info` and
 //! `L<k>-T1` display-mesh streams (`docs/formats/solidedge.md` §16.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,18 @@ const STRIP_END_SENTINEL: f64 = f64::MAX;
 /// `f1` flag bit indicating the extra per-vertex `u32` lane in mesh version 3
 /// (and the overstated `mesh_sz` quirk in mesh version 1).
 const FLAG_EXTRA_U32: u8 = 0x02;
+const MIN_INFO_LEN: usize = info_hdr::LEN + 1;
+const INFO_MAGIC_END: usize = info_hdr::MAGIC + 2;
+const MIN_LEVEL_LEN: usize = level_hdr::LEN + 1;
+const LEVEL_MAGIC_END: usize = level_hdr::MAGIC + 2;
+const FACE_MAGIC_END: usize = face_hdr::MAGIC + 2;
+const MESH_MAGIC_END: usize = mesh_hdr::MAGIC + 2;
+const MESH_F1_OFFSET: usize = mesh_hdr::FLAGS + 1;
+
+fn field_at(base: usize, offset: usize) -> Result<usize, String> {
+    base.checked_add(offset)
+        .ok_or_else(|| format!("cache offset overflow at {base}"))
+}
 
 pub(crate) type FaceGroups = BTreeMap<u32, (Vec<u32>, Option<u32>)>;
 
@@ -49,8 +62,8 @@ pub(crate) struct ParsedLevel {
 }
 
 pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() < info_hdr::LEN + 1
-        || bytes[info_hdr::MAGIC..info_hdr::MAGIC + 2] != info_hdr::MAGIC_VALUE
+    if bytes.len() < MIN_INFO_LEN
+        || bytes[info_hdr::MAGIC..INFO_MAGIC_END] != info_hdr::MAGIC_VALUE
         || !matches!(bytes[info_hdr::FLAG], 1 | 2)
     {
         return Err("invalid cache Info header".to_owned());
@@ -63,14 +76,20 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     let expected = info_hdr::LEN
         .checked_add(size)
         .ok_or_else(|| "cache Info length overflow".to_owned())?;
-    if bytes.len() != expected || bytes[expected - 1] != RECORD_END {
+    let last = expected
+        .checked_sub(1)
+        .ok_or_else(|| "cache Info length overflow".to_owned())?;
+    if bytes.len() != expected || bytes[last] != RECORD_END {
         return Err(format!(
             "cache Info length {} does not match declared {expected}",
             bytes.len()
         ));
     }
-    for index in 0..6 {
-        let offset = info_hdr::LEN + index * 8;
+    for index in 0..6_usize {
+        let delta = index
+            .checked_mul(8)
+            .ok_or_else(|| "cache Info offset overflow".to_owned())?;
+        let offset = field_at(info_hdr::LEN, delta)?;
         let _coord = read_f64(bytes, offset)?;
     }
     Ok(())
@@ -81,8 +100,8 @@ pub(crate) fn t1_level_number(name: &str) -> Option<u32> {
 }
 
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
-    if bytes.len() < level_hdr::LEN + 1
-        || bytes[level_hdr::MAGIC..level_hdr::MAGIC + 2] != level_hdr::MAGIC_VALUE
+    if bytes.len() < MIN_LEVEL_LEN
+        || bytes[level_hdr::MAGIC..LEVEL_MAGIC_END] != level_hdr::MAGIC_VALUE
         || !matches!(bytes[level_hdr::FLAG], 1 | 2)
     {
         return Err("invalid cache level header".to_owned());
@@ -108,7 +127,11 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
         match parse_face(bytes, pos, &mut out, &mut next_tri) {
             Ok(next) => pos = next,
             Err(error) => {
-                out.unread.get_or_insert((0, error)).0 += 1;
+                let unread = out.unread.get_or_insert((0, error));
+                unread.0 = unread
+                    .0
+                    .checked_add(1)
+                    .ok_or_else(|| "unread face count overflow".to_owned())?;
                 let Some(next) = stated_face_end(bytes, pos) else {
                     break;
                 };
@@ -116,7 +139,7 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
             }
         }
     }
-    if out.unread.is_none() && pos + 1 != bytes.len() {
+    if out.unread.is_none() && pos.checked_add(1) != Some(bytes.len()) {
         out.unread = Some((0, format!("the level does not close at {pos}")));
     }
     match out.unread {
@@ -155,12 +178,12 @@ fn parse_face(
     let hdr_head = bytes
         .get(start..hdr_end)
         .ok_or_else(|| format!("truncated face header at {start}"))?;
-    if hdr_head[face_hdr::MAGIC..face_hdr::MAGIC + 2] != face_hdr::MAGIC_VALUE
+    if hdr_head[face_hdr::MAGIC..FACE_MAGIC_END] != face_hdr::MAGIC_VALUE
         || !matches!(hdr_head[face_hdr::FLAG], 1 | 2)
     {
         return Err(format!("invalid face header magic at {start}"));
     }
-    let hdr_size = usize::try_from(read_u32(bytes, start + face_hdr::HDR_SIZE)?)
+    let hdr_size = usize::try_from(read_u32(bytes, field_at(start, face_hdr::HDR_SIZE)?)?)
         .map_err(|_| format!("face header size overflow at {start}"))?;
     if !matches!(hdr_size, 57 | 61 | 65 | 69) {
         return Err(format!(
@@ -168,7 +191,9 @@ fn parse_face(
         ));
     }
     let payload_start = hdr_end;
-    let payload_len = hdr_size - 1;
+    let payload_len = hdr_size
+        .checked_sub(1)
+        .ok_or_else(|| format!("face header size overflow at {start}"))?;
     let mesh_start = payload_start
         .checked_add(payload_len)
         .ok_or_else(|| format!("face payload overflow at {start}"))?;
@@ -179,20 +204,20 @@ fn parse_face(
     if tag != FACE_HDR_TAG {
         return Err(format!("unexpected face tag {tag:#x} at {payload_start}"));
     }
-    let face_num = read_u32(bytes, payload_start + 4)?;
+    let face_num = read_u32(bytes, field_at(payload_start, 4)?)?;
     let mut inherits = false;
     let (style_word, owner_id) = match hdr_size {
         57 => (None, None),
-        61 => (None, Some(read_u32(bytes, payload_start + 8)?)),
+        61 => (None, Some(read_u32(bytes, field_at(payload_start, 8)?)?)),
         65 => {
-            let sw = read_u32(bytes, payload_start + 8)?;
-            let oid = read_u32(bytes, payload_start + 12)?;
+            let sw = read_u32(bytes, field_at(payload_start, 8)?)?;
+            let oid = read_u32(bytes, field_at(payload_start, 12)?)?;
             ((sw != 0).then_some(sw), Some(oid))
         }
         69 => {
-            inherits = read_u32(bytes, payload_start + 8)? != 0;
-            let sw = read_u32(bytes, payload_start + 12)?;
-            let oid = read_u32(bytes, payload_start + 16)?;
+            inherits = read_u32(bytes, field_at(payload_start, 8)?)? != 0;
+            let sw = read_u32(bytes, field_at(payload_start, 12)?)?;
+            let oid = read_u32(bytes, field_at(payload_start, 16)?)?;
             ((sw != 0).then_some(sw), Some(oid))
         }
         other => return Err(format!("unsupported face header size {other} at {start}")),
@@ -205,18 +230,22 @@ fn parse_face(
     let m_head = bytes
         .get(mesh_start..m_end)
         .ok_or_else(|| format!("truncated mesh header at {mesh_start}"))?;
-    if m_head[mesh_hdr::MAGIC..mesh_hdr::MAGIC + 2] != mesh_hdr::MAGIC_VALUE
+    if m_head[mesh_hdr::MAGIC..MESH_MAGIC_END] != mesh_hdr::MAGIC_VALUE
         || !matches!(m_head[mesh_hdr::FLAG], 1 | 2)
     {
         return Err(format!("invalid mesh header magic at {mesh_start}"));
     }
     let mver = m_head[mesh_hdr::VERSION];
-    let declared_size = usize::try_from(read_u32(bytes, mesh_start + mesh_hdr::MESH_SIZE)?)
-        .map_err(|_| format!("mesh size overflow at {mesh_start}"))?;
-    let vertex_count = usize::try_from(read_u32(bytes, mesh_start + mesh_hdr::VERTEX_COUNT)?)
-        .map_err(|_| format!("mesh vertex count overflow at {mesh_start}"))?;
+    let declared_size =
+        usize::try_from(read_u32(bytes, field_at(mesh_start, mesh_hdr::MESH_SIZE)?)?)
+            .map_err(|_| format!("mesh size overflow at {mesh_start}"))?;
+    let vertex_count = usize::try_from(read_u32(
+        bytes,
+        field_at(mesh_start, mesh_hdr::VERTEX_COUNT)?,
+    )?)
+    .map_err(|_| format!("mesh vertex count overflow at {mesh_start}"))?;
     let format = m_head[mesh_hdr::FLAGS];
-    let f1 = m_head[mesh_hdr::FLAGS + 1];
+    let f1 = m_head[MESH_F1_OFFSET];
     let has_per_vertex_colors = match format {
         VERTEX_FORMAT_UV => false,
         VERTEX_FORMAT_COLOR => true,
@@ -271,15 +300,16 @@ fn parse_face(
         ));
     };
 
-    let body_start = mesh_start + 8;
+    let body_start = field_at(mesh_start, 8)?;
     let mesh_end = body_start
         .checked_add(actual_size)
         .ok_or("mesh end overflow")?;
     if mesh_end > bytes.len() {
         return Err(format!("truncated mesh payload at {mesh_start}"));
     }
-    if bytes[mesh_end - 1] != RECORD_END {
-        return Err(format!("missing mesh closing byte at {}", mesh_end - 1));
+    let mesh_last = mesh_end.checked_sub(1).ok_or("mesh end overflow")?;
+    if bytes[mesh_last] != RECORD_END {
+        return Err(format!("missing mesh closing byte at {mesh_last}"));
     }
     if bytes.get(mesh_end) != Some(&RECORD_END) {
         return Err(format!("missing face closing byte at {mesh_end}"));
@@ -295,17 +325,26 @@ fn parse_face(
         }
     }
     if size_overstated {
-        out.overstated_faces += 1;
+        out.overstated_faces = out
+            .overstated_faces
+            .checked_add(1)
+            .ok_or("overstated face count overflow")?;
     }
     if has_per_vertex_colors {
-        out.color_lane_faces += 1;
+        out.color_lane_faces = out
+            .color_lane_faces
+            .checked_add(1)
+            .ok_or("color lane face count overflow")?;
     } else {
-        out.uv_faces += 1;
+        out.uv_faces = out
+            .uv_faces
+            .checked_add(1)
+            .ok_or("uv face count overflow")?;
     }
 
-    let pos_at = body_start + 12;
-    let norm_at = pos_at + pos_bytes;
-    let mid_at = norm_at + norm_bytes;
+    let pos_at = field_at(body_start, 12)?;
+    let norm_at = field_at(pos_at, pos_bytes)?;
+    let mid_at = field_at(norm_at, norm_bytes)?;
     if has_per_vertex_colors {
         out.all_have_uv = false;
         out.uvs.clear();
@@ -319,7 +358,7 @@ fn parse_face(
         out,
         next_tri,
     )?;
-    Ok(mesh_end + 1)
+    field_at(mesh_end, 1)
 }
 
 fn flush_strip(
@@ -329,33 +368,48 @@ fn flush_strip(
     (face_num, style_word): (u32, Option<u32>),
     out: &mut ParsedLevel,
     next_tri: &mut u32,
-) {
+) -> Result<(), String> {
     if !*valid {
-        out.skipped_strips += 1;
+        out.skipped_strips = out
+            .skipped_strips
+            .checked_add(1)
+            .ok_or("skipped strip count overflow")?;
         vertices.clear();
         strip_uvs.clear();
         *valid = true;
-        return;
+        return Ok(());
     }
     let Some(mut built) = Strip::new(std::mem::take(vertices)) else {
         strip_uvs.clear();
-        return;
+        return Ok(());
     };
     let Some(computed) = compute_missing_normals(built.vertices_mut()) else {
-        out.skipped_strips += 1;
+        out.skipped_strips = out
+            .skipped_strips
+            .checked_add(1)
+            .ok_or("skipped strip count overflow")?;
         strip_uvs.clear();
-        return;
+        return Ok(());
     };
-    out.computed_normals += computed;
+    out.computed_normals = out
+        .computed_normals
+        .checked_add(computed)
+        .ok_or("computed normal count overflow")?;
     let Ok(tri_count) = u32::try_from(built.triangle_count()) else {
-        out.skipped_strips += 1;
+        out.skipped_strips = out
+            .skipped_strips
+            .checked_add(1)
+            .ok_or("skipped strip count overflow")?;
         strip_uvs.clear();
-        return;
+        return Ok(());
     };
     let Some(tri_end) = next_tri.checked_add(tri_count) else {
-        out.skipped_strips += 1;
+        out.skipped_strips = out
+            .skipped_strips
+            .checked_add(1)
+            .ok_or("skipped strip count overflow")?;
         strip_uvs.clear();
-        return;
+        return Ok(());
     };
     if out.all_have_uv {
         if strip_uvs.len() == built.vertices().len() {
@@ -378,6 +432,7 @@ fn flush_strip(
         entry.1 = style_word;
     }
     *next_tri = tri_end;
+    Ok(())
 }
 
 /// Gives each vertex without a stored direction the normal of a triangle of
@@ -425,7 +480,8 @@ fn read_strips_into(
     let mut valid = true;
 
     for index in 0..vertex_count {
-        let p_off = pos_at + index * 24;
+        let p_delta = index.checked_mul(24).ok_or("position offset overflow")?;
+        let p_off = field_at(pos_at, p_delta)?;
         let px = read_f64(bytes, p_off)?;
         if px == STRIP_END_SENTINEL {
             flush_strip(
@@ -435,18 +491,19 @@ fn read_strips_into(
                 face_meta,
                 out,
                 next_tri,
-            );
+            )?;
             continue;
         }
         if !valid {
             continue;
         }
-        let py = read_f64(bytes, p_off + 8)?;
-        let pz = read_f64(bytes, p_off + 16)?;
-        let n_off = norm_at + index * 12;
+        let py = read_f64(bytes, field_at(p_off, 8)?)?;
+        let pz = read_f64(bytes, field_at(p_off, 16)?)?;
+        let n_delta = index.checked_mul(12).ok_or("normal offset overflow")?;
+        let n_off = field_at(norm_at, n_delta)?;
         let nx = f64::from(read_f32(bytes, n_off)?);
-        let ny = f64::from(read_f32(bytes, n_off + 4)?);
-        let nz = f64::from(read_f32(bytes, n_off + 8)?);
+        let ny = f64::from(read_f32(bytes, field_at(n_off, 4)?)?);
+        let nz = f64::from(read_f32(bytes, field_at(n_off, 8)?)?);
         let position = Point3 {
             x: px * MM_PER_M,
             y: py * MM_PER_M,
@@ -464,9 +521,10 @@ fn read_strips_into(
         vertices.push(ShadedVertex { position, normal });
         if out.all_have_uv {
             if let Some(base) = uv_at {
-                let u_off = base + index * 8;
+                let u_delta = index.checked_mul(8).ok_or("uv offset overflow")?;
+                let u_off = field_at(base, u_delta)?;
                 let u = f64::from(read_f32(bytes, u_off)?);
-                let v = f64::from(read_f32(bytes, u_off + 4)?);
+                let v = f64::from(read_f32(bytes, field_at(u_off, 4)?)?);
                 if let Some(pt) = FinitePoint2::new(Point2 { u, v }) {
                     strip_uvs.push(pt);
                 } else {
@@ -485,7 +543,7 @@ fn read_strips_into(
             face_meta,
             out,
             next_tri,
-        );
+        )?;
     }
     Ok(())
 }

@@ -2,6 +2,8 @@
 //! Bounded pure-Rust decompression and Reed-Solomon deinterleaving for `AutoCAD`
 //! `.dwg` system pages (R2004/R2010/R2013/R2018 and R2007).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{
     index_from_u64, u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget,
 };
@@ -21,6 +23,9 @@ pub(crate) const RS_CODEWORD_LEN: usize = 255;
 
 /// Reed-Solomon data bytes per block for R2007 system pages (`RS(255, 239)`).
 pub(crate) const RS_SYSTEM_DATA_LEN: usize = 239;
+
+/// Reed-Solomon data bytes per block for R2007 data pages (`RS(255, 251)`).
+pub(crate) const RS_DATA_LEN: usize = 251;
 
 /// Outcome of bounded system-page decompression.
 #[derive(Debug)]
@@ -121,6 +126,40 @@ pub(crate) fn decompress_r2007_fixed(
     }
 }
 
+/// Decompresses an R2004 data page payload into `out`, bounded by `max_len`.
+pub(crate) fn decompress_r2004_page(
+    src: &[u8],
+    max_len: usize,
+    out: &mut Vec<u8>,
+    work: &WorkBudget,
+) -> Result<(), String> {
+    out.clear();
+    match decompress_r2004_into(View::over_retained(src), max_len, out, work) {
+        DecompressStep::Ok => Ok(()),
+        DecompressStep::Unreadable(reason) => Err(reason),
+        DecompressStep::WorkCapped => {
+            Err("R2004 data page decompression reached work bound".to_owned())
+        }
+    }
+}
+
+/// Decompresses an R2007 data page payload into `out`, bounded by `max_len`.
+pub(crate) fn decompress_r2007_page(
+    src: &[u8],
+    max_len: usize,
+    out: &mut Vec<u8>,
+    work: &WorkBudget,
+) -> Result<(), String> {
+    out.clear();
+    match decompress_r2007_into(View::over_retained(src), max_len, out, work) {
+        DecompressStep::Ok => Ok(()),
+        DecompressStep::Unreadable(reason) => Err(reason),
+        DecompressStep::WorkCapped => {
+            Err("R2007 data page decompression reached work bound".to_owned())
+        }
+    }
+}
+
 /// Deinterleaves `block_count` systematic Reed-Solomon `(255, data_len)`
 /// interleaved codewords from `src` into contiguous data bytes.
 ///
@@ -135,7 +174,8 @@ pub(crate) fn rs_deinterleave(src: &[u8], block_count: usize, data_len: usize) -
         return None;
     }
     let total_out = block_count.checked_mul(data_len)?;
-    let mut out = Vec::with_capacity(total_out);
+    let mut out = Vec::new();
+    out.try_reserve_exact(total_out).ok()?;
     for block in 0..block_count {
         for sym in 0..data_len {
             let idx = sym.checked_mul(block_count)?.checked_add(block)?;
@@ -205,7 +245,9 @@ fn decompress_r2004_into(
                 (comp_len, comp_offset, lit)
             }
             0x12..=0x1F => {
-                let comp_len = usize::from(opcode & 0x0F) + 2;
+                let Some(comp_len) = usize::from(opcode & 0x0F).checked_add(2) else {
+                    return DecompressStep::Unreadable("R2004 match length overflow".to_owned());
+                };
                 let Some((off, lit)) = read_r2004_two_byte_offset(&mut cursor) else {
                     return DecompressStep::Unreadable(
                         "truncated R2004 two-byte offset".to_owned(),
@@ -233,7 +275,9 @@ fn decompress_r2004_into(
                 (comp_len, off, lit)
             }
             0x21..=0x3F => {
-                let comp_len = usize::from(opcode - 0x1E);
+                let Some(comp_len) = usize::from(opcode).checked_sub(0x1E) else {
+                    return DecompressStep::Unreadable("R2004 match length underflow".to_owned());
+                };
                 let Some((off, lit)) = read_r2004_two_byte_offset(&mut cursor) else {
                     return DecompressStep::Unreadable(
                         "truncated R2004 two-byte offset".to_owned(),
@@ -242,7 +286,9 @@ fn decompress_r2004_into(
                 (comp_len, off, lit)
             }
             0x40..=0xFF => {
-                let comp_len = usize::from((opcode & 0xF0) >> 4) - 1;
+                let Some(comp_len) = usize::from((opcode & 0xF0) >> 4).checked_sub(1) else {
+                    return DecompressStep::Unreadable("R2004 match length underflow".to_owned());
+                };
                 let Some(opcode2) = cursor.u8() else {
                     return DecompressStep::Unreadable(
                         "truncated R2004 short-match offset byte".to_owned(),
@@ -310,7 +356,7 @@ fn read_r2004_literal_len(cursor: &mut View<'_>, first: u8) -> Option<usize> {
             }
         }
     } else if first <= 0x0F {
-        Some(usize::from(first) + 3)
+        usize::from(first).checked_add(3)
     } else {
         None
     }
@@ -534,18 +580,22 @@ fn read_r2007_literal_len(cursor: &mut View<'_>, opcode: u8) -> Option<usize> {
 fn read_r2007_instruction(cursor: &mut View<'_>, opcode: u8) -> Option<(usize, usize, u8)> {
     match opcode >> 4 {
         0 => {
-            let base_len = usize::from(opcode & 0x0F) + 0x13;
+            let base_len = usize::from(opcode & 0x0F).checked_add(0x13)?;
             let b1 = cursor.u8()?;
             let next_op = cursor.u8()?;
-            let comp_len = base_len + usize::from((next_op >> 3) & 0x10);
-            let dist = ((usize::from(next_op & 0x78) << 5) + 1) + usize::from(b1);
+            let comp_len = base_len.checked_add(usize::from((next_op >> 3) & 0x10))?;
+            let dist = (usize::from(next_op & 0x78) << 5)
+                .checked_add(1)?
+                .checked_add(usize::from(b1))?;
             Some((comp_len, dist, next_op))
         }
         1 => {
-            let comp_len = usize::from(opcode & 0x0F) + 3;
+            let comp_len = usize::from(opcode & 0x0F).checked_add(3)?;
             let b1 = cursor.u8()?;
             let next_op = cursor.u8()?;
-            let dist = ((usize::from(next_op & 0xF8) << 5) + 1) + usize::from(b1);
+            let dist = (usize::from(next_op & 0xF8) << 5)
+                .checked_add(1)?
+                .checked_add(usize::from(b1))?;
             Some((comp_len, dist, next_op))
         }
         2 => {
@@ -570,7 +620,9 @@ fn read_r2007_instruction(cursor: &mut View<'_>, opcode: u8) -> Option<(usize, u
             let comp_len = usize::from(opcode >> 4);
             let low = usize::from(opcode & 0x0F);
             let next_op = cursor.u8()?;
-            let dist = ((usize::from(next_op & 0xF8) << 1) + low) + 1;
+            let dist = (usize::from(next_op & 0xF8) << 1)
+                .checked_add(low)?
+                .checked_add(1)?;
             Some((comp_len, dist, next_op))
         }
     }

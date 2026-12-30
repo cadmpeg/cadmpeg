@@ -26,6 +26,7 @@ use crate::decode::sketch_transfer::loci::section_saved_entity;
 use crate::decode::sketch_transfer::profiles::chain_uses;
 
 const EPS_POINT_NONZERO: f64 = 1.0e-12;
+const EPS_ARC_PARAMETER_ANGLE: f64 = 1.0e-6;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DENOMINATOR_NONZERO: f64 = 1.0e-12;
 const EPS_SECTION_FRAME_ORTHONORMAL: f64 = 1.0e-9;
@@ -328,12 +329,12 @@ impl SectionArcCarrier {
     fn arc_angles(self, first: [f64; 2], second: [f64; 2]) -> Option<[Angle; 2]> {
         ccw_range(
             self.center.get(),
-            Point2::new(second[0], second[1]),
             Point2::new(first[0], first[1]),
+            Point2::new(second[0], second[1]),
         )
     }
 
-    /// The point halfway along the counterclockwise arc from `second` to `first`.
+    /// The point halfway along the counterclockwise arc from `first` to `second`.
     pub(in crate::decode) fn midpoint(
         self,
         first: [f64; 2],
@@ -349,7 +350,7 @@ impl SectionArcCarrier {
     }
 
     /// The arc with the ends `first` and `second`, which runs counterclockwise
-    /// from the second to the first. `None` where an end is off the circle.
+    /// from the first to the second. `None` where an end is off the circle.
     pub(super) fn arc(self, first: [f64; 2], second: [f64; 2]) -> Option<SectionGeometry> {
         (self.holds(first) && self.holds(second)).then_some(())?;
         let [start_angle, end_angle] = self.arc_angles(first, second)?;
@@ -366,10 +367,30 @@ pub(in crate::decode) fn saved_section_arc_carrier(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> Option<SectionArcCarrier> {
-    saved_arc_carrier(saved_section_arc_record(definition, segment)?)
+    let arc = saved_section_arc_record(definition, segment)?;
+    let carrier = saved_arc_carrier(arc)?;
+    saved_arc_parameters_agree(arc, carrier).then_some(carrier)
 }
 
-fn saved_arc_carrier(
+fn saved_arc_parameters_agree(
+    arc: &crate::feature::definitions::FeatureSavedArc,
+    carrier: SectionArcCarrier,
+) -> bool {
+    let (center, _) = carrier.raw();
+    arc.parameters
+        .into_iter()
+        .zip(arc.endpoints)
+        .all(|(parameter, endpoint)| {
+            let (Some(parameter), [Some(u), Some(v), _]) = (parameter, endpoint) else {
+                return true;
+            };
+            let angle = (v - center[1]).atan2(u - center[0]);
+            let turn = (parameter - angle).rem_euclid(std::f64::consts::TAU);
+            turn.min(std::f64::consts::TAU - turn) <= EPS_ARC_PARAMETER_ANGLE
+        })
+}
+
+pub(in crate::decode) fn saved_arc_carrier(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionArcCarrier> {
     let [center_u, center_v, _] = arc.center;
@@ -421,14 +442,16 @@ fn saved_arc_carrier(
     )
 }
 
-fn saved_arc_geometry(
+pub(in crate::decode) fn saved_arc_geometry(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionGeometry> {
     let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] = arc.endpoints
     else {
         return None;
     };
-    saved_arc_carrier(arc)?.arc([first_u, first_v], [second_u, second_v])
+    let carrier = saved_arc_carrier(arc)?;
+    saved_arc_parameters_agree(arc, carrier).then_some(())?;
+    carrier.arc([first_u, first_v], [second_u, second_v])
 }
 
 pub(in crate::decode) fn saved_section_arc(
@@ -484,6 +507,28 @@ pub(in crate::decode) fn saved_section_circle_values(
         return None;
     };
     Some(([center.u, center.v], radius.get()))
+}
+
+pub(in crate::decode) fn definition_saved_geometry(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    entity: &crate::feature::definitions::FeatureSavedEntity,
+) -> Option<(u32, SectionGeometry, usize)> {
+    if let crate::feature::definitions::FeatureSavedEntity::Arc(arc) = entity {
+        let segment = definition
+            .order_table
+            .as_ref()
+            .and_then(|order| order.external_id(arc.entity_id))
+            .and_then(|external_id| definition.segments.as_ref()?.unique_segment(external_id));
+        if segment.is_some_and(|segment| {
+            matches!(
+                segment.kind,
+                crate::feature::definitions::FeatureSegmentKind::Arc(_)
+            ) && segment.arc_orientation != Some(0)
+        }) {
+            return None;
+        }
+    }
+    saved_section_entity_geometry(entity)
 }
 
 pub(in crate::decode) fn saved_section_entity_geometry(

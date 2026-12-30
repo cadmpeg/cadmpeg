@@ -6,6 +6,7 @@
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod combination;
 mod external_vertex;
@@ -29,7 +30,6 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, R
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
@@ -470,18 +470,15 @@ pub(crate) fn key_point_limit(
 }
 
 /// The pick of the end operand of extent kind `15`, and the loss of its
-/// reading. A whole-body pick is named by its body identifier and resolves
-/// through `keys` (§7.6).
+/// reading. A whole-body pick is named by its body identifier; `keys` states
+/// whether a stored body has it (§7.6).
 fn end_pick(
     object: &Object<'_>,
     end_operand: &Object<'_>,
     keys: &BTreeMap<u32, BodyId>,
 ) -> (Picked, Option<LossNote>) {
-    let (native, witness, resolved, note) = if let Some(key) =
-        crate::proxy::picked_body(end_operand.bytes)
-    {
-        let body = keys.get(&key);
-        let note = if body.is_some() {
+    let (native, witness, note) = if let Some(key) = crate::proxy::picked_body(end_operand.bytes) {
+        let note = if keys.contains_key(&key) {
             SolidEdgeLossCode::FeatureLimitBodyAssumed.note(format!(
                     "feature object {:#x}: the end operand picks a whole body; the extent is assumed to end where the profile sweep meets that body",
                     object.id
@@ -495,7 +492,6 @@ fn end_pick(
         (
             cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(key)]),
             None,
-            body.map(|body| vec![EntityRef::Body(body.clone())]),
             Some(note),
         )
     } else {
@@ -523,7 +519,7 @@ fn end_pick(
                 )
             },
         );
-        (value, witness, None, note)
+        (value, witness, note)
     };
     let pick = Picked {
         native: Some(cadmpeg_ir::design::names::NativeName {
@@ -531,7 +527,6 @@ fn end_pick(
             value: native,
         }),
         witness,
-        resolved,
         ..Picked::new(PickTarget::Native { within: None })
     };
     (pick, note)
@@ -576,9 +571,13 @@ fn between_planes(
             .ok_or("a limiting plane is perpendicular to the profile plane")
     };
     let first = height(frame, &start)?;
+    let diff = |a: LinearForm, b: LinearForm| LinearForm {
+        constant: a.constant - b.constant,
+        slope: [a.slope[0] - b.slope[0], a.slope[1] - b.slope[1]],
+    };
     let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
-        let gap = height(frame, &plane)? - first;
+        let gap = diff(height(frame, &plane)?, first);
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut include = |[least, greatest]: [f64; 2]| {
@@ -589,7 +588,10 @@ fn between_planes(
             include([gap.constant; 2]);
         }
         for profile in run.geometry {
-            let gap = height(&profile.frame, &plane)? - height(&profile.frame, &start)?;
+            let gap = diff(
+                height(&profile.frame, &plane)?,
+                height(&profile.frame, &start)?,
+            );
             for range in profile.curves.iter().filter_map(|curve| gap.range(curve)) {
                 include(range);
             }
@@ -1246,7 +1248,10 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
-                let unread = profiles.len() - stated_profiles.len();
+                let unread = profiles
+                    .len()
+                    .checked_sub(stated_profiles.len())
+                    .ok_or_else(|| "the unread profile count underflows".to_owned())?;
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \

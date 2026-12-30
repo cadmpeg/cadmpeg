@@ -59,7 +59,7 @@ pub(crate) fn project(
         },
         ir,
         losses,
-    );
+    )?;
     Ok(())
 }
 

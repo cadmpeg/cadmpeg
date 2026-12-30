@@ -9,6 +9,93 @@ use crate::feature::definitions::FeatureSavedSpline;
 use crate::feature::operations::FeatureRecipe;
 use crate::scalar;
 
+#[test]
+fn saved_arc_parameters_read_bounded_angular_literals_and_replaced_bytes() {
+    use super::section_scalar;
+    let cache = scalar::ScalarCache::default();
+    assert_eq!(section_scalar(&[0x18, 0x12], 0, 2, &cache), (Some(0.0), 1));
+    for (token, expected) in [
+        (0x11, std::f64::consts::PI),
+        (0x12, std::f64::consts::FRAC_PI_2),
+        (0x13, std::f64::consts::TAU),
+        (0x14, 3.0 * std::f64::consts::FRAC_PI_2),
+        (0x15, -std::f64::consts::PI),
+        (0x16, -std::f64::consts::FRAC_PI_2),
+        (0x17, -std::f64::consts::TAU),
+    ] {
+        assert_eq!(section_scalar(&[token], 0, 1, &cache), (Some(expected), 1));
+        for count in 0_u8..=2 {
+            let mut bytes = vec![count, token];
+            bytes.extend(std::iter::repeat_n(0, usize::from(count) + 1));
+            let mask = u64::MAX << (8 * (u32::from(count) + 1));
+            let value = f64::from_bits(expected.to_bits() & mask);
+            assert_eq!(
+                section_scalar(&bytes, 0, bytes.len(), &cache),
+                (Some(value), bytes.len())
+            );
+            let (value, next) = section_scalar(&bytes, 0, bytes.len() - 1, &cache);
+            assert_eq!(value, None);
+            assert!(next < bytes.len());
+        }
+    }
+    assert_eq!(section_scalar(&[0xe1], 0, 1, &cache), (None, 1));
+}
+
+#[test]
+fn positional_saved_arc_parameters_follow_the_zero_z_coordinate() {
+    use super::{FeatureOrderRow, FeatureSavedEntity, FeatureSegmentKind};
+    let mut segment = crate::test_support::feature_segment(FeatureSegmentKind::Arc([1, 2]), 9, 0);
+    segment.arc_orientation = Some(0);
+    let segments = crate::test_support::segment_table(vec![segment]);
+    let order = crate::test_support::order_table(vec![FeatureOrderRow {
+        external_id: 9,
+        internal_id: 4,
+        bitmask: 0,
+        offset: 0,
+    }]);
+    let payload = b"\xe0\x00entity(arc)\0\xe3\xe0\x01id\0\x03\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00\
+        \xe3\x04\xe2\x18\xe5\x2a\xf0\x00\x2a\xf0\x00\x18\xe4\
+        \x18\x2a\xf0\x00\x18\x18\x12\xe3";
+    let entities = super::saved_circular_entities(
+        payload,
+        0,
+        payload.len(),
+        &scalar::ScalarCache::default(),
+        Some(&order),
+        Some(&segments),
+    );
+    let arc = entities
+        .iter()
+        .find_map(|entity| match entity {
+            FeatureSavedEntity::Arc(arc) if arc.entity_id == 4 => Some(arc),
+            _ => None,
+        })
+        .expect("positional arc");
+    assert_eq!(
+        arc.endpoints,
+        [
+            [Some(1.0), Some(0.0), Some(0.0)],
+            [Some(0.0), Some(1.0), Some(0.0)]
+        ]
+    );
+    assert_eq!(
+        arc.parameters,
+        [Some(0.0), Some(std::f64::consts::FRAC_PI_2)]
+    );
+    let truncated = &payload[..payload.len() - 2];
+    let entities = super::saved_circular_entities(
+        truncated,
+        0,
+        truncated.len(),
+        &scalar::ScalarCache::default(),
+        Some(&order),
+        Some(&segments),
+    );
+    assert!(entities.iter().all(|entity| !matches!(entity,
+        FeatureSavedEntity::Arc(arc) if arc.entity_id == 4 && arc.parameters[1].is_some())));
+}
+
 fn saved_spline_entities(
     payload: &[u8],
     start: usize,

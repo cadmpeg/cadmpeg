@@ -453,13 +453,17 @@ pub(in crate::validate) fn check_wire_topology(
             );
         }
     }
-    check_cage_shells(ir, findings);
+    check_cage_shells(ir, &owners, findings);
 }
 
 /// A subdivision cage belongs to exactly one shell, and a shell whose
 /// `members` name a cage names nothing else, holds no face, and is the only
 /// shell of its body's only region (§5.6).
-fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
+fn check_cage_shells(
+    ir: &CadIr,
+    owners: &cadmpeg_ir::topology::owners::BodyOwners<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let has_any_cage = !ir.geometry.subds.is_empty()
         || ir
             .geometry
@@ -506,11 +510,6 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
             }
         }
     });
-    let region_bodies = BorrowedIdentities::build(|add| {
-        for region in &ir.geometry.regions {
-            add(region.id.as_str(), region.body.as_str());
-        }
-    });
     let body_regions = BorrowedIdentities::build(|add| {
         for region in &ir.geometry.regions {
             add(region.body.as_str(), ());
@@ -545,9 +544,9 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
                 ),
             );
         }
-        let only_region = region_bodies
-            .get(shell.region.as_str())
-            .is_none_or(|body| body_regions.match_count(body) == 1);
+        let only_region = owners
+            .body_of_region(&shell.region)
+            .is_none_or(|body| body_regions.match_count(body.as_str()) == 1);
         let shared_region =
             !each_region_one_shell && region_shells.match_count(shell.region.as_str()) > 1;
         if shared_region || !only_region {
@@ -819,11 +818,10 @@ pub(in crate::validate) fn check_child_list_reciprocity(
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
         cadmpeg_ir::rule!(
             "topology.lists-parent-another-record",
             "lists {kind} `{child}`, whose parent is another record"
@@ -832,11 +830,10 @@ fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child
 }
 
 fn unlisted_error(findings: &mut Vec<Finding>, child: &str, kind: &str, parent: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(child),
+        child,
         cadmpeg_ir::rule!(
             "topology.not-listed",
             "is not listed by its {kind} `{parent}`"

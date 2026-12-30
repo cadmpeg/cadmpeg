@@ -220,7 +220,7 @@ fn build_extent_extrusion(
     ];
     let raw_sketch = crate::test_support::sketch_curves::empty_sketch(19, 50, [91, 61]);
     let mut neutral_sketch = test_sketch(&raw_sketch);
-    neutral_sketch.axes = crate::sketch::read::SketchAxes::new(
+    neutral_sketch.axes = crate::sketch::read::PlaneFrame::new(
         Point3::new(
             matrix[0][3] * crate::units::MM_PER_CM,
             matrix[1][3] * crate::units::MM_PER_CM,
@@ -232,8 +232,8 @@ fn build_extent_extrusion(
     .expect("valid test fixture");
     neutral_sketch.frame = cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
         neutral_sketch.axes.origin,
-        neutral_sketch.axes.normal,
-        neutral_sketch.axes.u_axis,
+        neutral_sketch.axes.normal.into(),
+        neutral_sketch.axes.u_axis.into(),
     );
     let direction = Located::new(
         crate::sketch::PmDcDirectionPayload {
@@ -613,7 +613,7 @@ fn build_extent_extrusion(
             .filter(|note| note.code.local_code()
                 == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
             .count(),
-        usize::from(plane_side_assumed)
+        usize::from(plane_side_assumed && projected.is_some())
     );
     losses.retain(|note| {
         note.code.local_code()
@@ -635,7 +635,15 @@ fn build_extent_extrusion(
                         .code()
             })
             .count();
-        assert_eq!(losses.len(), profile_losses + bound_losses);
+        let operand_losses = losses
+            .iter()
+            .filter(|note| {
+                note.code.local_code()
+                    == crate::loss::InventorLossCode::FeatureExtrusionOperandsNative.code()
+            })
+            .count();
+        assert_eq!(losses.len(), profile_losses + bound_losses + operand_losses);
+        assert_eq!(operand_losses, usize::from(projected.is_none()));
         assert_eq!(
             bound_losses,
             usize::from(projected.is_some() && solid_input != SolidInput::None)

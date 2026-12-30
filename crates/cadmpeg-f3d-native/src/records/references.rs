@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent references, class tags, lost-edge references, visual tokens and material assignments.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{DesignEntityId, RecordedValue};
 use serde::{Deserialize, Serialize};
@@ -79,7 +80,12 @@ impl DesignClassTag {
     pub fn code(&self) -> u32 {
         self.0
             .bytes()
-            .fold(0, |value, digit| value * 10 + u32::from(digit - b'0'))
+            .try_fold(0_u32, |value, digit| {
+                value
+                    .checked_mul(10)?
+                    .checked_add(u32::from(digit.checked_sub(b'0')?))
+            })
+            .unwrap_or(0)
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -154,16 +160,24 @@ impl LostEdgeReference {
         self.record_byte_offset
     }
     pub fn class_tag_offset(&self) -> u64 {
-        self.record_byte_offset + 4
+        self.record_byte_offset
+            .checked_add(4)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn record_index_offset(&self) -> u64 {
-        self.record_byte_offset + 7
+        self.record_byte_offset
+            .checked_add(7)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn byte_offset(&self) -> u64 {
-        self.record_byte_offset + 29
+        self.record_byte_offset
+            .checked_add(29)
+            .unwrap_or(self.record_byte_offset)
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.record_byte_offset + 48
+        self.record_byte_offset
+            .checked_add(48)
+            .unwrap_or(self.record_byte_offset)
     }
 }
 

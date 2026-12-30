@@ -4,6 +4,8 @@
 //! parameter that the feature owns. A count parameter is an integer only when
 //! a count dimension binds it and no real dimension does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -287,7 +289,9 @@ impl BodyNames {
         });
         let named = targets.collect::<Option<_>>().and_then(make::named);
         named.or_else(|| {
-            self.unread.set(self.unread.get() + 1);
+            if let Some(next) = self.unread.get().checked_add(1) {
+                self.unread.set(next);
+            }
             make::unread(Value::from(names).to_string())
         })
     }

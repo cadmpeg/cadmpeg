@@ -28,16 +28,9 @@ pub(super) const SUBD_OBJECT_TYPE: i64 = 0x40000;
 
 const ANONYMOUS: u32 = 0x4000_8000;
 
-const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
-
-const CLASS_USERDATA_VERSION: u8 = 0x22;
-
 const REFLECT_ID: crate::wire::Uuid = crate::wire::Uuid::from_canonical([
     0x3c, 0x6c, 0x7a, 0xbd, 0xf3, 0xd5, 0x41, 0xc2, 0x96, 0xc9, 0xdb, 0x9a, 0xea, 0xf0, 0x6e, 0x90,
 ]);
-
-const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CageForm {
@@ -349,33 +342,14 @@ pub(super) fn mesh_proxy(subd: &SubdPayload, mesh: &ControlMesh) -> Result<Vec<u
         &[],
     )?;
 
-    let class = crate::subd::SUBD_MESH_PROXY_USERDATA.to_wire();
-    let mut header = class.to_vec();
-    header.extend(class);
-    header.extend(1_i32.to_le_bytes());
-    for index in 0..16 {
-        let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
-        header.extend(value.to_le_bytes());
-    }
-    header.extend(crate::presentation::OPENNURBS6_APPLICATION.to_wire());
-    header.push(0);
-    header.extend(
-        i32::try_from(RhinoArchiveVersion::V5.value())
-            .map_err(|_| CodecError::Malformed("the archive version exceeds i32".into()))?
-            .to_le_bytes(),
-    );
     // SubD mesh proxies emit post-7.17 corner sector coefficients, so stamp
     // the writer's encoded version rather than the legacy archive-50 date.
-    header.extend(
-        u32::try_from(super::opennurbs_writer_version(RhinoArchiveVersion::V8))
-            .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?
-            .to_le_bytes(),
-    );
-
-    let mut body = vec![CLASS_USERDATA_VERSION];
-    body.extend(super::crc_chunk(CLASS_USERDATA_HEADER, &header)?);
-    body.extend(payload);
-    super::crc_chunk_with_direct(CLASS_USERDATA, &body, &[CLASS_USERDATA_VERSION])
+    super::class_userdata_record(
+        crate::subd::SUBD_MESH_PROXY_USERDATA.to_wire(),
+        RhinoArchiveVersion::V5,
+        RhinoArchiveVersion::V8,
+        &payload,
+    )
 }
 
 pub(super) struct SubdPayload {
@@ -437,7 +411,10 @@ pub(super) fn payload(
     level.extend(1_i32.to_le_bytes());
     level.extend(0_u16.to_le_bytes());
     level.extend([4, 4, 4]);
-    for value in control_box(cage) {
+    for value in
+        super::product::BBox::from_points(cage.vertices().iter().map(|vertex| vertex.point().get()))
+            .to_array()
+    {
         level.extend(value.to_le_bytes());
     }
     for partition in [1, first_edge, first_face, end] {
@@ -540,7 +517,7 @@ pub(super) fn payload(
     for value in [1, vertex_count, edge_count, face_count] {
         subdimple.extend(value.to_le_bytes());
     }
-    for value in EMPTY_BOX {
+    for value in super::product::BBox::empty().to_array() {
         subdimple.extend(value.to_le_bytes());
     }
     let mut direct = subdimple.clone();
@@ -669,21 +646,6 @@ pub(super) fn placed(
     crate::subd::placed(cage, transform)
         .map(Cow::Owned)
         .map_err(|error| CodecError::NotImplemented(error.to_string()))
-}
-
-fn control_box(cage: &SubdCage) -> [f64; 6] {
-    let mut points = cage.vertices().iter().map(|vertex| vertex.point().get());
-    let Some(first) = points.next() else {
-        return EMPTY_BOX;
-    };
-    let mut bounds = [first.x, first.y, first.z, first.x, first.y, first.z];
-    for point in points {
-        for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
-            bounds[axis] = bounds[axis].min(value);
-            bounds[axis + 3] = bounds[axis + 3].max(value);
-        }
-    }
-    bounds
 }
 
 fn pointer(bytes: &mut Vec<u8>, archive_id: u32, flag: bool) {

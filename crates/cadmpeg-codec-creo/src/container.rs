@@ -312,6 +312,7 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) census: GeomCensus,
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
     pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
+    pub(crate) binary_unit_conflict: bool,
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
@@ -405,6 +406,7 @@ pub(crate) struct PlaneScan {
     pub(crate) positional_frames: Vec<OutlinePlane>,
     pub(crate) cross_section_outlines: Vec<OutlinePlane>,
     pub(crate) datums: Vec<DatumPlaneRecord>,
+    pub(crate) datum_frames: Vec<crate::datum::plane_frames::StoredPlane>,
     pub(crate) datum_cylinders: Vec<DatumCylinder>,
 }
 
@@ -418,6 +420,7 @@ pub(crate) struct CurveScan {
     pub(crate) nonvisible_parameters: Vec<CurveParameterRecord>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
+    pub(crate) cap_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
     pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
@@ -1534,6 +1537,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::Overfull { declared } => {
+                crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
+                    "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",
+                    reading.replaced
+                ))
+            }
         });
     }
 }
@@ -1846,7 +1855,10 @@ fn two_chart_pcurves_with_modes(
 fn datum_planes(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Vec<DatumPlaneRecord> {
+) -> (
+    Vec<DatumPlaneRecord>,
+    Vec<crate::datum::plane_frames::StoredPlane>,
+) {
     let datum_sections = || {
         sections
             .iter()
@@ -1856,18 +1868,33 @@ fn datum_planes(
         let (_, readings) = surface::rows_with_packed_readings(section.region);
         charge_packed_row_readings(section.section.offset(), readings, losses);
     }
-    collect_section_records(
+    let collected = collect_section_records(
         datum_sections(),
         |bytes| {
-            let mut planes = datum::planes(bytes, losses);
+            let mut planes = datum::planes_and_frames(bytes, losses);
             if let Some(plane) = datum::named_plane(bytes, losses) {
-                planes.push(plane);
+                planes.push(datum::ActiveDatumPlane::AxisAligned(plane));
             }
             planes
         },
-        |r| r.offset_in_payload,
-        |r, b| r.offset_in_payload += b,
-    )
+        |plane| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => record.offset_in_payload,
+            datum::ActiveDatumPlane::Tilted(stored) => stored.row.offset,
+        },
+        |plane, base| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => record.offset_in_payload += base,
+            datum::ActiveDatumPlane::Tilted(stored) => stored.row.offset += base,
+        },
+    );
+    let mut datums = Vec::new();
+    let mut datum_frames = Vec::new();
+    for plane in collected {
+        match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => datums.push(record),
+            datum::ActiveDatumPlane::Tilted(stored) => datum_frames.push(stored),
+        }
+    }
+    (datums, datum_frames)
 }
 
 fn datum_boundary_planes(
@@ -2758,6 +2785,25 @@ pub(crate) fn scan_bytes<'a>(
                 .collect::<Vec<_>>(),
         ),
     );
+    let shared_legacy_offsets: Vec<usize> = legacy_ascii
+        .map(|framing| {
+            let mut offsets: Vec<usize> =
+                crate::legacy::ObjectTree::new(&framing.persistence.objects)
+                    .shared_offsets()
+                    .collect();
+            offsets.sort_unstable();
+            offsets
+        })
+        .unwrap_or_default();
+    local_work_cap_losses.extend(
+        crate::loss::CreoLossCode::LegacyGeometryUnread.notes_naming(
+            "Legacy object offsets shared by more than one record, so only those objects are withheld",
+            &shared_legacy_offsets
+                .iter()
+                .map(|offset| format!("offset {offset}"))
+                .collect::<Vec<_>>(),
+        ),
+    );
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
@@ -2799,6 +2845,7 @@ pub(crate) fn scan_bytes<'a>(
     .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
     .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let mut unit_heap_conflict = None;
+    let mut binary_unit_conflict = false;
     let principal_unit = match binary_principal_unit_in_sections(sections) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
         BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
@@ -2813,7 +2860,10 @@ pub(crate) fn scan_bytes<'a>(
                 None
             }
         }
-        BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => {
+            binary_unit_conflict = true;
+            None
+        }
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table = legacy_ascii
@@ -2852,6 +2902,12 @@ pub(crate) fn scan_bytes<'a>(
         sections,
     );
     let loop_arrays = loop_array_scan(&loop_array_sections);
+    for frame in loop_arrays.frames.iter().filter(|frame| frame.overfull) {
+        local_work_cap_losses.push(crate::loss::CreoLossCode::LoopArrayOverfull.note(format!(
+            "lo_array frame at byte {} holds more rows than its declared count {}; its rows are withheld",
+            frame.offset, frame.declared_count
+        )));
+    }
     let (nonvisible_rows_per_section, mut nonvisible_surface_rows) =
         charged_surface_rows_per_section(
             nonvisible_geometry_sections.iter(),
@@ -3268,6 +3324,14 @@ pub(crate) fn scan_bytes<'a>(
         );
         two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
+    let cap_chart_pcurves = collect_relocated_records(
+        model_curve_sections
+            .iter()
+            .map(|(offset, section)| (*offset, section)),
+        |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
+        |record| record.offset,
+        |record, base| record.offset += base,
+    )?;
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
@@ -3295,16 +3359,25 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
+    let (mut datum_planes, mut datum_frames) = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
-    let model_dimensions = collect_section_records(
-        sections
-            .iter()
-            .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData")),
-        feature::dimensions::dimensions,
-        |r| r.offset,
-        |r, b| r.offset += b,
-    );
+    let mut model_dimensions = sections
+        .iter()
+        .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData"))
+        .flat_map(|section| {
+            let base = section.section.offset();
+            let mut rows = feature::dimensions::dimensions_with_losses(
+                section.region,
+                base,
+                &mut local_work_cap_losses,
+            );
+            for row in &mut rows {
+                row.offset += base;
+            }
+            rows
+        })
+        .collect::<Vec<_>>();
+    model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
@@ -3454,6 +3527,14 @@ pub(crate) fn scan_bytes<'a>(
             .stored_frame()
             .is_some_and(|frame| agrees(plane.feature_id, plane.id, plane.offset_in_payload, frame))
     });
+    datum_frames.retain(|plane| {
+        agrees(
+            plane.row.feature_id,
+            plane.row.id,
+            plane.row.offset,
+            plane.frame,
+        )
+    });
     nonvisible_plane_frames.retain(|plane| {
         agrees(
             plane.row.feature_id,
@@ -3567,6 +3648,7 @@ pub(crate) fn scan_bytes<'a>(
             census,
             principal_unit,
             unit_heap_conflict,
+            binary_unit_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,
@@ -3618,6 +3700,7 @@ pub(crate) fn scan_bytes<'a>(
             positional_frames: positional_frame_planes,
             cross_section_outlines: cross_section_outline_planes,
             datums: datum_planes,
+            datum_frames,
             datum_cylinders,
         },
         curves: CurveScan {
@@ -3630,6 +3713,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_parameters: nonvisible_curve_parameters,
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
+            cap_chart_pcurves,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
             legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,

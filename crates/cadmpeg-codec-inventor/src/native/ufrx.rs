@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `UFRx` document states and their owned child records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::{
     ufrx_model_state_suffix_head as suffix_head, ufrx_model_state_suffix_tail as suffix_tail,
@@ -15,7 +16,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::{ser::SerializeStruct, Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 
 /// The highest entry count of an occurrence table that the reader accepts.
@@ -26,19 +27,24 @@ fn is_blank(value: &str) -> bool {
     value.chars().all(char::is_whitespace)
 }
 
+const SUFFIX_WITH_TABLE_LEN: usize = suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN;
+const SUFFIX_WITHOUT_TABLE_LEN: usize = suffix_head::LEN + suffix_tail::LEN;
+
 /// The bytes of a model-state suffix whose occurrence-pattern table holds
 /// `patterns`.
-fn suffix_len_with(patterns: &[UfrxOccurrencePatternRecord]) -> u64 {
+fn suffix_len_with(patterns: &[UfrxOccurrencePatternRecord]) -> Option<u64> {
     let size = cadmpeg_core::decode::u64_from_index;
     let sources = patterns.iter().flat_map(|pattern| &pattern.sources);
-    let copies = sources
-        .clone()
-        .map(|source| size(source.copies.len()))
-        .sum::<u64>();
-    size(suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN)
-        + size(patterns.len()) * size(pattern::LEN)
-        + size(sources.count()) * size(pattern_source::LEN)
-        + copies * size(pattern_copy::LEN)
+    let copies = sources.clone().try_fold(0_u64, |acc, source| {
+        acc.checked_add(size(source.copies.len()))
+    })?;
+    let base = size(SUFFIX_WITH_TABLE_LEN);
+    let pattern_bytes = size(patterns.len()).checked_mul(size(pattern::LEN))?;
+    let source_bytes = size(sources.count()).checked_mul(size(pattern_source::LEN))?;
+    let copy_bytes = copies.checked_mul(size(pattern_copy::LEN))?;
+    base.checked_add(pattern_bytes)?
+        .checked_add(source_bytes)?
+        .checked_add(copy_bytes)
 }
 
 pub(crate) fn model_state_issue(
@@ -46,9 +52,9 @@ pub(crate) fn model_state_issue(
     patterns: &[UfrxOccurrencePatternRecord],
     name: &str,
 ) -> Option<&'static str> {
-    let without_table = cadmpeg_core::decode::u64_from_index(suffix_head::LEN + suffix_tail::LEN);
+    let without_table = cadmpeg_core::decode::u64_from_index(SUFFIX_WITHOUT_TABLE_LEN);
     let stores_no_table = patterns.is_empty() && suffix_len == without_table;
-    if !stores_no_table && suffix_len != suffix_len_with(patterns) {
+    if !stores_no_table && suffix_len_with(patterns) != Some(suffix_len) {
         Some("suffix_len must be the length of the suffix that holds occurrence_patterns")
     } else if is_blank(name) {
         Some("name must not be empty")
@@ -250,8 +256,10 @@ impl UfrxModelStateRecord {
 impl Serialize for UfrxModelStateRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let stores_patterns = !self.occurrence_patterns.is_empty();
-        let mut fields = serializer
-            .serialize_struct("UfrxModelStateRecordWire", 9 + usize::from(stores_patterns))?;
+        let field_count = 9_usize
+            .checked_add(usize::from(stores_patterns))
+            .ok_or_else(|| serde::ser::Error::custom("model state field count overflow"))?;
+        let mut fields = serializer.serialize_struct("UfrxModelStateRecordWire", field_count)?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("ordinal", &self.ordinal)?;
         fields.serialize_field("prefix", &self.prefix)?;
@@ -320,7 +328,9 @@ impl UfrxOccurrencePatternRecord {
     /// position other than (0, 0), and no occurrence is named twice.
     fn fills_its_grid(&self) -> bool {
         let [first, second] = self.extents;
-        let positions = u64::from(first) * u64::from(second);
+        let Some(positions) = u64::from(first).checked_mul(u64::from(second)) else {
+            return false;
+        };
         let mut named = HashSet::new();
         !self.sources.is_empty()
             && self
@@ -343,8 +353,8 @@ impl UfrxOccurrencePatternRecord {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OccurrencePatternAgreement {
     pub(crate) patterns: usize,
-    /// The different ids that the occurrence table does not have once. The
-    /// entry of the document itself is no occurrence.
+    /// The different ids that the occurrence table does not have once. A record
+    /// that stands for a document is no occurrence.
     pub(crate) unlinked_ids: usize,
     /// The patterns that do not fill their grid.
     pub(crate) unmatched_grids: usize,
@@ -365,7 +375,9 @@ impl OccurrencePatternAgreement {
         let table = cadmpeg_core::decode::unique_index(
             occurrences
                 .iter()
-                .filter(|occurrence| !occurrence.is_document_entry())
+                .filter(|occurrence| {
+                    !occurrence.is_document_entry() && !occurrence.stands_for_a_document()
+                })
                 .map(|occurrence| (occurrence.occurrence_id, occurrence)),
         );
         let occurrence = |id: u32| table.get(&id).copied().flatten();
@@ -375,8 +387,15 @@ impl OccurrencePatternAgreement {
             .iter()
             .flat_map(UfrxModelStateRecord::occurrence_patterns)
         {
-            agreement.patterns += 1;
-            agreement.unmatched_grids += usize::from(!pattern.fills_its_grid());
+            if let Some(next) = agreement.patterns.checked_add(1) {
+                agreement.patterns = next;
+            }
+            if let Some(next) = agreement
+                .unmatched_grids
+                .checked_add(usize::from(!pattern.fills_its_grid()))
+            {
+                agreement.unmatched_grids = next;
+            }
             let mut alike = true;
             for source in &pattern.sources {
                 unlinked.extend(
@@ -390,13 +409,18 @@ impl OccurrencePatternAgreement {
                     .map(ExternalReferenceRecord::ordinal);
                 let first = prototypes.next();
                 alike &= prototypes.all(|other| Some(other) == first);
-                agreement.other_states += source
+                let other = source
                     .copies
                     .iter()
                     .filter(|copy| copy.state != UfrxOccurrencePatternCopyRecord::KNOWN_STATE)
                     .count();
+                if let Some(next) = agreement.other_states.checked_add(other) {
+                    agreement.other_states = next;
+                }
             }
-            agreement.unlike_prototypes += usize::from(!alike);
+            if let Some(next) = agreement.unlike_prototypes.checked_add(usize::from(!alike)) {
+                agreement.unlike_prototypes = next;
+            }
         }
         agreement.unlinked_ids = unlinked.len();
         agreement
@@ -468,6 +492,28 @@ pub(crate) struct UfrxModelStateParameterRecord {
     pub(crate) state: u16,
     pub(crate) value: String,
     pub(crate) trailer: u16,
+}
+
+/// The name and the identifier that end an occurrence record of kind 1. Such a
+/// record stands for a document and not for a component: for the document that
+/// stores the table, or for the factory of its family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UfrxOccurrenceDocumentRecord {
+    pub(crate) name: String,
+    pub(crate) id: NativeBytes<[u8; 16]>,
+}
+
+/// Why `name` cannot be the name in the record of a document. The record of a
+/// factory, which has a reference id, stores the name of the family member.
+pub(crate) fn document_name_issue(reference_id: u32, name: &str) -> Option<&'static str> {
+    if name.chars().any(char::is_control) {
+        Some("the document name of an occurrence record has a control character")
+    } else if reference_id != 0 && name.is_empty() {
+        Some("the member name of a factory occurrence record is empty")
+    } else {
+        None
+    }
 }
 
 #[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -805,9 +851,20 @@ impl ExternalReferenceRecord {
 
     /// State bit `0x2000`, whose role is unknown. The document can list an
     /// occurrence of a reference that sets it without an `AmDc` record and
-    /// without a placement, and can declare more occurrences than it lists.
-    pub(crate) fn sets_state_2000(&self) -> bool {
+    /// without a placement.
+    fn sets_state_2000(&self) -> bool {
         self.state[0] & 0x2000 != 0
+    }
+
+    /// Flag bit `0x10`, which a reference sets when member references name it.
+    fn has_factory_flag(&self) -> bool {
+        self.flags & 0x10 != 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_member(&mut self, factory: u32) {
+        self.member_row = Some("part-02".into());
+        self.member_value = Some(factory);
     }
 
     fn document_id(&self) -> Option<&str> {
@@ -915,11 +972,12 @@ pub(crate) struct UfrxOccurrenceRecord {
     pub(crate) title: Option<String>,
     header_padding_words: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) header_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) component_name: Option<String>,
+    /// Present in a record of kind 1, absent in one of kind 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<UfrxOccurrenceDocumentRecord>,
     record_len: NonZeroU64,
     record_sha256: Sha256Digest,
 }
@@ -934,12 +992,12 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) header_value: u32,
     pub(crate) title: Option<String>,
     pub(crate) header_padding_words: u8,
-    #[serde(default, deserialize_with = "deserialize_header_name")]
-    pub(crate) header_name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_prototype_document_id")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     #[serde(default, deserialize_with = "deserialize_component_name")]
     pub(crate) component_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_document")]
+    pub(crate) document: Option<UfrxOccurrenceDocumentRecord>,
     pub(crate) record_len: u64,
     pub(crate) record_sha256: String,
 }
@@ -947,6 +1005,26 @@ pub(crate) struct UfrxOccurrenceRecordWire {
 impl UfrxOccurrenceRecord {
     pub(crate) fn is_document_entry(&self) -> bool {
         self.reference_id == 0 && self.prototype_document_id.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_document(&mut self, name: &str) {
+        self.document = Some(UfrxOccurrenceDocumentRecord {
+            name: name.to_owned(),
+            id: [7; 16].into(),
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn document_name(&self) -> Option<&str> {
+        self.document
+            .as_ref()
+            .map(|document| document.name.as_str())
+    }
+
+    /// Whether the record stands for a document and not for a component.
+    pub(crate) fn stands_for_a_document(&self) -> bool {
+        self.document.is_some()
     }
 }
 
@@ -956,6 +1034,69 @@ fn resolve_occurrence_reference<'r>(
     references: &'r [ExternalReferenceRecord],
 ) -> Option<&'r ExternalReferenceRecord> {
     occurrence_resolver(references)(occurrence)
+}
+
+/// The family links between the external references of one document. A member reference stores
+/// the `reference_id` of its factory after its family-table row.
+pub(crate) struct FamilyMembers {
+    /// The number of member references of each factory, by `reference_id`.
+    members: HashMap<u32, u64>,
+    unlinked: usize,
+}
+
+impl FamilyMembers {
+    pub(crate) fn of(references: &[ExternalReferenceRecord]) -> Self {
+        // Whether exactly one reference has the id and that reference is no member.
+        let mut candidates = HashMap::<u32, bool>::new();
+        for reference in references {
+            candidates
+                .entry(reference.reference_id)
+                .and_modify(|alone| *alone = false)
+                .or_insert(reference.member_value.is_none());
+        }
+        let is_factory = |id: u32| candidates.get(&id) == Some(&true);
+        let mut members = HashMap::<u32, u64>::new();
+        for factory in references
+            .iter()
+            .filter_map(|reference| reference.member_value)
+            .filter(|id| is_factory(*id))
+        {
+            let count: &mut u64 = members.entry(factory).or_default();
+            debug_assert!(*count < u64::MAX);
+            if let Some(next) = count.checked_add(1_u64) {
+                *count = next;
+            }
+        }
+        let unlinked = references
+            .iter()
+            .filter(|reference| {
+                reference.member_value.is_some_and(|id| !is_factory(id))
+                    || reference.has_factory_flag() != members.contains_key(&reference.reference_id)
+            })
+            .count();
+        Self { members, unlinked }
+    }
+
+    /// The part of the occurrence count of `reference` that its member references make up.
+    pub(crate) fn count(&self, reference: &ExternalReferenceRecord) -> u64 {
+        self.members
+            .get(&reference.reference_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The references whose family link does not close: a member whose value names no single
+    /// reference that is not a member itself, and a reference whose factory flag does not agree
+    /// with the members that name it.
+    pub(crate) fn unlinked(&self) -> usize {
+        self.unlinked
+    }
+
+    /// Whether an occurrence of `reference` can lack an `AmDc` record and a placement: the
+    /// reference is the factory of a member, or it sets state bit `0x2000`.
+    pub(crate) fn allow_no_record(&self, reference: &ExternalReferenceRecord) -> bool {
+        self.count(reference) != 0 || reference.sets_state_2000()
+    }
 }
 
 pub(crate) fn occurrence_resolver<'r>(
@@ -996,6 +1137,13 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
         if let Some(issue) = occurrence_issue(wire.header_padding_words, wire.record_len) {
             return Err(issue.into());
         }
+        if let Some(issue) = wire
+            .document
+            .as_ref()
+            .and_then(|document| document_name_issue(wire.reference_id, &document.name))
+        {
+            return Err(issue.into());
+        }
         Ok(Self {
             id: wire.id,
             ordinal: wire.ordinal,
@@ -1005,9 +1153,9 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
             header_value: wire.header_value,
             title: wire.title,
             header_padding_words: wire.header_padding_words,
-            header_name: wire.header_name,
             prototype_document_id: wire.prototype_document_id,
             component_name: wire.component_name,
+            document: wire.document,
             record_len: NonZeroU64::new(wire.record_len).ok_or("record_len must not be zero")?,
             record_sha256: Sha256Digest::try_from(wire.record_sha256)
                 .map_err(|error| format!("record_sha256: {error}"))?,
@@ -1180,9 +1328,9 @@ mod tests {
             header_value: 1,
             title: None,
             header_padding_words: 0,
-            header_name: None,
             prototype_document_id: document.map(|byte| [byte; 16].into()),
             component_name: None,
+            document: None,
             record_len: 1,
             record_sha256: "a".repeat(64),
         })
@@ -1413,4 +1561,8 @@ cadmpeg_core::named_optional_field!(
     "prototype_document_id"
 );
 cadmpeg_core::named_optional_field!(deserialize_component_name, String, "component_name");
-cadmpeg_core::named_optional_field!(deserialize_header_name, String, "header_name");
+cadmpeg_core::named_optional_field!(
+    deserialize_document,
+    UfrxOccurrenceDocumentRecord,
+    "document"
+);

@@ -32,6 +32,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod start_blocks;
+pub(crate) mod surface_cuts;
 pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
@@ -86,11 +87,15 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// The lofts read whose guide curves are contours of sketches.
     pub(crate) guides: Vec<reader::WalkedGuides>,
+    /// The parts of its sketch that each profile feature takes.
+    pub(crate) selections: Vec<reader::WalkedSelection>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What each sketch record projected from outside its sketch names, in stream order.
     pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) sketches: Vec<reader::WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
@@ -328,7 +333,7 @@ const STATED_OPENING_LEN: usize = 6;
 impl Opening {
     /// The opening of a stream that states its map count: the u32 count, a
     /// u16, then the first object.
-    fn stated(stream: &[u8]) -> Option<Self> {
+    pub(crate) fn stated(stream: &[u8]) -> Option<Self> {
         Some(Self {
             counter: View::u32_le_at(stream, 0)?,
             at: STATED_OPENING_LEN,
@@ -351,19 +356,6 @@ impl Opening {
             passed_indices: false,
         }
     }
-}
-
-/// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) with the class map
-/// `known` its `Config-N` stream ended with (`ftop.run`): the map count u32,
-/// a u16, then top-level objects to the end.
-pub(crate) fn walk<'b>(
-    ctx: &'b DecodeContext<'b>,
-    known: &BTreeMap<u32, String>,
-    resolved: &'b [u8],
-    ver: Option<u32>,
-    names: &[crate::records::FeatureInputName],
-) -> Option<Walk> {
-    Some(read(ctx, known, resolved, Opening::stated(resolved)?, ver, names).0)
 }
 
 struct Rest {
@@ -495,12 +487,14 @@ fn finish(
         texts: r.texts,
         sweeps: r.sweeps,
         guides: r.guides,
+        selections: r.selections,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         projections: r.projections,
         sketches,
+        slots: r.slots,
         shared_sketches: r.shared_sketches,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
@@ -638,19 +632,9 @@ pub(crate) fn walk_part(
     Ok(part_walk(r, read.is_ok()))
 }
 
+/// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) from `opening` with
+/// the class map `map` its `Config-N` stream ended with (`ftop.run`).
 pub(crate) fn walk_configuration(
-    ctx: &DecodeContext<'_>,
-    map: &BTreeMap<u32, String>,
-    resolved: &[u8],
-    ver: Option<u32>,
-    names: &[crate::records::FeatureInputName],
-) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
-    walk(ctx, map, resolved, ver, names)
-        .map(refusal_as_error)
-        .transpose()
-}
-
-pub(crate) fn walk_configuration_from(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
     resolved: &[u8],

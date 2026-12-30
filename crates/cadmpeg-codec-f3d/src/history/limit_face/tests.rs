@@ -10,9 +10,7 @@ use crate::history::extrude_target::Inputs;
 use crate::history::face_operand_history::{bind_face_operand_history_candidates, OwnNameFace};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{distance, extrusion, travel};
-use crate::test_support::history::{
-    face_name_tag, linked_state, standard_prefix_operand, two_tetrahedra_topology,
-};
+use crate::test_support::history::{copied_body, linked_state};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
@@ -31,24 +29,6 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
-fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
-    let mut topology = two_tetrahedra_topology();
-    let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
-    let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
-    topology.persistent_subentity_tags = names.chain(copies).collect();
-    let mut operand = standard_prefix_operand();
-    operand.recipe_references = operand
-        .recipe_references
-        .into_iter()
-        .flat_map(|mut reference| {
-            reference.token = "copied".into();
-            let mut second = reference.clone();
-            second.design_reference = 9;
-            [reference, second]
-        })
-        .collect();
-    (operand, topology)
-}
 const GROUP: &str = "f3d:test:group#20";
 fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
@@ -207,6 +187,7 @@ fn limit_after(
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
+        &mut Vec::new(),
     )
     .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);
@@ -264,19 +245,19 @@ fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
         assert_limit(&unsettled, ASSUMED);
     }
 }
-/// The offset of an inclined face runs along the travel in one reading, and
-/// along the outward normal of the face in the other (DR-461). The Extrude
-/// changes the own face.
+/// The offset of a planar limit face runs along its outward normal, whatever
+/// the travel direction and the angle between the face and the profile plane
+/// (f3d.md §3.1).
 #[test]
-fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_both_directions_do() {
+fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_outward_normal_does() {
     let normal = Vector3::new(0.0, 0.6, 0.8);
     let one = || TravelSides::One(to_face(2.0));
     let two = || TravelSides::Two(to_face(2.0), distance(1.0));
     for (sides, cap, expected) in [
         (one(), 9.0, OWN),
         (one(), 22.5, ASSUMED),
-        (one(), 22.0, ASSUMED),
-        (two(), 9.0, ASSUMED),
+        (one(), 22.0, OWN),
+        (two(), 9.0, OWN),
     ] {
         let (operand, mut topology) = copied_body();
         for (face, z) in [(100, 5.0), (104, 20.0), (106, cap)] {
@@ -429,6 +410,7 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
+        &mut Vec::new(),
     )
     .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);

@@ -553,8 +553,7 @@ pub(crate) fn zero_entity_record(
     records: &[CatiaZeroEntityRecord],
     ordinal: u32,
 ) -> Option<&CatiaZeroEntityRecord> {
-    let index = usize::try_from(ordinal.checked_sub(1)?).ok()?;
-    records.get(index)
+    crate::families::zero_entity::records::by_ordinal(records, ordinal)
 }
 
 pub(crate) fn zero_entity_vertex_owner(
@@ -868,11 +867,12 @@ pub(crate) fn native_object_graph(
             .owner_entity_id()
             .map(|owner| design_object_id(u64_from_index(graph.pos), owner));
     }
-    let record_indices = records
-        .iter()
-        .enumerate()
-        .filter_map(|(index, record)| Some((record.entity_id()?, index)))
-        .collect::<std::collections::HashMap<_, _>>();
+    let record_indices = cadmpeg_core::decode::unique_index(
+        records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| Some((record.entity_id()?, index))),
+    );
     for index in 0..records.len() {
         let storage_ref = records[index]
             .storage

@@ -2,6 +2,7 @@
 //! The planar area of a swept CSG solid: the boundary loops of a
 //! `CURVE_BOUNDED_SURFACE` whose basis surface is a `PLANE`
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 
@@ -186,7 +187,11 @@ impl Profile {
             let mut mapped = Vec::with_capacity(count);
             for (index, segment) in profile_loop.iter().enumerate() {
                 let start = place(segment.start());
-                let end = place(profile_loop[(index + 1) % count].start());
+                let next_index = index
+                    .checked_add(1)
+                    .and_then(|n| n.checked_rem(count))
+                    .unwrap_or(0);
+                let end = place(profile_loop[next_index].start());
                 mapped.push(match *segment {
                     Segment::Line { .. } => Segment::Line { start, end },
                     Segment::Arc {
@@ -303,10 +308,19 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
         return fallback;
     }
     let sign = if ccw { 1.0 } else { -1.0 };
+    let wrap_prev = |i: usize| match i.checked_sub(1) {
+        Some(prev) => prev,
+        None => count.abs_diff(1),
+    };
+    let wrap_next = |i: usize| {
+        i.checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0)
+    };
     let Some(index) = (0..count)
         .filter(|&i| {
-            let prev = polygon[(i + count - 1) % count];
-            let next = polygon[(i + 1) % count];
+            let prev = polygon[wrap_prev(i)];
+            let next = polygon[wrap_next(i)];
             sign * orient_2d(prev, polygon[i], next) > 0.0
         })
         .min_by(|&left, &right| {
@@ -317,8 +331,8 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
     else {
         return fallback;
     };
-    let prev_index = (index + count - 1) % count;
-    let next_index = (index + 1) % count;
+    let prev_index = wrap_prev(index);
+    let next_index = wrap_next(index);
     let (prev, vertex, next) = (polygon[prev_index], polygon[index], polygon[next_index]);
     let closest = (0..count)
         .filter(|&j| j != prev_index && j != index && j != next_index)
@@ -348,7 +362,11 @@ fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     let count = polygon.len();
     for index in 0..count {
         let [ax, ay] = polygon[index];
-        let [bx, by] = polygon[(index + 1) % count];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0);
+        let [bx, by] = polygon[next];
         if (ay > py) != (by > py) {
             let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
             if px < crossing {
@@ -360,23 +378,25 @@ fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
 }
 
 fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
-    let mut depth = 0;
+    let mut depth: usize = 0;
     while let Some(parent) = parents[index] {
-        depth += 1;
+        depth = depth.checked_add(1).unwrap_or(depth);
         index = parent;
     }
     depth
 }
 
 fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
-    let count = polygon.len();
-    (0..count)
-        .map(|index| {
-            let [ax, ay] = polygon[index];
-            let [bx, by] = polygon[(index + 1) % count];
-            ax * by - bx * ay
-        })
-        .sum()
+    let Some((&first, rest)) = polygon.split_first() else {
+        return 0.0;
+    };
+    let mut total = 0.0;
+    let mut prev = first;
+    for &next in rest {
+        total += prev[0] * next[1] - next[0] * prev[1];
+        prev = next;
+    }
+    total + (prev[0] * first[1] - first[0] * prev[1])
 }
 
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
@@ -594,7 +614,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     let mut junctions = Vec::with_capacity(count);
     for index in 0..count {
         let before = &read[index];
-        let after = &read[(index + 1) % count];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .ok_or("boundary index overflow")?;
+        let after = &read[next];
         let end = before.segment.end();
         let start = after.segment.start();
         gap = gap.max(end.distance(start));
@@ -610,7 +634,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     }
     let mut closed = Vec::with_capacity(count);
     for (index, piece) in read.iter().enumerate() {
-        let start = junctions[(index + count - 1) % count];
+        let prev = match index.checked_sub(1) {
+            Some(prev) => prev,
+            None => count.checked_sub(1).ok_or("boundary is empty")?,
+        };
+        let start = junctions[prev];
         let end = junctions[index];
         closed.push(match piece.segment {
             Segment::Line { .. } => Segment::Line { start, end },
@@ -618,15 +646,26 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
                 center,
                 normal,
                 radius,
+                sweep: stated_sweep,
                 ..
-            } => Segment::Arc {
-                center,
-                normal,
-                radius,
-                start,
-                sweep: turn_between(center, normal, start, end)
-                    .ok_or("has an arc of zero radius")?,
-            },
+            } => {
+                let sweep =
+                    turn_between(center, normal, start, end).ok_or("has an arc of zero radius")?;
+                let angle_slack =
+                    2.0 * (tolerance / radius) + super::angles::FULL_TURN_RELATIVE_TOLERANCE;
+                if stated_sweep < TAU && (sweep - stated_sweep).abs() > angle_slack {
+                    return Err(
+                        "has an arc whose sweep changes beyond the closing tolerance".to_owned(),
+                    );
+                }
+                Segment::Arc {
+                    center,
+                    normal,
+                    radius,
+                    start,
+                    sweep,
+                }
+            }
         });
     }
     Ok((closed, gap))
@@ -1020,6 +1059,54 @@ mod tests {
         assert_eq!(sweep, TAU);
         assert!(gap <= CLOSING_TEST_TOLERANCE);
         assert!(close_junctions(&[arc(6.0)], CLOSING_TEST_TOLERANCE).is_err());
+    }
+
+    #[test]
+    fn closing_junctions_refuses_an_arc_inverted_by_the_gap_tolerance() {
+        let radius = 1.0_f64;
+        let stated_sweep = 0.004_f64;
+        let arc_end = Point3::new(
+            stated_sweep.cos() * radius,
+            stated_sweep.sin() * radius,
+            0.0,
+        );
+        let past_end = Point3::new(0.005_f64.cos() * radius, 0.005_f64.sin() * radius, 0.0);
+        let top = Point3::new(0.0, 1.0, 0.0);
+        let read = [
+            ReadSegment {
+                segment: Segment::Line {
+                    start: Point3::new(0.0, 0.0, 0.0),
+                    end: past_end,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Arc {
+                    center: Point3::new(0.0, 0.0, 0.0),
+                    normal: Vector3::new(0.0, 0.0, 1.0),
+                    radius,
+                    start: Point3::new(radius, 0.0, 0.0),
+                    sweep: stated_sweep,
+                },
+                exact_ends: false,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: arc_end,
+                    end: top,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: top,
+                    end: Point3::new(0.0, 0.0, 0.0),
+                },
+                exact_ends: true,
+            },
+        ];
+        let err = close_junctions(&read, 0.01).expect_err("inverted arc refused");
+        assert!(err.contains("sweep"), "{err}");
     }
 
     const CLOSING_TEST_TURN: f64 = 1.0e-9;

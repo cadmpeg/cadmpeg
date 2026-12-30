@@ -649,7 +649,6 @@ fn decode_histories(
         }
         let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
         let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
-        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -673,7 +672,12 @@ fn decode_histories(
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    heavy_inner_workers
+                    let effective_active = if remaining == 0 {
+                        active
+                    } else {
+                        active.max(active_heavy)
+                    };
+                    (workers / effective_active).clamp(1, workers)
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
                 } else {
@@ -722,6 +726,7 @@ fn decode_histories(
             committed += 1;
         }
         if !batch_complete {
+            held.clear();
             break;
         }
     }
@@ -970,29 +975,18 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let mut sketch_points = crate::design::decode::sketch::decode_sketch_points(
+            let crate::design::decode::sketch::DecodedSketchEntities {
+                points: mut sketch_points,
+                texts: sketch_texts,
+                curve_identities: mut sketch_curve_identities,
+                geometry_groups: sketch_geometry_groups,
+            } = crate::design::decode::sketch::decode_sketch_entities(
                 scan,
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let sketch_texts =
-                crate::design::decode::sketch::decode_sketch_texts(scan, &mut given_up_frames)?;
-            let mut sketch_curve_identities =
-                crate::design::decode::sketch::decode_sketch_curve_identities(
-                    scan,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let mut sketch_surfaces =
                 crate::design::decode::sketch::decode_sketch_surfaces(scan, &mut sketch_losses)?;
-            let sketch_geometry_groups =
-                crate::design::decode::sketch::decode_sketch_geometry_groups(
-                    scan,
-                    &sketch_points,
-                    &sketch_curve_identities,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let sketch_derivations =
                 crate::design::decode::sketch_derivations::decode_sketch_derivations(
                     scan,
@@ -2014,7 +2008,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         (&design.design_parameter_scopes, &mut revolutions),
     )?;
     losses.extend(bound.losses);
-    let bound_profiles = bound.profiles;
+    let mut bound_profiles = bound.profiles;
     let bound_loft_sections = bound.loft_sections;
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
@@ -2166,6 +2160,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         placements: &design.design_sketch_placements,
         groups: &design.design_construction_operand_groups,
         naming_spaces: &prereqs.design_component_naming_spaces,
+        types: &prereqs.design_types,
         components: &crate::history::extrude_target::across_travel::owning_components(
             scan,
             &extrusions,
@@ -2238,7 +2233,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits)?;
+    let bound_faces =
+        crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, &mut losses)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
@@ -2295,6 +2291,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
+        &mut losses,
     )?;
     let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
         &extrusions,
@@ -2483,6 +2480,26 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
+    losses.extend(crate::design::profile_select::separate_operands::read(
+        &design.design_parameter_scopes,
+        &crate::design::profile_select::EntitySelectionPathResolution {
+            profile_curves: &design.design_profile_curve_selections,
+            operands: &Operands::of(&design.design_entity_selection_operands),
+            placements: &design.design_sketch_placements,
+            curve_identities: &design.sketch_curve_identities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
+        },
+        [
+            geometry.tolerances.linear.get(),
+            geometry.tolerances.angular.get(),
+        ],
+        &selection_work,
+        ctx,
+        &mut bound_profiles,
+    )?);
     losses.extend(crate::history::swept_selections::bind_operand_regions(
         &mut design.design_parameter_scopes,
         &crate::history::swept_selections::OperandSources {

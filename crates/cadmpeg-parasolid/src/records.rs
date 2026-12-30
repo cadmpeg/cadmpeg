@@ -5,6 +5,8 @@
 //! effective field list as an edit program over the base schema. Later
 //! occurrences reuse the established list.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 mod base;
 pub mod deltas;
-pub(crate) mod fields;
+pub mod fields;
 pub mod group;
 pub mod normalize;
 pub mod primary;
@@ -101,8 +103,14 @@ pub enum AssumedFieldLists {
     V10004,
     /// Base schema 11004.
     V11004,
+    /// Schema 12006: base 11004 with the two-field base-13006 `CURVE_DATA`
+    /// (135) list.
+    V12006,
     /// Schemas 14000 to 16100: base 13006 with the schema-30100 LIST list.
     V16100,
+    /// Schema 19008: base 13006 with the 27-field `BODY` index-map trailer and
+    /// the schema-30100 `LIST` and `POINTER_LIS_BLOCK` lists.
+    V19008,
     /// Schema 26105: base 13006 with the schema-26105 edits and an assumed
     /// part-list type.
     V26105,
@@ -127,12 +135,14 @@ impl AssumedFieldLists {
             9003 => Some(Self::V9003),
             9008 => Some(Self::V9008),
             10004 => Some(Self::V10004),
+            12006 => Some(Self::V12006),
             11004..13006 => Some(Self::V11004),
             14000..=16100 => Some(Self::V16100),
+            19008 => Some(Self::V19008),
             26105 => Some(Self::V26105),
             30000 => Some(Self::V30000),
             30100..=32001 => Some(Self::V30100),
-            35001 => Some(Self::V35001),
+            34001 | 35001 => Some(Self::V35001),
             _ => None,
         }
     }
@@ -147,10 +157,14 @@ impl AssumedFieldLists {
             | Self::V9003
             | Self::V9008
             | Self::V10004
-            | Self::V11004 => BaseVersion::V11004,
-            Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 | Self::V35001 => {
-                BaseVersion::V13006
-            }
+            | Self::V11004
+            | Self::V12006 => BaseVersion::V11004,
+            Self::V16100
+            | Self::V19008
+            | Self::V26105
+            | Self::V30000
+            | Self::V30100
+            | Self::V35001 => BaseVersion::V13006,
         }
     }
 }
@@ -167,7 +181,11 @@ impl std::fmt::Display for AssumedFieldLists {
             Self::V9008 => f.write_str("schema 9008 over base 11004"),
             Self::V10004 => f.write_str("schema 10004 over base 11004"),
             Self::V11004 => f.write_str("schema 11004"),
+            Self::V12006 => f.write_str("schema 12006 over base 11004"),
             Self::V16100 => f.write_str("base 13006 with the schema-30100 LIST list"),
+            Self::V19008 => f.write_str(
+                "schema 19008 over base 13006 with BODY index maps and schema-30100 LIST lists",
+            ),
             Self::V26105 => f.write_str("schema 26105 with an assumed type-176 list"),
             Self::V30000 => {
                 f.write_str("schema 30000 with the schema-30100 mesh and polyline lists")
@@ -478,6 +496,40 @@ fn short_string<'a>(view: &mut View<'a>) -> Option<&'a str> {
     Some(text)
 }
 
+/// Token source for one embedded schema edit program or new-type declaration.
+pub(crate) trait SchemaSource {
+    type Error;
+    fn opcode(&mut self) -> Result<Option<u8>, Self::Error>;
+    fn short_string(&mut self) -> Result<Option<String>, Self::Error>;
+    fn short(&mut self) -> Result<Option<u16>, Self::Error>;
+    fn index(&mut self) -> Result<Option<u32>, Self::Error>;
+    fn transmit_flag(&mut self) -> Result<Option<u8>, Self::Error>;
+}
+
+impl SchemaSource for View<'_> {
+    type Error = std::convert::Infallible;
+
+    fn opcode(&mut self) -> Result<Option<u8>, Self::Error> {
+        Ok(self.u8())
+    }
+
+    fn short_string(&mut self) -> Result<Option<String>, Self::Error> {
+        Ok(short_string(self).map(str::to_owned))
+    }
+
+    fn short(&mut self) -> Result<Option<u16>, Self::Error> {
+        Ok(self.u16_be())
+    }
+
+    fn index(&mut self) -> Result<Option<u32>, Self::Error> {
+        Ok(positive(self))
+    }
+
+    fn transmit_flag(&mut self) -> Result<Option<u8>, Self::Error> {
+        Ok(self.u8())
+    }
+}
+
 /// Read one positive integer in the biased index encoding and return its logical value.
 ///
 /// A nonnegative `i16` holds the value plus one. A negative `i16` remainder and a
@@ -486,31 +538,46 @@ pub fn positive(view: &mut View<'_>) -> Option<u32> {
     crate::pointer::read(view)?.checked_sub(1)
 }
 
-fn descriptor<'a>(view: &mut View<'a>) -> Option<BorrowedField<'a>> {
-    let name = short_string(view)?;
-    let pointer_class = view.u16_be()?;
-    let n_elements = positive(view)?;
+fn descriptor<S: SchemaSource>(source: &mut S) -> Result<Option<SchemaField>, S::Error> {
+    let Some(name) = source.short_string()? else {
+        return Ok(None);
+    };
+    let Ok(name) = PrintableString::new(name) else {
+        return Ok(None);
+    };
+    let Some(pointer_class) = source.short()? else {
+        return Ok(None);
+    };
+    let Some(n_elements) = source.index()? else {
+        return Ok(None);
+    };
     let data_type = if pointer_class == 0 {
-        DataType::read(short_string(view)?)?
+        let Some(code) = source.short_string()? else {
+            return Ok(None);
+        };
+        let Some(data_type) = DataType::read(&code) else {
+            return Ok(None);
+        };
+        data_type
     } else {
         DataType::Pointer
     };
     let transmit = if n_elements == 1 {
-        match view.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
+        match source.transmit_flag()? {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return Ok(None),
         }
     } else {
         true
     };
-    Some(BorrowedField {
+    Ok(Some(SchemaField {
         name,
         data_type,
         pointer_class,
         n_elements,
         transmit,
-    })
+    }))
 }
 
 fn read_definition(
@@ -518,46 +585,37 @@ fn read_definition(
     version: BaseVersion,
     kind: u16,
     count: u8,
-) -> Result<Option<SchemaPlan>, CodecError> {
-    Ok(read_edit_program(view, version, kind, count)?.map(|program| program.plan))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EditProgram {
-    plan: SchemaPlan,
-    base_consumed: usize,
-    base_len: usize,
-}
-
-impl EditProgram {
-    #[must_use]
-    pub(crate) const fn plan(&self) -> &SchemaPlan {
-        &self.plan
+) -> Option<SchemaPlan> {
+    match read_edit_program(view, version, kind, count) {
+        Ok(plan) => plan,
+        Err(never) => match never {},
     }
 }
 
-pub(crate) fn read_edit_program(
-    view: &mut View<'_>,
+pub(crate) fn read_edit_program<S: SchemaSource>(
+    source: &mut S,
     version: BaseVersion,
     kind: u16,
     count: u8,
-) -> Result<Option<EditProgram>, CodecError> {
+) -> Result<Option<SchemaPlan>, S::Error> {
     let original = base::fields(version, kind);
 
     let mut fields = Vec::new();
     let mut custom = None;
-    let mut base_consumed = original.map_or(0, <[_]>::len);
     if count == 255 {
         let Some(original) = original else {
             return Ok(None);
         };
         for field in original {
-            fields.push(*field);
+            let Ok(field) = own_field(field) else {
+                return Ok(None);
+            };
+            fields.push(field);
         }
     } else if let Some(original) = original {
-        let mut cursor = 0;
+        let mut cursor = 0_usize;
         loop {
-            let Some(opcode) = view.u8() else {
+            let Some(opcode) = source.opcode()? else {
                 return Ok(None);
             };
             if opcode == b'Z' {
@@ -568,21 +626,21 @@ pub(crate) fn read_edit_program(
                     let Some(field) = original.get(cursor) else {
                         return Ok(None);
                     };
-                    cursor += 1;
-                    (opcode == b'C').then_some(*field)
-                }
-                b'I' if cursor < original.len() => {
-                    let Some(field) = descriptor(view) else {
+                    let Some(next_cursor) = cursor.checked_add(1) else {
                         return Ok(None);
                     };
-                    Some(field)
+                    cursor = next_cursor;
+                    if opcode == b'C' {
+                        let Ok(field) = own_field(field) else {
+                            return Ok(None);
+                        };
+                        Some(field)
+                    } else {
+                        None
+                    }
                 }
-                b'A' if cursor == original.len() => {
-                    let Some(field) = descriptor(view) else {
-                        return Ok(None);
-                    };
-                    Some(field)
-                }
+                b'I' if cursor < original.len() => descriptor(source)?,
+                b'A' if cursor == original.len() => descriptor(source)?,
                 _ => return Ok(None),
             };
             if let Some(field) = field {
@@ -595,31 +653,30 @@ pub(crate) fn read_edit_program(
         if fields.len() != usize::from(count) {
             return Ok(None);
         }
-        base_consumed = cursor;
     } else {
-        let Some(name) = short_string(view) else {
+        let Some(name) = source.short_string()? else {
             return Ok(None);
         };
-        let Some(description) = short_string(view) else {
+        let Some(description) = source.short_string()? else {
             return Ok(None);
         };
         custom = Some((name, description));
         for _ in 0..count {
-            let Some(field) = descriptor(view) else {
+            let Some(field) = descriptor(source)? else {
                 return Ok(None);
             };
             fields.push(field);
         }
     }
-    let mut plan = own_definition(kind, &fields)?;
-    if let Some((name, description)) = custom {
-        plan.custom_name = Some(name.to_owned());
-        plan.custom_description = Some(description.to_owned());
-    }
-    Ok(Some(EditProgram {
-        plan,
-        base_consumed,
-        base_len: original.map_or(0, <[_]>::len),
+    let (custom_name, custom_description) = match custom {
+        Some((name, description)) => (Some(name), Some(description)),
+        None => (None, None),
+    };
+    Ok(Some(SchemaPlan {
+        kind,
+        fields,
+        custom_name,
+        custom_description,
     }))
 }
 
@@ -636,19 +693,22 @@ pub(crate) fn base_plan(
     .transpose()
 }
 
+fn own_field(field: &BorrowedField<'_>) -> Result<SchemaField, CodecError> {
+    let name = PrintableString::new(field.name.to_owned())
+        .map_err(|_| CodecError::Malformed("invalid Parasolid schema field name".into()))?;
+    Ok(SchemaField {
+        name,
+        data_type: field.data_type,
+        pointer_class: field.pointer_class,
+        n_elements: field.n_elements,
+        transmit: field.transmit,
+    })
+}
+
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {
-    let mut owned = Vec::new();
+    let mut owned = Vec::with_capacity(fields.len());
     for field in fields {
-        let name = (field.name).to_owned();
-        let name = PrintableString::new(name)
-            .map_err(|_| CodecError::Malformed("invalid Parasolid schema field name".into()))?;
-        owned.push(SchemaField {
-            name,
-            data_type: field.data_type,
-            pointer_class: field.pointer_class,
-            n_elements: field.n_elements,
-            transmit: field.transmit,
-        });
+        owned.push(own_field(field)?);
     }
     Ok(SchemaPlan {
         kind,

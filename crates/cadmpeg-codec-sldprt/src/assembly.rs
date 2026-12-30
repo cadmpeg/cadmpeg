@@ -53,11 +53,13 @@ use self::native::{
 };
 use self::solved::{Arrangement, DisplayPlacements};
 
+mod flexible_shape;
 mod joints;
 mod listed;
 mod mates;
 mod mirror;
 pub(crate) mod native;
+mod nested_visibility;
 mod solved;
 
 const TREE_SECTION: &str = "swXmlContents/COMPINSTANCETREE";
@@ -78,6 +80,7 @@ pub(crate) struct AssemblyProjection {
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
     mates: Vec<mates::MateRecord>,
+    flexible_parts: Vec<flexible_shape::FlexiblePart>,
     joints: Vec<Feature>,
     carries_parasolid: bool,
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
@@ -175,6 +178,13 @@ impl AssemblyProjection {
                 .native
                 .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
+        }
+        if !self.flexible_parts.is_empty() {
+            decoded.ir.native.own_mut(token).set_arena(
+                ctx,
+                flexible_shape::ARENA,
+                &self.flexible_parts,
+            )?;
         }
         let root = decoded.ir.state_root_definition(
             ctx,
@@ -474,6 +484,7 @@ pub(crate) fn read(
     let mut display = None;
     let mut displays_differ = false;
     let mut keywords = None;
+    let mut flexible_sections = flexible_shape::Sections::default();
     let mut configuration_payloads = NamedPayloads::new();
     for section in scan.sections() {
         let parasolid = !section.ps_streams().is_empty() || section.ps_probe_capped();
@@ -519,9 +530,12 @@ pub(crate) fn read(
                 Some(first) if first != section.payload() => displays_differ = true,
                 Some(_) => {}
             }
+        } else if let Some(name) = unwrapped.strip_prefix(flexible_shape::MESH_PREFIX) {
+            flexible_sections.push_mesh(name, section.payload());
         } else if unwrapped == KEYWORDS_SECTION {
             keywords.get_or_insert(section.payload());
         } else if unwrapped == listed::MANAGER_SECTION {
+            flexible_sections.push_manager(section.payload());
             keep_payload(&mut configuration_payloads, unwrapped, section.payload());
         } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
@@ -593,6 +607,8 @@ pub(crate) fn read(
         }
         .unwrap_or_else(|| NativeAssembly::structure_lost(unreadable)),
     };
+    let flexible_parts = flexible_sections.read(ctx, &native.root_flexible_parts())?;
+    native.report_flexible_parts(flexible_sections.hold_references());
     if !embedded.is_empty() {
         native.push_loss(
             SldprtLossCode::AssemblyEmbeddedDocumentsNotTransferred.note(format!(
@@ -657,6 +673,14 @@ pub(crate) fn read(
             named(&mates.flips_assumed)
         )));
     }
+    if !mates.classes_assumed.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateReadingAssumed.note(format!(
+            "{} mate class reference(s) above the first class tag are assigned to the only \
+             later declared class without checking the archive class map: {}.",
+            mates.classes_assumed.len(),
+            named(&mates.classes_assumed)
+        )));
+    }
     if !mates.unread.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
             "{} fact(s) of the mate lists are not read: {}.",
@@ -665,6 +689,8 @@ pub(crate) fn read(
         )));
     }
     let mut projection = native.into_projection();
+    nested_visibility::NestedVisibility::read(ctx, flexible_sections.managers())?
+        .apply(&mut projection);
     if ctx.depth() != DecodeDepth::Geometry {
         if let Some(active) = active {
             project_joints(
@@ -677,6 +703,7 @@ pub(crate) fn read(
         }
     }
     projection.mates = mates.records;
+    projection.flexible_parts = flexible_parts;
     projection.carries_parasolid = carries_parasolid;
     projection.keeps_design = keeps_design;
     if ctx.wants(Product::ModelingHistory) {
@@ -934,6 +961,7 @@ fn read_mates(
 struct Model<'a> {
     file: Option<&'a str>,
     configuration: Option<&'a str>,
+    configuration_id: Option<&'a str>,
     references: Vec<roxmltree::Node<'a, 'a>>,
 }
 
@@ -1039,6 +1067,7 @@ fn native_project(
                     let model = Model {
                         file: node.attribute("swFileRef"),
                         configuration: node.attribute("swConfigurationName"),
+                        configuration_id: node.attribute("swConfigurationId"),
                         references,
                     };
                     if models.insert(id, model).is_some() {
@@ -1130,7 +1159,13 @@ fn native_project(
         tally: &mut tally,
     };
     walk.holder_stem = walk.model_name(root_model);
-    let Some(root_definition) = walk.root_definition(root_model)? else {
+    let Some((root_definition, _)) = walk.admit_definition(
+        NativeDefinition::tree_model(root_model, walk.model_name(root_model))
+            .map(NativeDefinition::into_root),
+        Some(root_model),
+        "project SolidWorks assembly model",
+    )?
+    else {
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
@@ -1168,7 +1203,19 @@ fn native_project(
     )?;
     walk.report_links();
     walk.report_given_up()?;
+    let own_shape = models.values().any(|model| {
+        model.references.iter().any(|reference| {
+            let part = reference
+                .attribute("swModelRef")
+                .and_then(|id| models.get(id))
+                .filter(|part| !walk.is_assembly_model(part));
+            part.is_some_and(|part| has_own_shape(*reference, part.configuration_id))
+        })
+    });
     tally.report(&mut native);
+    if own_shape {
+        native.state_own_shape();
+    }
     Ok(native)
 }
 
@@ -1367,70 +1414,39 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    fn virtual_definition(
+    fn admit_definition(
         &mut self,
-        model: &'a str,
-        site: &str,
-    ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model))
-            .map(|definition| definition.with_bodies_from(site.to_string()))
-        else {
+        definition: Option<NativeDefinition>,
+        cache_model: Option<&'a str>,
+        reason: &'static str,
+    ) -> Result<Option<(ProductDefinitionId, bool)>, CodecError> {
+        let Some(definition) = definition else {
             return Ok(None);
         };
         let id = definition.id().clone();
-        if self.definitions.insert(model) {
-            self.ctx
-                .charge_entities(1, "project SolidWorks virtual component")?;
+        let inserted = cache_model.is_none_or(|model| self.definitions.insert(model));
+        if inserted {
+            self.ctx.charge_entities(1, reason)?;
             self.native.push_definition(definition);
         }
-        Ok(Some(id))
+        Ok(Some((id, inserted)))
     }
 
-    fn root_definition(
+    fn subassembly_definition(
         &mut self,
         model: &'a str,
     ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model))
-            .map(NativeDefinition::into_root)
+        let Some((id, inserted)) = self.admit_definition(
+            NativeDefinition::tree_model(model, self.model_name(model)),
+            Some(model),
+            "project SolidWorks assembly model",
+        )?
         else {
             return Ok(None);
         };
-        let id = definition.id().clone();
-        self.definitions.insert(model);
-        self.ctx
-            .charge_entities(1, "project SolidWorks assembly model")?;
-        self.native.push_definition(definition);
-        Ok(Some(id))
-    }
-
-    fn definition(&mut self, model: &'a str) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model)) else {
-            return Ok(None);
-        };
-        let id = definition.id().clone();
-        if self.definitions.insert(model) {
-            self.ctx
-                .charge_entities(1, "project SolidWorks assembly model")?;
+        if inserted {
             self.subassemblies.push((model, id.clone()));
-            self.native.push_definition(definition);
         }
-        Ok(Some(id))
-    }
-
-    fn solved_definition(
-        &mut self,
-        model: &str,
-        occurrence: &IdentityKey,
-    ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) =
-            NativeDefinition::solved_model(model, occurrence, self.model_name(model))
-        else {
-            return Ok(None);
-        };
-        let id = definition.id().clone();
-        self.ctx
-            .charge_entities(1, "project SolidWorks solved assembly model")?;
-        self.native.push_definition(definition);
         Ok(Some(id))
     }
 
@@ -1461,7 +1477,7 @@ impl<'a> Walk<'_, 'a> {
         {
             return Ok(());
         }
-        let Some(definition) = self.definition(child)? else {
+        let Some(definition) = self.subassembly_definition(child)? else {
             return Ok(());
         };
         self.expanded.insert(child);
@@ -1611,16 +1627,20 @@ impl<'a> Walk<'_, 'a> {
             let below = solved.map(|solved| &solved.below);
             let expands = self.is_assembly_model(child_model);
             let own = match below {
-                Some(below) if expands && !below.is_empty() => {
-                    self.solved_definition(child, &instance.0)?
-                }
+                Some(below) if expands && !below.is_empty() => self
+                    .admit_definition(
+                        NativeDefinition::solved_model(child, &instance.0, self.model_name(child)),
+                        None,
+                        "project SolidWorks solved assembly model",
+                    )?
+                    .map(|(id, _)| id),
                 _ => None,
             };
             let own_key = own.as_ref().map(|_| instance.0.clone());
             let prototype = if let Some(definition) = own {
                 NativePrototype::Local(definition)
             } else if expands {
-                let Some(definition) = self.definition(child)? else {
+                let Some(definition) = self.subassembly_definition(child)? else {
                     let mut below = Vec::new();
                     self.orphan(child, path, &mut below)?;
                     self.given_up.push(GivenUpInstance {
@@ -1635,7 +1655,14 @@ impl<'a> Walk<'_, 'a> {
                 NativePrototype::Local(definition)
             } else if reference.attribute("swIsVirtualComponent") == Some("YES") {
                 let definition = match self.virtual_site(child, reference) {
-                    Some(site) => self.virtual_definition(child, &site)?,
+                    Some(site) => self
+                        .admit_definition(
+                            NativeDefinition::tree_model(child, self.model_name(child))
+                                .map(|definition| definition.with_bodies_from(site)),
+                            Some(child),
+                            "project SolidWorks virtual component",
+                        )?
+                        .map(|(id, _)| id),
                     None => None,
                 };
                 match definition {
@@ -1659,6 +1686,13 @@ impl<'a> Walk<'_, 'a> {
             let visible = flag(reference, "swHidden").map(|hidden| !hidden);
             let suppressed = flag(reference, "swSuppressed");
             self.occurrences.insert(instance.1.clone());
+            if !expands
+                && suppressed != Some(true)
+                && has_own_shape(reference, child_model.configuration_id)
+            {
+                self.native
+                    .push_flexible_part(instance.1.clone(), name.clone(), path.len() == 1);
+            }
             let child_definition = match &prototype {
                 NativePrototype::Local(definition) => Some(definition.clone()),
                 NativePrototype::External { .. } | NativePrototype::Unresolved => None,
@@ -1699,6 +1733,18 @@ fn flag(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<bool> {
         Some("YES") => Some(true),
         Some("NO") => Some(false),
         _ => None,
+    }
+}
+
+/// Whether a part instance has a shape of its own in the assembly.
+///
+/// The assembly keeps the shape of a flexible part as a configuration that the
+/// part document does not have, and the instance names it by its id. An
+/// instance of the shape in the part document has the id of its model.
+fn has_own_shape(reference: roxmltree::Node<'_, '_>, model: Option<&str>) -> bool {
+    match (reference.attribute("swConfigurationId"), model) {
+        (Some(instance), Some(model)) => instance != model,
+        _ => false,
     }
 }
 

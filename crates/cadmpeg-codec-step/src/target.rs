@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP target resolution and export reporting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -16,8 +18,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
-    write_step_member_with_refs, write_step_outcome_overlay, write_step_outcome_overlay_sink,
-    EdgeRecoveryOverlay,
+    write_step_member_with_refs, write_step_outcome_overlay_sink_with_native,
+    write_step_outcome_overlay_with_native, EdgeRecoveryOverlay, StepNativeExportData,
 };
 use crate::loss::StepLossCode;
 use crate::stpx::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
@@ -54,34 +56,64 @@ pub(crate) fn plan(
         }
     };
     let mut bytes = Vec::new();
+    let local_splines = crate::export::locally_refined::load_records(input.ir.native.own(token));
+    let local_spline_losses = crate::export::locally_refined::plan_losses(
+        &local_splines,
+        schema,
+        codec.options.refuse_lossy_local_splines,
+    )?;
+    let mfg_histories = crate::export::manufacturing::load_histories(input.ir.native.own(token));
+    let task_graphs = crate::export::manufacturing::load_task_graphs(input.ir.native.own(token));
+    let mfg_losses = crate::export::manufacturing::plan_losses(
+        &mfg_histories,
+        &task_graphs,
+        schema,
+        codec.options.manufacturing_links_policy.refuse_lossy(),
+    )?;
+    let design_recipes = crate::export::design_recipe::load_recipes(input.ir.native.own(token));
+    let design_recipe_losses = crate::export::design_recipe::plan_losses(
+        &design_recipes,
+        schema,
+        codec.options.design_recipe_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
+    let native_export = StepNativeExportData {
+        locally_refined: &local_splines,
+        manufacturing_histories: &mfg_histories,
+        design_recipes: &design_recipes,
+    };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-        let outcome = write_step_outcome_overlay_sink(
+        let outcome = write_step_outcome_overlay_sink_with_native(
             &placed,
             &mut sink,
             schema,
             &codec.options,
             recovered.overlay,
+            native_export,
             context,
         )?;
         (outcome, Some(sink.finish()))
     } else {
-        let outcome = write_step_outcome_overlay(
+        let outcome = write_step_outcome_overlay_with_native(
             &placed,
             &mut bytes,
             schema,
             &codec.options,
             recovered.overlay,
+            native_export,
             context,
         )?;
         (outcome, None)
     };
     let mut losses = outcome.losses;
     losses.extend(placement_losses);
+    losses.extend(local_spline_losses);
+    losses.extend(mfg_losses);
+    losses.extend(design_recipe_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -94,6 +126,27 @@ pub(crate) fn plan(
             crate::native::LENGTH_UNITS_ARENA,
             NativeDisposition::Regenerated,
         );
+        if schema.supports_locally_refined_splines() {
+            native_dispositions.arena(
+                "step",
+                crate::native::LOCALLY_REFINED_SPLINES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !mfg_histories.is_empty() {
+            native_dispositions.arena(
+                "step",
+                crate::native::MANUFACTURING_OPERATIONS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !design_recipes.is_empty() && schema.supports_design_recipes() {
+            native_dispositions.arena(
+                "step",
+                crate::native::DESIGN_RECIPES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
         if let Some(arena) = input
             .ir
             .native
@@ -459,6 +512,344 @@ fn check_replaced_agreements_on(
     Ok(())
 }
 
+struct CarrierClosureSeeds<'a, 's> {
+    candidate_edges: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::EdgeId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    loops: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::LoopId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    faces: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::FaceId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    surfaces: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::SurfaceId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    curves: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::CurveId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    pcurves: &'s std::collections::HashSet<
+        &'a cadmpeg_ir::ids::PcurveId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+}
+
+fn clone_carrier_closure<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    seeds: &CarrierClosureSeeds<'a, '_>,
+    vertex_ids: &mut std::collections::HashSet<
+        &'a cadmpeg_ir::ids::VertexId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    point_ids: &mut std::collections::HashSet<
+        &'a cadmpeg_ir::ids::PointId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+    subset: &mut cadmpeg_ir::CadIr,
+    context: &DecodeContext<'_>,
+) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
+    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
+    use std::collections::HashMap;
+
+    #[derive(Clone, Copy)]
+    enum Node {
+        Surface(usize),
+        ProcSurface(usize),
+        Curve(usize),
+        ProcCurve(usize),
+        Pcurve(usize),
+        Edge(usize),
+        Face(usize),
+        Loop(usize),
+        Coedge(usize),
+        Vertex(usize),
+    }
+
+    struct ExtraMaps<'a> {
+        edges: HashMap<&'a str, usize, FastBuildHasher>,
+        faces: HashMap<&'a str, usize, FastBuildHasher>,
+        loops: HashMap<&'a str, usize, FastBuildHasher>,
+        coedges: HashMap<&'a str, usize, FastBuildHasher>,
+        vertices: HashMap<&'a str, usize, FastBuildHasher>,
+        points: HashMap<&'a str, usize, FastBuildHasher>,
+    }
+
+    fn build_map<'a, T>(
+        items: &'a [T],
+        id_of: impl Fn(&'a T) -> &'a str,
+    ) -> HashMap<&'a str, usize, FastBuildHasher> {
+        let mut map = HashMap::with_capacity_and_hasher(items.len(), FastBuildHasher::default());
+        for (idx, item) in items.iter().enumerate() {
+            map.insert(id_of(item), idx);
+        }
+        map
+    }
+
+    let CarrierClosureSeeds {
+        candidate_edges: candidate_edge_ids,
+        loops: loop_ids,
+        faces: face_ids,
+        surfaces: surface_ids,
+        curves: curve_ids,
+        pcurves: pcurve_ids,
+    } = *seeds;
+
+    let geom = &ir.geometry;
+    let surface_map = build_map(&geom.surfaces, |s| s.id.as_str());
+    let proc_surface_map = build_map(&geom.procedural_surfaces, |s| s.id.as_str());
+    let curve_map = build_map(&geom.curves, |c| c.id.as_str());
+    let proc_curve_map = build_map(&geom.procedural_curves, |c| c.id.as_str());
+    let pcurve_map = build_map(&geom.pcurves, |p| p.id.as_str());
+    let mut extra_maps: Option<ExtraMaps<'a>> = None;
+
+    let mut seen_surfaces = vec![false; geom.surfaces.len()];
+    let mut seen_proc_surfaces = vec![false; geom.procedural_surfaces.len()];
+    let mut seen_curves = vec![false; geom.curves.len()];
+    let mut seen_proc_curves = vec![false; geom.procedural_curves.len()];
+    let mut seen_pcurves = vec![false; geom.pcurves.len()];
+    let mut seen_edges = vec![false; geom.edges.len()];
+    let mut seen_faces = vec![false; geom.faces.len()];
+    let mut seen_loops = vec![false; geom.loops.len()];
+    let mut seen_coedges = vec![false; geom.coedges.len()];
+    let mut seen_vertices = vec![false; geom.vertices.len()];
+    let mut seen_points = vec![false; geom.points.len()];
+    let mut discovered_vertex_ids: Vec<&'a cadmpeg_ir::ids::VertexId> = Vec::new();
+    let mut queue = Vec::new();
+
+    for (idx, s) in geom.surfaces.iter().enumerate() {
+        if surface_ids.contains(&s.id) || s.id.as_str().starts_with("cadmpeg:export:") {
+            seen_surfaces[idx] = true;
+            queue.push(Node::Surface(idx));
+        }
+    }
+    for (idx, s) in geom.procedural_surfaces.iter().enumerate() {
+        if s.id.as_str().starts_with("cadmpeg:export:") {
+            seen_proc_surfaces[idx] = true;
+            queue.push(Node::ProcSurface(idx));
+        }
+    }
+    for (idx, c) in geom.curves.iter().enumerate() {
+        if curve_ids.contains(&c.id) || c.id.as_str().starts_with("cadmpeg:export:") {
+            seen_curves[idx] = true;
+            queue.push(Node::Curve(idx));
+        }
+    }
+    for (idx, c) in geom.procedural_curves.iter().enumerate() {
+        if c.id.as_str().starts_with("cadmpeg:export:") {
+            seen_proc_curves[idx] = true;
+            queue.push(Node::ProcCurve(idx));
+        }
+    }
+    for (idx, p) in geom.pcurves.iter().enumerate() {
+        if pcurve_ids.contains(&p.id) || p.id.as_str().starts_with("cadmpeg:export:") {
+            seen_pcurves[idx] = true;
+            queue.push(Node::Pcurve(idx));
+        }
+    }
+    for (idx, e) in geom.edges.iter().enumerate() {
+        if e.id.as_str().starts_with("cadmpeg:export:") && !candidate_edge_ids.contains(&e.id) {
+            seen_edges[idx] = true;
+            queue.push(Node::Edge(idx));
+        }
+    }
+    for (idx, f) in geom.faces.iter().enumerate() {
+        if f.id.as_str().starts_with("cadmpeg:export:") && !face_ids.contains(&f.id) {
+            seen_faces[idx] = true;
+            queue.push(Node::Face(idx));
+        }
+    }
+
+    while !queue.is_empty() {
+        let mut discovered = Vec::new();
+        let mut visit_id = |id: &str| -> Result<(), CodecError> {
+            if let Some(&idx) = surface_map.get(id) {
+                if !seen_surfaces[idx] {
+                    seen_surfaces[idx] = true;
+                    discovered.push(Node::Surface(idx));
+                }
+                return Ok(());
+            }
+            if let Some(&idx) = proc_surface_map.get(id) {
+                if !seen_proc_surfaces[idx] {
+                    seen_proc_surfaces[idx] = true;
+                    discovered.push(Node::ProcSurface(idx));
+                }
+                return Ok(());
+            }
+            if let Some(&idx) = curve_map.get(id) {
+                if !seen_curves[idx] {
+                    seen_curves[idx] = true;
+                    discovered.push(Node::Curve(idx));
+                }
+                return Ok(());
+            }
+            if let Some(&idx) = proc_curve_map.get(id) {
+                if !seen_proc_curves[idx] {
+                    seen_proc_curves[idx] = true;
+                    discovered.push(Node::ProcCurve(idx));
+                }
+                return Ok(());
+            }
+            if let Some(&idx) = pcurve_map.get(id) {
+                if !seen_pcurves[idx] {
+                    seen_pcurves[idx] = true;
+                    discovered.push(Node::Pcurve(idx));
+                }
+                return Ok(());
+            }
+            let maps = extra_maps.get_or_insert_with(|| ExtraMaps {
+                edges: build_map(&geom.edges, |e| e.id.as_str()),
+                faces: build_map(&geom.faces, |f| f.id.as_str()),
+                loops: build_map(&geom.loops, |l| l.id.as_str()),
+                coedges: build_map(&geom.coedges, |c| c.id.as_str()),
+                vertices: build_map(&geom.vertices, |v| v.id.as_str()),
+                points: build_map(&geom.points, |p| p.id.as_str()),
+            });
+            if let Some(&idx) = maps.edges.get(id) {
+                if !seen_edges[idx] {
+                    seen_edges[idx] = true;
+                    if !candidate_edge_ids.contains(&geom.edges[idx].id) {
+                        discovered.push(Node::Edge(idx));
+                    }
+                }
+            } else if let Some(&idx) = maps.faces.get(id) {
+                if !seen_faces[idx] {
+                    seen_faces[idx] = true;
+                    if !face_ids.contains(&geom.faces[idx].id) {
+                        discovered.push(Node::Face(idx));
+                    }
+                }
+            } else if let Some(&idx) = maps.loops.get(id) {
+                if !seen_loops[idx] {
+                    seen_loops[idx] = true;
+                    if !loop_ids.contains(&geom.loops[idx].id) {
+                        discovered.push(Node::Loop(idx));
+                    }
+                }
+            } else if let Some(&idx) = maps.coedges.get(id) {
+                if !seen_coedges[idx] {
+                    seen_coedges[idx] = true;
+                    if !candidate_edge_ids.contains(&geom.coedges[idx].edge) {
+                        discovered.push(Node::Coedge(idx));
+                    }
+                }
+            } else if let Some(&idx) = maps.vertices.get(id) {
+                if !seen_vertices[idx] {
+                    seen_vertices[idx] = true;
+                    discovered.push(Node::Vertex(idx));
+                }
+            } else if let Some(&idx) = maps.points.get(id) {
+                seen_points[idx] = true;
+            }
+            Ok(())
+        };
+
+        for node in queue {
+            let walked = match node {
+                Node::Surface(idx) => geom.surfaces[idx]
+                    .geometry
+                    .visit_identity_references(context, &mut visit_id),
+                Node::ProcSurface(idx) => geom.procedural_surfaces[idx]
+                    .definition()
+                    .visit_identity_references(context, &mut visit_id),
+                Node::Curve(idx) => geom.curves[idx]
+                    .geometry
+                    .visit_identity_references(context, &mut visit_id),
+                Node::ProcCurve(idx) => geom.procedural_curves[idx]
+                    .definition()
+                    .visit_identity_references(context, &mut visit_id),
+                Node::Pcurve(idx) => {
+                    geom.pcurves[idx].visit_identity_references(context, &mut visit_id)
+                }
+                Node::Edge(idx) => {
+                    let edge = &geom.edges[idx];
+                    discovered_vertex_ids.extend(edge.vertices());
+                    edge.visit_identity_references(context, &mut visit_id)
+                }
+                Node::Face(idx) => {
+                    geom.faces[idx].visit_identity_references(context, &mut visit_id)
+                }
+                Node::Loop(idx) => {
+                    geom.loops[idx].visit_identity_references(context, &mut visit_id)
+                }
+                Node::Coedge(idx) => {
+                    geom.coedges[idx].visit_identity_references(context, &mut visit_id)
+                }
+                Node::Vertex(idx) => {
+                    let vertex = &geom.vertices[idx];
+                    discovered_vertex_ids.push(&vertex.id);
+                    vertex.visit_identity_references(context, &mut visit_id)
+                }
+            };
+            match walked {
+                Ok(()) => {}
+                Err(CodecError::ResourceLimit(limit)) => return Err(limit),
+                Err(_) => return Ok(false),
+            }
+        }
+        queue = discovered;
+    }
+
+    for (idx, p) in geom.pcurves.iter().enumerate() {
+        if seen_pcurves[idx] {
+            subset.geometry.pcurves.push(p.clone());
+        }
+    }
+    for (idx, s) in geom.surfaces.iter().enumerate() {
+        if seen_surfaces[idx] {
+            subset.geometry.surfaces.push(s.clone());
+        }
+    }
+    for (idx, s) in geom.procedural_surfaces.iter().enumerate() {
+        if seen_proc_surfaces[idx] {
+            subset.geometry.procedural_surfaces.push(s.clone());
+        }
+    }
+    for (idx, c) in geom.curves.iter().enumerate() {
+        if seen_curves[idx] {
+            subset.geometry.curves.push(c.clone());
+        }
+    }
+    for (idx, c) in geom.procedural_curves.iter().enumerate() {
+        if seen_proc_curves[idx] {
+            subset.geometry.procedural_curves.push(c.clone());
+        }
+    }
+    for (idx, e) in geom.edges.iter().enumerate() {
+        if seen_edges[idx] && !candidate_edge_ids.contains(&e.id) {
+            subset.geometry.edges.push(e.clone());
+        }
+    }
+    for (idx, f) in geom.faces.iter().enumerate() {
+        if seen_faces[idx] && !face_ids.contains(&f.id) {
+            subset.geometry.faces.push(f.clone());
+        }
+    }
+    for (idx, lp) in geom.loops.iter().enumerate() {
+        if seen_loops[idx] && !loop_ids.contains(&lp.id) {
+            subset.geometry.loops.push(lp.clone());
+        }
+    }
+    for (idx, c) in geom.coedges.iter().enumerate() {
+        if seen_coedges[idx] && !candidate_edge_ids.contains(&c.edge) {
+            subset.geometry.coedges.push(c.clone());
+        }
+    }
+    vertex_ids.extend(discovered_vertex_ids);
+    for (idx, p) in geom.points.iter().enumerate() {
+        if seen_points[idx] {
+            point_ids.insert(&p.id);
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) struct EdgeRecoveryOverlayPlan {
     pub(crate) overlay: EdgeRecoveryOverlay,
     pub(crate) sampled: cadmpeg_lower::edge_recovery::SampledRecovery,
@@ -512,8 +903,12 @@ pub(crate) fn recover_tolerant_edges_overlay(
     subset.tolerances = ir.tolerances;
     let mut candidate_edge_ids =
         HashSet::with_capacity_and_hasher(candidate_ordinals.len(), FastBuildHasher::default());
-    let mut vertex_ids =
-        HashSet::with_capacity_and_hasher(candidate_ordinals.len() * 2, FastBuildHasher::default());
+    let mut vertex_ids = match candidate_ordinals.len().checked_mul(2_usize) {
+        Some(vertex_cap) => {
+            HashSet::with_capacity_and_hasher(vertex_cap, FastBuildHasher::default())
+        }
+        None => HashSet::with_hasher(FastBuildHasher::default()),
+    };
     let mut replaced_pairs = Vec::with_capacity(prep.replaced.len());
     subset.geometry.edges.reserve(candidate_ordinals.len());
     for (doc_ordinal, &orig_ordinal) in candidate_ordinals.iter().enumerate() {
@@ -565,50 +960,70 @@ pub(crate) fn recover_tolerant_edges_overlay(
         curve_ids.contains(&c.id) && matches!(c.geometry, CurveGeometry::Procedural { .. })
     });
 
+    let mut point_ids = HashSet::with_hasher(FastBuildHasher::default());
     if needs_full_carriers {
-        let existing_edge_ids: HashSet<_, FastBuildHasher> = subset
-            .geometry
-            .edges
-            .iter()
-            .map(|edge| edge.id.clone())
-            .collect();
-        for edge in &ir.geometry.edges {
-            if edge.curve().is_some() && !existing_edge_ids.contains(&edge.id) {
-                for vid in edge.vertices() {
-                    vertex_ids.insert(vid);
+        let seeds = CarrierClosureSeeds {
+            candidate_edges: &candidate_edge_ids,
+            loops: &loop_ids,
+            faces: &face_ids,
+            surfaces: &surface_ids,
+            curves: &curve_ids,
+            pcurves: &pcurve_ids,
+        };
+        let closure_complete = clone_carrier_closure(
+            ir,
+            &seeds,
+            &mut vertex_ids,
+            &mut point_ids,
+            &mut subset,
+            context,
+        )?;
+        if !closure_complete {
+            let existing_edge_ids: HashSet<_, FastBuildHasher> = subset
+                .geometry
+                .edges
+                .iter()
+                .map(|edge| edge.id.clone())
+                .collect();
+            for edge in &ir.geometry.edges {
+                if edge.curve().is_some() && !existing_edge_ids.contains(&edge.id) {
+                    for vid in edge.vertices() {
+                        vertex_ids.insert(vid);
+                    }
+                    subset.geometry.edges.push(edge.clone());
                 }
-                subset.geometry.edges.push(edge.clone());
             }
-        }
-        let existing_face_ids: HashSet<_, FastBuildHasher> = subset
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.id.clone())
-            .collect();
-        let proc_surface_ids: HashSet<_, FastBuildHasher> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .filter(|s| matches!(s.geometry, SurfaceGeometry::Procedural { .. }))
-            .map(|s| &s.id)
-            .collect();
-        for face in &ir.geometry.faces {
-            if proc_surface_ids.contains(&face.surface) && !existing_face_ids.contains(&face.id) {
-                subset.geometry.faces.push(face.clone());
+            let existing_face_ids: HashSet<_, FastBuildHasher> = subset
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.id.clone())
+                .collect();
+            let proc_surface_ids: HashSet<_, FastBuildHasher> = ir
+                .geometry
+                .surfaces
+                .iter()
+                .filter(|s| matches!(s.geometry, SurfaceGeometry::Procedural { .. }))
+                .map(|s| &s.id)
+                .collect();
+            for face in &ir.geometry.faces {
+                if proc_surface_ids.contains(&face.surface) && !existing_face_ids.contains(&face.id)
+                {
+                    subset.geometry.faces.push(face.clone());
+                }
             }
+            subset.geometry.surfaces.clone_from(&ir.geometry.surfaces);
+            subset
+                .geometry
+                .procedural_surfaces
+                .clone_from(&ir.geometry.procedural_surfaces);
+            subset.geometry.curves.clone_from(&ir.geometry.curves);
+            subset
+                .geometry
+                .procedural_curves
+                .clone_from(&ir.geometry.procedural_curves);
+            subset.geometry.pcurves.clone_from(&ir.geometry.pcurves);
         }
-        subset.geometry.surfaces.clone_from(&ir.geometry.surfaces);
-        subset
-            .geometry
-            .procedural_surfaces
-            .clone_from(&ir.geometry.procedural_surfaces);
-        subset.geometry.curves.clone_from(&ir.geometry.curves);
-        subset
-            .geometry
-            .procedural_curves
-            .clone_from(&ir.geometry.procedural_curves);
-        subset.geometry.pcurves.clone_from(&ir.geometry.pcurves);
     } else {
         for pcurve in &ir.geometry.pcurves {
             if pcurve_ids.contains(&pcurve.id) {
@@ -631,7 +1046,6 @@ pub(crate) fn recover_tolerant_edges_overlay(
             }
         }
     }
-    let mut point_ids = HashSet::with_hasher(FastBuildHasher::default());
     for vertex in &ir.geometry.vertices {
         if vertex_ids.contains(&vertex.id) {
             point_ids.insert(&vertex.point);

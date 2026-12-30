@@ -472,7 +472,7 @@ pub(super) fn transfer_curve_expression_features(
                     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 ),
             )?;
-            source_carriers.admit_procedural_curve(
+            source_carriers.admit_procedural(
                 ir,
                 &curve_id,
                 ProceduralCurve::new(procedural_id, procedural_definition),

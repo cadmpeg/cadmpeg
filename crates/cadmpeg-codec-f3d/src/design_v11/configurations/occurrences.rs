@@ -217,6 +217,13 @@ fn placed(operation: &FeatureOperation) -> (Vec<&OccurrenceId>, bool, bool) {
     let (occurrences, settings) = match operation {
         FeatureOperation::Place(place) => (vec![&place.occurrence], &place.source_settings),
         FeatureOperation::PlaceSet(set) => (set.occurrences.iter().collect(), &set.source_settings),
+        FeatureOperation::MirrorComponents(mirror) => {
+            let results = mirror.results.iter();
+            (
+                results.map(|result| &result.occurrence).collect(),
+                &mirror.source_settings,
+            )
+        }
         FeatureOperation::ComponentPattern(pattern) => {
             let instances = pattern.instances.iter();
             return (

@@ -30,7 +30,6 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::queries::process::ProcessRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 
 #[cfg(test)]
 pub(super) fn check_design_and_process(
@@ -76,7 +75,7 @@ pub(super) fn check_design_and_process_with<'a>(
     bindings::check_bindings(records, walked, findings);
     scope::check_scope(records, walked, &index, matchers, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
-    evaluations::check_resolved_states(ctx, records, ids, findings)?;
+    evaluations::check_resolved_states(ctx, records, ids, matchers.extent_index()?, findings)?;
     operations::check_operations(records, findings);
     unread::check_unread(records, findings);
     caches::check_caches(records, findings);
@@ -112,21 +111,9 @@ pub(in crate::validate) fn as_process<T>(
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Process,
-        Severity::Error,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_error(findings, Check::Process, entity, message);
 }
 
 fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Process,
-        Severity::Warning,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_warning(findings, Check::Process, entity, message);
 }

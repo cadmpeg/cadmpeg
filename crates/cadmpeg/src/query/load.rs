@@ -47,7 +47,7 @@ impl QueryDecodeArgs {
         policy: crate::DecodePolicyArgs::DESKTOP,
     };
 
-    fn options(self) -> DecodeOptions {
+    pub(super) fn options(self) -> DecodeOptions {
         self.policy
             .options_for(cadmpeg_core::decode::DecodeDemand::at(
                 cadmpeg_core::decode::DecodeDepth::Design,

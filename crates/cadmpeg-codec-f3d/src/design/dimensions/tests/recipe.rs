@@ -960,7 +960,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     )
     .unwrap();
     assert!(matches!(
-        crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
+        crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
         Some(SketchConstraintDefinition::Distance {
             entities,
             ..
@@ -986,7 +986,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         Point2::new(22.0, 4.0),
     ));
     assert!(matches!(
-        crate::design::dimensions::owner_scoped_parallel_line_set_dimension_definition(&fragmented_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::owner_scoped_parallel_line_set_dimension_definition(&fragmented_entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::ParallelLineSetDistance {
             first,
             second,
@@ -1006,7 +1006,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     let mut point_entities = entities.clone();
     point_entities.push(point);
     assert!(matches!(
-        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::Distance {
             entities,
             ..
@@ -1020,7 +1020,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         SketchGeometry::point(Point2::new(0.0, 2.0)).unwrap(),
     ));
     assert!(matches!(
-        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::Distance {
             entities,
             ..
@@ -1038,9 +1038,10 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             &entities,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
-            0.0
+            0.0,
         )
         .is_none()
     );
@@ -1050,9 +1051,10 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             &point_entities,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
-            1.0e-6
+            1.0e-6,
         )
         .is_none()
     );
@@ -1167,6 +1169,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
         &circles,
         &sketch,
         &parameter,
+        parameter.evaluated_value().get(),
         &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
             .expect("identity grammar"),
         0.0,
@@ -1207,6 +1210,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             &circles,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
             0.0

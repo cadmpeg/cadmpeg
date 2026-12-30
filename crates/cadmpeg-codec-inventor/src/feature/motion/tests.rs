@@ -438,9 +438,11 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
     .expect("decode context");
     for class in [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID] {
         let label = crate::feature::tests::test_label(0, 1, class, &[]);
-        let result = crate::feature::motion::project(&ctx, &source, &label, &index)
+        let mut losses = Vec::new();
+        let result = crate::feature::motion::project(&ctx, &source, &label, &index, &mut losses)
             .expect("admitted body motion")
             .expect("project body motion");
+        assert!(losses.is_empty());
         let mut operation = decode_fixture(&source, &props, &transforms)
             .expect("body motion")
             .operation;
@@ -466,4 +468,27 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
             [props[2].id(), props[3].id()]
         );
     }
+}
+
+#[test]
+fn refused_motion_emits_loss_note() {
+    let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
+    let props = properties();
+    let index =
+        crate::feature::tests::test_projection_index(&props, &[], &[], &[], &[], &[], &[], &[]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("decode context");
+    let label = crate::feature::tests::test_label(0, 1, MOVE_CLASS_ID, &[]);
+    let mut losses = Vec::new();
+    assert!(crate::feature::motion::project(&ctx, &source, &label, &index, &mut losses).is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureMotionOperandsNative.kind()
+    );
 }

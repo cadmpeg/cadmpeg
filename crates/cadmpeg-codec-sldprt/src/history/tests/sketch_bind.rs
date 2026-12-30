@@ -841,7 +841,7 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
 
     assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
     assert!(features[2].repeats.is_none());
-    let note = crate::history::bind::reused_contours_note(&features, &sketches)
+    let note = crate::history::bind::reused_contours_note(&features, &[], |_| false, &sketches)
         .expect("the empty alias takes every contour of its base");
     assert_eq!(
         note.code,
@@ -857,4 +857,39 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
         "{}",
         note.message
     );
+    let mut alias = native("native-empty", "Profile<3>");
+    alias.source_id = crate::records::FeatureSource::from_value(12);
+    let mut parent = native("native-loft", "Loft");
+    let children = cadmpeg_core::nonblank_literal!("DissectableChildren");
+    parent.properties.insert(children, "11, 12".to_owned());
+    let lofted = [crate::records::FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![alias, parent],
+    }];
+    // The extrude reads the contours that the walk states. A sweep of the alias does not.
+    let mut user = node("synthetic:test:id#user", "Boss", "native-user");
+    user.role = Role::Extrude(crate::design_read::nodes::Profile::Record(
+        "native-empty".into(),
+    ));
+    features.push(user.clone());
+    let note = |features: &[Node]| {
+        crate::history::bind::reused_contours_note(features, &lofted, |_| true, &sketches)
+    };
+    assert_eq!(note(&features), None);
+    // A loft that lists the alias among its children takes every contour.
+    let mut loft = node("synthetic:test:id#loft", "Loft", "native-loft");
+    loft.role = Role::Other;
+    features.push(loft);
+    assert!(note(&features).is_some());
+    features.pop();
+    user.role = Role::Sweep {
+        profile: crate::design_read::nodes::Profile::Record("native-empty".into()),
+        path: true,
+    };
+    features.push(user);
+    assert!(note(&features).is_some());
 }

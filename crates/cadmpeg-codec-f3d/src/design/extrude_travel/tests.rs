@@ -671,3 +671,15 @@ fn the_heights_are_the_two_ends_above_the_plane_of_the_profile() {
     );
     assert_eq!(drafted.heights(), None);
 }
+
+#[test]
+fn large_extrude_lane_binds_parameter_with_relative_tolerance() {
+    let lanes = distances("fixed_scalar", 1.0e7, 1.0);
+    let value_mm = 1.0e8_f64.next_up();
+    let numbers = Numbers::read(Some(&lanes), |role, _| match role {
+        "AlongDistance" => Held::Number(value_mm, 30u32),
+        _ => Held::Absent,
+    });
+    assert!(numbers.unread.is_empty(), "{:?}", numbers.unread);
+    assert_eq!(numbers.along.and_then(|stored| stored.parameter), Some(30));
+}

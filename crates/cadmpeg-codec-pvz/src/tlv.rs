@@ -2,6 +2,8 @@
 //! TLV framing of an expanded OL stream (§4.4) and the stream index record
 //! every stream opens with (§4.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 

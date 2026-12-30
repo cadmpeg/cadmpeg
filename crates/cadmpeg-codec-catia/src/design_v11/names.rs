@@ -79,7 +79,7 @@ const SIDE_LABELS: [&str; 2] = [FACE_LABEL, "BrpBRedge"];
 const LIMITS: [&str; 3] = ["_Limits", "_BeginLimits", "_EndLimits"];
 
 // resource-cap: MAX_NAME_DEPTH = 2
-const MAX_NAME_DEPTH: usize = 32;
+const MAX_NAME_DEPTH: usize = 64;
 // resource-cap: MAX_NAME_NODES = 2
 const MAX_NAME_NODES: usize = 1024;
 // resource-cap: MAX_NAME_NODES_PER_MEMBER = 4
@@ -266,6 +266,11 @@ enum Sides {
     Planes(FeatureId, BTreeSet<PrincipalEntity>),
 }
 
+enum PatternStep {
+    Seed,
+    Instance(InstanceIndex),
+}
+
 impl<'r, 'a> Names<'r, 'a> {
     pub(super) fn new(
         ctx: &'r DecodeContext<'r>,
@@ -277,8 +282,8 @@ impl<'r, 'a> Names<'r, 'a> {
         stated: Stated,
     ) -> Self {
         let mut recorded = elements(sketches, entities, stored_elements);
-        let elements_by_number = numbered(named, graph, sketches, &recorded);
         recorded.extend(elements(sketches, entities, projected_elements));
+        let elements_by_number = numbered(named, graph, sketches, &recorded);
         let (shm_owners, projected_sets) = indexed_children(named, graph, &recorded);
         let mut names = Self {
             ctx,
@@ -1060,17 +1065,47 @@ impl<'r, 'a> Names<'r, 'a> {
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
-    /// The record that makes the cells of `entity`. A solid or a sheet-metal
-    /// topology store stands for its owner.
+    /// The record that makes the cells of `entity`. A solid, a sheet-metal
+    /// topology store, a stamp's `CATSm_ExtrudedHolePunch`, or a pattern's
+    /// internal `MechanicalShapeFeature` stands for its owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
-        let record = self.named.record(self.graph, entity)?;
+        let mut record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
             let owner = record.object.owner_entity_id()?;
+            record = self.named.record(self.graph, owner)?;
+        }
+        let id = record.entity.entity_id;
+        if record.class() == TOPO_STORAGE {
+            let owner = self.shm_owners.get(&id).copied().flatten()?;
             return self.named.record(self.graph, owner);
         }
-        if record.class() == TOPO_STORAGE {
-            let owner = self.shm_owners.get(&entity).copied().flatten()?;
-            return self.named.record(self.graph, owner);
+        if record.class() == "CATSm_ExtrudedHolePunch" {
+            if let Some(stamp) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|stamp| {
+                    stamp.class() == "CATSmd_Stamp"
+                        && stamp.fields().entity("Stamp_Punch") == Some(id)
+                })
+            {
+                return Some(stamp);
+            }
+        }
+        if record.class() == "MechanicalShapeFeature"
+            && record.second_name().as_deref() == Some("InternalPattern")
+        {
+            if let Some(pattern) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|pattern| {
+                    self.stated.features.contains_key(&pattern.entity.entity_id)
+                        && PATTERNS.contains(&pattern.class())
+                })
+            {
+                return Some(pattern);
+            }
         }
         Some(record)
     }
@@ -1275,7 +1310,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 | Operation::Curve(_)
         );
         makes_faces.then_some(())?;
-        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() == 2 {
+        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() >= 2 {
             if let Some(cell) = self.swept_side(made_by, sources, room) {
                 return Some(cell);
             }
@@ -1316,11 +1351,11 @@ impl<'r, 'a> Names<'r, 'a> {
                 _ => self.partly(made_by, sources, room),
             };
         }
-        if let Some((first, second)) = key.split_once('-') {
+        if key.contains('-') {
             let ([_], []) = (faces.as_slice(), elements.as_slice()) else {
                 return None;
             };
-            return self.copied(record, feature, (first, second), &faces, room);
+            return self.copied(record, feature, key, &faces, room);
         }
         if class == "GSMBiDim" && sources.is_empty() {
             if let Some(index) = key.strip_prefix('*').and_then(|_| stored_index(key)) {
@@ -1344,6 +1379,18 @@ impl<'r, 'a> Names<'r, 'a> {
                     generated(Some(role.clone()), Some(of))
                 };
                 made_from(&faces, room, offset, offset)
+            }
+            (_, []) if faces.len() >= 2 && matches!(class, "Shell" | "ThickSurface") => {
+                let role = role(class, key, true).unwrap_or(other);
+                let merged_cell = merged(None, sources, room)?;
+                let Cell::Entity(merged_entity) = &merged_cell else {
+                    return None;
+                };
+                let offset = |mut names: Vec<TopoName>| {
+                    let of = Generator::Entity(Box::new(names.swap_remove(0)));
+                    generated(Some(role.clone()), Some(of))
+                };
+                made_from(&[merged_entity], room, offset, offset)
             }
             (_, []) if PATTERNS.contains(&class) => {
                 merged(Some(feature), sources, room).map(Cell::assume)
@@ -1399,8 +1446,8 @@ impl<'r, 'a> Names<'r, 'a> {
             (key, [Cell::Element(element)]) if numbered_role(key).is_some() => {
                 of_element(kind, feature, numbered_role(key), element.as_ref(), room)
             }
-            (key, [Cell::Entity(entity)]) if PATTERNS.contains(&class) => {
-                self.copied(record, feature, key.split_once('-')?, &[entity], room)
+            (key, [Cell::Entity(entity)]) if PATTERNS.contains(&class) && key.contains('-') => {
+                self.copied(record, feature, key, &[entity], room)
             }
             _ => self.partly(made_by, sources, room),
         }
@@ -1450,9 +1497,9 @@ impl<'r, 'a> Names<'r, 'a> {
             })
     }
 
-    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its profile
-    /// sketch element and one path curve or element. The path is omitted from
-    /// the neutral name, so the result is marked partial.
+    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its unique
+    /// profile sketch element and one or more path curves or elements. The
+    /// paths are omitted from the neutral name, so the result is marked partial.
     fn swept_side(
         &self,
         made_by: &Making<'_, 'a>,
@@ -1465,15 +1512,32 @@ impl<'r, 'a> Names<'r, 'a> {
             key,
             ..
         } = *made_by;
-        let [first, second] = sources else {
-            return None;
-        };
         let profile = self.profile_sketch(record);
-        let ((Some(element), None) | (None, Some(element))) = (
-            swept_profile(first, second, profile),
-            swept_profile(second, first, profile),
-        ) else {
-            return None;
+        let element = match sources {
+            [first, second] => match (
+                swept_profile(first, second, profile),
+                swept_profile(second, first, profile),
+            ) {
+                (Some(element), None) | (None, Some(element)) => element,
+                _ => return None,
+            },
+            _ if sources.len() >= 3 => {
+                let profile_sketch = profile?;
+                let mut found = None;
+                for source in sources {
+                    match source {
+                        Cell::Element(Some(element)) if element.sketch == profile_sketch => {
+                            if found.replace(element).is_some() {
+                                return None;
+                            }
+                        }
+                        other if swept_path(other, profile_sketch) => {}
+                        _ => return None,
+                    }
+                }
+                found?
+            }
+            _ => return None,
         };
         let role = role(record.class(), key, true)?;
         of_element(NameKind::Face, feature, Some(role), Some(element), room)
@@ -1501,17 +1565,96 @@ impl<'r, 'a> Names<'r, 'a> {
         &self,
         record: &NamedRecord<'a>,
         feature: &FeatureId,
-        (first, second): (&str, &str),
+        key: &str,
         of: &[&Entity],
         room: &mut usize,
     ) -> Option<Cell> {
-        let instance = self.instance(record, first.parse().ok()?, second.parse().ok()?)?;
+        let parts = key.split('-').collect::<Vec<_>>();
+        let (first, second, inner) = match *parts.as_slice() {
+            [first, second] => (first, second, None),
+            [first, second, inner_first, inner_second] if record.class() == "RectPattern" => {
+                (first, second, Some((inner_first, inner_second)))
+            }
+            _ => return None,
+        };
+        let outer_instance = self.instance(record, first.parse().ok()?, second.parse().ok()?)?;
+        let inner_cell = if let Some((inner_first, inner_second)) = inner {
+            let (inner_record, inner_feature) = self.unique_rect_seed(record)?;
+            let inner_steps = (
+                inner_first.parse::<i32>().ok()?,
+                inner_second.parse::<i32>().ok()?,
+            );
+            match self.instance_or_seed(inner_record, inner_steps.0, inner_steps.1)? {
+                PatternStep::Instance(inner_instance) => {
+                    let copy = |mut names: Vec<TopoName>| TopoName::Instance {
+                        feature: inner_feature.clone(),
+                        instance: inner_instance.clone(),
+                        of: Box::new(names.swap_remove(0)),
+                    };
+                    Some(made_from(of, room, copy, copy)?)
+                }
+                PatternStep::Seed => None,
+            }
+        } else {
+            None
+        };
         let copy = |mut names: Vec<TopoName>| TopoName::Instance {
             feature: feature.clone(),
-            instance: instance.clone(),
+            instance: outer_instance.clone(),
             of: Box::new(names.swap_remove(0)),
         };
-        made_from(of, room, copy, copy)
+        match inner_cell.as_ref() {
+            Some(Cell::Entity(entity)) => made_from(&[entity], room, copy, copy),
+            _ => made_from(of, room, copy, copy),
+        }
+    }
+
+    /// The unique `RectPattern` seed feature of a `RectPattern`, when its
+    /// `ListSpec` and `Item` fields select a single stated `RectPattern`.
+    fn unique_rect_seed<'s>(
+        &'s self,
+        pattern: &NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, &'s FeatureId)> {
+        let mut seed_id = None;
+        for &id in pattern
+            .fields()
+            .entities("ListSpec")
+            .iter()
+            .chain(pattern.fields().entity("Item").iter())
+        {
+            match seed_id {
+                None => seed_id = Some(id),
+                Some(prev) if prev == id => {}
+                Some(_) => return None,
+            }
+        }
+        let seed_id = seed_id?;
+        let seed = self.named.record(self.graph, seed_id)?;
+        if seed.class() != "RectPattern" {
+            return None;
+        }
+        Some((seed, self.stated.features.get(&seed_id)?))
+    }
+
+    /// The instance index of a `RectPattern`, or `PatternStep::Seed` when
+    /// both step counts are zero (the seed position itself).
+    fn instance_or_seed(
+        &self,
+        pattern: &NamedRecord<'a>,
+        first: i32,
+        second: i32,
+    ) -> Option<PatternStep> {
+        if first == 0 && second == 0 {
+            let selects = |name| self.named.target(pattern, name);
+            let opens = |name| {
+                selects(name).is_none_or(|position| {
+                    matches!(position.value().and_then(|value| value.integer()), Some(1))
+                })
+            };
+            return (opens("i") && opens("j")).then_some(PatternStep::Seed);
+        }
+        self.instance(pattern, first, second)
+            .map(PatternStep::Instance)
     }
 
     fn instance(
@@ -1816,12 +1959,18 @@ fn generates(class: &str) -> bool {
                 | Operation::Stiffener
                 | Operation::Loft
                 | Operation::Fill
+                | Operation::Shell
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
+                | Operation::Extrapolate
                 | Operation::Wall
                 | Operation::SheetMetal
                 | Operation::Curve(
-                    Curve::Helix | Curve::Intersection | Curve::Projection | Curve::Combined
+                    Curve::Helix
+                        | Curve::Spiral
+                        | Curve::Intersection
+                        | Curve::Projection
+                        | Curve::Combined
                 )
                 | Operation::Shape(_)
         )
@@ -1981,19 +2130,22 @@ fn sketched(element: Option<&Element>) -> Option<Generator> {
     }
 }
 
+fn swept_path(cell: &Cell, profile_sketch: u32) -> bool {
+    match cell {
+        Cell::Entity(entity) => {
+            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
+        }
+        Cell::Element(Some(other_element)) => other_element.sketch != profile_sketch,
+        _ => false,
+    }
+}
+
 fn swept_profile<'c>(cand: &'c Cell, other: &Cell, profile: Option<u32>) -> Option<&'c Element> {
     let Cell::Element(Some(element)) = cand else {
         return None;
     };
     let matches_profile = profile.is_some_and(|sketch| element.sketch == sketch);
-    let other_is_path = match other {
-        Cell::Entity(entity) => {
-            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
-        }
-        Cell::Element(Some(other_element)) => other_element.sketch != element.sketch,
-        _ => false,
-    };
-    (other_is_path
+    (swept_path(other, element.sketch)
         && (matches_profile || (profile.is_none() && !matches!(other, Cell::Element(_)))))
     .then_some(element)
 }

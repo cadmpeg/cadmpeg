@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored-body Base features and their current-model body joins.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
@@ -163,11 +164,8 @@ fn carrier_selection(
     };
     reference.index() != 0
         && !reference.qualified()
-        && link.header_value == 0
         && link.selection_source == wrapper.header.source_index
-        && link.identity.segment_token.as_str() == carrier_token
-        && link.body.qualified()
-        && link.body.record_ordinal() == Some(carrier_ordinal)
+        && link.targets_carrier(carrier_token, carrier_ordinal)
 }
 
 fn carrier_link(
@@ -511,16 +509,30 @@ pub(crate) fn project(
         if !super::body_selection::names_target(design, token, target_meta) {
             continue;
         }
+        let is_derived = label.class_id() == super::derived::CLASS_ID;
+        let (code, noun) = if is_derived {
+            (InventorLossCode::FeatureDerivedResultNative, "Derived")
+        } else {
+            (InventorLossCode::FeatureBaseResultStateNative, "Base")
+        };
+        let refuse = |projection: &mut Projection, reason: &str| {
+            projection.losses.push(code.note(format!(
+                "{noun} {} {reason}; the feature remains native.",
+                node.id
+            )));
+        };
         let Some((input, output)) = wrappers(source, label.class_id(), |ordinal| {
             properties
                 .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .copied()
         }) else {
+            refuse(&mut projection, "has invalid source or result wrappers");
             continue;
         };
-        let derived = if label.class_id() == super::derived::CLASS_ID {
+        let derived = if is_derived {
             if !label.participants.references().is_empty() {
+                refuse(&mut projection, "label has unexpected participants");
                 continue;
             }
             let Some(segment) = one(document
@@ -528,9 +540,11 @@ pub(crate) fn project(
                 .iter()
                 .filter(|segment| segment.pair.token.key().as_str() == token))
             else {
+                refuse(&mut projection, "has no unique owning segment");
                 continue;
             };
             let Some(table) = segment.record_table() else {
+                refuse(&mut projection, "owning segment has no record table");
                 continue;
             };
             let Some(operands) = super::derived::operands(
@@ -555,6 +569,7 @@ pub(crate) fn project(
                 },
                 transforms,
             ) else {
+                refuse(&mut projection, "operands are unresolved");
                 continue;
             };
             Some(operands)
@@ -572,7 +587,10 @@ pub(crate) fn project(
         };
         match source_valid {
             SourceBody::Present => {}
-            SourceBody::Absent => continue,
+            SourceBody::Absent => {
+                refuse(&mut projection, "source body is absent");
+                continue;
+            }
             SourceBody::Bounded(limit) => {
                 projection
                     .losses
@@ -590,6 +608,7 @@ pub(crate) fn project(
             .iter()
             .filter(|segment| segment.pair.token.key().as_str() == token))
         else {
+            refuse(&mut projection, "has no unique owning segment");
             continue;
         };
         let counts = match external_counts.entry(token) {
@@ -607,6 +626,10 @@ pub(crate) fn project(
             }
         };
         let Some(counts) = counts else {
+            refuse(
+                &mut projection,
+                "external reference counts are unavailable or inconsistent",
+            );
             continue;
         };
         let Some(link) = external_link(
@@ -619,6 +642,7 @@ pub(crate) fn project(
             &links_by_header,
         )?
         else {
+            refuse(&mut projection, "external result body link is unresolved");
             continue;
         };
         match current_body(
@@ -630,15 +654,21 @@ pub(crate) fn project(
         ) {
             Some(body) => {
                 if !bodies.iter().any(|candidate| candidate.id == body.body) {
+                    refuse(&mut projection, "result body is absent from the model");
                     continue;
                 }
             }
             None => {
                 let unresolved = |projection: &mut Projection| {
-                    if derived.is_some() {
-                        projection.losses.push(crate::loss::InventorLossCode::FeatureDerivedResultNative.note(
+                    if is_derived {
+                        projection.losses.push(InventorLossCode::FeatureDerivedResultNative.note(
                             "Derived result-body operand (slot 1) has an unresolved current-model body join; the feature remains native.",
                         ));
+                    } else {
+                        refuse(
+                            projection,
+                            "result body is absent from the current model and no history state introduces its key",
+                        );
                     }
                 };
                 if !history_candidate(
@@ -651,17 +681,6 @@ pub(crate) fn project(
                     unresolved(&mut projection);
                     continue;
                 }
-                let (code, noun) = if derived.is_some() {
-                    (
-                        crate::loss::InventorLossCode::FeatureDerivedResultNative,
-                        "Derived",
-                    )
-                } else {
-                    (
-                        crate::loss::InventorLossCode::FeatureBaseResultStateNative,
-                        "Base",
-                    )
-                };
                 match state_body(ctx, states, source.header.source_index, link)? {
                     StateBody::Held => {}
                     StateBody::Absent => {
@@ -714,7 +733,10 @@ pub(crate) fn project(
                     cadmpeg_ir::codec_name!("inventor:base_derived_document"),
                     document.to_owned(),
                 ));
-                projection.resolved_derived += 1;
+                projection.resolved_derived =
+                    projection.resolved_derived.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor resolved derived count overflow")
+                    })?;
             }
         }
         projection

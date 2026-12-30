@@ -5,6 +5,7 @@
 //! The fillet consumes the edge, so the edge is stated by the faces that
 //! bounded it: the two faces beside it, cut by the planes of the two faces at
 //! the ends of the blend.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::design::ids::FeatureId;

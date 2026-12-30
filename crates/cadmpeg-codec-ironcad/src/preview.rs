@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Preview` stream: one Windows bitmap file (§1.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
@@ -153,14 +155,17 @@ pub(crate) fn check(stream: View<'_>) -> Result<(), Refusal> {
     if fields.colours_used != header::COLOURS_USED_VALUE {
         return Err(Refusal::ColoursUsed);
     }
-    let table_end = palette * PALETTE_ENTRY_LEN + u64_from_index(header::LEN);
+    let table_end = palette
+        .checked_mul(PALETTE_ENTRY_LEN)
+        .and_then(|bytes| bytes.checked_add(u64_from_index(header::LEN)))
+        .ok_or(Refusal::PixelOffset)?;
     if u64::from(fields.pixel_offset) != table_end {
         return Err(Refusal::PixelOffset);
     }
     let rows = width
         .checked_mul(u64::from(fields.bit_count))
         .and_then(|bits| bits.checked_add(31))
-        .map(|bits| bits / 32 * 4)
+        .and_then(|bits| (bits / 32).checked_mul(4))
         .and_then(|row| row.checked_mul(height))
         .ok_or(Refusal::PixelRows)?;
     if u64::from(fields.image_size) != rows {

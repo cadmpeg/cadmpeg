@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{Continuity, Propagation};
 use cadmpeg_ir::scalar::Length;
 
-use super::{switch, Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
+use super::{Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
 use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
@@ -464,7 +464,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(Shape::Extrude {
                 profile,
                 direction,
-                reversed: switch(record, "Orientation"),
+                reversed: record.properties().flag("Orientation"),
                 ends: ends.map(|(start, end)| Box::new(Ends { start, end })),
             }),
             open,
@@ -973,7 +973,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(Shape::Join {
             elements,
             tolerance,
-            simplify: switch(record, "Simplify"),
+            simplify: record.properties().flag("Simplify"),
             healed,
         }))
     }
@@ -1235,7 +1235,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn sheet_offset(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let distance = self
             .parameter(record, "Length", Domain::Length)?
-            .zip(switch(record, "Orientation"))
+            .zip(record.properties().flag("Orientation"))
             .map(|(length, along)| Self::signed(length, along));
         let shape = self
             .only(record, "Offset")?
@@ -1254,7 +1254,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(Read::new(None, OPEN));
         }
         let sides = record.properties().integers("Orientation");
-        let kept = if switch(record, "BothSides") == Some(true) {
+        let kept = if record.properties().flag("BothSides") == Some(true) {
             Some(KeptPieces::Both)
         } else {
             let mut sides = sides.unwrap_or_default().into_iter();
@@ -1392,7 +1392,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(Shape::Wire(Wire::Projection {
             source,
             onto,
-            normal: switch(record, "Normal") == Some(true),
+            normal: record.properties().flag("Normal") == Some(true),
             along,
         })))
     }
@@ -1448,7 +1448,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn spline(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Type"];
-        let closed = switch(record, "SplineClose");
+        let closed = record.properties().flag("SplineClose");
         let mut points = Vec::new();
         for element in self.records(record, "Elements") {
             let constrained = matches!(element.class(), "GSMCurvePt" | "GSMCurvePtCstCrv");
@@ -1588,7 +1588,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(
             Some(Shape::Wire(Wire::Corner {
                 arc,
-                trim: switch(record, "Trim"),
+                trim: record.properties().flag("Trim"),
             })),
             OPEN,
         ))
@@ -1601,7 +1601,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         let offset = self
             .parameter(record, "Length1", Domain::Length)?
-            .zip(switch(record, "Orientation"))
+            .zip(record.properties().flag("Orientation"))
             .map(|(length, against)| Self::signed(length, !against));
         if offset.is_some() {
             self.side(record);
@@ -1611,7 +1611,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 curve,
                 support,
                 offset,
-                geodesic: switch(record, "Geodesic"),
+                geodesic: record.properties().flag("Geodesic"),
             })),
             OPEN,
         ))

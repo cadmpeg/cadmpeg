@@ -56,10 +56,12 @@ impl TableUnread {
     }
 }
 
+pub(crate) type AttributeTable<'a> = Result<Vec<Option<Attribute<'a>>>, TableUnread>;
+
 pub(super) fn attributes<'a>(
     ctx: &DecodeContext<'_>,
     mut section: View<'a>,
-) -> Result<Result<Vec<Option<Attribute<'a>>>, TableUnread>, CodecError> {
+) -> Result<AttributeTable<'a>, CodecError> {
     const LABEL: &[u8] = b"\xe0\x00attributes\0";
     let mut hits = find_iter(section.window(), LABEL);
     let (Some(offset), None) = (hits.next(), hits.next()) else {
@@ -229,11 +231,13 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
         0x19..=0x4a => match crate::scalar::grouped_ieee_variant(head)?.1 {
             0 => 8,
             1 | 2 => 3,
+            3 => 4,
             4 => 7,
             _ => return None,
         },
         0x4b..=0xdf => 7,
         0xea | 0xee => 4,
+        0xeb => 5,
         0xec => 8,
         0xed => 9,
         _ => return None,
@@ -243,24 +247,47 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
 }
 
 fn constant(head: u8) -> Option<f64> {
-    match head {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x07 => Some(0.001),
-        0x09 => Some(0.005),
-        0x0a => Some(0.01),
-        0x0b => Some(0.06),
-        0x0c => Some(0.1),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        _ => None,
-    }
+    matches!(
+        head,
+        0x04 | 0x07 | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x0e | 0x0f | 0x10
+    )
+    .then(|| crate::scalar::named_constant(head))
+    .flatten()
 }
 
 /// Read an integer that is not null.
 pub(super) fn stated(view: &mut View<'_>) -> Option<u32> {
     integer(view)?.value()
+}
+
+/// A stored signed integer, `None` for the null byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StoredInteger(pub(crate) Option<i64>);
+
+pub(crate) fn signed_integer(view: &mut View<'_>) -> Option<StoredInteger> {
+    if view.unread().first() == Some(&0xf6) {
+        view.skip(1)?;
+        return Some(StoredInteger(None));
+    }
+    let negative = view.unread().first() == Some(&0xf5);
+    if negative {
+        view.skip(1)?;
+    }
+    let value = match view.unread().first()? {
+        head @ (0xea | 0xeb) => {
+            let width = if *head == 0xea { 3 } else { 4 };
+            view.skip(1)?;
+            view.take(width)?
+                .iter()
+                .fold(0_i64, |value, byte| (value << 8) | i64::from(*byte))
+        }
+        _ => {
+            let (value, length) = crate::psb::packed_compact_int(view.unread(), 0)?;
+            view.skip(length)?;
+            i64::from(value)
+        }
+    };
+    Some(StoredInteger(Some(if negative { -value } else { value })))
 }
 
 pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
@@ -283,7 +310,7 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     Some(Integer::Value(value))
 }
 
-fn text<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+pub(crate) fn text<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     if view.unread().first() == Some(&0xe1) {
         view.skip(1)?;
         return Some(&[]);

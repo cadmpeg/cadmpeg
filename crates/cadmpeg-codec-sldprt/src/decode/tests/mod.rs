@@ -365,6 +365,7 @@ fn parallel_container_and_display_match_serial() {
             annotations: &mut ann_s,
             unknowns: &mut unk_s,
             eligible_features: &eligible,
+            configurations: &[],
         },
         Schedule {
             serial_span: Duration::ZERO,
@@ -385,6 +386,7 @@ fn parallel_container_and_display_match_serial() {
             annotations: &mut ann_p,
             unknowns: &mut unk_p,
             eligible_features: &eligible,
+            configurations: &[],
         },
         Schedule {
             serial_span: Duration::ZERO,
@@ -419,6 +421,7 @@ fn parallel_container_and_display_match_serial() {
                 annotations: &mut ann,
                 unknowns: &mut unk,
                 eligible_features: &eligible,
+                configurations: &[],
             },
             Schedule {
                 serial_span: Duration::ZERO,

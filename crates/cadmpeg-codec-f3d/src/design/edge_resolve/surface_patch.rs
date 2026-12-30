@@ -50,14 +50,16 @@ fn member_edge(
 ) -> Option<EdgeId> {
     if let Some(structure) = &operand.surface_patch_recipe_structure {
         let [first, second] = &structure.clauses;
-        let edge_ordinal = common_reference(
+        let edge_ordinal = usize::try_from(common_reference(
             &first.edge_reference_ordinals,
             &second.edge_reference_ordinals,
-        )?;
-        let face_ordinal = common_reference(
+        )?)
+        .ok()?;
+        let face_ordinal = usize::try_from(common_reference(
             &first.face_reference_ordinals,
             &second.face_reference_ordinals,
-        )?;
+        )?)
+        .ok()?;
         let lanes =
             cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
@@ -66,7 +68,7 @@ fn member_edge(
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .filter(|edge| {
-                super::stable_edge_slot(edge).is_some_and(|slot| boundary_edges.contains(&slot))
+                super::stable_slot(edge.as_str()).is_some_and(|slot| boundary_edges.contains(&slot))
             });
         let edge = candidates.next()?;
         return candidates.next().is_none().then(|| edge.clone());
@@ -100,13 +102,10 @@ fn member_edge(
     Some((*edge).clone())
 }
 
-fn common_reference(left: &[u32], right: &[u32]) -> Option<usize> {
+pub(crate) fn common_reference(left: &[u32], right: &[u32]) -> Option<u32> {
     let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|ordinal| right.contains(ordinal));
-    if common.len() != 1 {
-        return None;
-    }
-    usize::try_from(common.into_iter().next()?).ok()
+    (common.len() == 1).then(|| common.into_iter().next())?
 }
 
 fn support_edges(
@@ -127,7 +126,7 @@ fn support_edges(
     for reference in lane {
         let mut named = FastSet::default();
         for face in &reference.candidate_faces {
-            let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+            let slot = crate::design::face_resolve::trailing_hash_slot(face.as_str())?;
             if !named.insert(slot) {
                 return None;
             }

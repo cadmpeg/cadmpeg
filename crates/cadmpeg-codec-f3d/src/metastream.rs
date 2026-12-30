@@ -1037,8 +1037,9 @@ pub(crate) fn next_indexed_record_offset_with_index(
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndex, RecordIndexEntry};
+    use crate::test_support::lp_utf16;
     use crate::test_support::streams_fixture::design_metastream;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use cadmpeg_test_support::bytes::push_lp;
 
     use super::primary_record_frames;
 
@@ -1046,13 +1047,13 @@ mod tests {
 
     fn stream_prefix() -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "ACT");
+        push_lp(&mut bytes, "ACT");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.extend_from_slice(&1234u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 12]);
-        lp_ascii(&mut bytes, "FusionACTSegmentType");
-        lp_ascii(&mut bytes, "Fusion");
+        push_lp(&mut bytes, "FusionACTSegmentType");
+        push_lp(&mut bytes, "Fusion");
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&[0; 16]);
         bytes
@@ -1136,10 +1137,10 @@ mod tests {
 
     fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, tag);
+        push_lp(&mut bytes, tag);
         bytes.extend_from_slice(&first.to_le_bytes());
         let second = u64::try_from(bytes.len()).unwrap();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&9_u32.to_le_bytes());
         let row =
             |entities| crate::design::test_support::design_type(TYPE, None, 0, "Test", entities);

@@ -764,7 +764,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-fn standalone_joint_model(
+pub(super) fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {
     use cadmpeg_ir::ids::OccurrenceId;
@@ -809,6 +809,9 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
+            groups: &std::collections::BTreeSet::new(),
+            inserted: &std::collections::BTreeSet::new(),
+            yielded: &std::collections::BTreeSet::new(),
             joints: &mut joints,
         },
         &children,
@@ -831,6 +834,111 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         }
     );
     assert!(operand.subelements.is_empty());
+}
+
+#[test]
+fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
+    const NESTED: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for (merged, keyed_by_insert, kept) in [
+        (
+            false,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyOperandNestedPathRetained),
+        ),
+        (
+            true,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed),
+        ),
+        (true, false, None),
+    ] {
+        let (model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
+        let decoded = joints.clone();
+        let other =
+            cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#insertion:other").unwrap();
+        let mut children = KeyedChildren::new();
+        if merged {
+            children.insert(insertion.clone(), "another-key", &other);
+        }
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        crate::decode::joint_descent::rebind_joints(
+            &mut crate::decode::joint_descent::JointRows {
+                occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
+                inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            crate::decode::joint_descent::JointRebind::All,
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            kept.unwrap_or(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved)
+                .kind()
+        );
+        assert_eq!(joints.len(), usize::from(kept.is_some()));
+        if merged && kept.is_some() {
+            assert_eq!(joints, decoded);
+        }
+    }
+}
+
+#[test]
+fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
+    use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for (keyed_by_insert, in_group) in [(true, false), (false, false), (true, true)] {
+        let groups = in_group.then(|| "f3d:scope#standalone".to_owned());
+        let groups = groups.into_iter().collect();
+        let (mut model, mut joints, insertion) = standalone_joint_model(Vec::new());
+        let id = |name: &str| {
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
+        };
+        let (local, child) = (id("local"), id("local:child"));
+        let mut placed = model.occurrences[0].clone();
+        placed.id = local.clone();
+        model.occurrences.push(placed);
+        joints[0].connectors[1].operand = Operand::occurrence(
+            local.clone(),
+            "local-key".to_owned(),
+            vec!["unread-key".to_owned()],
+        );
+        let decoded = joints.clone();
+        let mut children = KeyedChildren::new();
+        children.insert(local, "another-key", &child);
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                groups: &groups,
+                inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            JointRebind::All,
+            &mut losses,
+        );
+        let code = if keyed_by_insert && !in_group {
+            assert_eq!(joints, decoded);
+            crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed
+        } else {
+            assert!(joints.is_empty());
+            crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved
+        };
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, code.kind());
+    }
 }
 
 #[test]
@@ -871,6 +979,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut joint,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -895,6 +1004,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut external,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -919,6 +1029,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut absent,
             &children,
             &instances,
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -940,6 +1051,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                 &mut invalid,
                 &missing,
                 &instances,
+                (&std::collections::BTreeSet::new(), false),
                 crate::decode::joint_descent::JointRebind::All,
                 &mut losses
             ));
@@ -977,6 +1089,9 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         crate::decode::joint_descent::rebind_joints(
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
+                inserted: &std::collections::BTreeSet::new(),
+                yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,

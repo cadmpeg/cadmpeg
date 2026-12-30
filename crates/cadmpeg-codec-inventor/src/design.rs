@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -611,6 +613,13 @@ fn is_secondary_placeholder_literal(
     )
 }
 
+fn bump_count(count: &mut usize, what: &str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed(format!("Inventor {what} count overflow")))?;
+    Ok(())
+}
+
 pub(crate) fn project_parameters(
     ctx: &DecodeContext<'_>,
     inventory: &DesignInventory,
@@ -639,7 +648,7 @@ pub(crate) fn project_parameters(
             .and_then(Option::as_ref)
             .is_none()
         {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         }
         let owner = match scopes.of(
@@ -652,18 +661,25 @@ pub(crate) fn project_parameters(
             Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
             Some(ParameterScope::AnnotationLayout) => continue,
             None => {
-                unresolved_scopes += 1;
+                bump_count(&mut unresolved_scopes, "unresolved parameter scope")?;
                 continue;
             }
         };
         let Some(unit) = resolve_unit(token, parameter.unit.index(), &units) else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         let (symbol, scale_to_internal, display_use) = choose_display(&unit, display);
         match display_use {
-            DisplayUse::Conflict => display_conflict_parameters += 1,
-            DisplayUse::Assumed => display_assumed_parameters += 1,
+            DisplayUse::Conflict => {
+                bump_count(
+                    &mut display_conflict_parameters,
+                    "display-conflict parameter",
+                )?;
+            }
+            DisplayUse::Assumed => {
+                bump_count(&mut display_assumed_parameters, "display-assumed parameter")?;
+            }
             DisplayUse::Document | DisplayUse::Native => {}
         }
         let opaque_unit = opaque_literal_formula(
@@ -697,7 +713,7 @@ pub(crate) fn project_parameters(
             PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         };
         let Some(value) = value else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         let number = match &value {
@@ -706,11 +722,15 @@ pub(crate) fn project_parameters(
             ParameterValue::Real(value) | ParameterValue::Force(value) => Some(*value),
         };
         let Some(number) = number else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         ctx.admit_entities(
-            cadmpeg_core::decode::u64_from_index(projected.len()) + 1,
+            cadmpeg_core::decode::u64_from_index(projected.len())
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor projected parameter count overflow")
+                })?,
             admitted_entities,
             "project Inventor parameter",
         )?;
@@ -737,20 +757,25 @@ pub(crate) fn project_parameters(
                     if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
                         formula
                     } else {
-                        formula_mismatches += 1;
+                        bump_count(&mut formula_mismatches, "formula mismatch")?;
                         displayed().unwrap_or(formula)
                     }
                 }
             }
             ExpressionShape::Bounded => {
-                bounded += 1;
+                bump_count(&mut bounded, "bounded parameter")?;
                 Formula::default()
             }
             ExpressionShape::Open => {
                 match opaque_unit {
-                    None => unresolved += 1,
-                    Some(UNDEFINED_BASE_UNIT_TYPE) => value_only += 1,
-                    Some(unit_type) => *layout_assumed.entry(unit_type).or_insert(0) += 1,
+                    None => bump_count(&mut unresolved, "unresolved parameter")?,
+                    Some(UNDEFINED_BASE_UNIT_TYPE) => {
+                        bump_count(&mut value_only, "value-only parameter")?;
+                    }
+                    Some(unit_type) => bump_count(
+                        layout_assumed.entry(unit_type).or_insert(0_usize),
+                        "layout-assumed parameter",
+                    )?,
                 }
                 Formula::default()
             }
@@ -1187,7 +1212,11 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
             ));
         }
         if let Some(measured) = self.measured.get(&key).copied() {
-            admit_cached_expression_depth(self.ctx, measured.height - 1)?;
+            let remaining = measured
+                .height
+                .checked_sub(1)
+                .ok_or_else(expression_changed_after_measure)?;
+            admit_cached_expression_depth(self.ctx, remaining)?;
             return Ok(measured);
         }
         let Some(expression) = self.expressions.get(&key).copied().flatten() else {
@@ -1218,12 +1247,17 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 let operand = self.measure(token, operand.index())?;
                 let shape = match operand.shape {
                     ExpressionShape::Text(length) => ExpressionShape::of_length(
-                        length.checked_add(unary_prefix(*operation).len() + ")".len()),
+                        length
+                            .checked_add(unary_prefix(*operation).len())
+                            .and_then(|length| length.checked_add(")".len())),
                     ),
                     unrendered => unrendered,
                 };
                 MeasuredExpression {
-                    height: operand.height + 1,
+                    height: operand
+                        .height
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape,
                 }
             }
@@ -1239,11 +1273,16 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 };
                 let argument = self.measure(token, argument.index())?;
                 MeasuredExpression {
-                    height: argument.height + 1,
+                    height: argument
+                        .height
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape: match argument.shape {
-                        ExpressionShape::Text(length) => {
-                            ExpressionShape::of_length(length.checked_add(name.len() + "()".len()))
-                        }
+                        ExpressionShape::Text(length) => ExpressionShape::of_length(
+                            length
+                                .checked_add(name.len())
+                                .and_then(|length| length.checked_add("()".len())),
+                        ),
                         unrendered => unrendered,
                     },
                 }
@@ -1256,7 +1295,10 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 let left = self.measure(token, left.index())?;
                 let ExpressionShape::Text(left_length) = left.shape else {
                     return Ok(MeasuredExpression {
-                        height: left.height + 1,
+                        height: left
+                            .height
+                            .checked_add(1)
+                            .ok_or_else(expression_height_overflow)?,
                         shape: left.shape,
                     });
                 };
@@ -1272,7 +1314,11 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                     unrendered => unrendered,
                 };
                 MeasuredExpression {
-                    height: left.height.max(right.height) + 1,
+                    height: left
+                        .height
+                        .max(right.height)
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape,
                 }
             }
@@ -1320,10 +1366,22 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                             .ok_or_else(expression_changed_after_measure)?;
                     match use_ {
                         DisplayUse::Conflict => {
-                            self.literal_conflicts.set(self.literal_conflicts.get() + 1);
+                            let next =
+                                self.literal_conflicts.get().checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor display-conflict literal count overflow",
+                                    )
+                                })?;
+                            self.literal_conflicts.set(next);
                         }
                         DisplayUse::Assumed => {
-                            self.literal_assumed.set(self.literal_assumed.get() + 1);
+                            let next =
+                                self.literal_assumed.get().checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor display-assumed literal count overflow",
+                                    )
+                                })?;
+                            self.literal_assumed.set(next);
                         }
                         DisplayUse::Document | DisplayUse::Native => {}
                     }
@@ -1514,15 +1572,19 @@ fn expression_changed_after_measure() -> CodecError {
     CodecError::Malformed("Inventor expression changed between measure and render".into())
 }
 
+fn expression_height_overflow() -> CodecError {
+    CodecError::Malformed("Inventor expression height overflow".into())
+}
+
 fn admit_cached_expression_depth(
     ctx: &DecodeContext<'_>,
     remaining: usize,
 ) -> Result<(), CodecError> {
-    if remaining == 0 {
+    let Some(next) = remaining.checked_sub(1) else {
         return Ok(());
-    }
+    };
     let _depth = ctx.enter_nested("walk cached Inventor expression depth")?;
-    admit_cached_expression_depth(ctx, remaining - 1)
+    admit_cached_expression_depth(ctx, next)
 }
 
 pub(crate) fn parse_parameter(

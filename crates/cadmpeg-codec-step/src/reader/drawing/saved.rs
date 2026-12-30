@@ -2,16 +2,22 @@
 //! The saved views of a model. A saved view is a `MODEL_GEOMETRIC_VIEW`, or a
 //! draughting model that no such record names and that lists a camera of its
 //! own.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::declared_measures::{
+    CountSubject, DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View};
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, PmiId, ProductDefinitionId};
+use cadmpeg_ir::ids::{
+    BodyId, DeclaredMeasureId, IdentityKey, OccurrenceId, PmiId, ProductDefinitionId,
+};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::references::InstanceTarget;
@@ -75,10 +81,10 @@ impl<'a> Reader<'a> {
     pub(super) fn saved_views(&mut self, ir: &CadIr) -> Result<Vec<(usize, Drawing)>, CodecError> {
         let on_sheets = on_sheets(self.exchange);
         let statements = self.statements(&on_sheets);
-        let mut dimensions = BTreeMap::new();
+        let mut dimensions: BTreeMap<&str, usize> = BTreeMap::new();
         for annotation in &ir.model.pmi {
             if matches!(annotation.definition, PmiDefinition::Dimension(_)) {
-                dimensions.insert(annotation.id.as_str(), 0);
+                dimensions.insert(annotation.id.as_str(), 0_usize);
             }
         }
         let mut depicted = BTreeMap::new();
@@ -88,7 +94,9 @@ impl<'a> Reader<'a> {
             };
             for semantic in &presentation.semantics {
                 if let Some(count) = dimensions.get_mut(semantic.as_str()) {
-                    *count += 1;
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("saved view dimension count overflow")
+                    })?;
                 }
             }
             depicted.insert(annotation.id.as_str(), presentation.semantics.as_slice());
@@ -423,7 +431,7 @@ impl<'a> Reader<'a> {
 
     /// Compares the `number of views` that validation properties state with
     /// the number of saved views. Properties of several definitions add up.
-    pub(super) fn check_view_count(&mut self) {
+    pub(super) fn check_view_count(&mut self, ir: &mut CadIr) {
         let exchange = self.exchange;
         let mut counts = BTreeMap::new();
         for (id, record) in exchange.entities("INTEGER_REPRESENTATION_ITEM") {
@@ -448,6 +456,7 @@ impl<'a> Reader<'a> {
             return;
         }
         let mut stated = BTreeMap::<Option<u64>, Vec<f64>>::new();
+        let mut declared = BTreeMap::<DeclaredMeasureId, DeclaredMeasure>::new();
         for (property, relations) in representation::of_properties(exchange) {
             let definition = self
                 .record(property)
@@ -457,8 +466,50 @@ impl<'a> Reader<'a> {
             for item in representations.filter_map(representation::items).flatten() {
                 if let Some(count) = counts.get(&item) {
                     stated.entry(definition).or_default().push(*count);
+                    if let Some(product_def) =
+                        definition.and_then(|def_id| self.products.get(&def_id))
+                    {
+                        if let Some(whole) = cadmpeg_core::convert::truncate_f64_to_i64(*count)
+                            .filter(|_| count.fract() == 0.0 && *count >= 0.0)
+                            .and_then(|value| u64::try_from(value).ok())
+                        {
+                            let id = DeclaredMeasureId::from(crate::ids::data(
+                                crate::ids::kind!("declared_measure"),
+                                IdentityKey::from(property).dash(item),
+                            ));
+                            let measure = DeclaredMeasure::new(
+                                id.clone(),
+                                DeclaredTarget::Definition {
+                                    definition: product_def.clone(),
+                                },
+                                DeclaredQuantity::Count {
+                                    subject: CountSubject::Views,
+                                    value: whole,
+                                },
+                            )
+                            .with_basis(MeasureBasis::Validation)
+                            .with_label(VIEW_COUNT);
+                            declared.insert(id, measure);
+                        }
+                    }
                 }
             }
+        }
+        if !declared.is_empty() {
+            let existing: BTreeSet<DeclaredMeasureId> = ir
+                .model
+                .declared_measures
+                .iter()
+                .map(|m| m.id.clone())
+                .collect();
+            for (id, measure) in declared {
+                if !existing.contains(&id) {
+                    ir.model.declared_measures.push(measure);
+                }
+            }
+            ir.model
+                .declared_measures
+                .sort_by(|left, right| left.id.cmp(&right.id));
         }
         if stated.is_empty() {
             return;
@@ -486,7 +537,7 @@ impl Context<'_> {
     /// annotations that no one dimension stands for.
     fn name(&self, annotations: &BTreeSet<u64>) -> (BTreeSet<PmiId>, usize) {
         let mut dimensions = BTreeSet::new();
-        let mut unnamed = 0;
+        let mut unnamed: usize = 0;
         for annotation in annotations {
             let id = pmi_id(*annotation);
             let depicted = self.depicted.get(id.as_str()).copied().unwrap_or_default();
@@ -499,7 +550,7 @@ impl Context<'_> {
                 _ => false,
             };
             if !stands {
-                unnamed += 1;
+                unnamed = unnamed.checked_add(1).unwrap_or(unnamed);
             }
         }
         (dimensions, unnamed)
@@ -565,7 +616,7 @@ fn view_attribute(record: &RawRecord, index: usize) -> Option<&Value> {
         _ => named_parameter(
             record,
             "CHARACTERIZED_ITEM_WITHIN_REPRESENTATION",
-            index - 2,
+            index.checked_sub(2)?,
         ),
     }
 }

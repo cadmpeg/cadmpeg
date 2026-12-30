@@ -2,6 +2,8 @@
 //! Bounded Autodesk `DWF` / `DWFx` container, metadata, section descriptor,
 //! and embedded `W2D` / `W3D` (`;; HSF V...`) / `XPS` inventory decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -668,7 +670,11 @@ fn probe_geometry_streams(
             summary.capped = true;
             break;
         }
-        probed += 1;
+        let Some(next_probed) = probed.checked_add(1) else {
+            summary.capped = true;
+            break;
+        };
+        probed = next_probed;
         let Some(entry) = snapshot.entry(member) else {
             continue;
         };
@@ -688,7 +694,11 @@ fn probe_geometry_streams(
             summary.capped = true;
             break;
         }
-        probed += 1;
+        let Some(next_probed) = probed.checked_add(1) else {
+            summary.capped = true;
+            break;
+        };
+        probed = next_probed;
         let Some(entry) = snapshot.entry(member) else {
             continue;
         };

@@ -5,11 +5,11 @@
 
 use crate::loss::SldprtLossCode;
 use crate::sole::unanimous;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_ir::ids::UnknownId;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -26,29 +26,54 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use super::{attrib, entity};
 
-pub(crate) fn surface_opaque_record(
-    geometry: &mut SurfaceGeometry,
-) -> Option<&mut Option<cadmpeg_ir::ids::UnknownId>> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record })
+pub(crate) fn visit_opaque_records(
+    surfaces: &mut [Surface],
+    curves: &mut [Curve],
+    procedural_curves: &mut [ProceduralCurve],
+    procedural_surfaces: &mut [ProceduralSurface],
+    mut f: impl FnMut(&mut Option<UnknownId>),
+) {
+    for surface in surfaces {
+        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record })
         | SurfaceGeometry::Procedural {
             cache: Some(SolvedSurfaceGeometry::Unknown { record }),
             ..
-        } => Some(record),
-        _ => None,
+        } = &mut surface.geometry
+        {
+            f(record);
+        }
     }
-}
-
-pub(crate) fn curve_opaque_record(
-    geometry: &mut CurveGeometry,
-) -> Option<&mut Option<cadmpeg_ir::ids::UnknownId>> {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record })
+    for curve in curves {
+        if let CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record })
         | CurveGeometry::Procedural {
             cache: Some(SolvedCurveGeometry::Unknown { record }),
             ..
-        } => Some(record),
-        _ => None,
+        } = &mut curve.geometry
+        {
+            f(record);
+        }
+    }
+    for procedural in procedural_curves {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
+                record,
+                ..
+            } = definition
+            {
+                f(record);
+            }
+        });
+    }
+    for procedural in procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
+                record,
+                ..
+            } = definition
+            {
+                f(record);
+            }
+        });
     }
 }
 
@@ -128,33 +153,23 @@ pub(crate) fn append_entity_facts(target: &mut entity::Facts, mut source: entity
     target.unresolved_face_colors += source.unresolved_face_colors;
 }
 
-pub(crate) fn admit_brep_entity(ctx: &DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError> {
-    ctx.charge_entities(1, "admit SLDPRT B-rep entity")?;
-    Ok(())
-}
-
 pub(crate) fn unique_body_modifiers(
-    modifiers: Vec<attrib::BodyModifier>,
+    modifiers: Vec<(u32, Option<super::feature_source::FeatureSourceId>)>,
 ) -> Vec<attrib::BodyModifier> {
-    let mut by_attr = HashMap::<u32, Option<attrib::BodyModifier>>::new();
-    for modifier in modifiers {
-        match by_attr.entry(modifier.body_attr) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(modifier));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|previous| {
-                    previous.feature_source_id != modifier.feature_source_id
-                }) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+    let mut by_attr = HashMap::new();
+    for (body_attr, feature_source_id) in modifiers {
+        insert_consistent_option(&mut by_attr, body_attr, feature_source_id);
     }
-    let mut out = Vec::new();
-    for modifier in by_attr.into_values().flatten() {
-        out.push(modifier);
-    }
+    let mut out: Vec<_> = by_attr
+        .into_iter()
+        .filter_map(|(body_attr, feature_source_id)| {
+            Some(attrib::BodyModifier {
+                body_attr,
+                feature_source_id: feature_source_id?,
+                target: None,
+            })
+        })
+        .collect();
     out.sort_by_key(|record| record.body_attr);
     out
 }
@@ -544,39 +559,17 @@ impl Brep {
 }
 
 pub(crate) fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
-    for surface in &mut brep.surfaces {
-        if let Some(record @ None) = crate::brep::site::surface_opaque_record(&mut surface.geometry)
-        {
-            *record = Some(source.clone());
-        }
-    }
-    for curve in &mut brep.curves {
-        if let Some(record @ None) = crate::brep::site::curve_opaque_record(&mut curve.geometry) {
-            *record = Some(source.clone());
-        }
-    }
-    for procedural in &mut brep.procedural_curves {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
-                record: record @ None,
-                ..
-            } = definition
-            {
+    visit_opaque_records(
+        &mut brep.surfaces,
+        &mut brep.curves,
+        &mut brep.procedural_curves,
+        &mut brep.procedural_surfaces,
+        |record| {
+            if record.is_none() {
                 *record = Some(source.clone());
             }
-        });
-    }
-    for procedural in &mut brep.procedural_surfaces {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
-                record: record @ None,
-                ..
-            } = definition
-            {
-                *record = Some(source.clone());
-            }
-        });
-    }
+        },
+    );
     brep.given_up = std::mem::take(&mut brep.given_up)
         .into_iter()
         .map(|part| part.contained_in(source.clone().into()))

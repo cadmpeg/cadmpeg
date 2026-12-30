@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inventor-native validation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod records;
@@ -32,7 +34,7 @@ use crate::sketch::{
 };
 
 use crate::native::protein::{ProteinAssetRecord, ProteinRecord, ProteinRejectionRecord};
-use crate::native::ufrx::{ExternalReferenceRecord, UfrxRecord};
+use crate::native::ufrx::{ExternalReferenceRecord, FamilyMembers, UfrxRecord};
 use crate::native::{
     ActiveCarrierRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecord, DatabaseIssueRecord,
     DatabaseRecord, MetaSectionRecord, MetaTypeRecord, PmAppDefaultStyleRecord,
@@ -235,7 +237,7 @@ pub(crate) fn validate_native(
         data.unknowns.iter().map(|record| record.id.as_str()),
         "ASM unknown-record id",
     );
-    validate_properties(&data, &mut findings);
+    validate_properties(&data, &mut findings)?;
     validate_protein(&data, &mut findings);
     unique(
         &mut findings,
@@ -929,7 +931,7 @@ fn add_property_references(
             references.extend(definition.references());
         }
         PmDcFeaturePropertyKind::SheetMetal { definition } => {
-            references.extend(definition.references());
+            references.extend(definition.typed_references().into_iter().map(|(r, _)| r));
         }
         PmDcFeaturePropertyKind::References { items, .. } => {
             references.extend(items.references());
@@ -1044,10 +1046,10 @@ fn face_property_is_admitted<'a>(
     property: &PmDcFeatureProperty,
     property_at: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
-    let face_item_type = "ccb59f50d1114f6b0008a1ba32a3dc09";
-    let face_collection_type = "f1b2bc24d01121dd0008d0bc0663dc09";
+    use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+    use crate::pmdc::type_id_eq;
     let valid_item = |item: &PmDcFeatureProperty| {
-        item.identity.type_id.as_str() == face_item_type
+        type_id_eq(item.identity.type_id.as_str(), FACE_ITEM_TYPE)
             && matches!(&item.kind, PmDcFeaturePropertyKind::FaceItem { index_references }
                 if index_references.marker() == 2)
     };
@@ -1057,7 +1059,7 @@ fn face_property_is_admitted<'a>(
             family: crate::feature::PmDcFeatureReferenceFamily::FaceCollection,
             items,
         } => {
-            property.identity.type_id.as_str() == face_collection_type
+            type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
                 && items.marker() == 2
                 && items.references().iter().all(|reference| {
                     reference
@@ -1067,8 +1069,8 @@ fn face_property_is_admitted<'a>(
                 })
         }
         _ => {
-            property.identity.type_id.as_str() != face_item_type
-                && property.identity.type_id.as_str() != face_collection_type
+            !type_id_eq(property.identity.type_id.as_str(), FACE_ITEM_TYPE)
+                && !type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
         }
     }
 }
@@ -1217,7 +1219,10 @@ fn validate_presentation(
         .collect::<HashSet<_>>();
     for record in &data.pm_app_default_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("cdecfb11d1116b250008ebbb21eddc09") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::DEFAULT_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp default style does not resolve to its RSe record".into(),
@@ -1241,7 +1246,10 @@ fn validate_presentation(
     }
     for record in &data.pm_app_rendering_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("6fd85967d2113878600094b70b02ecb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::RENDERING_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp rendering style does not resolve to its RSe record".into(),
@@ -1251,7 +1259,10 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_faces {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("a3e99451d2119b2860006ab72c39cdb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_FACE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics face does not resolve to its RSe record".into(),
@@ -1286,7 +1297,9 @@ fn validate_presentation(
         if record.styles.index() != 0 {
             let collection = target(record.segment_token.as_str(), record.styles.index())
                 .and_then(|ordinal| stored.type_at(record.segment_token.as_str(), ordinal));
-            if collection != Some("0786eb48d2110c076000f99ac5361ab0") {
+            if !collection.is_some_and(|t| {
+                crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+            }) {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor PmGraphics face style reference does not resolve to a style collection"
@@ -1298,7 +1311,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_style_collections {
         let key = (record.segment_token(), record.record_ordinal());
-        if stored.type_at(key.0, key.1) != Some("0786eb48d2110c076000f99ac5361ab0") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics style collection does not resolve to its RSe record".into(),
@@ -1322,7 +1337,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_primary_color_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("0f5648afd411c78d1000d58dc04a0ab5") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_PRIMARY_COLOR_STYLE_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics primary-color style does not resolve to its RSe record".into(),
@@ -1351,7 +1368,10 @@ fn validate_active_carrier(data: &NativeData, findings: &mut Vec<Finding>) {
         let resolves = data.records.iter().any(|record| {
             record.token.as_str() == segment_token
                 && record.ordinal == *record_ordinal
-                && record.type_id == "5c5945f6d5113313100060a6bba647b5"
+                && crate::pmdc::type_id_eq(
+                    record.type_id.as_str(),
+                    crate::kernel::KERNEL_RECORD_TYPE_ID,
+                )
         });
         if !resolves {
             findings.push(finding(
@@ -1756,7 +1776,16 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
         data.records
             .iter()
             .fold(HashMap::<&str, u64>::new(), |mut counts, record| {
-                *counts.entry(record.token.as_str()).or_default() += 1;
+                let count = counts.entry(record.token.as_str()).or_default();
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                } else {
+                    findings.push(finding(
+                        Check::NativeLinks,
+                        "Inventor RSe record count overflows u64".into(),
+                        Some(record.id.clone()),
+                    ));
+                }
                 let type_count = types_by_token
                     .get(record.token.as_str())
                     .map_or(0, HashSet::len);
@@ -1862,7 +1891,7 @@ fn validate_segment_states<'a>(
     }
 }
 
-fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
+fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
     unique(
         findings,
         data.property_sets.iter().map(|record| record.path.as_str()),
@@ -1871,12 +1900,18 @@ fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
     let mut sections_by_set = HashMap::<&str, u64>::new();
     let mut properties_by_section = HashMap::<(&str, u32), u64>::new();
     for section in &data.property_sections {
-        *sections_by_set.entry(&section.set_path).or_default() += 1;
+        let count = sections_by_set.entry(&section.set_path).or_default();
+        *count = count.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor property-set section count overflows")
+        })?;
     }
     for property in &data.properties {
-        *properties_by_section
+        let count = properties_by_section
             .entry((&property.set_path, property.section_ordinal))
-            .or_default() += 1;
+            .or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor property count overflows"))?;
     }
     for set in &data.property_sets {
         if sections_by_set.get(set.path.as_str()).copied().unwrap_or(0) != set.section_count {
@@ -1907,6 +1942,7 @@ fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
             ));
         }
     }
+    Ok(())
 }
 
 fn validate_protein(data: &NativeData, findings: &mut Vec<Finding>) {
@@ -2109,8 +2145,15 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
     );
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
-    let joined = joined_occurrences(ir, data);
+    let joined = match joined_occurrences(ir, data) {
+        Ok(joined) => joined,
+        Err(error) => {
+            findings.push(finding(Check::NativeLinks, error.to_string(), None));
+            return;
+        }
+    };
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
+    let members = FamilyMembers::of(data.ufrx.external_references());
     for occurrence in data
         .ufrx
         .occurrences()
@@ -2120,7 +2163,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         let resolved = resolve(occurrence).is_some_and(|reference| {
             !assembly_document
                 || recorded.contains(&occurrence.occurrence_id)
-                || reference.sets_state_2000()
+                || members.allow_no_record(reference)
         });
         if !resolved {
             findings.push(finding(
@@ -2131,10 +2174,11 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
             ));
         }
     }
-    let gap_explained = missing_occurrence_count(data.ufrx.external_references(), &joined)
-        .is_some_and(|missing| missing <= data.ufrx.unread_occurrence_count());
+    let gap_explained =
+        missing_occurrence_count(data.ufrx.external_references(), &joined, &members)
+            .is_some_and(|missing| missing <= data.ufrx.unread_occurrence_count());
     for reference in data.ufrx.external_references() {
-        let agrees = match joined_to(reference, &joined).missing(reference) {
+        let agrees = match joined_to(reference, &joined).missing(reference, &members) {
             Some(missing) => missing == 0 || gap_explained,
             None => false,
         };
@@ -2160,30 +2204,40 @@ struct JoinedOccurrences {
 
 impl JoinedOccurrences {
     /// The occurrences that `reference` declares and the document does not list, or `None` when
-    /// it lists more than are declared. A reference with state bit `0x2000` and no recorded
-    /// occurrence can declare more than the document lists, so it misses none.
-    fn missing(self, reference: &ExternalReferenceRecord) -> Option<u64> {
-        let missing = u64::from(reference.occurrence_count).checked_sub(self.listed)?;
-        if reference.sets_state_2000() && self.recorded == 0 {
-            Some(0)
-        } else {
-            Some(missing)
-        }
+    /// it lists more than are declared.
+    fn missing(self, reference: &ExternalReferenceRecord, members: &FamilyMembers) -> Option<u64> {
+        declared_occurrences(reference, members)?.checked_sub(self.listed)
     }
 
-    /// The number of `AmDc` occurrences that the declared count of `reference` calls for. An
-    /// occurrence without one is allowed when the reference sets state bit `0x2000`.
-    fn declared_records(self, reference: &ExternalReferenceRecord) -> u64 {
-        let declared = u64::from(reference.occurrence_count);
-        if !reference.sets_state_2000() {
-            declared
-        } else if self.recorded == 0 {
-            0
+    /// The number of `AmDc` occurrences that the declared count of `reference` calls for.
+    fn declared_records(
+        self,
+        reference: &ExternalReferenceRecord,
+        members: &FamilyMembers,
+    ) -> Result<u64, CodecError> {
+        let declared = declared_occurrences(reference, members).unwrap_or_default();
+        if members.allow_no_record(reference) {
+            let unrecorded = self.listed.checked_sub(self.recorded).ok_or_else(|| {
+                CodecError::malformed("Inventor recorded occurrences exceed listed occurrences")
+            })?;
+            Ok(if declared >= unrecorded {
+                declared.abs_diff(unrecorded)
+            } else {
+                0
+            })
         } else {
-            let unrecorded = self.listed - self.recorded;
-            declared.max(unrecorded) - unrecorded
+            Ok(declared)
         }
     }
+}
+
+/// The occurrences that `reference` declares: its count without the member references that it
+/// is the factory of. `None` when the count is below the number of these references.
+fn declared_occurrences(
+    reference: &ExternalReferenceRecord,
+    members: &FamilyMembers,
+) -> Option<u64> {
+    u64::from(reference.occurrence_count).checked_sub(members.count(reference))
 }
 
 /// The ids of the occurrences that have an `AmDc` occurrence.
@@ -2194,7 +2248,10 @@ fn recorded_occurrences(data: &NativeData) -> HashSet<u32> {
         .collect()
 }
 
-fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccurrences> {
+fn joined_occurrences(
+    ir: &CadIr,
+    data: &NativeData,
+) -> Result<HashMap<u32, JoinedOccurrences>, CodecError> {
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
@@ -2207,13 +2264,17 @@ fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccur
     {
         if let Some(reference) = resolve(occurrence) {
             let counts = joined.entry(reference.reference_id).or_default();
-            counts.listed += 1;
+            counts.listed = counts.listed.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor listed occurrence count overflows")
+            })?;
             if !assembly_document || recorded.contains(&occurrence.occurrence_id) {
-                counts.recorded += 1;
+                counts.recorded = counts.recorded.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor recorded occurrence count overflows")
+                })?;
             }
         }
     }
-    joined
+    Ok(joined)
 }
 
 /// The occurrences that the references declare and no table entry joins. Each unread table
@@ -2222,48 +2283,26 @@ fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccur
 fn missing_occurrence_count(
     references: &[ExternalReferenceRecord],
     joined: &HashMap<u32, JoinedOccurrences>,
+    members: &FamilyMembers,
 ) -> Option<u64> {
     references
         .iter()
-        .filter_map(|reference| joined_to(reference, joined).missing(reference))
+        .filter_map(|reference| joined_to(reference, joined).missing(reference, members))
         .try_fold(0_u64, u64::checked_add)
 }
 
-/// The most occurrences of exempt references that can be among the unread table entries. The
-/// missing occurrences of the other references take their entries first. A reference with an
-/// `AmDc` occurrence lists as many as it declares, so its gap counts only when it fits whole into
-/// the entries that are left. For several such references this is an upper bound.
-fn exempt_unread_count(
-    references: &[ExternalReferenceRecord],
-    joined: &HashMap<u32, JoinedOccurrences>,
-    unread: u64,
-) -> u64 {
-    let free = missing_occurrence_count(references, joined)
-        .and_then(|missing| unread.checked_sub(missing))
-        .unwrap_or_default();
-    references
-        .iter()
-        .filter_map(|reference| {
-            let joined = joined_to(reference, joined);
-            (reference.sets_state_2000() && joined.recorded == 0)
-                .then(|| u64::from(reference.occurrence_count).checked_sub(joined.listed))?
-        })
-        .filter(|gap| *gap <= free)
-        .sum::<u64>()
-        .min(free)
-}
-
 /// The most unread table entries that can lack an `AmDc` occurrence and that the declared
-/// counts call for: the missing occurrences of the references with state bit `0x2000`.
+/// counts call for: the missing occurrences of the references that allow it.
 fn unrecorded_unread_count(
     references: &[ExternalReferenceRecord],
     joined: &HashMap<u32, JoinedOccurrences>,
+    members: &FamilyMembers,
     unread: u64,
 ) -> u64 {
     references
         .iter()
-        .filter(|reference| reference.sets_state_2000())
-        .filter_map(|reference| joined_to(reference, joined).missing(reference))
+        .filter(|reference| members.allow_no_record(reference))
+        .filter_map(|reference| joined_to(reference, joined).missing(reference, members))
         .sum::<u64>()
         .min(unread)
 }
@@ -2323,17 +2362,38 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
-        let joined = joined_occurrences(ir, data);
+        let joined = joined_occurrences(ir, data)?;
+        let members = FamilyMembers::of(data.ufrx.external_references());
+        // An occurrence that names no external reference is declared by none.
+        let recorded = recorded_occurrences(data);
+        let unreferenced = data
+            .ufrx
+            .occurrences()
+            .iter()
+            .filter(|occurrence| {
+                occurrence.is_document_entry() && recorded.contains(&occurrence.occurrence_id)
+            })
+            .count();
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
-            .map(|reference| joined_to(reference, &joined).declared_records(reference))
-            .sum::<u64>();
+            .map(|reference| joined_to(reference, &joined).declared_records(reference, &members))
+            .chain([Ok(cadmpeg_core::decode::u64_from_index(unreferenced))])
+            .try_fold(0_u64, |total, item| {
+                total.checked_add(item?).ok_or_else(|| {
+                    CodecError::malformed("Inventor declared occurrence count overflows")
+                })
+            })?;
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
-        if recorded + unrecorded_unread_count(references, &joined, unread) < declared
-            || recorded > declared + exempt_unread_count(references, &joined, unread)
-        {
+        let explained = recorded
+            .checked_add(unrecorded_unread_count(
+                references, &joined, &members, unread,
+            ))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor explained occurrence count overflows")
+            })?;
+        if explained < declared || recorded > declared {
             findings.push(finding(
                 Check::NativeLinks,
                 format!(
@@ -2385,6 +2445,7 @@ fn validate_assembly(
                     record_ordinals: Some(&record_ordinals),
                     // Decides only the cause of an occurrence that is left out.
                     every_record_read: false,
+                    unread_entries: data.ufrx.unread_occurrence_count(),
                 },
             )?
         };
@@ -2628,10 +2689,10 @@ pub(crate) fn fillet_option_is_admitted<'a>(
     else {
         return true;
     };
-    option.index() == 0
-        || type_at(option.index() - 1).is_none_or(|type_id| {
-            type_id == crate::pmdc::type_id_string(crate::feature::BOOLEAN_TYPE)
-        })
+    option
+        .record_ordinal()
+        .and_then(type_at)
+        .is_none_or(|type_id| type_id == crate::pmdc::type_id_string(crate::feature::BOOLEAN_TYPE))
 }
 
 fn fillet_continuity_type_error<'a>(

@@ -9,6 +9,7 @@
 //! `REPOSITORYVERSIONREFERENCE` that holds the document GUID, and places the
 //! component with a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`. Lengths are in
 //! centimetres, the API unit of Alibre.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -364,7 +365,7 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
         .iter()
         .filter_map(|id| member(part, *id))
         .collect::<Vec<_>>();
-    let unreadable_members = member_ids.len() - members.len();
+    let unreadable_members = member_ids.len().checked_sub(members.len())?;
     let mut unmapped = INCLUSION_UNMAPPED
         .iter()
         .filter(|(index, default)| {
@@ -570,9 +571,11 @@ fn deviations(
     }
     for (position, operand) in std::iter::once(first).chain(others).enumerate() {
         if operand.codes != Some(OPERAND_CODES) {
+            let label = position
+                .checked_add(1)
+                .map_or_else(|| format!("after {position}"), |n| n.to_string());
             out.push(format!(
-                "operand {} states {:?} at attributes 2 to 5",
-                position + 1,
+                "operand {label} states {:?} at attributes 2 to 5",
                 operand.codes
             ));
         }
@@ -751,7 +754,7 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
         return Some("the DESIGNASSEMBLY entity lists no datums".to_owned());
     }
     let mut seen = BTreeSet::new();
-    let mut points = 0_usize;
+    let mut points = false;
     let mut level: Vec<u32> = datums;
     for _ in 0..DATUM_DEPTH {
         let mut next = Vec::new();
@@ -768,7 +771,7 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
                     .and_then(Value::as_list)
                     .map(|list| list.iter().map(Value::as_real).collect::<Vec<_>>());
                 if let Some(coordinates) = coordinates.filter(|list| list.len() == 3) {
-                    points += 1;
+                    points = true;
                     let off = coordinates
                         .iter()
                         .any(|value| value.is_none_or(|value| value.abs() > ORIGIN_TOLERANCE));
@@ -787,7 +790,7 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
         }
         level = next;
     }
-    (points == 0).then(|| "no datum reaches a point".to_owned())
+    (!points).then(|| "no datum reaches a point".to_owned())
 }
 
 fn parameters(part: &Part21, assembly: &mut Assembly) {
@@ -975,17 +978,24 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
     assembly.default_units = default_units(part);
     assembly.datum_problem = datum_problem(part, root);
     for index in ASSEMBLY_RELATION_LISTS {
-        assembly.relation_references += root
+        let count = root
             .arg(index)
             .and_then(Value::as_list)
             .map_or(0, <[Value]>::len);
+        assembly.relation_references = assembly
+            .relation_references
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("STEP_DATA relation reference count overflows"))?;
     }
     for instance in part.instances.values() {
         if KNOWN_ENTITIES
             .binary_search(&instance.name.as_str())
             .is_err()
         {
-            *assembly.unread.entry(instance.name.clone()).or_default() += 1;
+            let count = assembly.unread.entry(instance.name.clone()).or_default();
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP_DATA unread entity count overflows"))?;
         }
     }
     Ok(assembly)

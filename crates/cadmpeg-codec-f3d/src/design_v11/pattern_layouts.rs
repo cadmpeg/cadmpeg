@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -563,19 +563,39 @@ fn axis_input(
     source: &mut Source<'_>,
 ) -> ConstructionInput {
     let record = stored.selection_record_index;
-    let named = stored
-        .axis_entity
-        .as_ref()
-        .and_then(|entity| source.read.axis_entity(source.scope, entity));
+    let linear = source.read.tolerances.linear.get();
+    let agree = |own: &AxisValue, line: &AxisValue| {
+        same_axis_line_within(
+            (own.origin.get(), own.direction),
+            (line.origin.get(), line.direction),
+            linear,
+        )
+    };
+    let named = stored.axis_entity.as_ref().and_then(|entity| {
+        source
+            .read
+            .axis_entity(source.scope, entity, source.component)
+    });
     let (pick, own, by_identity) = match named {
-        Some((target, own)) => {
-            let origin_axis = principal_axis(&target);
-            let by_identity = origin_axis.is_none();
-            (
-                read::named(target, record),
-                own.or(origin_axis),
-                by_identity,
-            )
+        Some(named) => {
+            let agrees = |own: &AxisValue| line.is_some_and(|line| agree(own, line));
+            let present = named.present_line();
+            let moved = !present.is_some_and(agrees) && named.line.as_ref().is_some_and(agrees);
+            let own = if moved {
+                named.line.as_ref()
+            } else {
+                present.or(named.line.as_ref())
+            }
+            .cloned();
+            let assumed = match named.holder {
+                read::AxisHolder::Unread => Some("the component of the pattern is assumed to hold the selected entity of the axis (DR-338)"),
+                _ => moved.then_some("the component that holds the selected entity of the axis is assumed to have stood in the component of the pattern without a displacement when the pattern was made (DR-338)"),
+            };
+            if let Some(assumed) = assumed {
+                source.assume(F3dLossCode::FeaturePatternAxisComponentAssumed, assumed);
+            }
+            let by_identity = !named.own_origin;
+            (named.pick(record), own, by_identity)
         }
         None => {
             let pick = source.read.pick(source.scope, record);
@@ -591,16 +611,11 @@ fn axis_input(
             (pick, own, false)
         }
     };
-    let linear = source.read.tolerances.linear.get();
-    let along = |axis: &AxisValue| (axis.origin.get(), axis.direction);
-    let lines = own
-        .as_ref()
-        .zip(line)
-        .map(|(own, line)| (along(own), along(line)));
-    let agrees = lines.map(|(own, line)| same_axis_line_within(own, line, linear));
+    let lines = own.as_ref().zip(line);
+    let agrees = lines.map(|(own, line)| agree(own, line));
     let reversed = lines
         .filter(|_| agrees == Some(true) && relation.is_some())
-        .map(|(own, line)| own.1.as_raw().dot(*line.1.as_raw()) < 0.0);
+        .map(|(own, line)| own.direction.as_raw().dot(*line.direction.as_raw()) < 0.0);
     let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {
@@ -627,22 +642,6 @@ fn axis_input(
             relation.map(|relation| (Subject::Whole, relation)),
         )
     }
-}
-
-fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
-    let PickTarget::Principal { entity, .. } = target else {
-        return None;
-    };
-    let direction = match entity {
-        PrincipalEntity::XAxis => UnitVector3::X_AXIS,
-        PrincipalEntity::YAxis => UnitVector3::Y_AXIS,
-        PrincipalEntity::ZAxis => UnitVector3::Z_AXIS,
-        _ => return None,
-    };
-    Some(AxisValue {
-        origin: FinitePoint3::ZERO,
-        direction,
-    })
 }
 
 fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
@@ -1074,7 +1073,7 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
+pub(super) fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
     };
@@ -1133,7 +1132,9 @@ pub(super) fn path(
     let start_fraction = stored
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
-    let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    let alone = quantity == Some(1);
+    let displaced =
+        !alone && start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
         .and_then(|stored| stored.first_distance.as_ref())
@@ -1201,6 +1202,13 @@ pub(super) fn path(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:path_flipped"),
             NativeOption::Bool(Dimension::Literal(flipped)),
+        );
+    }
+    if let Some(fraction) = start_fraction.filter(|fraction| alone && *fraction != FiniteReal::ZERO)
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_start_fraction"),
+            NativeOption::Real(Dimension::Literal(fraction)),
         );
     }
     let sides = if symmetric == Some(true) {

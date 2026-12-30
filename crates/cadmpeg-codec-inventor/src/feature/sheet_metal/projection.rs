@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Separate attached-plate and bend history operations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
@@ -11,7 +12,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{
     flange::Flange,
-    operands::{self, JOINED_EDGE_SLOT, SELECTION_LIST_SLOT},
+    operands,
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
@@ -25,12 +26,11 @@ use crate::feature::operation::{
 use crate::feature::result::FeatureResult;
 use crate::feature::{
     body_result, feature_result, length_reference, resolve_property, FeatureInventory, HistoryItem,
-    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex,
+    PmDcFeature, PmDcFeatureProperty, ProjectionIndex,
 };
 use crate::label::PmDcFeatureLabel;
 use crate::record_identity::records_by_id;
-use crate::sketch::read::SketchAxes;
+use crate::sketch::read::PlaneFrame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Members {
@@ -117,45 +117,29 @@ pub(crate) fn style<'a>(styles: &'a [Style], token: &str) -> Option<&'a Style> {
     candidates.next().is_none().then_some(first)
 }
 
-fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
-    source
-        .properties
-        .references()
-        .get(slot)
-        .is_some_and(|reference| reference.index() == 0)
-}
-
 fn attachment_collections<'a>(
     source: &PmDcFeature,
     index: &'a ProjectionIndex<'a>,
 ) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
     let token = source.identity.segment_token.as_str();
-    if slot_is_null(source, SELECTION_LIST_SLOT) {
-        return match (
-            operands::PlateForm::of(source),
-            slot_is_null(source, JOINED_EDGE_SLOT),
-        ) {
-            (Some(_), true) => Err(PlateRefusal::AttachmentNotStored),
-            (Some(operands::PlateForm::Collection), false) => {
-                let collection = crate::feature::slot_property(source, JOINED_EDGE_SLOT, index)
-                    .refuse(PlateRefusal::SelectionList)?;
-                match &collection.kind {
-                    PmDcFeaturePropertyKind::References {
-                        family: PmDcFeatureReferenceFamily::EdgeCollection,
-                        items,
-                    } if items.references().len() == 1 => Ok((collection, vec![collection])),
-                    _ => Err(PlateRefusal::SelectionList),
-                }
-            }
-            _ => Err(PlateRefusal::SelectionList),
-        };
-    }
-    let selection = crate::feature::slot_property(source, SELECTION_LIST_SLOT, index)
-        .refuse(PlateRefusal::SelectionList)?;
-    let collections = operands::attachment_list(selection, |reference| {
+    let (selection, collections) = operands::attachment_collections(source, |reference| {
         resolve_property(token, reference.index(), index)
-    })
-    .refuse(PlateRefusal::SelectionList)?;
+    })?;
+    if source
+        .properties
+        .references()
+        .get(operands::SELECTION_LIST_SLOT)
+        .is_some_and(|r| r.index() == 0)
+    {
+        let single_joined = matches!(
+            &selection.kind,
+            crate::feature::PmDcFeaturePropertyKind::References { items, .. }
+                if items.references().len() == 1
+        );
+        if !single_joined {
+            return Err(PlateRefusal::SelectionList);
+        }
+    }
     Ok((selection, collections))
 }
 
@@ -193,9 +177,11 @@ fn historical_attachment(
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let selected = historical::selection_sources(collection, |reference| {
-            resolve_property(token, reference.index(), index)
-        })?;
+        let selected = historical::sources(
+            collection,
+            |reference| resolve_property(token, reference.index(), index),
+            historical::EmptyItems::Reject,
+        )?;
         for (item, source) in selected {
             let selected =
                 EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;
@@ -271,7 +257,7 @@ fn attachment_geometry(
     inputs.iter().all(|input| {
         let key = (token.to_owned(), *input);
         match attachment {
-            EdgeRead::Generated { .. } => true,
+            EdgeRead::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
             EdgeRead::Historical { .. } => {
                 inventory.edge_inputs.historical.contains_key(&key)
                     || inventory.edge_inputs.geometry.contains_key(&key)
@@ -429,8 +415,11 @@ fn partial_plate_profile(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> O
             .get(source_sketch.id().as_str())
             .and_then(|id| index.sketches_by_id.get(id.as_str()))
             .and_then(|sketch| {
-                link.and_then(|link| index.profiles.material(token, ordinal, sketch, &[link]))
-                    .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
+                link.and_then(|link| {
+                    let mode = crate::feature::profile::ProfileMode::Material;
+                    index.profiles.select(token, ordinal, sketch, &[link], mode)
+                })
+                .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
             })
             .unwrap_or_else(|| ProfileRead::Native(source_sketch.id())),
     )
@@ -550,7 +539,7 @@ pub(in crate::feature) fn project_bend_with_unread_line(
 
 fn plate_values(
     source: &PmDcFeature,
-    axes: &SketchAxes,
+    axes: &PlaneFrame,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<operands::PlateOperands, PlateRefusal> {
@@ -567,10 +556,8 @@ fn plate_values(
                 .as_ref()?
                 .unit()
         },
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.normal.as_raw())
-            .refuse(PlateRefusal::Profile)?,
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.u_axis.as_raw())
-            .refuse(PlateRefusal::Profile)?,
+        axes.normal,
+        axes.u_axis,
     )
 }
 
@@ -614,7 +601,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
         .filter(|item| item.neutral && item.result.is_some())
         .map(|item| (item.node.id.as_str().to_owned(), item.node.ordinal))
         .collect();
-    let mut rejected = 0;
+    let mut rejected = 0_usize;
     for item in projected {
         let Some(Operation::AttachedPlate { attachment, .. }) = item.operation(operations) else {
             continue;
@@ -656,13 +643,16 @@ pub(in crate::feature) fn reject_unresolved_inputs(
         if complete {
             continue;
         }
-        refusals.record(
+        record_refusal(
+            refusals,
             item.operation(operations),
             &item.node,
             PlateRefusal::InputProducer,
         );
         retain_native(ctx, item, operations, &sources)?;
-        rejected += 1;
+        rejected = rejected
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor plate rejection count overflow"))?;
     }
     Ok(rejected)
 }
@@ -711,67 +701,61 @@ fn historical_producers(
     Ok(Some(features))
 }
 
-#[derive(Debug, Default)]
-pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
+pub(in crate::feature) type Refusals = super::refusal::Refusals<PlateRefusal>;
 
-impl Refusals {
-    pub(in crate::feature) fn contains(&self, source: &str) -> bool {
-        self.0.contains_key(source)
+fn record_refusal(
+    refusals: &mut Refusals,
+    operation: Option<&Operation>,
+    node: &Node,
+    refusal: PlateRefusal,
+) {
+    if let Some(Operation::AttachedPlate { .. }) = operation {
+        refusals.insert(node.record.clone(), refusal);
     }
+}
 
-    pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
-        self.0.entry(source).or_insert(refusal);
-    }
-
-    fn record(&mut self, operation: Option<&Operation>, node: &Node, refusal: PlateRefusal) {
-        if let Some(Operation::AttachedPlate { .. }) = operation {
-            self.insert(node.record.clone(), refusal);
-        }
-    }
-
-    pub(in crate::feature) fn losses(
-        &self,
-        nodes: crate::feature::node::Nodes<'_>,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        nodes
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let refusal = self.0.get(node.record.as_str())?;
-                if matches!(
-                    node.operation(nodes.operations),
-                    Some(Operation::WallWithUnreadAttachment { .. })
-                ) {
-                    return Some(
-                        crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
-                            format!(
-                                "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
-                                node.id,
-                                refusal.detail()
-                            ),
+pub(in crate::feature) fn losses(
+    refusals: &Refusals,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    nodes
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let refusal = refusals.get(node.record.as_str())?;
+            if matches!(
+                node.operation(nodes.operations),
+                Some(Operation::WallWithUnreadAttachment { .. })
+            ) {
+                return Some(
+                    crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
+                        format!(
+                            "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
+                            node.id,
+                            refusal.detail()
                         ),
-                    );
-                }
-                node.native(nodes.operations)?;
-                if *refusal == PlateRefusal::AttachmentNotStored {
-                    return Some(
-                        crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
-                            .note(format!(
-                                "Retained {} as native: the plate stores no attachment selection.",
-                                node.id
-                            )),
-                    );
-                }
-                Some(
-                    crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
-                        "Retained {} as native: the first refused attached-plate check is {}.",
-                        node.id,
-                        refusal.detail()
-                    )),
-                )
-            })
-            .collect()
-    }
+                    ),
+                );
+            }
+            node.native(nodes.operations)?;
+            if *refusal == PlateRefusal::AttachmentNotStored {
+                return Some(
+                    crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
+                        .note(format!(
+                            "Retained {} as native: the plate stores no attachment selection.",
+                            node.id
+                        )),
+                );
+            }
+            Some(
+                crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
+                    "Retained {} as native: the first refused attached-plate check is {}.",
+                    node.id,
+                    refusal.detail()
+                )),
+            )
+        })
+        .collect()
 }
 
 fn generator_index(
@@ -846,7 +830,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
             bends.insert(bend.clone());
         }
     }
-    let mut rejected = 0;
+    let mut rejected = 0_usize;
     for item in projected {
         let complete = match item.operation(operations) {
             Some(Operation::AttachedPlate { .. }) => plates.contains(&item.node.id),
@@ -854,13 +838,16 @@ pub(in crate::feature) fn reject_incomplete_pairs(
             _ => continue,
         };
         if !complete {
-            refusals.record(
+            record_refusal(
+                refusals,
                 item.operation(operations),
                 &item.node,
                 PlateRefusal::BendPair,
             );
             retain_native(ctx, item, operations, &sources)?;
-            rejected += 1;
+            rejected = rejected.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor bend-pair rejection count overflow")
+            })?;
         }
     }
     Ok(rejected)
@@ -917,7 +904,7 @@ pub(in crate::feature) fn project_bends(
             .or_default()
             .push(at);
     }
-    let mut added = 0;
+    let mut added = 0_usize;
     for ((token, bend), plate) in pairs {
         let Some(plate) = plate else {
             continue;
@@ -993,7 +980,9 @@ pub(in crate::feature) fn project_bends(
         operations.insert(bend_source.id(), operation);
         item.result = Some(result);
         item.neutral = true;
-        added += 1;
+        added = added
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor bend feature count overflow"))?;
     }
     Ok(added)
 }

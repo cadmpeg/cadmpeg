@@ -33,11 +33,12 @@ impl ShiftedBinary64 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
-        let atom = Self::try_from(raw)?;
-        if value != atom.value().get() {
-            return Err("scalars must match raw_scalars");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::try_from(raw).ok(),
+            |a| a.value().get() == value,
+            "raw_scalars must contain shifted binary64 markers",
+            "scalars must match raw_scalars",
+        )
     }
 }
 
@@ -89,11 +90,12 @@ impl Eq for ShiftedBinary32 {}
 
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
-        let scalar = Self::read(&raw).ok_or("raw_values must contain shifted binary32 atoms")?;
-        if scalar.value().get() != value {
-            return Err("values must match raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(&raw),
+            |s| s.value().get() == value,
+            "raw_values must contain shifted binary32 atoms",
+            "values must match raw_values atoms",
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
@@ -124,11 +126,12 @@ pub(crate) enum ShiftedScalar {
 
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
-        let scalar = Self::read(raw).ok_or("raw_values must contain shifted scalar atoms")?;
-        if scalar.raw().len() != raw.len() || scalar.value().get() != value {
-            return Err("values must match exact raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(raw),
+            |s| s.raw().len() == raw.len() && s.value().get() == value,
+            "raw_values must contain shifted scalar atoms",
+            "values must match exact raw_values atoms",
+        )
     }
 
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {

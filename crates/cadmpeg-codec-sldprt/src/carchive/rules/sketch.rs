@@ -1405,7 +1405,10 @@ fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<u
                 .is_some_and(|index| !reader.known.contains_key(&index));
             if !unknown && !isdim(reader, reader.p)? {
                 if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    walked.rows.push(core(reader, gi)?);
+                    walked.rows.push(WalkedRow {
+                        place: Some((gi, usize::from(i))),
+                        ..core(reader, gi)?
+                    });
                     ndims += 1;
                     continue;
                 }
@@ -1631,8 +1634,10 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_bytes(&[0, 0], "polygon u16 0")?;
     let form = WalkedForm::Polygon {
         ordinal,
+        sides: instances,
         circle,
         center,
+        at,
     };
     let count = None;
     Ok((gi, Rel::Group(WalkedEntry { id, count, form })))
@@ -1881,10 +1886,11 @@ fn offset_dimension(dimension: &Ptr) -> Option<WalkedOffset> {
     })
 }
 
-/// What the curve record `read` states.
-fn curve_kind(read: &V) -> WalkedRecordKind {
+/// What the curve record `read` states. An arc of a spatial sketch names a fourth point, in the
+/// place where a planar ellipse names one.
+fn curve_kind(read: &V, spatial: bool) -> WalkedRecordKind {
     let holds = |key: &str| !matches!(read.get(key), V::None);
-    if holds("arc") {
+    if holds("arc") || spatial && holds("ell") {
         WalkedRecordKind::Arc
     } else if holds("ell") {
         WalkedRecordKind::Ellipse
@@ -1903,6 +1909,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     reader.st.sk.set_pgmdone(false);
     let worded = worded_sketch_head(reader);
     let (big_n, big_k) = sketch_head(reader)?;
+    let spatial = reader.stands_in("mo3DProfileFeature_c");
     let mut walked = WalkedSketch {
         origin: reader.stands_in("moOriginProfileFeature_c"),
         at: reader.object_start(),
@@ -1927,7 +1934,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 WalkedRecordKind::Point
             } else {
                 let read = line(reader)?;
-                let kind = curve_kind(&read);
+                let kind = curve_kind(&read, spatial);
                 lines.push(read);
                 kind
             };
@@ -2342,6 +2349,9 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
 const RELATION_WORDS_REACH: usize = 160;
 const RELATION_WORD_BYTES: usize = 8;
 
+/// The i32 `-1` and the u32 `0` that can stand before the i32 `-12345` run of a dimension handle.
+const RELATION_WORDS_END: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+
 fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     if !reader
         .open
@@ -2352,6 +2362,8 @@ fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     }
     let run = reader.find(&M12345[..8], reader.p, reader.p + RELATION_WORDS_REACH)?;
     let words = reader.slice(reader.p, run - reader.p);
+    // The words can end with i32 `-1` and u32 `0`.
+    let words = words.strip_suffix(&RELATION_WORDS_END).unwrap_or(words);
     let set = words.iter().filter(|&&byte| byte != 0).count();
     (set <= RELATION_WORD_BYTES
         && !words.windows(2).any(|pair| pair == [0xff, 0xff])
@@ -5971,7 +5983,7 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     }
     let trailers = r.st.sk.body_list();
     r.st.sk.set_body_list(false);
-    let mut out = r.object_list_storage(n)?;
+    let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
     let fillet = r.starts_fillet_list();
     let shell = fillet && r.list_owner() == Some("moShell_c");
     let mut after_face = false;
@@ -7039,10 +7051,10 @@ fn temp_axis_values_at(r: &Reader<'_>, at: usize) -> bool {
     else {
         return false;
     };
-    let length = values[4..].iter().map(|v| v * v).sum::<f64>();
+    let values = [0, 1, 2, 3, 4, 5, 6].map(|i| values[i]);
     let end = at + 8 * TEMP_AXIS_VALUES;
     values.iter().all(|v| v.is_finite())
-        && (length - 1.0).abs() < UNIT_VECTOR_TOLERANCE
+        && crate::axis_tail::unit_direction_values([values[4], values[5], values[6]]).is_some()
         && r.zeros(end, TEMP_AXIS_NAME_ZEROS_BEFORE_15000)
         && r.eq(end + TEMP_AXIS_NAME_ZEROS_BEFORE_15000, &STRING_MARKER)
 }
@@ -7225,10 +7237,16 @@ pub(crate) fn extline(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn onecontour(r: &mut Reader<'_>) -> Res<V> {
     let n = u32::from(r.u16()?);
-    let mut out = r.object_list_storage(n)?;
+    let at = r.object_start();
+    let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
+    let mut curves = Vec::new();
     for item in &mut out {
+        let [from, _] = r.hop_marks();
         *item = V::from(r.ptr(None)?);
+        curves.extend(r.contour_curve(from));
     }
+    let contour = crate::carchive::reader::WalkedContour { at, curves };
+    r.region_contours.push(contour);
     Ok(V::List(out))
 }
 
@@ -7625,6 +7643,7 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let sid = r.u32()?;
     let blk = r.p;
+    r.slots.push(blk);
     let len = SLOT_BLOCKS
         .into_iter()
         .find(|&len| r.tagged_class_at(blk + len).is_some())
@@ -8342,11 +8361,10 @@ const TEXT_PATH_LINE_BLOCK: usize = 6 * 8 + TEXT_PATH_LINE_ZEROS;
 const TEXT_PATH_BODY_REACH: usize = 512;
 
 fn body_header_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    if at + 10 > r.len() || r.byte(at)? != 0 || r.byte(at + 5)? != 0 {
+    if at + 10 > r.len() || r.pu32(at + 1)? <= 5 {
         return Ok(false);
     }
-    let size = r.pu32(at + 1)?;
-    Ok(size > 5 && r.pu32(at + 6)? == size - 5)
+    super::feature::isblob(r, at)
 }
 
 const CHAR_FORMAT_FLAG_MAX: u32 = 2;
@@ -8689,28 +8707,13 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     Ok(block)
 }
 
-const UNIT_DIRECTION_TOLERANCE: f64 = 1e-9;
-
-/// Whether eight zero bytes, seven finite f64 whose last three are a unit
-/// direction, and a zero byte follow at the read position.
+/// Whether eight zero bytes, seven finite f64 whose first is positive and last
+/// three are a unit direction, and a zero byte follow at the read position.
 fn axis_tail_follows(r: &Reader<'_>) -> bool {
     let values = r.p + 8;
-    if !r.zeros(r.p, 8) || r.zeros(values, 8) || !matches!(r.byte(values + 56), Ok(0)) {
-        return false;
-    }
-    let mut square = 0.0;
-    for index in 0..7 {
-        let Ok(value) = r.pf64(values + 8 * index) else {
-            return false;
-        };
-        if !value.is_finite() {
-            return false;
-        }
-        if index >= 4 {
-            square += value * value;
-        }
-    }
-    (square - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE
+    r.zeros(r.p, 8)
+        && matches!(r.byte(values + 56), Ok(0))
+        && crate::axis_tail::AxisTail::at(r.slice(values, 56), 0).is_some()
 }
 
 /// The zero bytes after the version of a reference axis handle block with

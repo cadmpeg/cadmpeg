@@ -97,3 +97,27 @@ fn two_matching_insert_references_return_ambiguous() {
         super::super::InsertReferenceMatch::Ambiguous(_)
     ));
 }
+
+#[test]
+fn the_key_of_an_attributed_carrier_keeps_its_place_and_that_of_a_compact_one_yields() {
+    use crate::test_support::component_insert_frames::Form;
+    let attributed =
+        crate::test_support::legacy_attributed_external_placement(ROLE, true, Some(TRANSFORM));
+    let read_as_404 = Form {
+        tail: 78,
+        ..SHIFTED_MATRIX
+    };
+    for (carrier, relation_length, form, frame_length, yields) in [
+        (attributed, 58, read_as_404, 394, false),
+        (compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX, 403, true),
+    ] {
+        let (bytes, scope, _) = fixture(&carrier, relation_length, form);
+        let (construction, entry) = tail_form(&bytes, &scope).expect("tail form");
+        assert_eq!(entry.frame_length, frame_length);
+        assert_eq!(
+            construction.occurrence_key.unwrap().value.as_str(),
+            "66666666-7777-8888-9999-aaaaaaaaaaaa"
+        );
+        assert_eq!(construction.key_yields, yields);
+    }
+}

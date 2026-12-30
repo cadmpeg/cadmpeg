@@ -1229,6 +1229,42 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
+fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
+    for feature in &ir.design.features {
+        let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
+            continue;
+        };
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:inferred-result-objects"
+            ))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyAssumed.note(format!(
+                "assembly mirror {} infers the reversal of a result from the seed and result placements, because its external reference does not read",
+                feature.id,
+            )));
+        }
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:unstated-pivot-result-objects"
+            ))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-seed-objects"))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-result-objects"))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note(format!(
+                "assembly mirror {} leaves a reversal pivot, linked seed identifiers or unread results native",
+                feature.id,
+            )));
+        }
+    }
+}
+
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1460,6 +1496,7 @@ pub(crate) fn project<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let (cluster, types) = psm;
+    charge_assembly_copy_reading(ir, losses);
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
             "{} type declaration(s) store a finite relation word; the class relationship it \
@@ -1488,10 +1525,11 @@ pub(crate) fn project<'a>(
                      read as empty and its direct-edit feature is not stated",
                 ));
             }
-            for object in &sections.repeated {
+            if let Some(first) = sections.repeated.first() {
                 losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the feature navigator lists object {object:#x} again; the first entry is \
-                     kept"
+                    "the feature navigator repeats {} entry or entries, the first of object \
+                     {first:#x}; the first entry of each object is kept",
+                    sections.repeated.len()
                 )));
             }
             if let Some(tail) = unread_tail {

@@ -8,21 +8,22 @@
 //! writes each value in the neutral-binary encoding, so that one node reader
 //! serves every form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
-use super::{base, base_plan, node_type, read_edit_program, DataType, SchemaPlan};
+use super::{base_plan, node_type, read_edit_program, DataType, SchemaPlan, SchemaSource};
 use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
 
 const EMBEDDED_TOKEN_COMPONENTS: usize = 4;
-
-const BASE_LIST_COUNT: u8 = 0xff;
 
 /// Where and why a stored transmit stream stopped before its terminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,12 +271,17 @@ impl<'s, S: Encoding> Walk<'s, S> {
         Ok(start)
     }
 
-    fn short_string(&mut self) -> Result<(), TransmitStopReason> {
+    fn short_string(&mut self) -> Result<String, TransmitStopReason> {
         let length = self.source.string_length(StringKind::Short)?;
         self.out
             .push(u8::try_from(length).map_err(|_| TransmitStopReason::InvalidDefinition)?);
+        let start = self.out.len();
         self.source
-            .string_bytes(index_from_u32(length), &mut self.out)
+            .string_bytes(index_from_u32(length), &mut self.out)?;
+        let bytes = self.out.get(start..).unwrap_or_default();
+        let text = std::str::from_utf8(bytes).map_err(|_| TransmitStopReason::InvalidDefinition)?;
+        PrintableString::new(text).map_err(|_| TransmitStopReason::InvalidDefinition)?;
+        Ok(text.to_owned())
     }
 
     fn header(&mut self) -> Result<Result<(Header, u32), TransmitStopReason>, TransmitStopReason> {
@@ -373,11 +379,13 @@ impl<'s, S: Encoding> Walk<'s, S> {
     fn first_use(&mut self, header: &Header, kind: u16) -> Result<SchemaPlan, NodeFault> {
         let plan = if header.embedded {
             let count = self.byte()?;
-            let start = self.out.len();
-            self.declaration(base::fields(header.version, kind).is_some(), count)?;
-            let mut view = View::over_retained(self.out.get(start..).unwrap_or_default());
-            read_edit_program(&mut view, header.version, kind, count)?
-                .map(|program| program.plan().clone())
+            let plan = read_edit_program(self, header.version, kind, count)?;
+            if plan.as_ref().is_some_and(|plan| plan.custom_name.is_some()) {
+                self.new_types = self.new_types.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("Parasolid custom type count overflow".into())
+                })?;
+            }
+            plan
         } else {
             base_plan(
                 header.version,
@@ -387,41 +395,30 @@ impl<'s, S: Encoding> Walk<'s, S> {
         };
         plan.ok_or_else(|| TransmitStopReason::InvalidDefinition.into())
     }
+}
 
-    fn declaration(&mut self, in_base: bool, count: u8) -> Result<(), TransmitStopReason> {
-        if count == BASE_LIST_COUNT {
-            return Ok(());
-        }
-        if in_base {
-            loop {
-                match self.character()? {
-                    b'Z' => return Ok(()),
-                    b'C' | b'D' => {}
-                    b'I' | b'A' => self.descriptor()?,
-                    _ => return Err(TransmitStopReason::InvalidDefinition),
-                }
-            }
-        }
-        self.new_types += 1;
-        self.short_string()?;
-        self.short_string()?;
-        for _ in 0..count {
-            self.descriptor()?;
-        }
-        Ok(())
+impl<S: Encoding> SchemaSource for Walk<'_, S> {
+    type Error = TransmitStopReason;
+
+    fn opcode(&mut self) -> Result<Option<u8>, Self::Error> {
+        self.character().map(Some)
     }
 
-    fn descriptor(&mut self) -> Result<(), TransmitStopReason> {
-        self.short_string()?;
-        let class = self.short()?;
-        let extent = self.index()?;
-        if class == 0 {
-            self.short_string()?;
-        }
-        if extent == 1 {
-            let flag = self.source.transmit_flag()?;
-            self.out.push(flag);
-        }
-        Ok(())
+    fn short_string(&mut self) -> Result<Option<String>, Self::Error> {
+        self.short_string().map(Some)
+    }
+
+    fn short(&mut self) -> Result<Option<u16>, Self::Error> {
+        self.short().map(Some)
+    }
+
+    fn index(&mut self) -> Result<Option<u32>, Self::Error> {
+        self.index().map(Some)
+    }
+
+    fn transmit_flag(&mut self) -> Result<Option<u8>, Self::Error> {
+        let flag = self.source.transmit_flag()?;
+        self.out.push(flag);
+        Ok(Some(flag))
     }
 }

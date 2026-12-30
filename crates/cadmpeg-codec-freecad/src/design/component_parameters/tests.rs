@@ -302,3 +302,34 @@ fn linked_object_labels_referenced_by_formulas_project_as_scope_parameters() {
     assert_eq!(dropped.len(), 1, "{dropped:?}");
     assert!(dropped[0].contains("#Sheet:cell:A3"), "{dropped:?}");
 }
+
+#[test]
+fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use std::collections::BTreeMap;
+    let property = PropertyRecord {
+        id: "fcstd:native:property#VarSet:Length".to_owned(),
+        owner: "fcstd:native:object#VarSet".to_owned(),
+        name: "Length".to_owned(),
+        type_name: "App::PropertyLength".to_owned(),
+        family: PropertyFamily::Unknown,
+        status: None,
+        body: PropertyBody::Persisted {
+            dynamic: None,
+            values: vec![ValueRecord {
+                tag: "Float".to_owned(),
+                order: 0,
+                attributes: BTreeMap::from([("value".to_owned(), "42.5".to_owned())]),
+                text: None,
+                raw_xml: String::new(),
+            }],
+            links: Vec::new(),
+            side_entries: Vec::new(),
+        },
+        order: 0,
+        xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
+    };
+    let (value, text) = super::dynamic_component(&property).expect("pre-parsed value");
+    assert_eq!(text, "42.5");
+    assert!(matches!(value, crate::design::stored::StoredValue::Length(l) if l.get() == 42.5));
+}

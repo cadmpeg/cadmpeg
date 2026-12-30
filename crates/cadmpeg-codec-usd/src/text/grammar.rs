@@ -5,6 +5,8 @@
 //! the separator rules, which consume their own padding. Padding classes
 //! follow §2.1: inline, single-line, and multiline.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::hex_value;
 use cadmpeg_core::CodecError;
@@ -107,26 +109,37 @@ fn scan_quoted_end(text: &str, start: usize, triple: bool) -> Result<usize, &'st
     let bytes = text.as_bytes();
     let quote = *bytes.get(start).ok_or("a closing quote")?;
     let width = if triple { 3 } else { 1 };
-    let mut pos = start + width;
+    let mut pos = start.checked_add(width).ok_or("a closing quote")?;
     while let Some(&byte) = bytes.get(pos) {
         if byte == b'\\' {
-            pos += if matches!(bytes.get(pos + 1), Some(b'\\'))
-                || bytes.get(pos + 1) == Some(&quote)
+            let next = pos.checked_add(1).ok_or("a closing quote")?;
+            let step = if matches!(bytes.get(next), Some(b'\\')) || bytes.get(next) == Some(&quote)
             {
                 2
             } else {
                 1
             };
+            pos = pos.checked_add(step).ok_or("a closing quote")?;
         } else if byte == quote {
-            if !triple || (bytes.get(pos + 1) == Some(&quote) && bytes.get(pos + 2) == Some(&quote))
-            {
+            let close = if triple {
+                let first = pos.checked_add(1).and_then(|at| bytes.get(at));
+                let second = pos.checked_add(2).and_then(|at| bytes.get(at));
+                first == Some(&quote) && second == Some(&quote)
+            } else {
+                true
+            };
+            if close {
                 return Ok(pos);
             }
-            pos += 1;
+            pos = pos.checked_add(1).ok_or("a closing quote")?;
         } else if !triple && matches!(byte, b'\n' | b'\r') {
             return Err("a closing quote on the same line");
         } else {
-            pos += text[pos..].chars().next().map_or(1, char::len_utf8);
+            let step = text
+                .get(pos..)
+                .and_then(|tail| tail.chars().next())
+                .map_or(1, char::len_utf8);
+            pos = pos.checked_add(step).ok_or("a closing quote")?;
         }
     }
     Err("a closing quote")
@@ -137,29 +150,54 @@ fn scan_quoted_end(text: &str, start: usize, triple: bool) -> Result<usize, &'st
 fn scan_asset_end(text: &str, start: usize) -> Result<(usize, usize), &'static str> {
     let rest = text.get(start..).ok_or("an asset path")?;
     if let Some(after) = rest.strip_prefix("@@@") {
-        let mut pos = 0;
+        let mut pos = 0_usize;
         while let Some(tail) = after.get(pos..) {
             if tail.starts_with("\\@@@") {
-                pos += 4;
+                pos = pos.checked_add(4).ok_or("`@@@` to close the asset path")?;
             } else if tail.starts_with("@@@") {
                 let run = tail.bytes().take_while(|byte| *byte == b'@').count();
-                let kept = run.min(5) - 3;
-                return Ok((start + 3 + pos + kept, start + 3 + pos + kept + 3));
+                let kept = run
+                    .min(5)
+                    .checked_sub(3)
+                    .ok_or("`@@@` to close the asset path")?;
+                let end = start
+                    .checked_add(3)
+                    .and_then(|base| base.checked_add(pos))
+                    .and_then(|base| base.checked_add(kept))
+                    .ok_or("`@@@` to close the asset path")?;
+                let next = end.checked_add(3).ok_or("`@@@` to close the asset path")?;
+                return Ok((end, next));
             } else if tail.starts_with(['\n', '\r']) {
                 return Err("`@@@` on the same line");
             } else {
-                pos += tail.chars().next().map_or(1, char::len_utf8);
+                let step = tail.chars().next().map_or(1, char::len_utf8);
+                pos = pos
+                    .checked_add(step)
+                    .ok_or("`@@@` to close the asset path")?;
             }
         }
         return Err("`@@@` to close the asset path");
     }
     let after = rest.strip_prefix('@').ok_or("an asset path")?;
-    let mut pos = 0;
+    let mut pos = 0_usize;
     while let Some(byte) = after.as_bytes().get(pos) {
         match byte {
-            b'@' => return Ok((start + 1 + pos, start + 1 + pos + 1)),
+            b'@' => {
+                let end = start
+                    .checked_add(1)
+                    .and_then(|base| base.checked_add(pos))
+                    .ok_or("`@` to close the asset path")?;
+                let next = end.checked_add(1).ok_or("`@` to close the asset path")?;
+                return Ok((end, next));
+            }
             b'\n' | b'\r' => return Err("`@` to close the asset path"),
-            _ => pos += after[pos..].chars().next().map_or(1, char::len_utf8),
+            _ => {
+                let step = after
+                    .get(pos..)
+                    .and_then(|tail| tail.chars().next())
+                    .map_or(1, char::len_utf8);
+                pos = pos.checked_add(step).ok_or("`@` to close the asset path")?;
+            }
         }
     }
     Err("`@` to close the asset path")
@@ -174,9 +212,9 @@ pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
     }
     let rest = rest.trim_start();
     let quote_offset = rest.find('"')?;
-    let kind = rest[..quote_offset].trim();
+    let kind = rest.get(..quote_offset)?.trim();
     let end = scan_quoted_end(rest, quote_offset, false).ok()?;
-    Some((kind, &rest[quote_offset + 1..end]))
+    Some((kind, rest.get(quote_offset.checked_add(1)?..end)?))
 }
 
 /// Returns every absolute `<path>` target outside quoted strings and asset
@@ -184,29 +222,61 @@ pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
 pub(crate) fn scan_path_targets(line: &str) -> Vec<&str> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
-    let mut pos = 0;
+    let mut pos = 0_usize;
     while let Some(&byte) = bytes.get(pos) {
         match byte {
             b'"' | b'\'' => {
-                let triple = bytes.get(pos + 1) == Some(&byte) && bytes.get(pos + 2) == Some(&byte);
+                let first = pos.checked_add(1).and_then(|at| bytes.get(at));
+                let second = pos.checked_add(2).and_then(|at| bytes.get(at));
+                let triple = first == Some(&byte) && second == Some(&byte);
                 let width = if triple { 3 } else { 1 };
-                pos = scan_quoted_end(line, pos, triple).map_or(line.len(), |end| end + width);
+                let Some(next) = scan_quoted_end(line, pos, triple)
+                    .ok()
+                    .and_then(|end| end.checked_add(width))
+                else {
+                    break;
+                };
+                pos = next;
             }
             b'@' => {
-                pos = scan_asset_end(line, pos).map_or(pos + 1, |(_, next)| next);
+                let next = match scan_asset_end(line, pos) {
+                    Ok((_, next)) => Some(next),
+                    Err(_) => pos.checked_add(1),
+                };
+                let Some(next) = next else {
+                    break;
+                };
+                pos = next;
             }
             b'<' => {
-                if let Some(length) = line[pos + 1..].find('>') {
-                    let target = &line[pos + 1..pos + 1 + length];
+                let Some(body_start) = pos.checked_add(1) else {
+                    break;
+                };
+                let Some(rest) = line.get(body_start..) else {
+                    break;
+                };
+                if let Some(length) = rest.find('>') {
+                    let Some(target) = rest.get(..length) else {
+                        break;
+                    };
                     if target.starts_with('/') {
                         out.push(target);
                     }
-                    pos += length + 2;
+                    let Some(next) = length.checked_add(2).and_then(|step| pos.checked_add(step))
+                    else {
+                        break;
+                    };
+                    pos = next;
                 } else {
                     break;
                 }
             }
-            _ => pos += 1,
+            _ => {
+                let Some(next) = pos.checked_add(1) else {
+                    break;
+                };
+                pos = next;
+            }
         }
     }
     out
@@ -297,16 +367,25 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
 
     fn error_at(&self, offset: usize, expected: &str) -> CodecError {
         let before = self.bytes.get(..offset).unwrap_or(self.bytes);
-        let line = memchr_count(before, b'\n') + 1;
+        let line = before.iter().try_fold(1_usize, |count, byte| {
+            if *byte == b'\n' {
+                count.checked_add(1)
+            } else {
+                Some(count)
+            }
+        });
         let column = before
             .iter()
             .rev()
             .take_while(|byte| **byte != b'\n')
             .count()
-            + 1;
-        CodecError::malformed(format_args!(
-            "usda: line {line} column {column}: expected {expected}"
-        ))
+            .checked_add(1);
+        match (line, column) {
+            (Some(line), Some(column)) => CodecError::malformed(format_args!(
+                "usda: line {line} column {column}: expected {expected}"
+            )),
+            _ => CodecError::malformed(format_args!("usda: offset overflow: expected {expected}")),
+        }
     }
 
     fn peek(&self) -> Option<u8> {
@@ -331,17 +410,28 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         self.rest().starts_with(prefix)
     }
 
-    fn advance(&mut self, count: usize) {
-        self.pos = self.pos.checked_add(count).unwrap_or(self.bytes.len());
+    fn advance(&mut self, count: usize) -> Parsed<()> {
+        let next = self
+            .pos
+            .checked_add(count)
+            .filter(|next| *next <= self.bytes.len())
+            .ok_or_else(|| self.error_at(self.pos, "input offset within bounds"))?;
+        self.pos = next;
+        Ok(())
     }
 
     fn eat(&mut self, byte: u8) -> bool {
         if self.peek() == Some(byte) {
-            self.advance(1);
-            true
-        } else {
-            false
+            if let Some(next) = self
+                .pos
+                .checked_add(1)
+                .filter(|next| *next <= self.bytes.len())
+            {
+                self.pos = next;
+                return true;
+            }
         }
+        false
     }
 
     fn require(&mut self, byte: u8, expected: &str) -> Parsed<()> {
@@ -365,10 +455,13 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             return Ok(false);
         }
         let start = self.pos;
-        self.advance(2);
+        self.advance(2)?;
         match self.rest().find("*/") {
             Some(end) => {
-                self.advance(end + 2);
+                let step = end
+                    .checked_add(2)
+                    .ok_or_else(|| self.error_at(start, "`*/` to close the block comment"))?;
+                self.advance(step)?;
                 Ok(true)
             }
             None => Err(self.error_at(start, "`*/` to close the block comment")),
@@ -381,7 +474,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
                 if Self::is_line_end(byte) {
                     break;
                 }
-                self.advance(1);
+                let Some(next) = self.pos.checked_add(1) else {
+                    break;
+                };
+                self.pos = next;
             }
             true
         } else {
@@ -392,9 +488,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn skip(&mut self, padding: Padding) -> Parsed<()> {
         loop {
             match self.peek() {
-                Some(b' ' | b'\t') => self.advance(1),
+                Some(b' ' | b'\t') => self.advance(1)?,
                 Some(byte) if padding == Padding::Lines && Self::is_line_end(byte) => {
-                    self.advance(1);
+                    self.advance(1)?;
                 }
                 Some(b'/') if self.block_comment()? => {}
                 Some(b'#' | b'/') if padding != Padding::Inline && self.line_comment() => {}
@@ -447,7 +543,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             Separator::Statement => {
                 let found = self.skip_to(Padding::LineComments, Self::is_statement_end)?;
                 if found {
-                    self.advance(1);
+                    self.advance(1)?;
                 }
                 found
             }
@@ -478,7 +574,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn identifier(&mut self, expected: &str) -> Parsed<&'t str> {
         match self.peek_identifier() {
             Some(word) => {
-                self.advance(word.len());
+                self.advance(word.len())?;
                 Ok(word)
             }
             None => self.fail(expected),
@@ -491,11 +587,16 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
 
     fn eat_keyword(&mut self, keyword: &str) -> bool {
         if self.at_keyword(keyword) {
-            self.advance(keyword.len());
-            true
-        } else {
-            false
+            if let Some(next) = self
+                .pos
+                .checked_add(keyword.len())
+                .filter(|next| *next <= self.bytes.len())
+            {
+                self.pos = next;
+                return true;
+            }
         }
+        false
     }
 
     fn require_keyword(&mut self, keyword: &'static str) -> Parsed<()> {
@@ -517,7 +618,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             if !self.starts_with("::") {
                 return Ok(self.slice(start).to_owned());
             }
-            self.advance(2);
+            self.advance(2)?;
         }
     }
 
@@ -531,7 +632,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         self.identifier("a property name")?;
         while self.peek() == Some(b':') && self.peek_at(1) != Some(b':') {
             let colon = self.pos;
-            self.advance(1);
+            self.advance(1)?;
             if self.peek_identifier().is_none() {
                 self.pos = colon;
                 break;
@@ -553,24 +654,37 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
                 matches!(self.peek_at(1), Some(b'0'..=b'9'))
                     || (self.peek_at(1) == Some(b'.')
                         && matches!(self.peek_at(2), Some(b'0'..=b'9')))
-                    || self.text.get(self.pos + 1..).is_some_and(|rest| {
-                        rest.starts_with("inf")
-                            && !rest
-                                .get(3..)
-                                .and_then(|tail| tail.chars().next())
-                                .is_some_and(unicode_ident::is_xid_continue)
-                    })
+                    || self
+                        .pos
+                        .checked_add(1)
+                        .and_then(|start| self.text.get(start..))
+                        .is_some_and(|rest| {
+                            rest.starts_with("inf")
+                                && !rest
+                                    .get(3..)
+                                    .and_then(|tail| tail.chars().next())
+                                    .is_some_and(unicode_ident::is_xid_continue)
+                        })
             }
             _ => self.at_keyword("inf") || self.at_keyword("nan"),
         }
     }
 
     fn digits(&mut self) -> usize {
-        let start = self.pos;
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.advance(1);
+        let count = self.bytes.get(self.pos..).map_or(0, |tail| {
+            tail.iter().take_while(|byte| byte.is_ascii_digit()).count()
+        });
+        match self
+            .pos
+            .checked_add(count)
+            .filter(|next| *next <= self.bytes.len())
+        {
+            Some(next) => {
+                self.pos = next;
+                count
+            }
+            None => 0,
         }
-        self.pos - start
     }
 
     fn number(&mut self) -> Parsed<Number> {
@@ -609,9 +723,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             integral = false;
-            self.advance(1);
+            self.advance(1)?;
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.advance(1);
+                self.advance(1)?;
             }
             if self.digits() == 0 {
                 return self.fail("exponent digits");
@@ -643,8 +757,13 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         let width = if triple { 3 } else { 1 };
         let end = scan_quoted_end(self.text, start, triple)
             .map_err(|expected| self.error_at(start, expected))?;
-        let raw = self.text.get(start + width..end).unwrap_or("");
-        self.pos = end + width;
+        let raw_start = start
+            .checked_add(width)
+            .ok_or_else(|| self.error_at(start, "a quoted string"))?;
+        let raw = self.text.get(raw_start..end).unwrap_or("");
+        self.pos = end
+            .checked_add(width)
+            .ok_or_else(|| self.error_at(start, "a quoted string"))?;
         unescape(raw).ok_or_else(|| self.error_at(start, "a string that is valid UTF-8"))
     }
 
@@ -658,10 +777,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         let triple = self.starts_with("@@@");
         let (content_end, next) =
             scan_asset_end(self.text, start).map_err(|expected| self.error_at(start, expected))?;
-        let raw = self
-            .text
-            .get(start + if triple { 3 } else { 1 }..content_end)
-            .unwrap_or("");
+        let raw_start = start
+            .checked_add(if triple { 3 } else { 1 })
+            .ok_or_else(|| self.error_at(start, "an asset path"))?;
+        let raw = self.text.get(raw_start..content_end).unwrap_or("");
         self.pos = next;
         Ok(if triple {
             raw.replace("\\@@@", "@@@")
@@ -687,12 +806,12 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
                 }
                 Some(_) => {
                     let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
+                    self.advance(width)?;
                 }
             }
         }
         let path = self.slice(content).trim().to_owned();
-        self.advance(1);
+        self.advance(1)?;
         Ok(path)
     }
 
@@ -724,10 +843,13 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
 
     fn stored_value(&mut self) -> Parsed<Value> {
         let start = self.pos;
-        self.advance(1);
+        self.advance(1)?;
         self.digits();
+        let index_start = start
+            .checked_add(1)
+            .ok_or_else(|| self.error_at(start, "a held value"))?;
         let value = self
-            .slice(start + 1)
+            .slice(index_start)
             .parse::<usize>()
             .ok()
             .and_then(|index| self.stored.get_mut(index))
@@ -873,12 +995,16 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
                 }
                 Some(byte) => {
                     if byte == open {
-                        depth += 1;
+                        depth = depth
+                            .checked_add(1)
+                            .ok_or_else(|| self.error_at(start, "a closing bracket"))?;
                     } else if byte == close {
-                        depth -= 1;
+                        depth = depth
+                            .checked_sub(1)
+                            .ok_or_else(|| self.error_at(start, "a closing bracket"))?;
                     }
                     let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
+                    self.advance(width)?;
                 }
             }
         }
@@ -939,7 +1065,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
         for keyword in ["customData", "symmetryArguments"] {
             if prim && self.at_keyword(keyword) {
-                self.advance(keyword.len());
+                self.advance(keyword.len())?;
                 self.assignment()?;
                 let value = self.generic_meta_value()?;
                 return Ok(Some(MetaItem {
@@ -951,7 +1077,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
         if let Some(op) = self.peek_identifier().and_then(ListOp::from_keyword) {
             let start = self.pos;
-            self.advance(self.peek_identifier().map_or(0, str::len));
+            self.advance(self.peek_identifier().map_or(0, str::len))?;
             self.token_separator()?;
             if !self.at_type_identifier() {
                 self.pos = start;
@@ -1064,7 +1190,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         let list_op = self.peek_identifier().and_then(ListOp::from_keyword);
         let start = self.pos;
         if list_op.is_some() {
-            self.advance(self.peek_identifier().map_or(0, str::len));
+            self.advance(self.peek_identifier().map_or(0, str::len))?;
             self.token_separator()?;
         }
         for (keyword, arc) in [
@@ -1255,7 +1381,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             return self.fail("the `#usda` header");
         }
         while let Some(byte) = self.peek() {
-            self.advance(1);
+            self.advance(1)?;
             if Self::is_line_end(byte) {
                 break;
             }
@@ -1417,7 +1543,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn end_statement(&mut self, accept: fn(u8) -> bool, expected: &str) -> Parsed<()> {
         self.skip(Padding::LineComments)?;
         if self.peek().is_some_and(accept) {
-            self.advance(1);
+            self.advance(1)?;
             Ok(())
         } else {
             self.fail(expected)
@@ -1491,7 +1617,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         let offset = self.pos;
         let list_op = self.peek_identifier().and_then(ListOp::from_keyword);
         if list_op.is_some() {
-            self.advance(self.peek_identifier().map_or(0, str::len));
+            self.advance(self.peek_identifier().map_or(0, str::len))?;
             self.token_separator()?;
         }
         let after_op = self.pos;
@@ -1585,7 +1711,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
         if self.at_keyword("edit") {
             let start = self.pos;
-            self.advance(4);
+            self.advance(4)?;
             self.skip(Padding::Inline)?;
             if self.peek() == Some(b'[') {
                 let text = self.balanced_text(b'[', b']')?;
@@ -1689,9 +1815,9 @@ fn unescape(raw: &str) -> Option<String> {
     }
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
+    let mut index = 0_usize;
     while let Some(&byte) = bytes.get(index) {
-        index += 1;
+        index = index.checked_add(1)?;
         if byte != b'\\' {
             out.push(byte);
             continue;
@@ -1699,7 +1825,7 @@ fn unescape(raw: &str) -> Option<String> {
         let Some(&escape) = bytes.get(index) else {
             break;
         };
-        index += 1;
+        index = index.checked_add(1)?;
         match escape {
             b'a' => out.push(0x07),
             b'b' => out.push(0x08),
@@ -1713,8 +1839,8 @@ fn unescape(raw: &str) -> Option<String> {
                 for _ in 0..2 {
                     match bytes.get(index).and_then(|digit| hex_value(*digit)) {
                         Some(digit) => {
-                            value = value * 16 + u16::from(digit);
-                            index += 1;
+                            value = value.checked_mul(16)?.checked_add(u16::from(digit))?;
+                            index = index.checked_add(1)?;
                         }
                         None => break,
                     }
@@ -1723,12 +1849,13 @@ fn unescape(raw: &str) -> Option<String> {
             }
             b'0'..=b'7' => {
                 let mut value = 0_u16;
-                index -= 1;
+                index = index.checked_sub(1)?;
                 for _ in 0..3 {
                     match bytes.get(index) {
                         Some(digit @ b'0'..=b'7') => {
-                            value = value * 8 + u16::from(digit - b'0');
-                            index += 1;
+                            let digit_val = u16::from(digit.checked_sub(b'0')?);
+                            value = value.checked_mul(8)?.checked_add(digit_val)?;
+                            index = index.checked_add(1)?;
                         }
                         _ => break,
                     }
@@ -1741,10 +1868,6 @@ fn unescape(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn memchr_count(haystack: &[u8], needle: u8) -> usize {
-    haystack.split(|byte| *byte == needle).count() - 1
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -1752,7 +1875,11 @@ mod tests;
 enum ItemShape {
     Scalar,
     Tuple(usize),
-    Matrix(usize, usize),
+    Matrix {
+        rows: usize,
+        columns: usize,
+        width: usize,
+    },
 }
 
 impl ItemShape {
@@ -1760,13 +1887,13 @@ impl ItemShape {
         match self {
             Self::Scalar => 1,
             Self::Tuple(count) => count,
-            Self::Matrix(rows, columns) => rows * columns,
+            Self::Matrix { width, .. } => width,
         }
     }
 
     const fn rows(self) -> Option<usize> {
         match self {
-            Self::Matrix(rows, _) => Some(rows),
+            Self::Matrix { rows, .. } => Some(rows),
             _ => None,
         }
     }
@@ -1799,7 +1926,17 @@ fn packable(value: &Value) -> Option<(ItemShape, Vec<Number>)> {
                 }
                 out.extend(numbers(row)?);
             }
-            Some((ItemShape::Matrix(items.len(), columns?), out))
+            let columns = columns?;
+            let rows = items.len();
+            let width = rows.checked_mul(columns)?;
+            Some((
+                ItemShape::Matrix {
+                    rows,
+                    columns,
+                    width,
+                },
+                out,
+            ))
         }
         _ => None,
     }
@@ -1850,7 +1987,7 @@ impl Packer {
             .map(|chunk| match shape {
                 ItemShape::Scalar => Value::Number(chunk[0]),
                 ItemShape::Tuple(_) => tuple(chunk),
-                ItemShape::Matrix(_, columns) => {
+                ItemShape::Matrix { columns, .. } => {
                     Value::Tuple(chunk.chunks(columns.max(1)).map(tuple).collect())
                 }
             })

@@ -83,15 +83,12 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         record: &NamedRecord<'_>,
         field: &str,
     ) -> Result<Vec<Option<&'n NamedRecord<'a>>>, CodecError> {
-        let members = record.fields().members(field);
-        self.ctx.charge_entities(
-            u64_from_index(members.len()),
+        self.named.resolve_member_ids(
+            self.ctx,
+            &record.entity.object_graph,
+            record.fields().members(field).into_iter(),
             "resolve CATIA relation member list",
-        )?;
-        Ok(members
-            .into_iter()
-            .map(|id| self.named.record(&record.entity.object_graph, id?))
-            .collect())
+        )
     }
 
     pub(super) fn expressions(&self) -> HashSet<String> {
@@ -326,7 +323,10 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             return Ok(None);
         };
         charge_text(self.ctx, text, PROGRAM_TEXT_OPERATION)?;
-        let Some(signature) = text.signature() else {
+        let Some(signature) = text
+            .signature()
+            .filter(|signature| signature.result_type == "VoidType")
+        else {
             return Ok(None);
         };
         let inputs = self.operands(record, "paramin", &signature.inputs, candidates)?;

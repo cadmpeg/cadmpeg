@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::configuration::DesignConfiguration;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::ops::assembly::PlaceSet;
+use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult, PlaceSet};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
 use super::*;
 
@@ -27,16 +29,21 @@ fn feature(key: &str, suppressed: bool, operation: FeatureOperation) -> Feature 
     }
 }
 
+/// The source settings of an item of kind `kind`.
+fn item(kind: &str) -> NativeOptions {
+    NativeOptions::from([(
+        cadmpeg_ir::codec_name!("f3d:item_kind"),
+        NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+        )),
+    )])
+}
+
 /// The operation of an item of kind `kind` that places `occurrence`.
 fn places(kind: &str, occurrence: &Occurrence) -> FeatureOperation {
     FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![occurrence.id.clone()],
-        source_settings: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:item_kind"),
-            NativeOption::Text(Dimension::Literal(
-                cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
-            )),
-        )]),
+        source_settings: item(kind),
         ..PlaceSet::new()
     }))
 }
@@ -154,6 +161,28 @@ fn a_row_states_an_occurrence_whose_state_its_cells_change() {
 }
 
 #[test]
+fn a_row_states_the_copy_of_a_component_mirror_that_it_suppresses() {
+    let copy = occurrence("copy", None);
+    let mirror = feature(
+        "mirror",
+        false,
+        FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
+            results: vec![MirrorResult::new(copy.id.clone())],
+            source_settings: item("DerivedInstance"),
+            ..MirrorComponents::new(
+                Selection::new(Anchor::Input, Picks::Unread),
+                Construction::new(Vec::new(), None),
+            )
+        })),
+    );
+    let occurrences = [copy];
+    assert_eq!(
+        stated(vec![mirror.clone()], &occurrences, &[(&mirror, true)]),
+        (vec![(occurrences[0].id.clone(), Some(true))], 0)
+    );
+}
+
+#[test]
 fn a_move_creates_no_occurrence_and_every_creating_feature_must_be_suppressed() {
     let copy = occurrence("copy", None);
     let first = feature("first", false, places("CopyPaste", &copy));
@@ -236,6 +265,7 @@ fn a_cell_of_an_insert_with_an_unnamed_occurrence_is_charged() {
                 occurrence_identity: 17,
                 matrix: None,
                 carrier_record_index,
+                occurrence_key: None,
             });
         }
         let part = occurrence("part", None);
@@ -348,6 +378,7 @@ fn a_copy_that_stores_no_placement_is_not_charged() {
                 .try_into()
                 .unwrap(),
             sources: Vec::new(),
+            component_mirror: None,
         });
     }
     let copy = occurrence("copy", Some(true));

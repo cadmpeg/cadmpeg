@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, Change};
+use super::{changed_regions, outlines, Change};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::RingNames;
@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 mod cylinders;
 mod idle_regions;
 mod islands;
+mod ring_sides;
 
 const TOLERANCE: f64 = 1.0e-6;
 const BODY: i64 = 1;
@@ -1439,10 +1440,12 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let cut = DesignExtrudeOperation::Cut;
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
-    super::picked(
-        &change, &through, &sampled, &entities, &work, TOLERANCE, None,
-    )
-    .is_some()
+    let outlines = outlines(&sampled, &entities, &work).unwrap();
+    let shown = super::picked(&change, &through, (&sampled, &outlines), TOLERANCE);
+    shown.is_some_and(|(shown, _)| {
+        let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
+        super::holds_corners(&change, &sampled, &regions, (&entities, &work), TOLERANCE)
+    })
 }
 
 #[test]

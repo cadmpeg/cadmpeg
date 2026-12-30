@@ -216,13 +216,7 @@ fn wire() -> HelixSurfaceConstruction {
 fn path(radius: f64, rise: f64) -> HelixPathConstruction {
     HelixPathConstruction::try_new(
         [0.0, 4.0 * std::f64::consts::PI],
-        HelixFrame {
-            center: Point3::new(0.0, 0.0, 1.0),
-            major: Vector3::new(radius, 0.0, 0.0),
-            minor: Vector3::new(0.0, radius, 0.0),
-            pitch: Vector3::new(0.0, 0.0, rise),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-        },
+        crate::test_support::z_helix_frame(Point3::new(0.0, 0.0, 1.0), radius, rise, 1.0),
         0.0,
     )
     .expect("admitted path")

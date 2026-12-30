@@ -403,6 +403,7 @@ fn unbound_insert(carrier: Option<u32>, tail: DesignScopeTailFlags) -> DesignPar
             occurrence_identity: 17,
             matrix: None,
             carrier_record_index: carrier,
+            occurrence_key: None,
         });
     }
     scope

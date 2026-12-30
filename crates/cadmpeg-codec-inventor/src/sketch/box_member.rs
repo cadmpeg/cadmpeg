@@ -6,6 +6,8 @@
 //! lines, and the frame record. Neither stores a curve. The points and lines
 //! that they name are ordinary sketch entity records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -232,7 +234,7 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
                         let corner = at(&references[0]);
                         let sketch = listed_by
                             .first()
-                            .map(|lister| lister + 1)
+                            .and_then(|lister| lister.checked_add(1))
                             .or_else(|| corner.map(|entity| entity.sketch.index()))
                             .or_else(|| at(&references[1]).map(|entity| entity.sketch.index()));
                         let same_sketch =
@@ -277,7 +279,10 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
 pub(crate) fn role_losses(members: &[TextMember]) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
     for role in members.iter().flat_map(|member| &member.role_failures) {
-        *counts.entry(*role).or_insert(0usize) += 1;
+        let count = counts.entry(*role).or_insert(0_usize);
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     counts
         .into_iter()

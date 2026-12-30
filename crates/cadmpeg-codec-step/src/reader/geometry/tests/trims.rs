@@ -582,3 +582,46 @@ fn a_trimmed_surface_whose_construction_fails_is_one_unknown_carrier() {
         .iter()
         .all(|loss| loss.code != cadmpeg_ir::unknown::part::record_unreadable_kind()));
 }
+
+#[test]
+fn off_curve_cartesian_trim_on_analytic_curves_is_rejected_or_reported() {
+    let source = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=CARTESIAN_POINT('',(0.,0.,0.));
+#4=DIRECTION('',(0.,0.,1.));
+#5=DIRECTION('',(1.,0.,0.));
+#6=AXIS2_PLACEMENT_3D('',#3,#4,#5);
+#7=CIRCLE('',#6,5.);
+#8=CARTESIAN_POINT('',(5.,0.,0.));
+#9=CARTESIAN_POINT('',(0.,15.,0.));
+#10=TRIMMED_CURVE('',#7,(#8),(#9),.T.,.CARTESIAN.);
+#11=LINE('',#3,#12);
+#12=VECTOR('',#5,1.);
+#13=CARTESIAN_POINT('',(1.,0.,0.));
+#14=CARTESIAN_POINT('',(2.,10.,0.));
+#15=TRIMMED_CURVE('',#11,(#13),(#14),.T.,.CARTESIAN.);
+#16=ELLIPSE('',#6,6.,3.);
+#17=CARTESIAN_POINT('',(6.,0.,0.));
+#18=CARTESIAN_POINT('',(0.,13.,0.));
+#19=TRIMMED_CURVE('',#16,(#17),(#18),.T.,.CARTESIAN.);
+#20=GEOMETRIC_CURVE_SET('',(#10,#15,#19));
+#21=SHAPE_REPRESENTATION('',(#20),#2);";
+    let decoded = decode_inline(source);
+    for id in [10, 15, 19] {
+        let kept = decoded
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .any(|curve| curve.id.as_str() == format!("step:data:curve#{id}"));
+        let warned = decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(&format!("TRIMMED_CURVE #{id}")));
+        assert!(
+            !kept || warned,
+            "TRIMMED_CURVE #{id} silently accepted an off-curve Cartesian trim point with no loss"
+        );
+    }
+}

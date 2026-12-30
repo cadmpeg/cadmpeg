@@ -133,16 +133,26 @@ fn project_patterns_over(
         .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
+    let mut inventory = crate::feature::FeatureInventory::default();
+    inventory.features = records.to_vec();
+    inventory.pattern_features = patterns.to_vec();
+    inventory.properties = properties.to_vec();
+    let index = super::super::FinishIndex::new(
+        &inventory,
+        parameters,
+        reads.parameters,
+        selections::SketchData {
+            sketches: &reads.sketches.sketches,
+            entities: &reads.sketches.entities,
+            arrangements: None,
+        },
+    );
     project(
         &ctx,
         &mut ir.ir,
-        Records {
-            features: records,
-            patterns,
-            properties,
-        },
-        parameters,
-        reads,
+        &inventory.properties,
+        reads.nodes,
+        &index,
         &mut losses,
     )
     .expect("operations");
@@ -204,7 +214,7 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
-        axes: crate::sketch::read::SketchAxes::new(
+        axes: crate::sketch::read::PlaneFrame::new(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -909,13 +919,13 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic");
     let source = crate::sketch::read::ReadSketch {
         frame: {
-            let axes = crate::sketch::read::SketchAxes::new(
+            let axes = crate::sketch::read::PlaneFrame::new(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)
+            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())
         },
         ..sketch_read()
     };
@@ -1000,6 +1010,29 @@ fn contour_flange_oblique_direction_stays_native() {
     assert_eq!(
         losses[0].code,
         InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+}
+
+#[test]
+fn zero_control_sweep_states_zero_twist_and_zero_taper() {
+    let sweep = operation::Operation::Sweep {
+        profile: maps::ProfileRead::Native(PROFILE_NAME.into()),
+        path: operation::PathRead::Native(SELECTION.into()),
+        op: operation::BodyBoolean::NewBody,
+    };
+    let (operation, _, _) =
+        recorded::stated_with_nodes(&sweep, selections::SketchData::default(), Nodes::EMPTY);
+    let FeatureOperation::Sweep(sweep) = operation else {
+        panic!("expected sweep");
+    };
+    let zero = Dimension::Literal(cadmpeg_ir::scalar::Angle::ZERO);
+    assert_eq!(
+        sweep.controls.twist,
+        Some(cadmpeg_ir::design::ops::swept::Twist::Angle(zero.clone()))
+    );
+    assert_eq!(
+        sweep.controls.scaling,
+        Some(cadmpeg_ir::design::ops::swept::ScalingLaw::Taper(zero))
     );
 }
 

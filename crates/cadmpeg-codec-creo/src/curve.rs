@@ -39,7 +39,7 @@ pub(crate) struct CurvePrototype {
     /// determines the interpretation.
     pub(crate) type_byte: u8,
     pub(crate) feature_id: Option<u32>,
-    directions: Option<[u8; 2]>,
+    pub(crate) directions: Option<[u8; 2]>,
     pub(crate) offset: usize,
 }
 
@@ -7417,7 +7417,7 @@ impl<'a> CurveSection<'a> {
         let framed = framed_rows_with_losses(payload, face_ids, &mut framing_losses);
         let mut two_chart_losses = Vec::new();
         let two_chart_frames =
-            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses);
+            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses, false);
         Self {
             payload,
             scalars,
@@ -7472,6 +7472,7 @@ fn two_chart_scalar_frames<'a>(
     framed: &[FramedRow],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    cap_only: bool,
 ) -> Vec<TwoChartScalarFrame<'a>> {
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
     let mut remembered_counts = BTreeMap::<usize, u32>::new();
@@ -7482,11 +7483,12 @@ fn two_chart_scalar_frames<'a>(
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
+        let cap = body.first() == Some(&0xfc) && is_fc05_cap_circle_body(body);
+        if cap != cap_only {
+            continue;
+        }
         let mut remembered = None;
         let counted = if body.first() == Some(&0xfc) {
-            if is_fc05_cap_circle_body(body) {
-                continue;
-            }
             let decoded = compact_int(body, 1).and_then(|(count, start)| {
                 let parse = |candidate: &'_ [u8]| {
                     two_chart_sample_count(candidate, start, count, cache)
@@ -7734,6 +7736,61 @@ fn two_chart_pcurve_samples_with_modes_and_legacy(
     two_chart_pcurve_samples_from_section(ctx, &section, losses)
 }
 
+fn two_chart_frame_samples(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    frame: &TwoChartScalarFrame<'_>,
+    cache: &scalar::ScalarCache,
+) -> Result<Option<Vec<[[f64; 2]; 2]>>, cadmpeg_core::CodecError> {
+    let mut samples =
+        ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
+    let mut flat = samples
+        .iter_mut()
+        .flat_map(|sample| sample.iter_mut().flatten());
+    let complete = expand_two_chart_runs(
+        frame.body,
+        frame.start,
+        frame.end,
+        cache,
+        frame.mode,
+        |value| {
+            let Some(target) = flat.next() else {
+                return false;
+            };
+            *target = value;
+            true
+        },
+    );
+    if !complete || flat.next().is_some() {
+        return Ok(None);
+    }
+    Ok(Some(samples))
+}
+
+pub(crate) fn cap_chart_pcurve_samples_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+) -> Result<Vec<TwoChartPcurveSamples>, cadmpeg_core::CodecError> {
+    let frames = two_chart_scalar_frames(
+        section.payload,
+        &section.framed,
+        section.scalars,
+        &mut Vec::new(),
+        true,
+    );
+    let mut result = Vec::new();
+    for frame in frames {
+        if let Some(samples) = two_chart_frame_samples(ctx, &frame, section.scalars)? {
+            result.push(TwoChartPcurveSamples {
+                curve_id: frame.curve_id,
+                faces: frame.faces,
+                samples,
+                offset: frame.offset,
+            });
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn two_chart_pcurve_samples_from_section(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     section: &CurveSection<'_>,
@@ -7745,28 +7802,9 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
     for frame in &section.two_chart_frames {
-        let mut samples =
-            ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
-        let mut flat = samples
-            .iter_mut()
-            .flat_map(|sample| sample.iter_mut().flatten());
-        let complete = expand_two_chart_runs(
-            frame.body,
-            frame.start,
-            frame.end,
-            cache,
-            frame.mode,
-            |value| {
-                let Some(target) = flat.next() else {
-                    return false;
-                };
-                *target = value;
-                true
-            },
-        );
-        if !complete || flat.next().is_some() {
+        let Some(samples) = two_chart_frame_samples(ctx, frame, cache)? else {
             continue;
-        }
+        };
         if matches!(frame.mode, TwoChartScalarMode::Angular) {
             angular_ids.insert(frame.curve_id);
             if two_chart_legacy_matches_samples(
@@ -8514,9 +8552,11 @@ fn curve_row_int<T: From<u32>>(
     offset: usize,
     fallback: impl FnOnce(&[u8], usize) -> Option<(T, usize)>,
 ) -> Option<(T, usize)> {
+    if let Some((value, end)) = psb::canonical_packed_int(row, offset) {
+        return Some((value.into(), end));
+    }
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
-        let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value.into(), end));
+        return None;
     }
     fallback(row, offset)
 }

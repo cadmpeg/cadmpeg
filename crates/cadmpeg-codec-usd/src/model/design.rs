@@ -2,6 +2,8 @@
 //! Reads the prims of the CAD design schemas into the design, drawing, and
 //! process records (spec §19).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +17,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -23,10 +26,11 @@ use super::Builder;
 use crate::design::record::{decode, Data, Element, Held, Link, Property, Sources};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
-    factor, sketch, Arena, APPEARANCE, ARENAS, BODY, CONSTRAINT, DEFINITION, DESIGN, EDGE, ENTITY,
-    FACE, FEATURE, HISTORY, MATERIAL, MESH, OCCURRENCE, OPERANDS, PARAMETER, PRIM_TYPES,
-    REFERENCES, SKETCH, TOPOLOGY_NAMES, VERTEX,
+    factor, sketch, view, Arena, APPEARANCE, ARENAS, BODY, CONSTRAINT, DEFINITION, DESIGN, EDGE,
+    ENTITY, FACE, FEATURE, HISTORY, MATERIAL, MATERIAL_DATA, MATERIAL_DATA_API, MESH, OCCURRENCE,
+    OPERANDS, PARAMETER, PRIM_TYPES, REFERENCES, SKETCH, TOPOLOGY_NAMES, VERTEX,
 };
+use crate::schema::Issues;
 use crate::stage::{Prim, Stage};
 use crate::text::value::{Components, Typed};
 
@@ -266,6 +270,89 @@ fn operand(form: Form, data: &Data, resolver: &Resolver<'_, '_, '_>) -> Option<O
     })
 }
 
+/// The values of the properties of `prim` that a design schema can state, and
+/// the names of its own properties and relationships.
+fn held<'p>(prim: &'p Prim<'_>, issues: &mut Issues) -> (Held, Vec<&'p str>) {
+    let mut held = Held::default();
+    let mut stated = Vec::new();
+    for name in prim.property_names() {
+        let own = name.starts_with("cadmpeg:");
+        if !own && name != "xformOp:transform" {
+            continue;
+        }
+        let Some(typed) = crate::schema::attribute(prim, name, issues) else {
+            if own && !prim.relationship_targets(name).is_empty() {
+                stated.push(name);
+            }
+            continue;
+        };
+        if own {
+            stated.push(name);
+        }
+        let mut data = data(typed);
+        if let Some(path) = prim.connections(name).into_iter().next() {
+            data = Some(match data {
+                Some(Data::Real(value)) => Data::Driven(value, path),
+                _ => Data::Driven(f64::NAN, path),
+            });
+        }
+        if let Some(data) = data {
+            held.insert(name, data);
+        }
+    }
+    (held, stated)
+}
+
+/// The operands of a prim whose records name no prim.
+struct Unlinked;
+
+impl Sources for Unlinked {
+    fn identity(&mut self, _: &Link) -> Result<String, String> {
+        Err("material data names no prim".to_owned())
+    }
+
+    fn parameter(&mut self, path: &str) -> Result<String, String> {
+        Err(format!("{path} drives no value of material data"))
+    }
+}
+
+fn operands(held: &Held, sources: &mut dyn Sources) -> Result<Value, String> {
+    let prefix = format!("{OPERANDS}:");
+    let properties = held.names().filter_map(|name| {
+        Some(Property {
+            name: name.strip_prefix(&prefix)?.to_owned(),
+            data: held.take(name, |data| Some(data.clone()))?,
+        })
+    });
+    decode(properties, sources)
+}
+
+/// The engineering data of a physical material (spec §16.6), and the names of
+/// the properties of the prim that it does not hold.
+pub(super) fn material_data(
+    prim: &Prim<'_>,
+    issues: &mut Issues,
+) -> Result<Option<(MaterialData, Vec<String>)>, String> {
+    if !prim.api_schemas().contains(MATERIAL_DATA_API) {
+        return Ok(None);
+    }
+    let (held, stated) = held(prim, issues);
+    let mut record = operands(&held, &mut Unlinked)?;
+    for (field, _, name) in MATERIAL_DATA {
+        if let Some(text) = held.text(name) {
+            table::put(&mut record, field, Value::from(text));
+        }
+    }
+    for list in ["other_designations", "similar_to", "sources", "properties"] {
+        if table::at(&record, list).is_none() {
+            table::put(&mut record, list, Value::Array(Vec::new()));
+        }
+    }
+    let unread = stated.into_iter().filter(|name| !held.is_taken(name));
+    let unread = unread.map(str::to_owned).collect();
+    Ok(Some((typed(record)?, unread)))
+}
+
 fn put_token(record: &mut Value, held: &Held, name: &str, path: &str) {
     if let Some(token) = held.text(name) {
         table::put(record, path, Value::from(table::snake(token)));
@@ -279,6 +366,9 @@ struct Reading<'r> {
     /// The definition whose design holds the prim.
     owner: String,
     units: f64,
+    /// The first `Camera` prim below the prim.
+    camera: Option<&'r Prim<'r>>,
+    camera_issues: RefCell<Issues>,
 }
 
 impl Reading<'_> {
@@ -305,18 +395,25 @@ impl Reading<'_> {
     }
 
     fn record(&self) -> Result<Value, String> {
-        let prefix = format!("{OPERANDS}:");
-        let properties = self.held.names().filter_map(|name| {
-            Some(Property {
-                name: name.strip_prefix(&prefix)?.to_owned(),
-                data: self.held.take(name, |data| Some(data.clone()))?,
-            })
-        });
-        let mut links = Links {
-            resolver: self.resolver,
-            targets: self.targets(REFERENCES),
-        };
-        decode(properties, &mut links)
+        operands(
+            &self.held,
+            &mut Links {
+                resolver: self.resolver,
+                targets: self.targets(REFERENCES),
+            },
+        )
+    }
+
+    fn view_camera(&self, camera: &Prim<'_>) -> Result<Value, String> {
+        let mut issues = self.camera_issues.borrow_mut();
+        let read = view::read(camera, self.units, &mut issues)?;
+        if issues.malformed.is_empty() {
+            return Ok(read);
+        }
+        let malformed = issues.malformed.iter();
+        Err(super::joined(
+            malformed.map(|(property, reason)| format!("{property}: {reason}")),
+        ))
     }
 
     fn name(&self, record: &mut Value, path: &str) {
@@ -606,9 +703,12 @@ impl Reading<'_> {
             let prefix = format!("cadmpeg:{operation}:set{index}:");
             self.held.names().any(|name| name.starts_with(&prefix))
         };
-        let mut count = 0;
+        let mut count = 0_usize;
         while named(count) {
-            count += 1;
+            let Some(next) = count.checked_add(1) else {
+                break;
+            };
+            count = next;
         }
         count
     }
@@ -636,8 +736,8 @@ impl Reading<'_> {
     /// sketch.
     fn sketch_plane(&self, record: &mut Value) {
         let mut identity = vec![0.0; 16];
-        for at in 0..4 {
-            identity[5 * at] = 1.0;
+        for at in [0, 5, 10, 15] {
+            identity[at] = 1.0;
         }
         let stated = table::at(record, "plane").is_some();
         let matrix = match self.held.peek("xformOp:transform") {
@@ -650,7 +750,9 @@ impl Reading<'_> {
             table::put(record, "plane", plane);
         }
         let row = |at: usize, factor: f64| {
-            let row = matrix.get(4 * at..4 * at + 3)?;
+            let row_start = at.checked_mul(4)?;
+            let row_end = row_start.checked_add(3)?;
+            let row = matrix.get(row_start..row_end)?;
             Some(json!({ "x": row[0] * factor, "y": row[1] * factor, "z": row[2] * factor }))
         };
         if let (Some(x), Some(y), Some(z), Some(origin)) =
@@ -845,33 +947,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut named = BTreeMap::new();
         for prim in prims {
             let since = self.issues.malformed.len();
-            let mut held = Held::default();
-            let mut stated = Vec::new();
-            for name in prim.property_names() {
-                let own = name.starts_with("cadmpeg:");
-                if !own && name != "xformOp:transform" {
-                    continue;
-                }
-                let Some(typed) = crate::schema::attribute(prim, name, &mut self.issues) else {
-                    if own && !prim.relationship_targets(name).is_empty() {
-                        stated.push(name);
-                    }
-                    continue;
-                };
-                if own {
-                    stated.push(name);
-                }
-                let mut data = data(typed);
-                if let Some(path) = prim.connections(name).into_iter().next() {
-                    data = Some(match data {
-                        Some(Data::Real(value)) => Data::Driven(value, path),
-                        _ => Data::Driven(f64::NAN, path),
-                    });
-                }
-                if let Some(data) = data {
-                    held.insert(name, data);
-                }
-            }
+            let (held, stated) = held(prim, &mut self.issues);
             let mut owner = None;
             let mut above = Some(*prim);
             while let Some(at) = above {
@@ -882,12 +958,19 @@ impl Builder<'_, '_, '_, '_> {
                 above = at.parent.and_then(|parent| stage.prims.get(parent));
             }
             let owner = owner.unwrap_or_else(|| crate::ids::stage().to_string());
+            let camera = prim
+                .children
+                .iter()
+                .filter_map(|child| stage.prims.get(*child))
+                .find(|child| child.type_name() == Some(view::CAMERA));
             let reading = Reading {
                 prim,
                 held,
                 resolver: &resolver,
                 owner: owner.clone(),
                 units: self.scale,
+                camera,
+                camera_issues: RefCell::default(),
             };
             let malformed = self.issues.malformed.get(since..).unwrap_or_default();
             let outcome = if malformed.is_empty() {
@@ -899,6 +982,7 @@ impl Builder<'_, '_, '_, '_> {
                         .map(|(property, reason)| format!("{property}: {reason}")),
                 ))
             };
+            self.issues.extend(reading.camera_issues.take());
             let names = resolver.named.take();
             let missing = resolver.missing.take();
             let outcome = outcome.and_then(|record| match missing.first() {
@@ -918,8 +1002,14 @@ impl Builder<'_, '_, '_, '_> {
                     named.extend(names);
                     for name in stated {
                         if !reading.held.is_taken(name) {
-                            let count = self.tallies.unread_properties.entry(name.to_owned());
-                            *count.or_default() += 1;
+                            let entry = self
+                                .tallies
+                                .unread_properties
+                                .entry(name.to_owned())
+                                .or_default();
+                            if let Some(next) = entry.checked_add(1) {
+                                *entry = next;
+                            }
                         }
                     }
                     self.tallies.schemas(prim, table::reads_schema);
@@ -1105,6 +1195,11 @@ impl Reading<'_> {
                 if arena.scoped {
                     self.scope(&mut record);
                 }
+                if arena.field == "saved_views" && table::at(&record, "camera").is_none() {
+                    if let Some(camera) = self.camera {
+                        table::put(&mut record, "camera", self.view_camera(camera)?);
+                    }
+                }
                 table::put(&mut record, "id", id);
                 Record::Arena(arena, record)
             }
@@ -1188,7 +1283,9 @@ macro_rules! arenas {
 fn add_record(ir: &mut cadmpeg_ir::CadIr, arena: &Arena, value: Value) -> Result<(), String> {
     arenas!(ir, arena, value,
         design.spreadsheets design.sheet_metal_rules design.programs design.configurations
-        design.arrangements design.publications
+        design.arrangements design.publications design.configuration_rules
+        design.welds design.cable_routes design.motion_studies design.motion_traces
+        design.contact_sets model.saved_views
         model.pmi model.attributes model.presentation_layers model.drawings
         model.declared_measures
         process.setups process.operations process.features process.groups process.tools

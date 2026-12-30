@@ -389,15 +389,16 @@ pub(super) fn state(
             ))))
         }
         Definition::MirrorFeature(value) => {
+            let repeats = value.repeats.as_ref();
             Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern::new(
                 PatternSeeds::Features {
-                    features: unread(),
+                    features: feature_results(repeats.map(|repeats| repeats.seeds.as_slice())),
                     method: None,
                 },
                 PatternLayout::Mirror(MirrorLayout::new(resolved_construction(
                     value.plane.clone(),
                 ))),
-                PatternInstances::Implicit(Vec::new()),
+                pattern_instances(repeats),
             ))))
         }
         Definition::Subdivision => unresolved(OperationFamily::Form),
@@ -767,6 +768,23 @@ fn thicken(
     stated
 }
 
+fn pattern_instances(repeats: Option<&PatternRecord>) -> PatternInstances {
+    repeats.and_then(|repeats| repeats.members.as_ref()).map_or(
+        PatternInstances::Implicit(Vec::new()),
+        |members| {
+            PatternInstances::Members(
+                members
+                    .iter()
+                    .map(|(index, features)| PatternMember {
+                        features: features.clone(),
+                        ..PatternMember::new(InstanceIndex(index.clone()))
+                    })
+                    .collect(),
+            )
+        },
+    )
+}
+
 fn pattern(
     geometry: bool,
     resolved: Option<&ResolvedPattern>,
@@ -849,20 +867,7 @@ fn pattern(
             })
         }
     };
-    let instances = repeats.and_then(|repeats| repeats.members.as_ref()).map_or(
-        PatternInstances::Implicit(Vec::new()),
-        |members| {
-            PatternInstances::Members(
-                members
-                    .iter()
-                    .map(|(index, features)| PatternMember {
-                        features: features.clone(),
-                        ..PatternMember::new(InstanceIndex(index.clone()))
-                    })
-                    .collect(),
-            )
-        },
-    );
+    let instances = pattern_instances(repeats);
     let seeds = if geometry {
         PatternSeeds::Bodies {
             bodies: unread(),
