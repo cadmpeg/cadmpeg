@@ -231,8 +231,9 @@ fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
     let mut loop_401 = graph.loops.get(&400).expect("loop 400").clone();
     loop_401.object_id = 401;
     loop_401.surface = 102;
-    loop_401.members.truncate(1);
-    loop_401.members[0].pcurve = 210;
+    for member in &mut loop_401.members {
+        member.pcurve = 210;
+    }
     graph.loops.insert(401, loop_401);
     let mut face_501 = graph.faces[0].clone();
     face_501.object_id = 501;
@@ -263,11 +264,15 @@ fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
         "face 500 must still transfer when offset 102 hits missing source surface 101"
     );
     assert_eq!(ir.geometry.faces.len(), 1);
+    let notes = refusal.take_notes();
+    let withheld = notes
+        .iter()
+        .find(|loss| loss.code == crate::loss::CatiaLossCode::TopologyB5FacesWithheld.kind())
+        .expect("missing-surface face must emit TopologyB5FacesWithheld");
     assert!(
-        refusal
-            .take_notes()
-            .iter()
-            .any(|loss| loss.message.contains("missing or unreadable surface")),
-        "withheld face note must state missing surface cause"
+        withheld
+            .message
+            .starts_with("1 b5 03 5f face record(s) refer to a missing or unreadable surface"),
+        "unexpected withheld face note: {withheld:?}"
     );
 }
