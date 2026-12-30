@@ -819,17 +819,13 @@ pub(super) fn analyze_straight_sweep(
             ref_plane.y_axis,
         )
     } else {
-        let seed = if tangent[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        let x = cross3(seed, tangent);
-        let xn = norm3(x);
-        if xn < AXIS_LEN_TOL_FT {
-            return Err("cannot construct sweep section basis".to_owned());
-        }
-        let x = [x[0] / xn, x[1] / xn, x[2] / xn];
+        let unit =
+            cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(tangent))
+                .ok_or_else(|| "cannot construct sweep section basis".to_owned())?;
+        let x = *cadmpeg_ir::scalar::reference::ReferenceRule::RVT_SWEEP_SECTION
+            .direction(unit)
+            .as_raw();
+        let x = [x.x, x.y, x.z];
         let y = cross3(tangent, x);
         (*from, x, y)
     };

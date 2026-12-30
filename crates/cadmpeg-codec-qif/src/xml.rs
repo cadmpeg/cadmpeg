@@ -13,10 +13,15 @@ use roxmltree::Node;
 use crate::dialect::{QIF2_NAMESPACE, QIF3_NAMESPACE};
 use crate::model::QifExchangeDocument;
 use crate::xml_exchange;
+use crate::xml_util::{
+    collect_id_list, infer_linear_symbol_from_meters, parse_f64_list, parse_finite_f64,
+    parse_id_ref_child, parse_u64_attr, parse_unit_fields, parse_vec3, parse_xml_bool,
+    resolve_angular_rad_per_unit, resolve_angular_symbol, resolve_linear_mm_per_unit,
+    resolve_linear_symbol, trimmed_text, MAX_PRODUCT_NODES,
+};
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const ROOT_LOCAL_NAME: &str = "QIFDocument";
-const UNIT_FACTOR_REL_TOL: f64 = 1.0e-9;
 
 // resource-cap: MAX_PROLOGUE_SKIP = 1
 const MAX_PROLOGUE_SKIP: usize = 32;
@@ -26,9 +31,6 @@ const MAX_PREFIX_LEN: usize = 64;
 
 // resource-cap: MAX_CAPTURED_NAMES = 4
 const MAX_CAPTURED_NAMES: usize = 64;
-
-// resource-cap: MAX_PRODUCT_NODES = 4
-const MAX_PRODUCT_NODES: usize = 65_536;
 
 // resource-cap: MAX_MESH_VERTICES = 4
 const MAX_MESH_VERTICES: usize = 1_000_000;
@@ -244,6 +246,8 @@ pub(crate) struct QifDocument {
     pub(crate) pmi: QifPmiInventory,
     pub(crate) metrology: QifMetrologyInventory,
     pub(crate) exchange: QifExchangeDocument,
+    pub(crate) exact_brep: crate::brep_xml::QifExactBrep,
+    pub(crate) pmi_extras: crate::pmi_lower::QifPmiExtras,
     pub(crate) inventory_capped: bool,
 }
 
@@ -356,6 +360,7 @@ pub(crate) fn parse_qif_document(
             "FileUnits" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
                 parse_file_units(section, &mut parsed.units);
+                crate::pmi_lower::parse_file_units_other_nested(section, &mut parsed.pmi_extras);
             }
             "DatumDefinitions" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
@@ -364,10 +369,16 @@ pub(crate) fn parse_qif_document(
             "DatumReferenceFrames" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
                 parse_datum_reference_frames(section, &mut parsed.pmi);
+                crate::pmi_lower::parse_drf_extras(section, &mut parsed.pmi_extras);
             }
             "Product" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
-                parse_product(section, &mut parsed.product, &mut parsed.inventory_capped);
+                parse_product(
+                    section,
+                    &mut parsed.product,
+                    &mut parsed.exact_brep,
+                    &mut parsed.inventory_capped,
+                );
             }
             "Features" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
@@ -376,6 +387,7 @@ pub(crate) fn parse_qif_document(
             "Characteristics" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
                 parse_characteristics(section, &mut parsed.pmi, &mut parsed.inventory_capped);
+                crate::pmi_lower::parse_characteristics_extras(section, &mut parsed.pmi_extras);
             }
             "Plan" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
@@ -573,137 +585,6 @@ fn parse_primary_units(node: Node<'_, '_>, units: &mut QifFileUnits) {
     }
 }
 
-fn parse_unit_fields(node: Node<'_, '_>) -> (Option<String>, Option<String>, Option<f64>) {
-    let mut si_name = None;
-    let mut unit_name = None;
-    let mut factor = None;
-    for child in node.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "SIUnitName" => si_name = trimmed_text(child),
-            "UnitName" => unit_name = trimmed_text(child),
-            "UnitConversion" => {
-                for conv_child in child.children().filter(Node::is_element) {
-                    if conv_child.tag_name().name() == "Factor" {
-                        if let Some(value) =
-                            trimmed_text(conv_child).and_then(|s| parse_positive_f64(&s))
-                        {
-                            factor = Some(value);
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    (si_name, unit_name, factor)
-}
-
-fn resolve_linear_symbol(name: &str) -> Option<UnitSymbol> {
-    let lower = name.trim().to_ascii_lowercase();
-    match lower.as_str() {
-        "nm" | "nanometer" | "nanometers" | "nanometre" | "nanometres" => Some(UnitSymbol::Nm),
-        "um" | "µm" | "micrometer" | "micrometers" | "micrometre" | "micrometres" | "micron" => {
-            Some(UnitSymbol::Um)
-        }
-        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(UnitSymbol::Mm),
-        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(UnitSymbol::Cm),
-        "m" | "meter" | "meters" | "metre" | "metres" => Some(UnitSymbol::M),
-        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(UnitSymbol::Km),
-        "in" | "inch" | "inches" => Some(UnitSymbol::In),
-        "ft" | "foot" | "feet" => Some(UnitSymbol::Ft),
-        "yd" | "yard" | "yards" => Some(UnitSymbol::Yd),
-        "mi" | "mile" | "miles" => Some(UnitSymbol::Mi),
-        _ => None,
-    }
-}
-
-fn infer_linear_symbol_from_meters(meters_per_unit: f64) -> Option<UnitSymbol> {
-    const CANDIDATES: [UnitSymbol; 6] = [
-        UnitSymbol::Mm,
-        UnitSymbol::M,
-        UnitSymbol::In,
-        UnitSymbol::Cm,
-        UnitSymbol::Ft,
-        UnitSymbol::Um,
-    ];
-    for symbol in CANDIDATES {
-        let reference = symbol.canonical().0 / 1_000.0;
-        if (meters_per_unit - reference).abs() <= reference * UNIT_FACTOR_REL_TOL {
-            return Some(symbol);
-        }
-    }
-    None
-}
-
-fn resolve_linear_mm_per_unit(
-    si_unit_name: Option<&str>,
-    unit_name: Option<&str>,
-    factor: Option<f64>,
-) -> Option<f64> {
-    if let Some(factor) = factor {
-        let si_mm = match si_unit_name
-            .map(|s| s.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("m" | "meter" | "meters" | "metre" | "metres") => {
-                UnitSymbol::M.canonical().0
-            }
-            Some("mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") => {
-                UnitSymbol::Mm.canonical().0
-            }
-            Some("cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres") => {
-                UnitSymbol::Cm.canonical().0
-            }
-            _ => return None,
-        };
-        let mm = factor * si_mm;
-        if mm.is_finite() && mm > 0.0 {
-            return Some(mm);
-        }
-        return None;
-    }
-    unit_name
-        .and_then(resolve_linear_symbol)
-        .map(|symbol| symbol.canonical().0)
-}
-
-fn resolve_angular_symbol(name: &str) -> Option<UnitSymbol> {
-    let lower = name.trim().to_ascii_lowercase();
-    match lower.as_str() {
-        "rad" | "radian" | "radians" => Some(UnitSymbol::Rad),
-        "deg" | "degree" | "degrees" => Some(UnitSymbol::Deg),
-        "grad" | "gradian" | "gradians" | "gon" => Some(UnitSymbol::Grad),
-        "arcmin" | "minute" | "minutes" => Some(UnitSymbol::Arcmin),
-        "arcsec" | "second" | "seconds" => Some(UnitSymbol::Arcsec),
-        "rev" | "revolution" | "revolutions" => Some(UnitSymbol::Rev),
-        _ => None,
-    }
-}
-
-fn resolve_angular_rad_per_unit(
-    si_unit_name: Option<&str>,
-    unit_name: Option<&str>,
-    factor: Option<f64>,
-) -> Option<f64> {
-    if let Some(factor) = factor {
-        let si_rad = match si_unit_name
-            .map(|s| s.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("rad" | "radian" | "radians") => 1.0,
-            _ => return None,
-        };
-        let rad = factor * si_rad;
-        if rad.is_finite() && rad > 0.0 {
-            return Some(rad);
-        }
-        return None;
-    }
-    unit_name
-        .and_then(resolve_angular_symbol)
-        .map(|symbol| symbol.canonical().0)
-}
-
 fn resolve_mass_symbol(name: &str) -> Option<UnitSymbol> {
     let lower = name.trim().to_ascii_lowercase();
     match lower.as_str() {
@@ -724,7 +605,12 @@ fn resolve_time_symbol(name: &str) -> Option<UnitSymbol> {
     }
 }
 
-fn parse_product(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_product(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "PartSet" => parse_part_set(child, product, capped),
@@ -748,8 +634,8 @@ fn parse_product(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool
             "TransformSet" | "CoordinateSystemList" => {
                 parse_transform_set(child, product, capped);
             }
-            "TopologySet" => parse_topology_set(child, product, capped),
-            "GeometrySet" => parse_geometry_set(child, product, capped),
+            "TopologySet" => parse_topology_set(child, product, brep, capped),
+            "GeometrySet" => parse_geometry_set(child, product, brep, capped),
             "PointCloudSet" => parse_point_cloud_set(child, "product", product, capped),
             _ => {}
         }
@@ -1007,31 +893,44 @@ fn parse_transform_node(node: Node<'_, '_>) -> Option<RawTransform> {
     Some(RawTransform { linear, origin })
 }
 
-fn parse_topology_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_topology_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "VertexSet" => {
                 product.vertex_count =
                     checked_add_u64(product.vertex_count, count_element_children(child));
+                crate::brep_xml::parse_vertex_set(child, brep, capped);
             }
             "EdgeSet" => {
                 product.edge_count =
                     checked_add_u64(product.edge_count, count_element_children(child));
+                crate::brep_xml::parse_edge_set(child, brep, capped);
             }
             "LoopSet" => {
                 product.loop_count =
                     checked_add_u64(product.loop_count, count_element_children(child));
+                crate::brep_xml::parse_loop_set(child, brep, capped);
             }
-            "FaceSet" => parse_face_set(child, product, capped),
-            "ShellSet" => parse_shell_set(child, product, capped),
-            "BodySet" => parse_body_set(child, product, capped),
+            "FaceSet" => parse_face_set(child, product, brep, capped),
+            "ShellSet" => parse_shell_set(child, product, brep, capped),
+            "BodySet" => parse_body_set(child, product, brep, capped),
             "PointCloudSet" => parse_point_cloud_set(child, "topology", product, capped),
             _ => {}
         }
     }
 }
 
-fn parse_face_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_face_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
         if name == "FaceMesh" {
@@ -1072,6 +971,7 @@ fn parse_face_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut boo
         } else {
             inc_u64(&mut product.face_count);
             if let Some(id) = parse_u64_attr(child, "id") {
+                crate::brep_xml::parse_face_element(child, id, brep, capped);
                 if product.face_surface.len() < MAX_PRODUCT_NODES {
                     for field in child.children().filter(Node::is_element) {
                         if field.tag_name().name() == "Surface" {
@@ -1086,7 +986,12 @@ fn parse_face_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut boo
     }
 }
 
-fn parse_shell_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_shell_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         inc_u64(&mut product.shell_count);
         let Some(id) = parse_u64_attr(child, "id") else {
@@ -1102,13 +1007,19 @@ fn parse_shell_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bo
                 collect_id_list(field, &mut faces, capped);
             }
         }
+        crate::brep_xml::parse_shell_element(child, id, &faces, brep, capped);
         if !faces.is_empty() {
             product.shell_faces.insert(id, faces);
         }
     }
 }
 
-fn parse_body_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_body_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         inc_u64(&mut product.body_count);
         let Some(id) = parse_u64_attr(child, "id") else {
@@ -1127,6 +1038,7 @@ fn parse_body_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut boo
                 _ => {}
             }
         }
+        crate::brep_xml::parse_body_element(child, id, &shells, &faces, brep, capped);
         if !shells.is_empty() {
             product.body_shells.insert(id, shells);
         }
@@ -1136,33 +1048,46 @@ fn parse_body_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut boo
     }
 }
 
-fn parse_geometry_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_geometry_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "PointSet" => {
                 product.point_count =
                     checked_add_u64(product.point_count, count_element_children(child));
+                crate::brep_xml::parse_point_set(child, brep, capped);
             }
             "Curve12Set" => {
                 product.curve12_count =
                     checked_add_u64(product.curve12_count, count_element_children(child));
+                crate::brep_xml::parse_curve12_set(child, brep, capped);
             }
             "Curve13Set" => {
                 product.curve13_count =
                     checked_add_u64(product.curve13_count, count_element_children(child));
+                crate::brep_xml::parse_curve13_set(child, brep, capped);
             }
             "CurveMeshSet" => {
                 product.curve_mesh_count =
                     checked_add_u64(product.curve_mesh_count, count_element_children(child));
             }
-            "SurfaceSet" => parse_surface_set(child, product, capped),
+            "SurfaceSet" => parse_surface_set(child, product, brep, capped),
             "PointCloudSet" => parse_point_cloud_set(child, "geometry", product, capped),
             _ => {}
         }
     }
 }
 
-fn parse_surface_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut bool) {
+fn parse_surface_set(
+    node: Node<'_, '_>,
+    product: &mut QifProduct,
+    brep: &mut crate::brep_xml::QifExactBrep,
+    capped: &mut bool,
+) {
     for child in node.children().filter(Node::is_element) {
         let kind = child.tag_name().name();
         increment_kind_map(&mut product.surface_kinds, kind, capped);
@@ -1210,6 +1135,9 @@ fn parse_surface_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut 
             product.surface_meshes.push(mesh);
         } else {
             inc_u64(&mut product.surface_exact_count);
+            if let Some(id) = parse_u64_attr(child, "id") {
+                crate::brep_xml::parse_surface_element(child, id, brep, capped);
+            }
         }
     }
 }
@@ -1531,73 +1459,6 @@ fn parse_point_element(node: Node<'_, '_>) -> Option<[f64; 3]> {
     parse_vec3(node.text().unwrap_or(""))
 }
 
-fn parse_vec3(text: &str) -> Option<[f64; 3]> {
-    let values = parse_f64_list(text, 3)?;
-    if values.len() == 3 {
-        Some([values[0], values[1], values[2]])
-    } else {
-        None
-    }
-}
-
-fn parse_f64_list(text: &str, expected_max: usize) -> Option<Vec<f64>> {
-    let mut out = Vec::new();
-    for token in text.split_ascii_whitespace() {
-        if out.len() >= expected_max {
-            return None;
-        }
-        out.push(parse_finite_f64(token)?);
-    }
-    Some(out)
-}
-
-fn parse_finite_f64(token: &str) -> Option<f64> {
-    let value: f64 = token.trim().parse().ok()?;
-    value.is_finite().then_some(value)
-}
-
-fn parse_positive_f64(token: &str) -> Option<f64> {
-    let value = parse_finite_f64(token)?;
-    (value > 0.0).then_some(value)
-}
-
-fn parse_xml_bool(text: &str) -> Option<bool> {
-    match text.trim() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
-}
-
-fn parse_u64_attr(node: Node<'_, '_>, name: &str) -> Option<u64> {
-    node.attribute(name)?.trim().parse::<u64>().ok()
-}
-
-fn parse_id_ref_child(node: Node<'_, '_>) -> Option<u64> {
-    if let Some(id_node) = node
-        .children()
-        .filter(Node::is_element)
-        .find(|child| child.tag_name().name() == "Id")
-    {
-        return trimmed_text(id_node)?.parse::<u64>().ok();
-    }
-    trimmed_text(node)?.parse::<u64>().ok()
-}
-
-fn collect_id_list(node: Node<'_, '_>, out: &mut Vec<u64>, capped: &mut bool) {
-    for child in node.children().filter(Node::is_element) {
-        if child.tag_name().name() == "Id" {
-            if out.len() >= MAX_PRODUCT_NODES {
-                *capped = true;
-                break;
-            }
-            if let Some(id) = trimmed_text(child).and_then(|s| s.parse::<u64>().ok()) {
-                out.push(id);
-            }
-        }
-    }
-}
-
 fn count_element_children(node: Node<'_, '_>) -> u64 {
     let mut count = 0_u64;
     for _ in node.children().filter(Node::is_element) {
@@ -1635,15 +1496,6 @@ fn push_unique_capped(list: &mut Vec<String>, item: &str, capped: &mut bool) {
         return;
     }
     list.push(item.to_owned());
-}
-
-fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
-    let text = node.text()?.trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_owned())
-    }
 }
 
 fn skip_xml_prologue(mut bytes: &[u8]) -> Option<&[u8]> {

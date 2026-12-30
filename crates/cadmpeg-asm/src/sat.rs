@@ -167,9 +167,10 @@ impl TextHeader {
 }
 
 fn resabs_cm(scale: PositiveReal, resabs: NonNegativeReal) -> f64 {
-    let converted = resabs.get() * (scale.get() / 10.0);
+    let mm_per_cm = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
+    let converted = resabs.get() * (scale.get() / mm_per_cm);
     if converted == 0.0 && resabs.get() > 0.0 {
-        (resabs.get() / 10.0) * scale.get()
+        (resabs.get() / mm_per_cm) * scale.get()
     } else {
         converted
     }

@@ -100,6 +100,33 @@ pub(crate) struct BeginSetScope {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ConsCurvePartner {
+    pub(crate) curve_name: String,
+    pub(crate) s1: f64,
+    pub(crate) s2: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FaceLoopSegment {
+    pub(crate) cons_name: String,
+    pub(crate) t_start: f64,
+    pub(crate) t_end: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TopPair {
+    pub(crate) face1: String,
+    pub(crate) cons1: String,
+    pub(crate) t1_start: f64,
+    pub(crate) t1_end: f64,
+    pub(crate) face2: String,
+    pub(crate) cons2: String,
+    pub(crate) t2_start: f64,
+    pub(crate) t2_end: f64,
+    pub(crate) tol: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum VdaEntity {
     Point([f64; 3]),
     Pset(Vec<[f64; 3]>),
@@ -125,14 +152,16 @@ pub(crate) enum VdaEntity {
     },
     Cons {
         surf_name: String,
+        partner: Option<ConsCurvePartner>,
         knots: Vec<f64>,
         segments: Vec<PolyConsSegment>,
     },
     Face {
         surf_name: String,
-        loops: Vec<Vec<String>>,
+        loops: Vec<Vec<FaceLoopSegment>>,
     },
     Top {
+        pair: Option<TopPair>,
         refs: Vec<String>,
     },
     Group {
@@ -856,15 +885,18 @@ fn parse_cons(tokens: &[&str]) -> Result<VdaEntity, String> {
 
     // Form A (DIN 66301-2 full): surf, curve, s1, s2, n, t0..tn, segments...
     // Form B (compact):          surf, n, t0..tn, segments...
-    if let Some(next) = cur.peek() {
+    let partner = if let Some(next) = cur.peek() {
         if is_vda_ident(next) {
-            let _curve_name = cur.next_str("CONS 3D curve name")?;
-            let _s1 = cur.next_f64("CONS 3D curve start parameter")?;
-            let _s2 = cur.next_f64("CONS 3D curve end parameter")?;
+            let curve_name = cur.next_str("CONS 3D curve name")?.to_owned();
+            let s1 = cur.next_f64("CONS 3D curve start parameter")?;
+            let s2 = cur.next_f64("CONS 3D curve end parameter")?;
+            Some(ConsCurvePartner { curve_name, s1, s2 })
+        } else {
+            None
         }
     } else {
         return Err("CONS missing segment count".to_owned());
-    }
+    };
 
     let seg_count = cur.next_usize("CONS segment count")?;
     if seg_count == 0 || seg_count > MAX_CURVE_SEGMENTS {
@@ -891,6 +923,7 @@ fn parse_cons(tokens: &[&str]) -> Result<VdaEntity, String> {
 
     Ok(VdaEntity::Cons {
         surf_name,
+        partner,
         knots,
         segments,
     })
@@ -919,9 +952,13 @@ fn parse_face(tokens: &[&str]) -> Result<VdaEntity, String> {
         let mut edges = Vec::with_capacity(edge_count);
         for _ in 0..edge_count {
             let cons_name = cur.next_str("FACE CONS name")?.to_owned();
-            let _t_start = cur.next_f64("FACE CONS start parameter")?;
-            let _t_end = cur.next_f64("FACE CONS end parameter")?;
-            edges.push(cons_name);
+            let t_start = cur.next_f64("FACE CONS start parameter")?;
+            let t_end = cur.next_f64("FACE CONS end parameter")?;
+            edges.push(FaceLoopSegment {
+                cons_name,
+                t_start,
+                t_end,
+            });
         }
         loops.push(edges);
     }
@@ -936,7 +973,53 @@ fn parse_top(tokens: &[&str]) -> VdaEntity {
         .take(MAX_GROUP_MEMBERS)
         .map(str::to_owned)
         .collect();
-    VdaEntity::Top { refs }
+    let pair = parse_top_pair(tokens).ok();
+    VdaEntity::Top { pair, refs }
+}
+
+fn parse_top_pair(tokens: &[&str]) -> Result<TopPair, String> {
+    if tokens.len() != 8 && tokens.len() != 9 {
+        return Err(format!(
+            "TOP expects 8 or 9 parameters, found {}",
+            tokens.len()
+        ));
+    }
+    let mut cur = Cursor::new(tokens);
+    let face1 = cur.next_str("TOP face1")?.to_owned();
+    let cons1 = cur.next_str("TOP cons1")?.to_owned();
+    let t1_start = cur.next_f64("TOP t1_start")?;
+    let t1_end = cur.next_f64("TOP t1_end")?;
+    let face2 = cur.next_str("TOP face2")?.to_owned();
+    let cons2 = cur.next_str("TOP cons2")?.to_owned();
+    let t2_start = cur.next_f64("TOP t2_start")?;
+    let t2_end = cur.next_f64("TOP t2_end")?;
+    if !is_vda_ident(&face1)
+        || !is_vda_ident(&cons1)
+        || !is_vda_ident(&face2)
+        || !is_vda_ident(&cons2)
+    {
+        return Err("TOP contains invalid entity identifier".to_owned());
+    }
+    let tol = if tokens.len() == 9 {
+        let t = cur.next_f64("TOP tolerance")?;
+        if t < 0.0 {
+            return Err("TOP tolerance must be non-negative".to_owned());
+        }
+        Some(t)
+    } else {
+        None
+    };
+    Ok(TopPair {
+        face1,
+        cons1,
+        t1_start,
+        t1_end,
+        face2,
+        cons2,
+        t2_start,
+        t2_end,
+        tol,
+    })
 }
 
 fn parse_member_list(tokens: &[&str], is_set: bool) -> Result<VdaEntity, String> {

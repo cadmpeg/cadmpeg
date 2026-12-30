@@ -3,7 +3,7 @@
 
 use super::options::{self, BooleanAt};
 use super::picks;
-use super::{error, swept, Site};
+use super::{error, missing_record, swept, Site};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
@@ -415,9 +415,10 @@ pub(super) fn check_mesh(
             }
         }
         MeshKind::Section { sketch } if !index.sketches.contains_key(sketch.as_str()) => {
-            error(
+            missing_record(
                 findings,
                 site.entity,
+                sketch.as_str(),
                 cadmpeg_ir::rule!(
                     "design.meshkind-section-names-sketch-no-sketch",
                     "MeshKind::Section names sketch {}, which is no sketch record",
