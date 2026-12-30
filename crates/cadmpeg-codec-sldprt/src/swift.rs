@@ -2733,9 +2733,9 @@ fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDispl
 }
 
 fn rendered_multiplicity(prefix: &str) -> Option<u32> {
-    let token = prefix.split_whitespace().last()?.strip_suffix('X')?;
-    let count = token.parse::<u32>().ok()?;
-    (count > 0).then_some(count)
+    let token = prefix.split_whitespace().last()?;
+    let (count, rest) = crate::history::literals::dimension_count(token)?;
+    rest.is_empty().then(|| u32::try_from(count).ok()).flatten()
 }
 
 fn display_value_normalizes_to(

@@ -29,6 +29,7 @@ pub(crate) struct UnitFactors {
     pub(crate) area_to_mm2: f64,
     pub(crate) volume_to_mm3: f64,
     pub(crate) mass_to_kg: f64,
+    pub(crate) time_to_s: f64,
     pub(crate) length_symbol: UnitSymbol,
     pub(crate) angle_symbol: Option<UnitSymbol>,
     pub(crate) mass_symbol: Option<UnitSymbol>,
@@ -44,6 +45,7 @@ impl Default for UnitFactors {
             area_to_mm2: cadmpeg_ir::physics::SQUARE_MM_PER_SQUARE_M,
             volume_to_mm3: cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M,
             mass_to_kg: 1.0,
+            time_to_s: 1.0,
             length_symbol: UnitSymbol::M,
             angle_symbol: Some(UnitSymbol::Rad),
             mass_symbol: None,
@@ -61,6 +63,58 @@ impl UnitFactors {
             ..UnitSystem::new(self.length_symbol)
         }
     }
+
+    /// Returns a copy of `self` with the factor for `unit_id`'s unit type
+    /// overridden when `unit_id` resolves to a recognized IFC unit entity.
+    pub(crate) fn with_override(
+        &self,
+        graph: &EntityGraph,
+        unit_id: Option<u64>,
+        direct: DirectText,
+    ) -> Self {
+        let Some(id) = unit_id else {
+            return self.clone();
+        };
+        let Some((unit_type, factor, symbol)) = resolve_single_unit(graph, id, direct) else {
+            return self.clone();
+        };
+        let mut updated = self.clone();
+        match unit_type.as_str() {
+            "LENGTHUNIT" => {
+                updated.length_to_mm = factor;
+                if let Some(sym) = symbol {
+                    updated.length_symbol = sym;
+                }
+            }
+            "AREAUNIT" => updated.area_to_mm2 = factor,
+            "VOLUMEUNIT" => updated.volume_to_mm3 = factor,
+            "PLANEANGLEUNIT" => {
+                updated.angle_to_rad = factor;
+                updated.angle_symbol = symbol;
+            }
+            "MASSUNIT" => {
+                updated.mass_to_kg = factor;
+                updated.mass_symbol = symbol;
+            }
+            "TIMEUNIT" => {
+                updated.time_to_s = factor;
+                updated.time_symbol = symbol;
+            }
+            _ => {}
+        }
+        updated
+    }
+}
+
+/// Resolves a single `IFCSIUNIT` or `IFCCONVERSIONBASEDUNIT` entity reference.
+pub(crate) fn resolve_single_unit(
+    graph: &EntityGraph,
+    unit_id: u64,
+    direct: DirectText,
+) -> Option<(String, f64, Option<UnitSymbol>)> {
+    let mut visiting = BTreeSet::new();
+    let mut scratch = Vec::new();
+    resolve_unit_entity(graph, unit_id, direct, 0, &mut visiting, &mut scratch)
 }
 
 /// Resolves the `IFCUNITASSIGNMENT` referenced by `project_id` (or falls back
@@ -138,6 +192,7 @@ pub(crate) fn resolve_units(
                 factors.mass_symbol = symbol;
             }
             "TIMEUNIT" => {
+                factors.time_to_s = factor;
                 factors.time_symbol = symbol;
             }
             _ => {}
@@ -333,6 +388,9 @@ fn resolve_conversion_unit(
             UnitSymbol::Lb.canonical().0,
             Some(UnitSymbol::Lb),
         )),
+        ("TIMEUNIT", "MINUTE") => Some(("TIMEUNIT".to_owned(), 60.0, None)),
+        ("TIMEUNIT", "HOUR") => Some(("TIMEUNIT".to_owned(), 3_600.0, None)),
+        ("TIMEUNIT", "DAY") => Some(("TIMEUNIT".to_owned(), 86_400.0, None)),
         _ => None,
     }
 }

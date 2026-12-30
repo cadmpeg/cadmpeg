@@ -14,7 +14,7 @@ use cadmpeg_container::property_set::value::{
     VT_LPSTR, VT_LPWSTR, VT_UI4,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_APP_NAME, PID_AUTHOR,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_APP_NAME, PID_AUTHOR,
     PID_CATEGORY, PID_CODE_PAGE, PID_COMMENTS, PID_COMPANY, PID_CREATE_TIME, PID_DICTIONARY,
     PID_KEYWORDS, PID_LAST_AUTHOR, PID_LAST_SAVE_TIME, PID_LOCALE, PID_MANAGER,
     PID_REVISION_NUMBER, PID_SUBJECT, PID_TEMPLATE, PID_TITLE, SUMMARY_INFORMATION as SUMMARY,
@@ -441,6 +441,9 @@ fn section_properties(
                     "a locale that differs from the first stated locale is not read".into()
                 }),
             }
+            continue;
+        }
+        if !is_user_pid(id) {
             continue;
         }
         let name = names.get(&id);

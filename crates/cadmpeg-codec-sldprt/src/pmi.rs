@@ -641,7 +641,7 @@ pub(crate) fn dimensions(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -673,7 +673,7 @@ pub(crate) fn parse_payload(
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut annotations = Annotations::default();
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     let stream = cadmpeg_ir::stream_name!("Contents/PMISemanticDataDB");
     collect_dimensions(
         ctx,
@@ -693,7 +693,7 @@ pub(crate) fn parse_payload(
 
 struct DimensionOutput<'a> {
     records: &'a mut Vec<PmiDimension>,
-    seen: &'a mut HashSet<String>,
+    seen: &'a mut HashMap<String, Vec<PmiDimension>>,
 }
 
 fn collect_dimensions(
@@ -717,11 +717,24 @@ fn collect_dimensions(
     let work = WorkBudget::new(work_limit);
     while let Some((guid, offset)) = candidates.next() {
         let normalized = guid.to_ascii_lowercase();
-        if seen.contains(&normalized) {
-            continue;
-        }
         match extract_dimension(ctx, payload, offset, &normalized, parent, &work) {
-            Ok(Some(record)) => {
+            Ok(Some(mut record)) => {
+                if let Some(existing) = seen.get_mut(&normalized) {
+                    if existing
+                        .iter()
+                        .any(|prior| equivalent_dimensions(prior, &record))
+                    {
+                        continue;
+                    }
+                    record.id = format!("sldprt:pmi:dimension#{normalized}:{offset}");
+                    losses.push(SldprtLossCode::PmiDimensionUnbound.note(format!(
+                        "PMISemanticDataDB map at offset {offset} (guid {normalized}) conflicts \
+                         with an earlier record for the same GUID; both records are kept."
+                    )));
+                    existing.push(record.clone());
+                } else {
+                    seen.insert(normalized, vec![record.clone()]);
+                }
                 crate::annotations::note(
                     annotations,
                     crate::annotations::native_key(&record.id)?,
@@ -762,7 +775,6 @@ fn collect_dimensions(
             }
             Err(PmiParseError::Resource(error)) => return Err(error),
         }
-        seen.insert(normalized);
     }
     Ok(())
 }

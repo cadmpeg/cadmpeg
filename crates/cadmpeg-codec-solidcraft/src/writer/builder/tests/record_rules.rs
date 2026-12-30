@@ -949,3 +949,109 @@ fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref(
         json!({"type": "construction", "feature": datum_id})
     );
 }
+
+#[test]
+fn a_mirror_referencing_a_flipped_offset_datum_plane_writes_a_construction_plane_ref() {
+    use cadmpeg_ir::design::construction::{
+        Construction, ConstructionInput, InputReference, InputRole, PlaneValue, PostStep, Relation,
+        ScalarDimension, Subject,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+    use cadmpeg_ir::design::selection::{Anchor, Picked, PrincipalEntity, Selection};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, Length, UnitVector3};
+
+    let mut ir = read(plate());
+    let body_id = ir.design.features[1].id.clone();
+    let plane_id = FeatureId::mint("solidedge:design:feature#flipped-plane").unwrap();
+    let offset_plane = Construction {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            }),
+            reference: Some(InputReference::Picks(
+                Selection::named(
+                    Anchor::Input,
+                    vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::XzPlane,
+                        container: None,
+                    })],
+                )
+                .unwrap(),
+            )),
+            value: Some(ScalarDimension::Length(Dimension::Literal(
+                Length::new(10.0).unwrap(),
+            ))),
+            ..ConstructionInput::new()
+        }],
+        after: vec![PostStep::Flip(Dimension::Literal(true))],
+        resolved: Some(PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 10.0, 0.0)).unwrap(),
+            normal: UnitVector3::Y_AXIS.reversed(),
+            x_axis: UnitVector3::X_AXIS,
+        }),
+        ..Construction::default()
+    };
+    let datum_feature = cadmpeg_ir::design::feature::Feature::new(
+        plane_id.clone(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Datum(Box::new(
+            Datum::new(DatumElement::Plane(offset_plane)),
+        ))),
+    );
+    let mirror_plane = Construction::new(
+        vec![ConstructionInput::coincident(
+            Selection::named(
+                Anchor::Input,
+                vec![Picked::new(PickTarget::Datum {
+                    feature: plane_id.clone(),
+                    part: None,
+                })],
+            )
+            .unwrap(),
+        )],
+        None,
+    );
+    let mirror = cadmpeg_ir::design::feature::Feature::new(
+        FeatureId::mint("solidedge:design:feature#flipped-mirror").unwrap(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Pattern(Box::new(
+            Pattern::new(
+                PatternSeeds::Features {
+                    features: Selection::named(
+                        Anchor::Input,
+                        vec![Picked::new(PickTarget::FeatureResult(body_id))],
+                    )
+                    .unwrap(),
+                    method: None,
+                },
+                PatternLayout::Mirror(MirrorLayout::new(mirror_plane)),
+                PatternInstances::Implicit(Vec::new()),
+            ),
+        ))),
+    );
+    let mirror_id = mirror.id.clone();
+    ir.design.features.push(datum_feature);
+    ir.design.features.push(mirror);
+    if let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() {
+        members.push(Member::Feature(plane_id));
+        members.push(Member::Feature(mirror_id));
+    }
+    let built = write(&ir).unwrap().0["features"].take();
+    let datum_id = built[2]["id"].clone();
+    assert_eq!(built[2]["type"], "construction_plane");
+    assert_eq!(
+        built[2]["plane"],
+        json!({
+            "type": "flipped",
+            "base": {"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "10 mm"}
+        })
+    );
+    assert_eq!(built[3]["type"], "mirror");
+    assert_eq!(
+        built[3]["plane"],
+        json!({"type": "construction", "feature": datum_id})
+    );
+}

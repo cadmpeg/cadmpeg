@@ -52,12 +52,6 @@ impl Parts {
     pub(super) fn of(entry: &DirectoryEntry, record: &ParameterRecord) -> Option<Self> {
         super::classify(entry.entity_type, entry.form)?;
         let one = |index: usize| super::super::pointer(record, index);
-        let some = |indexes: &[usize]| {
-            indexes
-                .iter()
-                .filter_map(|index| one(*index))
-                .collect::<Vec<_>>()
-        };
         let list = |count_index: usize| {
             let Some(count) = record.count(count_index) else {
                 return Vec::new();
@@ -70,81 +64,43 @@ impl Parts {
             };
             (start..end).filter_map(one).collect::<Vec<_>>()
         };
-        Some(match (entry.entity_type, entry.form) {
-            (202, _) => Self {
-                note: one(1),
-                leaders: some(&[7, 8]),
-                witnesses: some(&[2, 3]),
-                centre: Some(4),
-                ..Self::default()
+        let layout = super::annotation_layout(entry.entity_type, entry.form)?;
+        let mut parts = Self {
+            note: one(layout.note),
+            leaders: layout
+                .leaders
+                .map_or_else(Vec::new, |(count_index, _)| list(count_index)),
+            centre: match entry.entity_type {
+                202 | 206 => Some(4),
+                222 => Some(3),
+                _ => None,
             },
-            (204, _) => Self {
-                note: one(1),
-                leaders: some(&[4, 5]),
-                witnesses: some(&[6, 7]),
-                strokes: some(&[2, 3]),
-                ..Self::default()
-            },
-            (206, _) => Self {
-                note: one(1),
-                leaders: some(&[2, 3]),
-                centre: Some(4),
-                ..Self::default()
-            },
-            (208, _) => Self {
-                note: one(5),
-                leaders: list(6),
-                ..Self::default()
-            },
-            (210, _) => Self {
-                note: one(1),
-                leaders: list(2),
-                ..Self::default()
-            },
-            (216, _) => Self {
-                note: one(1),
-                leaders: some(&[2, 3]),
-                witnesses: some(&[4, 5]),
-                ..Self::default()
-            },
-            // Form 0 names one component, a witness line or a leader. Each
-            // kind is read by its own type.
-            (218, 0) => Self {
-                note: one(1),
-                leaders: some(&[2]),
-                witnesses: some(&[2]),
-                ..Self::default()
-            },
-            (218, _) => Self {
-                note: one(1),
-                leaders: some(&[3]),
-                witnesses: some(&[2]),
-                ..Self::default()
-            },
-            (220, _) => Self {
-                note: one(1),
-                leaders: some(&[2]),
-                strokes: some(&[3]),
-                ..Self::default()
-            },
-            (222, form) => Self {
-                note: one(1),
-                leaders: some(if form == 1 { &[2, 5] } else { &[2] }),
-                centre: Some(3),
-                ..Self::default()
-            },
-            (228, _) => {
-                let geometry = record.count(2).unwrap_or_default();
-                let leaders = geometry.checked_add(3_usize).map_or_else(Vec::new, list);
-                Self {
-                    note: one(1),
-                    leaders,
-                    strokes: list(2),
-                    ..Self::default()
+            ..Self::default()
+        };
+        if entry.entity_type == 228 {
+            let geometry = record.count(2).unwrap_or_default();
+            parts.strokes = list(2);
+            parts.leaders = geometry.checked_add(3_usize).map_or_else(Vec::new, list);
+            return Some(parts);
+        }
+        for &(index, child, _) in layout.children {
+            let Some(seq) = one(index) else {
+                continue;
+            };
+            match child {
+                super::Child::Leader | super::Child::CenterLeader => parts.leaders.push(seq),
+                super::Child::Witness => parts.witnesses.push(seq),
+                // Form 0 names one component, a witness line or a leader. Each
+                // kind is read by its own type.
+                super::Child::Ordinate => {
+                    parts.leaders.push(seq);
+                    parts.witnesses.push(seq);
                 }
+                super::Child::Curve | super::Child::Enclosure => parts.strokes.push(seq),
+                super::Child::Note | super::Child::Geometry => {}
             }
-            _ => return None,
-        })
+        }
+        Some(parts)
     }
 
     /// The note, the leaders, and the witness lines, each once.

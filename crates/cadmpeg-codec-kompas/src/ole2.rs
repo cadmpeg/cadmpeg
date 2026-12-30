@@ -9,9 +9,9 @@ use cadmpeg_container::property_set::value::{
     Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS,
-    PID_COMPANY, PID_DICTIONARY, PID_KEYWORDS, PID_SUBJECT, PID_TITLE, SUMMARY_INFORMATION,
-    USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE,
+    PID_COMMENTS, PID_COMPANY, PID_DICTIONARY, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
+    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -294,7 +294,7 @@ fn parse_ole_property_stream(
         };
 
         for prop in section.properties() {
-            if prop.id == PID_DICTIONARY || prop.id == PID_CODE_PAGE {
+            if !is_user_pid(prop.id) {
                 continue;
             }
             let Some(text_val) = read_string_property(&section, prop.offset, code_page) else {

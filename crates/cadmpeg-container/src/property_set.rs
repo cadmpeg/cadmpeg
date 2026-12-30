@@ -32,7 +32,7 @@ pub const USER_DEFINED_PROPERTIES: [u8; 16] = [
 pub const PID_DICTIONARY: u32 = 0;
 /// The property that states the code page of a section.
 pub const PID_CODE_PAGE: u32 = 1;
-/// The property that states the locale of a section.
+/// The property that states the locale of a section (the first system PID).
 pub const PID_LOCALE: u32 = 0x8000_0000;
 
 /// `SummaryInformation` / `DocumentSummaryInformation` `Title` or `Category` PID.
@@ -122,6 +122,12 @@ pub fn for_each_text_property(
         };
         on_value(prop.id, &decoded);
     }
+}
+
+/// Whether `pid` is a user-defined (non-reserved, non-system) property identifier.
+#[must_use]
+pub const fn is_user_pid(pid: u32) -> bool {
+    pid > PID_CODE_PAGE && pid < PID_LOCALE
 }
 
 /// Why a part of a property-set stream does not read.
