@@ -844,3 +844,21 @@ fn nested_segment_matrices_compose_in_f64_without_intermediate_f32_rounding() {
         "nested structure matrices drifted by {drift}: got {got:?}, want {want:?}"
     );
 }
+
+#[test]
+fn charges_assumed_encoding_for_malformed_wide_node_name() {
+    let mut s = Stream::new();
+    s.open("includes").open("assempart0").raw(&[0x16]);
+    let mut units: Vec<u16> = "name=Bad".encode_utf16().collect();
+    units.push(0xD800);
+    s.raw(&u16::try_from(units.len()).unwrap().to_le_bytes());
+    for unit in units {
+        s.raw(&unit.to_le_bytes());
+    }
+    s.close().close().raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(
+        structure.assumed_option_encodings, 1,
+        "expected malformed wide name= option on Role::Node to increment assumed_option_encodings"
+    );
+}

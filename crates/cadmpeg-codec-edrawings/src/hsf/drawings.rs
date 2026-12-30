@@ -1515,8 +1515,8 @@ pub(super) fn emit<'a>(
 
     if collector.assumed_encoding > 0 {
         losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-            "{} narrow drawing option strings contain non-ASCII bytes without a stated code page; \
-             Latin-1 decoding was assumed",
+            "{} drawing option strings contain non-ASCII bytes without a stated code page or \
+             malformed UTF-16LE; Latin-1 or lossy UTF-16 decoding was assumed",
             collector.assumed_encoding
         )));
     }

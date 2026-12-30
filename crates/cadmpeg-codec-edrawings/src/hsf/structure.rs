@@ -1230,6 +1230,7 @@ impl Extractor<'_, '_, '_> {
                         role,
                         Role::DisplayStates | Role::State(_) | Role::Component(_)
                     )
+                    || (matches!(role, Role::Node(_)) && key == "name")
                     || (role == Role::Reference
                         && matches!(parent_role, Role::Node(_))
                         && key == "refname"))

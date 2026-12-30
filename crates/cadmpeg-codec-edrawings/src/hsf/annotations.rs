@@ -1482,7 +1482,8 @@ impl Projector<'_, '_> {
         let c = &self.counters;
         if c.assumed_encoding > 0 {
             losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-                "{} narrow user option strings contain non-ASCII bytes without a stated code page; Latin-1 decoding was assumed",
+                "{} user option strings contain non-ASCII bytes without a stated code page or \
+                 malformed UTF-16LE; Latin-1 or lossy UTF-16 decoding was assumed",
                 c.assumed_encoding
             )));
         }
