@@ -42,7 +42,7 @@ fn distance_tags_convert_to_millimetres() {
 }
 
 #[test]
-fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
+fn unknown_texture_distance_unit_states_no_scale() {
     let mut record = distance_record(0x0002_1008, 7.0);
     record.schema = "UnifiedBitmapSchema".into();
     record.properties = std::collections::BTreeMap::from([(
@@ -52,10 +52,15 @@ fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
             .remove("test_Depth")
             .expect("fixture has a distance"),
     )]);
-    assert!(matches!(
-        super::texture_asset(&record),
-        Ok(super::TextureAssetResult::UnknownDistanceUnit { count: 1 })
-    ));
+    let super::TextureAssetResult::Usable {
+        texture,
+        untyped_distances,
+    } = super::texture_asset(&record).unwrap()
+    else {
+        panic!("texture is usable");
+    };
+    assert_eq!(untyped_distances, 1);
+    assert_eq!(texture.mapping.real_world_scale_x, None);
 }
 
 fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord {
@@ -79,7 +84,10 @@ fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord 
 #[test]
 fn stated_mapping_values_are_marked_inferred() {
     let record = float_record("UnifiedBitmapSchema", "WAngle", 90.0);
-    let super::TextureAssetResult::Usable(texture) = super::texture_asset(&record).unwrap() else {
+    let super::TextureAssetResult::Usable {
+        texture: texture, ..
+    } = super::texture_asset(&record).unwrap()
+    else {
         panic!("texture is usable");
     };
     let mapping = texture.mapping;
@@ -149,7 +157,7 @@ fn a_texture_keeps_its_readable_values_when_one_distance_unit_is_unknown() {
         super::appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
             Ok(cadmpeg_ir::ids::AppearanceId::compose(
                 &cadmpeg_ir::identity_namespace!("test", "protein", "appearance"),
-                record.guid.as_str(),
+                cadmpeg_ir::ids::IdentityKey::encode_key_text(&record.guid),
             ))
         })
         .unwrap();

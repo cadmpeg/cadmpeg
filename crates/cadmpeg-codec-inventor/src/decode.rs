@@ -2049,7 +2049,7 @@ fn decode_container<'a>(
                         material_catalog.invalid_transparencies.len()
                     )));
                 }
-                losses.extend(InventorLossCode::MaterialDistanceUnitUntyped.counted(material_catalog.untyped_distances, |count| format!("{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.")));
+                losses.extend(InventorLossCode::MaterialDistanceUnitUntyped.counted(material_catalog.untyped_distances, |count| format!("{count} Protein texture Distance property value(s) retain an untyped unit tag; their textures omit those distances.")));
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
