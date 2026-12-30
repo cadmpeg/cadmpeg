@@ -326,8 +326,13 @@ fn subrange_matches_edge_curve(
             (0, 1)
         } else {
             (
-                best_i.saturating_sub(1),
-                best_i.saturating_add(1).min(CURVE_SAMPLES),
+                best_i
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("bracket"))?,
+                best_i
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("bracket"))?
+                    .min(CURVE_SAMPLES),
             )
         };
         let a = c_lo
