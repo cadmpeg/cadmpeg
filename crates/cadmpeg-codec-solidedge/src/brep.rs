@@ -34,8 +34,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
-use cadmpeg_parasolid::records::stored_body_kind;
-use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
+use cadmpeg_parasolid::records::{node_type as kind, stored_body_kind, PrimaryRecords};
 use cadmpeg_parasolid::xt::carrier::geometry_work::{
     GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
 };

@@ -9,7 +9,7 @@
 //! unknowns, ordered fact channels, and statistics. It constructs no loss note
 //! and names no host format.
 
-use crate::records::node_type;
+use crate::records::{node_type, stored_body_kind};
 use crate::xt::project::RingPartners;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
