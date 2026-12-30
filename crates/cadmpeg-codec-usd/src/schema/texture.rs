@@ -130,9 +130,7 @@ impl Texture {
     }
 
     fn note_unstated(&mut self, input: &str) {
-        if !self.unstated.iter().any(|item| item == input) {
-            self.unstated.push(input.to_owned());
-        }
+        push_unstated(&mut self.unstated, input);
     }
 
     /// Reads the wrap mode along each image axis. A texture states only
@@ -162,19 +160,24 @@ impl Texture {
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
-        let has = |input: &str| out.iter().any(|item| item == input);
-        if kind != SlotKind::Normal && self.normal_scale.is_some() && !has("inputs:scale") {
-            out.push("inputs:scale".to_owned());
+        if kind != SlotKind::Normal && self.normal_scale.is_some() {
+            push_unstated(&mut out, "inputs:scale");
         }
         if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
             return out;
         }
         for (input, values, neutral) in [("inputs:scale", scale, 1.0), ("inputs:bias", bias, 0.0)] {
-            if !has(input) && !is(values, neutral) {
-                out.push(input.to_owned());
+            if !is(values, neutral) {
+                push_unstated(&mut out, input);
             }
         }
         out
+    }
+}
+
+fn push_unstated(out: &mut Vec<String>, input: &str) {
+    if !out.iter().any(|item| item == input) {
+        out.push(input.to_owned());
     }
 }
 
