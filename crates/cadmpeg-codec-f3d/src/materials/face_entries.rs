@@ -56,6 +56,9 @@ pub(super) struct NamedAppearance {
 
 impl FaceEntry {
     fn at(bytes: &[u8], start: usize) -> Option<Self> {
+        if !has_lp_lowercase_guid(bytes, start) {
+            return None;
+        }
         let (face_guid, len) = lp_utf16_string_at(bytes, start)?;
         if !is_lowercase_guid(&face_guid) {
             return None;
@@ -223,13 +226,38 @@ pub(super) fn body_entry(
     (has_head && cursor == record.len() && is_container(container)).then_some(named)
 }
 
+const _: () = assert!(GUID_LEN == 36);
+const GUID_LEN_NEEDLE: [u8; 4] = [36, 0, 0, 0];
+static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
+
+fn has_lp_lowercase_guid(bytes: &[u8], start: usize) -> bool {
+    let Some(payload) = start
+        .checked_add(4)
+        .and_then(|s| s.checked_add(GUID_LEN * 2).and_then(|e| bytes.get(s..e)))
+    else {
+        return false;
+    };
+    for (i, pair) in payload.chunks_exact(2).enumerate() {
+        if pair[1] != 0 {
+            return false;
+        }
+        let b = pair[0];
+        let ok = if matches!(i, 8 | 13 | 18 | 23) {
+            b == b'-'
+        } else {
+            b.is_ascii_digit() || matches!(b, b'a'..=b'f')
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
     let mut out = FaceEntries::default();
-    let Ok(guid_units) = u32::try_from(GUID_LEN) else {
-        return out;
-    };
-    let needle = guid_units.to_le_bytes();
-    let finder = memchr::memmem::Finder::new(&needle);
+    let finder = &*GUID_LEN_FINDER;
     let mut from = 0;
     while let Some(rel) = bytes.get(from..).and_then(|rest| finder.find(rest)) {
         let at = from + rel;
