@@ -640,7 +640,7 @@ impl V1Records<'_, '_> {
         family: &str,
         error: CodecError,
     ) -> Result<(), CodecError> {
-        if matches!(error, CodecError::ResourceLimit(_)) {
+        if crate::loss::PartError::is_limit(&error) {
             return Err(error);
         }
         self.diagnostics.push(format!(
@@ -1654,9 +1654,8 @@ fn sound<T>(
     read: Result<T, CodecError>,
     fault: &mut Option<CodecError>,
 ) -> Result<Option<T>, CodecError> {
-    match read {
+    match crate::loss::admit_non_resource(read)? {
         Ok(value) => Ok(Some(value)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             fault.get_or_insert(error);
             Ok(None)
@@ -4256,12 +4255,14 @@ mod tests {
         let brep_chunk = rhinoio_square_brep();
         let parsed = chunk_at(&brep_chunk, 0, brep_chunk.len(), ArchiveVersion::V1, false)
             .expect("preclass chunk");
+
+        // Face 0 without loops is dropped; face 1 keeps its own loops and surface,
+        // and its loop's positional face reference is remapped from 1 -> 0.
         let mut brep = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
-        // Put a dropped face before the kept face, plus a stale loop pointing to it.
         let mut kept = brep.faces.pop().expect("square face");
-        kept.index = 5;
+        kept.index = 1;
         for boundary in &mut brep.loops {
-            boundary.face_index = 5;
+            boundary.face_index = 1;
         }
         brep.faces.push(super::V1BrepFace {
             index: 0,
@@ -4270,12 +4271,6 @@ mod tests {
             reversed: false,
         });
         brep.faces.push(kept);
-        brep.loops.push(super::V1BrepLoop {
-            index: 99,
-            trim_indices: Vec::new(),
-            loop_type: 1,
-            face_index: 0,
-        });
         let validated = super::preclass::brep(&brep, &parsed, super::MillimeterScale::IDENTITY)
             .expect("valid brep");
         assert_eq!(validated.raw().faces.len(), 1);
@@ -4308,15 +4303,50 @@ mod tests {
                 .any(|loss| loss.code == RhinoLossCode::TopologyBrepFallback.kind()),
             "transfer_brep must forward preclass brep losses: {losses:?}"
         );
-        // Out-of-order face indices with no drop must also remap loops.
-        let mut reordered = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse brep");
-        reordered.faces[0].index = 1;
-        reordered.loops[0].face_index = 1;
-        let validated_reordered =
-            super::preclass::brep(&reordered, &parsed, super::MillimeterScale::IDENTITY)
-                .expect("valid reordered brep");
-        assert_eq!(validated_reordered.raw().faces[0].index, 0);
-        assert_eq!(validated_reordered.raw().loops[0].face, 0);
+
+        // Two faces with swapped stated indices [1, 0] and loops correct by position
+        // must still decode as on main with the repaired-index warning.
+        let mut swapped = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
+        let first_face = swapped.faces[0].clone();
+        swapped.faces[0].index = 1;
+        swapped.faces.push(super::V1BrepFace {
+            index: 0,
+            loop_indices: vec![1],
+            surface_index: 0,
+            reversed: first_face.reversed,
+        });
+        let first_loop = swapped.loops[0].clone();
+        let trim_base = swapped.trims.len();
+        let mut second_trims = Vec::new();
+        for (i, trim_idx) in first_loop.trim_indices.iter().enumerate() {
+            let mut trim = swapped.trims[*trim_idx as usize].clone();
+            let new_idx = i32::try_from(trim_base + i).expect("trim index fits i32");
+            trim.index = new_idx;
+            trim.loop_index = 1;
+            trim.edge_index = -1;
+            second_trims.push(new_idx);
+            swapped.trims.push(trim);
+        }
+        swapped.loops.push(super::V1BrepLoop {
+            index: 1,
+            trim_indices: second_trims,
+            loop_type: first_loop.loop_type,
+            face_index: 1,
+        });
+        let validated_swapped =
+            super::preclass::brep(&swapped, &parsed, super::MillimeterScale::IDENTITY)
+                .expect("swapped stated indices with positional loops must decode");
+        assert_eq!(validated_swapped.raw().faces.len(), 2);
+        assert_eq!(validated_swapped.raw().loops[0].face, 0);
+        assert_eq!(validated_swapped.raw().loops[1].face, 1);
+        assert!(
+            validated_swapped
+                .warnings()
+                .iter()
+                .any(|warning| warning.code == Some(RhinoLossCode::RedundantFieldRepaired)),
+            "expected RedundantFieldRepaired warning for swapped stated face indices: {:?}",
+            validated_swapped.warnings()
+        );
     }
 
     #[test]

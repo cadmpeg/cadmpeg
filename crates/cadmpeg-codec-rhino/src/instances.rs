@@ -494,14 +494,17 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = crate::chunks::anonymous_chunk(payload, archive, "missing SHA-1 chunk")?;
+            let (digest, mut bytes, (digest_major, digest_minor)) = open_versioned_anonymous(
+                data,
+                payload.position(),
+                payload.end(),
+                archive,
+                "missing SHA-1 chunk",
+            )?;
             crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
-            let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
-            let digest_major = bytes.i32()?;
-            let digest_minor = bytes.i32()?;
             if digest_major != 1 || digest_minor < 0 {
                 return Err(FramingError::unsupported(
-                    bytes.position(),
+                    digest.body().start,
                     "unsupported SHA-1 version",
                 ));
             }

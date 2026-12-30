@@ -171,6 +171,24 @@ pub(crate) fn userdata_records<D: Userdata>(
         .map(|(record, _, _)| record)
 }
 
+/// The loss of an object that holds more than one user-data record of a class
+/// and item pair, of which the reader uses the one that `winner` names.
+pub(crate) fn repeated_userdata_item<D: Userdata>(
+    descriptors: &[D],
+    class_uuid: Uuid,
+    item_uuid: Uuid,
+    source: UserdataSource,
+    object: impl std::fmt::Display,
+    winner: &str,
+) -> Option<LossNote> {
+    let count = userdata_records(descriptors, class_uuid, item_uuid, source).count();
+    (count > 1).then(|| {
+        RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+            "{object} has {count} matching userdata records; {winner}"
+        ))
+    })
+}
+
 /// The loss of an object that holds more than one user-data record of a class,
 /// of which the reader uses the one that `winner` names.
 pub(crate) fn repeated_userdata<D: Userdata>(
@@ -180,12 +198,7 @@ pub(crate) fn repeated_userdata<D: Userdata>(
     object: impl std::fmt::Display,
     winner: &str,
 ) -> Option<LossNote> {
-    let count = userdata_records(descriptors, class_uuid, class_uuid, source).count();
-    (count > 1).then(|| {
-        RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-            "{object} has {count} matching userdata records; {winner}"
-        ))
-    })
+    repeated_userdata_item(descriptors, class_uuid, class_uuid, source, object, winner)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

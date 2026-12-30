@@ -3246,11 +3246,11 @@ fn check_knot_roundtrip(
             "{direction} {id} has a non-increasing native NURBS domain"
         )));
     }
-    crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| match error {
-        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
-            CodecError::ResourceLimit(limit)
-        }
-        error => CodecError::NotImplemented(format!("{direction} {id}: {error}")),
+    crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| {
+        error.unless_limit().map_or_else(
+            |limit| limit,
+            |error| CodecError::NotImplemented(format!("{direction} {id}: {error}")),
+        )
     })?;
     Ok(())
 }

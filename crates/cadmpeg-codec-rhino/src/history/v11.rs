@@ -604,8 +604,9 @@ impl Values<'_, '_, '_, '_> {
                 Unread::bump(&mut self.unread.unformed, 1)?;
                 Ok(())
             }
-            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
-            Err(_) => {
+            Err(error) => {
+                // discarded-value: non-limit embedded geometry error increments unread.failed
+                let _ = error.unless_limit()?;
                 Unread::bump(&mut self.unread.failed, 1)?;
                 Ok(())
             }

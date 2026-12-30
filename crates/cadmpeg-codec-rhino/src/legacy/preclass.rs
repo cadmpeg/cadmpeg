@@ -174,13 +174,10 @@ pub(super) fn brep(
             source_range: chunk.range(),
         });
     }
-    let mut face_map = std::collections::HashMap::new();
-    let mut dropped_faces = std::collections::HashSet::new();
-    let mut needs_remap = false;
+    let mut position_map = Vec::with_capacity(source.faces.len());
     for face in &source.faces {
         if face.loop_indices.is_empty() {
-            dropped_faces.insert(face.index);
-            needs_remap = true;
+            position_map.push(None);
             brep.losses.push(
                 crate::loss::RhinoLossCode::TopologyBrepFallback.note(format_args!(
                     "pre-class Brep face {} has no boundary loops and was given up",
@@ -195,12 +192,9 @@ pub(super) fn brep(
                 "pre-class Brep face index overflow",
             ));
         };
-        if face.index != next_index {
-            needs_remap = true;
-        }
-        face_map.insert(face.index, next_index);
+        position_map.push(Some(next_index));
         brep.faces.push(RawBrepFace {
-            index: next_index,
+            index: face.index,
             loops: face.loop_indices.clone(),
             surface: face.surface_index,
             reversed_surface: face.reversed,
@@ -216,41 +210,13 @@ pub(super) fn brep(
             "no face of the pre-class Brep has boundary loops",
         ));
     }
-    if !dropped_faces.is_empty() {
-        let mut dropped_loops = std::collections::HashSet::new();
-        brep.loops.retain(|boundary| {
-            let drop = dropped_faces.contains(&boundary.face);
-            if drop {
-                dropped_loops.insert(boundary.index);
-            }
-            !drop
-        });
-        if !dropped_loops.is_empty() {
-            let mut dropped_edges = std::collections::HashSet::new();
-            let mut kept_edges = std::collections::HashSet::new();
-            brep.trims.retain(|trim| {
-                let drop = dropped_loops.contains(&trim.loop_index);
-                if let Some(edge) = trim.edge {
-                    if drop {
-                        dropped_edges.insert(edge);
-                    } else {
-                        kept_edges.insert(edge);
-                    }
-                }
-                !drop
-            });
-            brep.edges.retain(|edge| {
-                !dropped_edges.contains(&edge.index) || kept_edges.contains(&edge.index)
-            });
-            for face in &mut brep.faces {
-                face.loops.retain(|index| !dropped_loops.contains(index));
-            }
-        }
-    }
-    if needs_remap {
+    if brep.faces.len() != source.faces.len() {
         for boundary in &mut brep.loops {
-            if let Some(&mapped) = face_map.get(&boundary.face) {
-                boundary.face = mapped;
+            if let Some(mapped) = usize::try_from(boundary.face)
+                .ok()
+                .and_then(|pos| position_map.get(pos))
+            {
+                boundary.face = mapped.unwrap_or(-1);
             }
         }
     }

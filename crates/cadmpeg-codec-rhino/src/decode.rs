@@ -937,18 +937,10 @@ impl<'a> DecodeContext<'a> {
                                     }
                                 }
                                 Ok(None) => self.scan_warning(source_order, format_args!("SubD mesh proxy failed its validity or parent-mesh identity checks; parent mesh retained")),
-                                Err(error) => {
-                                    match crate::loss::admit_non_resource(Err::<(), _>(error)) {
-                                        Err(crate::subd::SubdError::Resource(limit)) => {
-                                            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-                                        }
-                                        Err(error) | Ok(Err(error)) => self.scan_warning(
-                                            source_order,
-                                            format_args!("SubD mesh proxy dropped: {error}; parent mesh retained"),
-                                        ),
-                                        Ok(Ok(())) => {}
-                                    }
+                                Err(crate::subd::SubdError::Resource(limit)) => {
+                                    return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
                                 }
+                                Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
                             }
                     }
                     if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
@@ -1379,9 +1371,8 @@ impl<'a> DecodeContext<'a> {
         label: &str,
         native: Result<PendingNative, cadmpeg_core::CodecError>,
     ) -> Result<Option<PendingNative>, cadmpeg_core::CodecError> {
-        match native {
+        match crate::loss::admit_non_resource(native)? {
             Ok(native) => Ok(Some(native)),
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -5740,15 +5731,15 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded =
                 crate::decoded_curve::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let exact =
-                crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                    crate::geometry_error::GeometryError::Codec(
-                        error @ CodecError::ResourceLimit(_),
-                    ) => ReferenceFailure::Codec(error),
-                    other => ReferenceFailure::Semantic(format!(
-                        "analytic instance curve conversion failed: {other}"
-                    )),
-                })?;
+            let exact = crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| {
+                error
+                    .unless_limit()
+                    .map_or_else(ReferenceFailure::Codec, |other| {
+                        ReferenceFailure::Semantic(format!(
+                            "analytic instance curve conversion failed: {other}"
+                        ))
+                    })
+            })?;
             placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }

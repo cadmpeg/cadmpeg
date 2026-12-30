@@ -2308,13 +2308,18 @@ fn read_regions(
     face_count: usize,
     warnings: &mut Diagnostics,
 ) -> Result<RegionRead, GeometryError> {
-    let chunk = anonymous_chunk(reader, archive)?;
-    let mut outer = body_reader(bytes, &chunk)?;
+    let (chunk, mut outer, (wrapper_major, wrapper_minor)) =
+        crate::chunks::open_versioned_anonymous(
+            bytes,
+            reader.position(),
+            reader.end(),
+            archive,
+            "invalid Brep region wrapper chunk",
+        )?;
     let parsed = (|| {
-        let wrapper_version_offset = outer.position();
-        if outer.i32()? != 1 || outer.i32()? < 0 {
+        if wrapper_major != 1 || wrapper_minor < 0 {
             return Err(GeometryError::unsupported(
-                wrapper_version_offset,
+                chunk.body().start,
                 "unsupported Brep region wrapper",
             ));
         }
