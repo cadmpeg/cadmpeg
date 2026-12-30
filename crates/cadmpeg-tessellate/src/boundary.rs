@@ -125,13 +125,6 @@ fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usi
     Some(count.max(2))
 }
 
-fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
-    match geometry {
-        SolvedCurveGeometry::Transformed(placed) => basis(placed.basis()),
-        other => other,
-    }
-}
-
 pub(crate) fn samples<'t>(
     index: &'t ModelIndex<'_>,
     admission: EvaluationAdmission<'t, 't>,
@@ -437,7 +430,7 @@ impl Sampler<'_, '_> {
                 refinement_exhausted: exhausted,
             });
         }
-        let seeds = match geometry.map(basis) {
+        let seeds = match geometry.map(SolvedCurveGeometry::unplaced) {
             Some(SolvedCurveGeometry::Line(_)) => 1,
             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
                 ceil_count(span.abs() / (TAU / 8.0)).ok_or_else(|| {
@@ -483,7 +476,12 @@ impl Sampler<'_, '_> {
                 )));
             }
         }
-        if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
+        if params.len() == 2
+            && !matches!(
+                geometry.map(SolvedCurveGeometry::unplaced),
+                Some(SolvedCurveGeometry::Line(_))
+            )
+        {
             let middle = low + span / 2.0;
             params.insert(1, middle);
             points.insert(1, point(middle)?);

@@ -181,7 +181,8 @@ pub(super) fn resolve<'a>(
             ]))
         || node_label.class_id() != CLASS
         || !node_label.header.owner.qualified()
-        || node_label.identity.type_id != RecordTypeId::from_bytes(crate::label::FEATURE_LABEL_TYPE)
+        || node_label.identity.type_id
+            != RecordTypeId::from_bytes(crate::pmdc::class_offsets::FEATURE_LABEL_TYPE)
         || node_label.participants.marker() != 2
         || !node_label.participants.references().is_empty()
         || node

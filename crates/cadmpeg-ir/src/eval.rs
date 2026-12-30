@@ -133,7 +133,7 @@ mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
-pub use basis::{de_boor_blend, differentiate_window_const, SpanBasis};
+pub use basis::{de_boor_blend, differentiate_window_const, ClampedBezierUnit, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -4393,11 +4393,7 @@ fn model_axis_revolution_jet(
 }
 
 fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Line(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_line_geometry(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

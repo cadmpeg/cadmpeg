@@ -50,7 +50,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
+use super::markers::sketch_marker_offsets;
 use super::measure;
 use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
@@ -280,10 +280,9 @@ fn bump_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
 /// `+5`, and `f32` −1 at `+13`. The two middle bytes are `ff ff` in most
 /// records and `04 00` in construction lines kept in a line array.
 fn marker_at(payload: &[u8], offset: usize) -> bool {
-    sketch_marker_prefix_at(payload, offset)
+    super::markers::has_sketch_marker_head(payload, offset)
         && slice_at(payload, offset, 5, 9) == Some(&[0xff; 4])
         && slice_at(payload, offset, 11, 13) == Some(&[0xff; 2])
-        && slice_at(payload, offset, 13, 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
 }
 
 fn curve_body(payload: &[u8], offset: usize) -> bool {

@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::construction::{FrameValue, ScalarDimension};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -134,6 +134,8 @@ impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.is_construction(),
+            point: false,
+            non_curve: false,
             curve: entity.curve.planar.as_ref().map(Cow::Borrowed),
         }
     }
@@ -165,7 +167,30 @@ pub(crate) struct CenterBinding {
     pub(crate) point: SketchEntityId,
 }
 
-fn center_binding(decision: &RelationDecision, entities: &[ReadEntity]) -> Option<CenterBinding> {
+pub(crate) struct ReadEntityIndex<'a> {
+    pub(crate) by_id: HashMap<&'a SketchEntityId, &'a ReadEntity>,
+    by_sketch_native: HashMap<(&'a SketchId, &'a str), Option<&'a ReadEntity>>,
+}
+
+impl<'a> ReadEntityIndex<'a> {
+    pub(crate) fn new(entities: &'a [ReadEntity]) -> Self {
+        let by_id = entities.iter().map(|entity| (&entity.id, entity)).collect();
+        let by_sketch_native =
+            cadmpeg_core::decode::unique_index(entities.iter().filter_map(|entity| {
+                let native = entity.native_ref.as_deref()?;
+                Some(((&entity.sketch, native), entity))
+            }));
+        Self {
+            by_id,
+            by_sketch_native,
+        }
+    }
+}
+
+fn center_binding(
+    decision: &RelationDecision,
+    entities: &ReadEntityIndex<'_>,
+) -> Option<CenterBinding> {
     let RelationDecision::Native {
         native_kind,
         entities: named,
@@ -179,8 +204,8 @@ fn center_binding(decision: &RelationDecision, entities: &[ReadEntity]) -> Optio
     };
     let planar = |id: &SketchEntityId| {
         entities
-            .iter()
-            .find(|entity| &entity.id == id)
+            .by_id
+            .get(id)
             .and_then(|entity| entity.curve.planar.as_ref())
     };
     (native_kind.as_str() == CIRCLE_CENTER_KIND
@@ -370,9 +395,20 @@ pub(crate) fn frame_from_vectors(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn design_constraint(
     pending: &PendingConstraint,
     entities: &[ReadEntity],
+    kinds: &BTreeMap<ParameterId, Quantity>,
+    numbers: &BTreeMap<ParameterId, FiniteReal>,
+) -> ReadConstraint {
+    let index = ReadEntityIndex::new(entities);
+    design_constraint_indexed(pending, &index, kinds, numbers)
+}
+
+pub(crate) fn design_constraint_indexed(
+    pending: &PendingConstraint,
+    entities: &ReadEntityIndex<'_>,
     kinds: &BTreeMap<ParameterId, Quantity>,
     numbers: &BTreeMap<ParameterId, FiniteReal>,
 ) -> ReadConstraint {
@@ -423,7 +459,7 @@ pub(crate) fn design_constraint(
 
 fn design_relation(
     decision: &RelationDecision,
-    entities: &[ReadEntity],
+    entities: &ReadEntityIndex<'_>,
     sketch: &SketchId,
     kinds: &BTreeMap<ParameterId, Quantity>,
     angle_sector: Option<&AngleSector>,
@@ -486,16 +522,11 @@ fn relation_kind(
 
 fn recorded_entity(
     native: &str,
-    entities: &[ReadEntity],
+    entities: &ReadEntityIndex<'_>,
     sketch: &SketchId,
 ) -> Option<Operand<Planar>> {
-    let mut named = entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch && entity.native_ref.as_deref() == Some(native));
-    match (named.next(), named.next()) {
-        (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
-        _ => None,
-    }
+    let entity = (*entities.by_sketch_native.get(&(sketch, native))?)?;
+    Some(Operand::Entity(entity.id.clone()))
 }
 
 fn stored_operand(operand: &NativeOperand) -> StoredOperand<'_> {
@@ -589,12 +620,12 @@ fn verified_angle_sector(
     second: &SketchEntityId,
     parameter: &ParameterId,
     flags: u16,
-    entities: &[ReadEntity],
+    entities: &ReadEntityIndex<'_>,
     numbers: &BTreeMap<ParameterId, FiniteReal>,
 ) -> Option<AngleSector> {
     let value = numbers.get(parameter)?.get();
     let direction = |id: &SketchEntityId| {
-        let entity = entities.iter().find(|entity| &entity.id == id)?;
+        let entity = entities.by_id.get(id)?;
         let PlanarCurve::Line { start, end } = entity.curve.planar.as_ref()? else {
             return None;
         };

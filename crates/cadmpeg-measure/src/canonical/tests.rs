@@ -28,6 +28,7 @@ fn sources<'a>(carrier: &'a Carrier<'_>, body: Option<&'a str>) -> Sources<'a> {
         surface: carrier.id(),
         depth: carrier.depth,
         body,
+        tau: 0.0,
     }
 }
 

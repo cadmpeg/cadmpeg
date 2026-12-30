@@ -49,7 +49,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 /// its origin plane.
 const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 const AXIS_TOLERANCE: f64 = 1e-9;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 const TILTED: &str = "lies on a plane tilted from every origin plane";
 const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
