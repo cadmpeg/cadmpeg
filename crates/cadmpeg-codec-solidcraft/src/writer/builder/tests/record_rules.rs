@@ -484,6 +484,55 @@ fn each_feature_that_moves_the_cut_is_named() {
 }
 
 #[test]
+fn an_unstated_edge_set_after_a_refused_feature_does_not_fail_the_export() {
+    // The first feature has no serializer and the stored state follows it.
+    // A cut there leaves the fillet, whose edge set nothing states.
+    let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+    ir.design.features.truncate(1);
+    let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+        &mut ir.design.containers[0]
+    else {
+        panic!()
+    };
+    members.truncate(1);
+    let edge = ir.geometry.edges[0].id.to_string();
+    let fillet: FeatureOperation = cadmpeg_core::serde_erase::json::from_value(json!({
+        "kind": "fillet",
+        "value": {
+            "sets": [{
+                "kind": "edges",
+                "edges": {"at": {"kind": "input"}, "picks": {"kind": "rule", "value": {
+                    "terms": [{
+                        "rule": {"kind": "native", "value": "f3d:operand_group"},
+                        "seeds": [{
+                            "target": {"kind": "native", "value": {}},
+                            "resolved": [{"kind": "edge", "value": edge}]
+                        }]
+                    }],
+                    "excluded": []
+                }}},
+                "section": {"size": {"kind": "radius",
+                    "value": {"kind": "literal", "value": 1.0}}},
+                "hold": [null, null]
+            }],
+            "controls": {"corners": [], "limits": [], "transitions": []},
+            "native_options": {},
+            "source_settings": {}
+        }
+    }))
+    .unwrap();
+    design::push_feature(&mut ir, "Fillet", fillet);
+    ir.design.scopes[0].current.clear();
+    let (output, _, imported, _, losses) = write(&ir).unwrap();
+    assert!(imported);
+    assert_eq!(output["features"][1]["type"], "fillet");
+    assert_eq!(
+        codes(&losses, SolidcraftLossCode::WriterSelectionPartial),
+        1
+    );
+}
+
+#[test]
 fn a_joint_option_without_a_record_is_reported() {
     let snap = json!({"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]});
     let mut ir = design_ir(&json!({

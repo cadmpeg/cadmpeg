@@ -2,6 +2,8 @@
 //! The parameter curve that a writer computes for an edge that follows no
 //! parameter line of its surface of revolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -187,7 +189,10 @@ impl Edge<'_, '_, '_> {
                 return Ok(None);
             };
             let (uv, at_pole) = place;
-            let inside = index > 0 && index + 1 < parameters.len();
+            let inside = index > 0
+                && index
+                    .checked_add(1)
+                    .is_some_and(|next| next < parameters.len());
             if (at_pole && inside) || (uv.u - near.u).abs() > FRAC_PI_2 {
                 return Ok(None);
             }
