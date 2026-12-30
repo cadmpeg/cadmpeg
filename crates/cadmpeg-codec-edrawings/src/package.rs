@@ -181,11 +181,12 @@ impl<'a> Package<'a> {
                 if archive.entry(MATERIALS_MEMBER).is_none() {
                     return Ok(None);
                 }
-                match cadmpeg_core::error::readable(archive.open(ctx, MATERIALS_MEMBER))? {
-                    Some(view) => Ok(Some(view)),
-                    None => {
+                match archive.open(ctx, MATERIALS_MEMBER) {
+                    Ok(view) => Ok(Some(view)),
+                    Err(error) if error.is_fatal() => Err(error),
+                    Err(error) => {
                         losses.push(EdrawingsLossCode::AppearanceMaterialsUnreadable.note(
-                            "materials.xml could not be opened from the package and was ignored",
+                            format!("materials.xml could not be opened from the package and was ignored ({error})"),
                         ));
                         Ok(None)
                     }

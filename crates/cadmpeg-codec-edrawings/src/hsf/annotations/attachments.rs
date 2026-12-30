@@ -13,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::error::readable;
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -128,20 +127,24 @@ pub(crate) fn apply_package_extras<'a>(
     let mut next_asset = ir.model.assets.len();
     let mut next_attr = ir.model.attributes.len();
     let mut dropped = Vec::new();
+    let mut next_preview = 0_usize;
     for name in preview_names {
-        match readable(archive.open(ctx, name))? {
-            Some(view) => match push_asset(ctx, ir, &mut next_asset, name, view.window())? {
-                PushOutcome::Stored(_) => {}
-                PushOutcome::Empty => {
-                    dropped.push(format!("package preview {name} is empty"));
+        match archive.open(ctx, name) {
+            Ok(view) => {
+                match push_asset(ctx, ir, &mut next_preview, "preview", name, view.window())? {
+                    PushOutcome::Stored(_) => {}
+                    PushOutcome::Empty => {
+                        dropped.push(format!("package preview {name} is empty"));
+                    }
+                    PushOutcome::Unnamed => {
+                        dropped.push(format!(
+                            "package preview {name} rejected (asset name must not be empty)"
+                        ));
+                    }
                 }
-                PushOutcome::Unnamed => {
-                    dropped.push(format!(
-                        "package preview {name} rejected (asset name must not be empty)"
-                    ));
-                }
-            },
-            None => dropped.push(format!("package preview {name} unreadable")),
+            }
+            Err(error) if error.is_fatal() => return Err(error),
+            Err(error) => dropped.push(format!("package preview {name} unreadable ({error})")),
         }
     }
     let mut matched_previews = BTreeSet::new();
@@ -155,12 +158,15 @@ pub(crate) fn apply_package_extras<'a>(
             }
             None
         }
-        Some(xml_entry) => match readable(archive.open(ctx, &xml_entry.name))? {
-            None => {
-                dropped.push("the attachment manifest could not be read".to_owned());
+        Some(xml_entry) => match archive.open(ctx, &xml_entry.name) {
+            Err(error) if error.is_fatal() => return Err(error),
+            Err(error) => {
+                dropped.push(format!(
+                    "the attachment manifest could not be read ({error})"
+                ));
                 None
             }
-            Some(xml_view) => {
+            Ok(xml_view) => {
                 let (xml_text, encoding_assumed) = match std::str::from_utf8(xml_view.window()) {
                     Ok(text) => (text.to_owned(), false),
                     Err(_) => (latin1(xml_view.window()), true),
@@ -173,7 +179,7 @@ pub(crate) fn apply_package_extras<'a>(
                     );
                 }
                 match parse_attachments_xml(ctx, &xml_text)? {
-                    Some(decls) if decls.is_empty() => {
+                    Ok(decls) if decls.is_empty() => {
                         if has_zip {
                             dropped.push(
                                 "attachments.xml declares no attachments beside an existing Attachments.zip"
@@ -182,9 +188,11 @@ pub(crate) fn apply_package_extras<'a>(
                         }
                         None
                     }
-                    Some(decls) => Some(decls),
-                    None => {
-                        dropped.push("the attachment manifest could not be parsed".to_owned());
+                    Ok(decls) => Some(decls),
+                    Err(reason) => {
+                        dropped.push(format!(
+                            "the attachment manifest could not be parsed ({reason})"
+                        ));
                         None
                     }
                 }
@@ -193,22 +201,24 @@ pub(crate) fn apply_package_extras<'a>(
     };
     if let Some(decls) = decls {
         let nested = if let Some(zip_entry) = archive.entry(ATTACHMENTS_ZIP) {
-            match readable(archive.open(ctx, &zip_entry.name))? {
-                Some(view) => match readable(ArchiveSnapshot::new(ctx, view))? {
-                    Some(snapshot) => {
+            match archive.open(ctx, &zip_entry.name) {
+                Ok(view) => match ArchiveSnapshot::new(ctx, view) {
+                    Ok(snapshot) => {
                         losses.extend(snapshot.recovery_note().map(|note| {
                             EdrawingsLossCode::ContainerDirectoryRecovered
                                 .note(format!("{ATTACHMENTS_ZIP}: {note}"))
                         }));
                         Some(snapshot)
                     }
-                    None => {
-                        dropped.push("archive unreadable".to_owned());
+                    Err(error) if error.is_fatal() => return Err(error),
+                    Err(error) => {
+                        dropped.push(format!("archive unreadable ({error})"));
                         None
                     }
                 },
-                None => {
-                    dropped.push("archive unreadable".to_owned());
+                Err(error) if error.is_fatal() => return Err(error),
+                Err(error) => {
+                    dropped.push(format!("archive unreadable ({error})"));
                     None
                 }
             }
@@ -265,20 +275,24 @@ pub(crate) fn apply_package_extras<'a>(
                     }
                 };
                 let size = entry.uncompressed_size;
-                let Some(view) = readable(nested_zip.open(ctx, &entry.name))? else {
-                    record_decl_metadata(
-                        ir,
-                        &mut next_attr,
-                        index,
-                        path,
-                        decl,
-                        Some(size),
-                        &mut dropped,
-                    );
-                    dropped.push(format!("attachment {index} unreadable"));
-                    break 'payload;
+                let view = match nested_zip.open(ctx, &entry.name) {
+                    Ok(view) => view,
+                    Err(error) if error.is_fatal() => return Err(error),
+                    Err(error) => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            Some(size),
+                            &mut dropped,
+                        );
+                        dropped.push(format!("attachment {index} unreadable ({error})"));
+                        break 'payload;
+                    }
                 };
-                match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
+                match push_asset(ctx, ir, &mut next_asset, "attachment", path, view.window())? {
                     PushOutcome::Stored(asset_size) => {
                         record_decl_metadata(
                             ir,
@@ -325,12 +339,13 @@ pub(crate) fn apply_package_extras<'a>(
                 match lookup {
                     Lookup::Found(preview_entry) => {
                         matched_previews.insert(preview_entry.name.as_str());
-                        match readable(archive.open(ctx, &preview_entry.name))? {
-                            Some(view) => {
+                        match archive.open(ctx, &preview_entry.name) {
+                            Ok(view) => {
                                 match push_asset(
                                     ctx,
                                     ir,
                                     &mut next_asset,
+                                    "attachment",
                                     preview_path,
                                     view.window(),
                                 )? {
@@ -346,12 +361,27 @@ pub(crate) fn apply_package_extras<'a>(
                                     }
                                 }
                             }
-                            None => {
-                                dropped.push(format!("attachment {index} preview unreadable"));
+                            Err(error) if error.is_fatal() => return Err(error),
+                            Err(error) => {
+                                dropped.push(format!(
+                                    "attachment {index} preview unreadable ({error})"
+                                ));
                             }
                         }
                     }
                     Lookup::Ambiguous => {
+                        let norm = preview_path.replace('\\', "/");
+                        for entry in archive.entries() {
+                            if MemberRole::of(&entry.name) != MemberRole::AttachmentPreview {
+                                continue;
+                            }
+                            if entry.name.replace('\\', "/") == norm
+                                || (!entry.uses_utf8_name_encoding()
+                                    && cp437_to_latin1(&entry.name).replace('\\', "/") == norm)
+                            {
+                                matched_previews.insert(entry.name.as_str());
+                            }
+                        }
                         dropped.push(format!(
                             "attachment {index} preview matches multiple entries"
                         ));
@@ -394,12 +424,13 @@ fn push_asset(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     next_asset: &mut usize,
+    prefix: &str,
     name: &str,
     raw: &[u8],
 ) -> Result<PushOutcome, CodecError> {
     let id = AssetId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
-        IdentityKey::encode_segment(&format!("attachment-{}", *next_asset)),
+        IdentityKey::encode_segment(&format!("{prefix}-{}", *next_asset)),
     );
     let display = name
         .rsplit(['/', '\\'])
@@ -428,12 +459,12 @@ fn record_decl_metadata(
     size_bytes: Option<u64>,
     dropped: &mut Vec<String>,
 ) {
+    let prefix = format!("attachment-{index}");
     let mut push = |key: &str, value: AttributeValue| {
         let id = AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "attribute"),
-            IdentityKey::encode_segment(&format!("attachment-{index}-{}", *next_attr)),
+            super::next_key(next_attr, &prefix),
         );
-        *next_attr += 1;
         ir.model.attributes.push(SourceAttribute {
             values: vec![Some(value)],
             ..SourceAttribute::new(id, AttributeTarget::Document.into(), key.to_owned())
@@ -471,13 +502,18 @@ fn media_type_for_name(name: &str) -> Option<&'static str> {
 fn parse_attachments_xml(
     ctx: &DecodeContext<'_>,
     xml: &str,
-) -> Result<Option<Vec<AttachmentDecl>>, CodecError> {
-    let Some(document) = readable(ctx.parse_xml(xml, "eDrawings attachments.xml"))? else {
-        return Ok(None);
+) -> Result<Result<Vec<AttachmentDecl>, String>, CodecError> {
+    let document = match ctx.parse_xml(xml, "eDrawings attachments.xml") {
+        Ok(document) => document,
+        Err(error) if error.is_fatal() => return Err(error),
+        Err(error) => return Ok(Err(error.to_string())),
     };
     let root = document.root_element();
     if root.tag_name().name() != "Attachments" {
-        return Ok(None);
+        return Ok(Err(format!(
+            "unexpected root element <{}>",
+            root.tag_name().name()
+        )));
     }
     let decls = root
         .children()
@@ -489,7 +525,7 @@ fn parse_attachments_xml(
             preview_image: node.attribute("Preview_Image").map(str::to_owned),
         })
         .collect();
-    Ok(Some(decls))
+    Ok(Ok(decls))
 }
 
 #[cfg(test)]
@@ -772,14 +808,48 @@ mod tests {
         super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
         assert!(
             ir.model.assets.iter().any(|a| {
-                a.name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some("preview.jpg")
+                a.id.as_str().starts_with("edrawings:model:asset#preview-")
+                    && a.name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str)
+                        == Some("preview.jpg")
             }),
-            "expected preview.jpg asset or loss, got assets={:?} losses={:?}",
+            "expected preview.jpg asset with preview- id prefix, got assets={:?} losses={:?}",
             ir.model.assets,
             losses
+        );
+    }
+
+    #[test]
+    fn ambiguous_preview_image_is_not_double_reported() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let nested = archive(&[RawEntry::stored("sample.stp", b"ISO-10303-21;")]);
+        let xml = br#"<Attachments><Attachment Type="2" File_Archive_Path="sample.stp" Preview_Image="AttachmentPreviews/dup.jpg"/></Attachments>"#;
+        let pkg = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("Attachments.zip", &nested),
+            RawEntry::stored("AttachmentPreviews\\dup.jpg", b"\xff\xd8\xff\xe0a"),
+            RawEntry::stored("AttachmentPreviews/dup.jpg", b"\xff\xd8\xff\xe0b"),
+        ]);
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        let note = losses
+            .iter()
+            .find(|l| l.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind())
+            .expect("expected AttachmentNotTransferred for ambiguous preview");
+        assert!(
+            note.message.starts_with("1 attachment items"),
+            "ambiguous preview should be reported once without unreferenced duplicates: {}",
+            note.message
+        );
+        assert!(
+            !note.message.contains("unreferenced attachment preview"),
+            "unexpected duplicate unreferenced preview report: {}",
+            note.message
         );
     }
 }

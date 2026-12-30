@@ -77,10 +77,10 @@ pub(super) fn parse(
         Ok(text) => text,
         Err(error) => return Ok((MaterialsXml::default(), Some(format!("non-UTF-8: {error}")))),
     };
-    let Some(document) =
-        cadmpeg_core::error::readable(ctx.parse_xml(text, "eDrawings materials.xml"))?
-    else {
-        return Ok((MaterialsXml::default(), Some("XML parse error".to_owned())));
+    let document = match ctx.parse_xml(text, "eDrawings materials.xml") {
+        Ok(document) => document,
+        Err(error) if error.is_fatal() => return Err(error),
+        Err(error) => return Ok((MaterialsXml::default(), Some(error.to_string()))),
     };
     let root = document.root_element();
     if root.tag_name().name() != "Materials" {
