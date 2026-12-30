@@ -259,11 +259,10 @@ fn unresolved_face_pick_with_candidate_slots_resolves_face_candidates() {
     let FeatureOperation::Extrude(extrude) = &ir.design.features[1].definition.operation else {
         panic!("expected extrude")
     };
-    let Span::Between {
-        end: Limit::ToGeometry { target, .. },
-        ..
-    } = &extrude.span
-    else {
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("expected between span")
+    };
+    let Limit::ToGeometry { target, .. } = end.as_ref() else {
         panic!("expected to_geometry limit")
     };
     let cadmpeg_ir::design::selection::Picks::Named(members) = &target.picks else {

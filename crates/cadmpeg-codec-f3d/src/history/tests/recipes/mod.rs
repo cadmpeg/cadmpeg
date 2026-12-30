@@ -10,10 +10,8 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::{
-    construction::{DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame},
-    extrude_selection::DesignOperandRole,
+    construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
 };
 
 mod body_history;
