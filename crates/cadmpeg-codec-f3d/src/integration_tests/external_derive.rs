@@ -305,6 +305,17 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
     assert_eq!(setups.len(), 1, "derived member setup missing");
     assert_eq!(tools.len(), 1, "derived member tool missing");
     assert_eq!(operations.len(), 1, "derived member operation missing");
+    for (kind, id) in [
+        ("setup", setups[0].id()),
+        ("tool", tools[0].id()),
+        ("operation", operations[0].id()),
+    ] {
+        assert!(
+            id.starts_with(crate::cam::MEMBER_SCOPE),
+            "derived member {kind} id was rescoped away from {}: {id}",
+            crate::cam::MEMBER_SCOPE
+        );
+    }
     let operation = &operations[0];
     assert_eq!(
         operation
