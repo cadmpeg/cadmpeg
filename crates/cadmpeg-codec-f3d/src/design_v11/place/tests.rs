@@ -48,8 +48,14 @@ fn a_copy_that_joins_no_occurrence_is_a_placement_with_its_stored_operands() {
         source_transform: Some(SketchPlacementMatrix::IDENTITY),
         target_transform: None,
     });
+    let mut placed = scope.clone();
+    let intent = placed.occurrence_transfer_intent.as_mut().unwrap();
+    intent.target_transform = Some(SketchPlacementMatrix::IDENTITY);
+    let placed = Document::new([placed]).occurrences(&["a"]).stated();
+    assert!(placed.lost("the copied occurrence") && !placed.lost("the pasted placement"));
+
     let stated = Document::new([scope]).occurrences(&["a"]).stated();
-    assert!(stated.lost("the copied occurrence"));
+    assert!(stated.lost("the copied occurrence") && stated.lost("the pasted placement"));
     assert!(stated.operation.places_occurrences());
     let FeatureOperation::Unresolved {
         family,

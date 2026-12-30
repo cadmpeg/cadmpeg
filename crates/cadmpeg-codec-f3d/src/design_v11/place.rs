@@ -454,6 +454,9 @@ fn unjoined_copy(source: &mut Source<'_>) -> Option<FeatureOperation> {
         }
     }
     source.unread.push("the copied occurrence");
+    if intent.target_transform.is_none() {
+        source.unread.push("the pasted placement");
+    }
     Some(FeatureOperation::Unresolved {
         family: OperationFamily::Place,
         native_options,
