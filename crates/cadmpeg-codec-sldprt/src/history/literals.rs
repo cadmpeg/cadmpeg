@@ -440,6 +440,8 @@ pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a
     text
 }
 
+const INCHES_PER_MICROINCH: f64 = 1.0e-6;
+
 /// The unit words of a number in SOLIDWORKS text: the suffix, the unit it
 /// names, and the count of that unit in one of the suffix. A suffix stands
 /// before every suffix that ends it, and the first row of a unit has count 1.
@@ -453,7 +455,7 @@ pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol, f64); 19] = [
     ("\u{b5}m", UnitSymbol::Um, 1.0),
     ("\u{3bc}m", UnitSymbol::Um, 1.0),
     ("nm", UnitSymbol::Nm, 1.0),
-    ("uin", UnitSymbol::In, 1.0e-6),
+    ("uin", UnitSymbol::In, INCHES_PER_MICROINCH),
     ("in", UnitSymbol::In, 1.0),
     ("ft", UnitSymbol::Ft, 1.0),
     ("yd", UnitSymbol::Yd, 1.0),

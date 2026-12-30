@@ -476,11 +476,17 @@ impl ParameterNames {
         let scopes = [Some(&self.qualified), local, Some(&self.global)]
             .into_iter()
             .flatten();
-        scopes
-            .clone()
-            .find_map(|names| names.exact(name))
-            .or_else(|| scopes.into_iter().find_map(|names| names.folded(name)))?
-            .as_ref()
+        for names in scopes.clone() {
+            if let Some(stated) = names.exact(name) {
+                return stated.as_ref();
+            }
+        }
+        for names in scopes {
+            if let Some(stated) = names.folded(name) {
+                return stated.as_ref();
+            }
+        }
+        None
     }
 }
 
