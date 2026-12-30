@@ -256,7 +256,7 @@ fn the_usd_demand_keeps_the_output_without_native_records() {
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
     assert!(demand.wants(Product::ModelingHistory));
-    assert!(demand.wants(Product::StoredStates));
+    assert!(!demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());

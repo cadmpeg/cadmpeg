@@ -41,7 +41,7 @@ mod writer;
 pub mod fuzz;
 
 use cadmpeg_container::PackageEvidence;
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -130,8 +130,9 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    const DEMAND: DecodeDemand =
-        DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design)
+        .without(Product::StoredStates)
+        .with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const USES_SPOOL: bool = true;
