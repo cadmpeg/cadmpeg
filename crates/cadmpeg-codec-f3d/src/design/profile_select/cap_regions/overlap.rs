@@ -249,7 +249,11 @@ fn pair_is_disjoint<'a>(
         return false;
     }
     let total_rings = first.len() + second.len();
-    let all_finite = first.iter().chain(second).all(|r| r.bounds.is_finite());
+    let all_finite = first.iter().chain(second).all(|r| {
+        r.vertices
+            .iter()
+            .all(|p| p.u.is_finite() && p.v.is_finite())
+    });
     if total_rings <= 64 && all_finite {
         return !pair_scanline_overlap(first, second, overlap, scratch, shared_interior);
     }
@@ -319,6 +323,10 @@ fn pair_scanline_overlap(
     } else {
         0
     };
+    let max_u_abs = first.iter().chain(second).fold(0.0_f64, |m, r| {
+        m.max(r.bounds.min_u.abs()).max(r.bounds.max_u.abs())
+    });
+    let eps = SCANLINE_CROSSING_TIE_SLACK * (1.0 + max_u_abs);
     for pair in scratch.heights.windows(2) {
         let row = 0.5 * (pair[0] + pair[1]);
         if row < overlap.min_v || row > overlap.max_v {
@@ -336,18 +344,21 @@ fn pair_scanline_overlap(
             ring.visit_row(row, |start, end| {
                 if start.v == row || end.v == row {
                     row_exact = true;
-                }
-                if (start.v - row) * (end.v - row) < 0.0 {
-                    let x = start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v);
-                    if !x.is_finite() {
+                } else if (start.v > row) != (end.v > row) {
+                    if (start.v - row) * (end.v - row) < 0.0 {
+                        let x = start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v);
+                        if !x.is_finite() {
+                            row_exact = true;
+                        }
+                        if bit == first_outer_bit {
+                            saw_first_outer = true;
+                        } else if bit == second_outer_bit {
+                            saw_second_outer = true;
+                        }
+                        scratch.tagged_crossings.push((x, bit));
+                    } else {
                         row_exact = true;
                     }
-                    if bit == first_outer_bit {
-                        saw_first_outer = true;
-                    } else if bit == second_outer_bit {
-                        saw_second_outer = true;
-                    }
-                    scratch.tagged_crossings.push((x, bit));
                 }
             });
         }
@@ -371,7 +382,6 @@ fn pair_scanline_overlap(
                 (inside_mask & first_outer_bit) != 0 && (inside_mask & first_holes_mask) == 0;
             let in_second =
                 (inside_mask & second_outer_bit) != 0 && (inside_mask & second_holes_mask) == 0;
-            let eps = SCANLINE_CROSSING_TIE_SLACK * (1.0 + mid_u.abs());
             if ((in_first && in_second)
                 || row_exact
                 || (mid_u - x0).abs() <= eps

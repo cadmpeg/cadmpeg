@@ -7,9 +7,10 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionMember;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::hash::BuildHasherDefault;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 #[inline]
@@ -191,18 +192,30 @@ impl SharedCurveTable {
 type ActiveEntry = (usize, usize, Arc<SharedCurveTable>);
 
 std::thread_local! {
-    static ACTIVE_CURVE_TABLE: RefCell<Option<ActiveEntry>> = const { RefCell::new(None) };
+    static ACTIVE_CURVE_TOKEN: Cell<u64> = const { Cell::new(0) };
+    static ACTIVE_CURVE_TABLE: RefCell<Vec<(u64, ActiveEntry)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) struct ActiveCurveGuard {
-    prev: Option<ActiveEntry>,
+pub(crate) struct ActiveCurveGuard<'a> {
+    token: u64,
+    _slice: PhantomData<&'a [SketchCurveIdentity]>,
 }
 
-impl Drop for ActiveCurveGuard {
+impl Drop for ActiveCurveGuard<'_> {
     fn drop(&mut self) {
-        ACTIVE_CURVE_TABLE.with(|cell| {
-            *cell.borrow_mut() = self.prev.take();
+        let removed = ACTIVE_CURVE_TABLE.try_with(|cell| {
+            let mut stack = cell.borrow_mut();
+            if stack.last().is_some_and(|&(token, _)| token == self.token) {
+                stack.pop()
+            } else {
+                stack
+                    .iter()
+                    .rposition(|&(token, _)| token == self.token)
+                    .map(|pos| stack.remove(pos))
+            }
         });
+        // Drop the removed Arc<SharedCurveTable> outside the RefCell borrow.
+        drop(removed);
     }
 }
 
@@ -360,14 +373,17 @@ impl<'a> SketchCurveIndex<'a> {
     }
 
     pub(crate) fn for_slice(slice: &'a [SketchCurveIdentity]) -> Self {
-        let key = (slice.as_ptr().addr(), slice.len());
-        let cached = ACTIVE_CURVE_TABLE.with(|cell| {
-            let guard = cell.borrow();
-            match guard.as_ref() {
-                Some(&(addr, len, ref table)) if (addr, len) == key => Some(Arc::clone(table)),
-                _ => None,
-            }
-        });
+        let cached = if slice.is_empty() {
+            None
+        } else {
+            let key = (slice.as_ptr().addr(), slice.len());
+            ACTIVE_CURVE_TABLE.with(|cell| {
+                let stack = cell.borrow();
+                stack.iter().rev().find_map(|&(_, (addr, len, ref table))| {
+                    ((addr, len) == key).then(|| Arc::clone(table))
+                })
+            })
+        };
         let table = cached.unwrap_or_else(|| Arc::new(SharedCurveTable::build(slice, false)));
         Self {
             storage: IndexStorage::Shared {
@@ -379,16 +395,17 @@ impl<'a> SketchCurveIndex<'a> {
     }
 
     pub(crate) fn with_owners_for_slice(slice: &'a [SketchCurveIdentity]) -> Self {
-        let key = (slice.as_ptr().addr(), slice.len());
-        let cached = ACTIVE_CURVE_TABLE.with(|cell| {
-            let guard = cell.borrow();
-            match guard.as_ref() {
-                Some(&(addr, len, ref table)) if (addr, len) == key && table.by_owner.is_some() => {
-                    Some(Arc::clone(table))
-                }
-                _ => None,
-            }
-        });
+        let cached = if slice.is_empty() {
+            None
+        } else {
+            let key = (slice.as_ptr().addr(), slice.len());
+            ACTIVE_CURVE_TABLE.with(|cell| {
+                let stack = cell.borrow();
+                stack.iter().rev().find_map(|&(_, (addr, len, ref table))| {
+                    ((addr, len) == key && table.by_owner.is_some()).then(|| Arc::clone(table))
+                })
+            })
+        };
         let table = cached.unwrap_or_else(|| Arc::new(SharedCurveTable::build(slice, true)));
         let owner_refs = materialize_owner_refs(slice, &table);
         Self {
@@ -400,13 +417,24 @@ impl<'a> SketchCurveIndex<'a> {
         }
     }
 
-    pub(crate) fn install_active(&self) -> Option<ActiveCurveGuard> {
+    pub(crate) fn install_active(&self) -> Option<ActiveCurveGuard<'a>> {
         let IndexStorage::Shared { slice, table, .. } = &self.storage else {
             return None;
         };
+        if slice.is_empty() {
+            return None;
+        }
+        let token = ACTIVE_CURVE_TOKEN.with(|cell| {
+            let next = cell.get().checked_add(1)?;
+            cell.set(next);
+            Some(next)
+        })?;
         let entry = (slice.as_ptr().addr(), slice.len(), Arc::clone(table));
-        let prev = ACTIVE_CURVE_TABLE.with(|cell| cell.borrow_mut().replace(entry));
-        Some(ActiveCurveGuard { prev })
+        ACTIVE_CURVE_TABLE.with(|cell| cell.borrow_mut().push((token, entry)));
+        Some(ActiveCurveGuard {
+            token,
+            _slice: PhantomData,
+        })
     }
 
     #[inline]

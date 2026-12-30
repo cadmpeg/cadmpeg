@@ -475,14 +475,15 @@ pub(crate) fn decode_face_operands(
         ctx.try_map_ordered_with(
             cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
             &tasks,
-            |ctx, task| {
-                Ok::<_, CodecError>(parse_face_operand_with_index(
-                    ctx,
-                    task.bytes,
-                    &task.records,
-                    task.frame,
-                    &recipe_index,
-                ))
+            |ctx, task| match parse_face_operand_with_index(
+                ctx,
+                task.bytes,
+                &task.records,
+                task.frame,
+                &recipe_index,
+            ) {
+                Some(Err(e)) if e.is_fatal() => Err(e),
+                other => Ok(other),
             },
         )?
     } else {
@@ -656,14 +657,15 @@ pub(crate) fn decode_face_operands(
         ctx.try_map_ordered_with(
             cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
             &tasks,
-            |ctx, task| {
-                Ok::<_, CodecError>(parse_face_operand_with_index(
-                    ctx,
-                    task.bytes,
-                    &task.records,
-                    task.frame,
-                    &recipe_index,
-                ))
+            |ctx, task| match parse_face_operand_with_index(
+                ctx,
+                task.bytes,
+                &task.records,
+                task.frame,
+                &recipe_index,
+            ) {
+                Some(Err(e)) if e.is_fatal() => Err(e),
+                other => Ok(other),
             },
         )?
     } else {
