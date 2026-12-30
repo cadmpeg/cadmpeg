@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::scope_tables::{RESULT_COMPANION_TYPE, SCOPE_MEMBER_TYPE};
 use super::*;
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use crate::test_support::{indexed_header, with_decode_policy};
@@ -102,7 +101,7 @@ impl Stored {
         let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
             (
                 GROUP_TYPE,
-                DATA_MODEL_BASE_TYPE,
+                GROUP_BASE,
                 self.group_version,
                 "Fusion",
                 &[GROUP],
@@ -122,13 +121,7 @@ impl Stored {
             types.push((SCOPE_MEMBER_TYPE, "", *version, "Fusion", &[]));
         }
         if self.repeated {
-            types.push((
-                DATA_MODEL_BASE_TYPE,
-                "",
-                1,
-                "Fusion",
-                &[STEP, CARRIER, LOCATOR],
-            ));
+            types.push((GROUP_BASE, "", 1, "Fusion", &[STEP, CARRIER, LOCATOR]));
         }
         let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             &[],

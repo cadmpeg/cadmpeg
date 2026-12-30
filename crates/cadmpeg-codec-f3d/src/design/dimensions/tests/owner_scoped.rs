@@ -499,7 +499,7 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         ParameterId::mint("synthetic:test:parameter#angle").expect("identity grammar");
 
     assert!(matches!(
-        preceding_incident_angular_dimension_definition(stream, &points, &curves, &projected, &sketch, (&parameter, parameter.evaluated_value().get(), &parameter_id)),
+        preceding_incident_angular_dimension_definition(stream, &points, &curves, &projected, &sketch, (&parameter, parameter.evaluated_value().get(), &parameter_id), 0.0),
         Some(SketchConstraintDefinition::Angle {
             first,
             second,

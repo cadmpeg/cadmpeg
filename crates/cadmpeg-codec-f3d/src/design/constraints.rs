@@ -157,7 +157,7 @@ pub(crate) fn project_sketch_constraints(
                 .filter(|_| semantic_entities.len() == relation.return_members().len());
             let mut definition = if let Some(kind) = sole_kind {
                 let loci = if kind == SketchConstraintKind::Coincident {
-                    exact_coincident_loci(&semantic_entities, ctx)?
+                    exact_coincident_loci(&semantic_entities, linear_tolerance, ctx)?
                 } else {
                     None
                 };

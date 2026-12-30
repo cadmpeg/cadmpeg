@@ -459,7 +459,7 @@ pub(crate) fn chamfer_set_conflict_loss(
         crate::loss::F3dLossCode::FeatureChamferSetConflict.note(format!(
             "{} Chamfer scope(s) pair edge groups and specifications in another order than owner-local order; their explicit set references are retained: {}.",
             conflicts.len(),
-            conflicts.join(", ")
+            conflicts.iter().map(String::as_str).collect::<crate::loss::named_records::NamedRecords>()
         ))
     })
 }

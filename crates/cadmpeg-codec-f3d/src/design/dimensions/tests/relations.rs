@@ -232,7 +232,7 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     );
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::dimensions::exact_coincident_loci(&[&line, &point], decode_ctx)
+            crate::design::dimensions::exact_coincident_loci(&[&line, &point], 0.0, decode_ctx)
         })
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
@@ -248,12 +248,12 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
         SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(1.0, 2.0)).unwrap(),
     );
     assert!(crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::dimensions::exact_coincident_loci(&[&degenerate, &point], decode_ctx)
+        crate::design::dimensions::exact_coincident_loci(&[&degenerate, &point], 0.0, decode_ctx)
     })
     .unwrap()
     .is_none());
     assert!(crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::dimensions::exact_coincident_loci(&[&line, &line], decode_ctx)
+        crate::design::dimensions::exact_coincident_loci(&[&line, &line], 0.0, decode_ctx)
     })
     .unwrap()
     .is_none());
@@ -280,7 +280,7 @@ fn a_point_at_an_ellipse_center_coincides_with_the_center() {
     );
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], decode_ctx)
+            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], 0.0, decode_ctx)
         })
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
@@ -868,7 +868,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
 
     let definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &frame,
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -933,7 +933,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     .unwrap();
     let explicit_definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &explicit_frame,
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -979,7 +979,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     };
     let one_operand_definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &one_operand_frame(10, 6),
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -1006,7 +1006,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     assert!(
         crate::design::dimensions::annotation_offset_dimension_definition(
             &one_operand_frame(11, 6),
-            (&parameter, &parameter_id),
+            super::driving(&parameter, &parameter_id),
             stream,
             &[source_curve.clone(), result_curve.clone()],
             &projected,
@@ -1022,7 +1022,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
                    projected: &HashMap<(&str, u32), &SketchEntity>| {
         crate::design::dimensions::annotation_offset_dimension_definition(
             frame,
-            (&parameter, &parameter_id),
+            super::driving(&parameter, &parameter_id),
             stream,
             curves,
             projected,
@@ -1099,7 +1099,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         assert!(
             crate::design::dimensions::annotation_offset_dimension_definition(
                 &frame,
-                (&parameter, &parameter_id),
+                super::driving(&parameter, &parameter_id),
                 stream,
                 &[
                     curve(format!("{stream}:sketch-curve#10"), 10, 20, 0),
@@ -1227,6 +1227,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         &[&point, &explicit],
         std::f64::consts::FRAC_PI_4,
         &projected,
+        0.0,
     )
     .unwrap();
     assert_eq!(lines, (diagonal.id().clone(), explicit.id().clone()));
@@ -1235,6 +1236,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         &[&point, &explicit],
         3.0 * std::f64::consts::FRAC_PI_4,
         &projected,
+        0.0,
     )
     .unwrap();
     assert_eq!(supplementary, lines);
@@ -1253,7 +1255,8 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         "native",
         &[&point, &explicit],
         std::f64::consts::FRAC_PI_4,
-        &projected_with_duplicate
+        &projected_with_duplicate,
+        0.0
     )
     .is_none());
 }
@@ -1597,7 +1600,8 @@ fn parallel_group_binds_one_common_axis_angle() {
                 &[&first, &second],
                 &candidate,
                 candidate.evaluated_value().get(),
-                &parameter_id
+                &parameter_id,
+                0.0
             )
             .is_some(),
             admitted,
@@ -1610,8 +1614,7 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &second],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
-        ),
+            &parameter_id, 0.0),
         Some(SketchConstraintDefinition::AngleToAxis {
             entity,
             axis: SketchAxis::Horizontal,
@@ -1623,7 +1626,8 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &mismatch],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
+            &parameter_id,
+            0.0
         )
         .is_none()
     );
@@ -1632,7 +1636,8 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &crossed],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
+            &parameter_id,
+            0.0
         )
         .is_none()
     );
@@ -1702,7 +1707,7 @@ fn coincident_loci_meet_within_the_tolerance_of_the_document() {
         SketchGeometry::point(Point2::new(10.0 + 1.0e-7, 0.0)).unwrap(),
     );
     let loci = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::dimensions::exact_coincident_loci(&[&line, &point], decode_ctx)
+        crate::design::dimensions::exact_coincident_loci(&[&line, &point], 1.0e-5, decode_ctx)
     })
     .unwrap();
     assert!(loci.is_some(), "{loci:?}");

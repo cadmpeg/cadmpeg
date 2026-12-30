@@ -158,7 +158,7 @@ fn sketches(
             F3dLossCode::DimensionFrameRelationAssumed.kind(),
         ]
         .contains(&loss.code)
-            || format!("{:?}", loss.code).contains("found-by-size")
+            || loss.code == F3dLossCode::DimensionOperandsFoundBySize.kind()
     });
     (sketches, losses)
 }
@@ -613,8 +613,8 @@ fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
         ),
         "{constraints:#?}"
     );
-    assert!(
-        format!("{:?}", losses).contains("found-by-size"),
-        "{losses:#?}"
+    assert_eq!(
+        losses.iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::DimensionOperandsFoundBySize.kind()]
     );
 }

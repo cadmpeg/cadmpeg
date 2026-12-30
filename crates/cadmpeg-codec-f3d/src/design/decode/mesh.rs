@@ -2732,12 +2732,13 @@ where
     }
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
-        let names = known()
-            .map(|path| crate::xref::message_name(path, known()))
-            .collect::<Vec<_>>();
+        let mut names = crate::loss::named_records::NamedRecords::default();
+        for path in known() {
+            names.push(&crate::xref::message_name(path, known()));
+        }
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
-            names.join(", ")
+            names
         )));
     }
     let collections_joined = !unread_collection && failures.is_empty();

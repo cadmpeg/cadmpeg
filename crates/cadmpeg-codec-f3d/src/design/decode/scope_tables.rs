@@ -323,10 +323,10 @@ fn segment_tables(
     let mut listed = BTreeMap::<u32, Vec<u32>>::new();
     for (tag, row) in rows {
         for &entity in row.entities.values() {
-            let Some(record) = index.record(entity, tag) else {
-                continue;
-            };
-            let Some(fields) = Fields::after_header(record.members, &types) else {
+            let Some(fields) = index
+                .record(entity, tag)
+                .and_then(|record| Fields::after_header(record.members, &types))
+            else {
                 unread.push(&format!("record {entity} of {stream}"));
                 continue;
             };
@@ -341,6 +341,8 @@ fn segment_tables(
                 for sketch in sketches {
                     listed.entry(sketch).or_default().push(scope);
                 }
+            } else {
+                unread.push(&format!("result-owner record {entity} of {stream}"));
             }
         }
     }
@@ -349,6 +351,8 @@ fn segment_tables(
     for (sketch, scopes) in listed {
         if let [scope] = scopes.as_slice() {
             out.sketches.entry(*scope).or_default().push(sketch);
+        } else {
+            unread.push(&format!("result owners of sketch {sketch} of {stream}"));
         }
     }
     Ok(out)
@@ -395,7 +399,7 @@ pub(crate) fn attach(
     if !unread.is_empty() {
         losses.push(F3dLossCode::ScopeTableUnread.note_records(
             &unread,
-            "scope table(s) do not read or contradict another table of the segment; the affected table is treated as empty.",
+            "scope table(s) do not read or contradict another table of the segment; what the affected table or record states is not applied.",
         ));
     }
     for scope in scopes {

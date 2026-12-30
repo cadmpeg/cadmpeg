@@ -111,6 +111,7 @@ pub(crate) enum F3dLossCode {
     DimensionPairedFlagAssumed,
     DimensionCompanionRelationAssumed,
     DimensionFrameRelationAssumed,
+    DimensionOperandsFoundBySize,
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
     PlacementConstructionUntyped,
@@ -1193,6 +1194,7 @@ impl F3dLossCode {
             Self::DimensionPairedFlagAssumed => "dimension.paired-flag-assumed",
             Self::DimensionCompanionRelationAssumed => "dimension.companion-relation-assumed",
             Self::DimensionFrameRelationAssumed => "dimension.frame-relation-assumed",
+            Self::DimensionOperandsFoundBySize => "dimension.operands-found-by-size",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -2568,6 +2570,7 @@ impl F3dLossCode {
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
+            | Self::DimensionOperandsFoundBySize
             | Self::SketchOriginAssumed
             | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
@@ -3407,6 +3410,7 @@ impl F3dLossCode {
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
+            | Self::DimensionOperandsFoundBySize
             | Self::SketchOriginAssumed
             | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed

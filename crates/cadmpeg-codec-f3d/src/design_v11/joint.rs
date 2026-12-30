@@ -40,6 +40,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 use cadmpeg_f3d_native::records::feature::assembly::{
@@ -623,26 +624,26 @@ pub(super) fn project(
         .iter()
         .filter_map(|feature| Some((&inputs.bound(feature)?.id, feature.id.clone())))
         .collect::<HashMap<_, _>>();
-    let mut unprojected = Vec::new();
-    let mut assumed = Vec::new();
-    let mut unframed = Vec::new();
-    let mut rigid_joints = Vec::new();
-    let mut rigid_pairs = Vec::new();
-    let mut rigid_groups = Vec::new();
-    let mut native_ranges = Vec::new();
-    let mut unread_ranges = Vec::new();
-    let mut dependent_ranges = Vec::new();
-    let mut unsigned_ranges = Vec::new();
-    let mut opposed_ranges = Vec::new();
-    let mut omitted = Vec::new();
-    let mut unplaced_owners = Vec::new();
-    let mut unplaced_origins = Vec::new();
-    let mut unresolved_members = Vec::new();
-    let mut assumed_ranges = Vec::new();
-    let mut assumed_senses = Vec::new();
-    let mut driven = Vec::new();
-    let mut native_states = Vec::new();
-    let mut assumed_bulbs = Vec::new();
+    let mut unprojected = NamedRecords::default();
+    let mut assumed = NamedRecords::default();
+    let mut unframed = NamedRecords::default();
+    let mut rigid_joints = NamedRecords::default();
+    let mut rigid_pairs = NamedRecords::default();
+    let mut rigid_groups = NamedRecords::default();
+    let mut native_ranges = NamedRecords::default();
+    let mut unread_ranges = NamedRecords::default();
+    let mut dependent_ranges = NamedRecords::default();
+    let mut unsigned_ranges = NamedRecords::default();
+    let mut opposed_ranges = NamedRecords::default();
+    let mut omitted = NamedRecords::default();
+    let mut unplaced_owners = NamedRecords::default();
+    let mut unplaced_origins = NamedRecords::default();
+    let mut unresolved_members = NamedRecords::default();
+    let mut assumed_ranges = NamedRecords::default();
+    let mut assumed_senses = NamedRecords::default();
+    let mut driven = NamedRecords::default();
+    let mut native_states = NamedRecords::default();
+    let mut assumed_bulbs = NamedRecords::default();
     for feature in features.iter_mut() {
         let link = is_motion_link(&feature.definition.operation);
         if !link
@@ -670,10 +671,10 @@ pub(super) fn project(
                     losses,
                 ) {
                     Ok(operation) => feature.definition.operation = operation,
-                    Err(reason) => unprojected.push(format!("{} ({reason})", feature.id)),
+                    Err(reason) => unprojected.push(&format!("{} ({reason})", feature.id)),
                 }
             } else if feature.native_ref.is_some() {
-                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
+                unprojected.push(&format!("{} (no joint record binds its scope)", feature.id));
             }
             continue;
         };
@@ -707,7 +708,7 @@ pub(super) fn project(
         let operation = match site.operation(joint) {
             Ok(operation) => operation,
             Err(reason) => {
-                unprojected.push(format!("{} ({reason})", feature.id));
+                unprojected.push(&format!("{} ({reason})", feature.id));
                 continue;
             }
         };
@@ -715,10 +716,10 @@ pub(super) fn project(
             .context_owner
             .is_some_and(|component| inputs.places.placement(component, owner).is_err())
         {
-            unplaced_owners.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unplaced_owners.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.group && site.assumes_an_origin(joint) {
-            unplaced_origins.push(feature.id.to_string());
+            unplaced_origins.push(feature.id.as_str());
         }
         if let FeatureOperation::RigidGroup(group) = &operation {
             let members = group
@@ -727,35 +728,35 @@ pub(super) fn project(
                 .filter(|name| name.as_str().starts_with(UNRESOLVED_MEMBER_OPTION))
                 .count();
             if members > 0 {
-                unresolved_members.push(format!("{} ({members} members)", feature.id));
+                unresolved_members.push(&format!("{} ({members} members)", feature.id));
             }
         }
         if cleared {
-            omitted.push(feature.id.to_string());
+            omitted.push(feature.id.as_str());
             feature.component = None;
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
         {
-            unframed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unframed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if matches!((&joint.form, &operation),
             (JointForm::Motion(stated), FeatureOperation::Joint(design))
                 if offset(stated, true) != offset(stated, false)
                     && inputs.opposed(design).is_none())
         {
-            assumed_senses.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_senses.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if let (JointForm::Motion(stated), FeatureOperation::Joint(design)) =
             (&joint.form, &operation)
         {
             if has_a_dependent_range(stated, design) {
-                dependent_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                dependent_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_by_sense(stated, design) && inputs.opposed(design).is_none() {
-                unsigned_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                unsigned_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_beside_z_turns(stated, design) && inputs.opposed(design) == Some(true) {
-                opposed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                opposed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
         }
         let rigid = matches!(
@@ -776,7 +777,7 @@ pub(super) fn project(
             )
         );
         if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
-            native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            native_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let opposed = matches!(
             &operation,
@@ -789,28 +790,28 @@ pub(super) fn project(
                 .motion
                 .is_some_and(|motion| leaves_a_range_unread(motion, &operation))
         {
-            unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unread_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if assumed_range || source.motion.is_some_and(has_two_maxima) {
-            assumed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.motion.is_some_and(is_driven) {
-            driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            driven.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let (locked, unlit) = source.locked_and_unlit();
         if locked || unlit {
-            native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            native_states.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if unlit && matches!(&operation, FeatureOperation::RigidGroup(_)) {
-            assumed_bulbs.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_bulbs.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
-            assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
-            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.to_string()),
-            Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
-            Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
+            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.as_str()),
+            Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.as_str()),
+            Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.as_str()),
             Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
         }
         feature.definition.operation = operation;
@@ -818,141 +819,141 @@ pub(super) fn project(
     if !unprojected.is_empty() {
         losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
             "{} Fusion joint feature(s) keep an unresolved operation: {}",
-            unprojected.len(),
-            unprojected.join(", ")
+            unprojected.count(),
+            unprojected
         )));
     }
     if !unplaced_owners.is_empty() {
         losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
             "{} Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place: {}",
-            unplaced_owners.len(),
-            unplaced_owners.join(", ")
+            unplaced_owners.count(),
+            unplaced_owners
         )));
     }
     if !unframed.is_empty() {
         losses.push(F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
-            unframed.len(),
-            unframed.join(", ")
+            unframed.count(),
+            unframed
         )));
     }
     if !rigid_joints.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
             "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
-            rigid_joints.len(),
-            rigid_joints.join(", ")
+            rigid_joints.count(),
+            rigid_joints
         )));
     }
     if !rigid_pairs.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
             "{} Fusion feature(s) of two members are stated as rigid groups: their joint record holds no known kind code that tells a rigid group from a rigid as-built joint: {}",
-            rigid_pairs.len(),
-            rigid_pairs.join(", ")
+            rigid_pairs.count(),
+            rigid_pairs
         )));
     }
     if !rigid_groups.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidGroupAssumed.note(format!(
             "{} Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native: {}",
-            rigid_groups.len(),
-            rigid_groups.join(", ")
+            rigid_groups.count(),
+            rigid_groups
         )));
     }
     if !omitted.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidGroupComponentOmitted.note(format!(
             "{} Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members: {}",
-            omitted.len(),
-            omitted.join(", ")
+            omitted.count(),
+            omitted
         )));
     }
     if !unplaced_origins.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
             "{} Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed: {}",
-            unplaced_origins.len(),
-            unplaced_origins.join(", ")
+            unplaced_origins.count(),
+            unplaced_origins
         )));
     }
     if !unresolved_members.is_empty() {
         losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
             "{} Fusion rigid group(s) have members that resolve to no occurrence, which they keep as native options: {}",
-            unresolved_members.len(),
-            unresolved_members.join(", ")
+            unresolved_members.count(),
+            unresolved_members
         )));
     }
     if !native_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
             "{} Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions: {}",
-            native_ranges.len(),
-            native_ranges.join(", ")
+            native_ranges.count(),
+            native_ranges
         )));
     }
     if !unread_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsUnread.note(format!(
             "{} Fusion joint feature(s) have a range that is not stated, because the lane of its freedom in the joint record is absent, holds a refused flag or value, sets one of its two limit flags, or has a minimum above its maximum, or because the range of the scope fits no freedom: {}",
-            unread_ranges.len(),
-            unread_ranges.join(", ")
+            unread_ranges.count(),
+            unread_ranges
         )));
     }
     if !assumed_senses.is_empty() {
         losses.push(F3dLossCode::AssemblyJointOffsetAssumed.note(format!(
             "{} Fusion joint feature(s) state their offset for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            assumed_senses.len(),
-            assumed_senses.join(", ")
+            assumed_senses.count(),
+            assumed_senses
         )));
     }
     if !assumed_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
             "{} Fusion joint feature(s) state one of two stored ranges that differ: the range of the joint record, where a motion record stores another maximum or the scope stores another range, or the range of the scope, where the joint record gives none: {}",
-            assumed_ranges.len(),
-            assumed_ranges.join(", ")
+            assumed_ranges.count(),
+            assumed_ranges
         )));
     }
     if !dependent_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
             "{} Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom: {}",
-            dependent_ranges.len(),
-            dependent_ranges.join(", ")
+            dependent_ranges.count(),
+            dependent_ranges
         )));
     }
     if !unsigned_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
             "{} Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense: {}",
-            unsigned_ranges.len(),
-            unsigned_ranges.join(", ")
+            unsigned_ranges.count(),
+            unsigned_ranges
         )));
     }
     if !opposed_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
             "{} Fusion joint feature(s) with opposed frames state a range or a rest of a translation, or of a rotation about x or y, in the sense that the mate equation gives for aligned frames (DR-4684): {}",
-            opposed_ranges.len(),
-            opposed_ranges.join(", ")
+            opposed_ranges.count(),
+            opposed_ranges
         )));
     }
     if !driven.is_empty() {
         losses.push(F3dLossCode::AssemblyJointDriveNative.note(format!(
             "{} Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record: {}",
-            driven.len(),
-            driven.join(", ")
+            driven.count(),
+            driven
         )));
     }
     if !native_states.is_empty() {
         losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
             "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
-            native_states.len(),
-            native_states.join(", ")
+            native_states.count(),
+            native_states
         )));
     }
     if !assumed_bulbs.is_empty() {
         losses.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note(format!(
             "{} Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint: {}",
-            assumed_bulbs.len(),
-            assumed_bulbs.join(", ")
+            assumed_bulbs.count(),
+            assumed_bulbs
         )));
     }
     if !assumed.is_empty() {
         losses.push(F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
             "{} Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope: {}",
-            assumed.len(),
-            assumed.join(", ")
+            assumed.count(),
+            assumed
         )));
     }
 }
@@ -1028,12 +1029,12 @@ pub(super) fn unbound<'a>(
         .iter()
         .filter(|joint| !joined.contains(joint.scope.as_str()))
         .map(|joint| joint.id.as_str())
-        .collect::<Vec<_>>();
+        .collect::<NamedRecords>();
     (!unbound.is_empty()).then(|| {
         F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
             "{} Fusion joint(s) have no joint feature: {}",
-            unbound.len(),
-            unbound.join(", ")
+            unbound.count(),
+            unbound
         ))
     })
 }

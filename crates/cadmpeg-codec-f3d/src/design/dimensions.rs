@@ -115,7 +115,6 @@ const EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_LOCUS_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
@@ -221,12 +220,23 @@ pub(crate) fn project_dimension_constraints(
     TypedFrameConflicts,
 ) {
     let spatial = planar_ids_of_spatial_sketches(inputs.placements, spatial_sketches);
-    let (constraints, conflicts) =
-        project_read_dimension_constraints(inputs, presentation_frames, &spatial, linear_tolerance);
-    (
-        retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
-        conflicts,
-    )
+    let mut found_by_size = BTreeSet::new();
+    let (constraints, mut conflicts) = project_read_dimension_constraints(
+        inputs,
+        presentation_frames,
+        &spatial,
+        linear_tolerance,
+        &mut found_by_size,
+    );
+    let constraints =
+        retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints);
+    found_by_size.retain(|id| {
+        constraints
+            .iter()
+            .any(|constraint| constraint.id.as_str() == id)
+    });
+    conflicts.found_by_size = found_by_size;
+    (constraints, conflicts)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -238,6 +248,9 @@ pub(crate) struct TypedFrameConflicts {
     pub(crate) other_values: Vec<String>,
     /// The frames that state the sector of an angle whose kept relation has none.
     pub(crate) unused_sectors: Vec<String>,
+    /// The constraints of dimensions that name no operands, whose entities were
+    /// found by their measured size.
+    pub(crate) found_by_size: BTreeSet<String>,
 }
 
 pub(crate) struct SpatialDimensions {
@@ -286,12 +299,19 @@ fn project_read_dimension_constraints(
     presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
+    found_by_size: &mut BTreeSet<String>,
 ) -> (
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
 ) {
     if !inputs.annotation_frames.iter().any(is_outside_each_payload) {
-        return project_with_payload_frames(inputs, presentation_frames, spatial, linear_tolerance);
+        return project_with_payload_frames(
+            inputs,
+            presentation_frames,
+            spatial,
+            linear_tolerance,
+            found_by_size,
+        );
     }
     let held = frames_in_payloads(inputs.annotation_frames);
     let settled = project_with_payload_frames(
@@ -302,8 +322,14 @@ fn project_read_dimension_constraints(
         presentation_frames,
         spatial,
         linear_tolerance,
+        found_by_size,
     );
-    let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+    let read = project_all_dimension_constraints(
+        inputs,
+        presentation_frames,
+        linear_tolerance,
+        found_by_size,
+    );
     outside_frames::add_relations(inputs, settled, read, spatial, linear_tolerance)
 }
 
@@ -328,6 +354,7 @@ fn project_with_payload_frames(
     presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
+    found_by_size: &mut BTreeSet<String>,
 ) -> (
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
@@ -340,7 +367,12 @@ fn project_with_payload_frames(
         .collect::<HashSet<_>>();
     if typed.is_empty() {
         return (
-            project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
+            project_all_dimension_constraints(
+                inputs,
+                presentation_frames,
+                linear_tolerance,
+                found_by_size,
+            ),
             TypedFrameConflicts::default(),
         );
     }
@@ -357,8 +389,14 @@ fn project_with_payload_frames(
         },
         presentation_frames,
         linear_tolerance,
+        found_by_size,
     );
-    let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+    let read = project_all_dimension_constraints(
+        inputs,
+        presentation_frames,
+        linear_tolerance,
+        found_by_size,
+    );
     let searched = inputs
         .annotation_frames
         .iter()
@@ -1102,6 +1140,7 @@ fn merge_typed_frame_constraints(
                 .collect(),
             other_values: Vec::new(),
             unused_sectors: Vec::new(),
+            found_by_size: BTreeSet::new(),
         },
     )
 }
@@ -1146,6 +1185,7 @@ fn project_all_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     linear_tolerance: f64,
+    found_by_size: &mut BTreeSet<String>,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -1180,13 +1220,7 @@ fn project_all_dimension_constraints(
             );
         }
     }
-    let mut parameters_by_record = HashMap::new();
-    for parameter in parameters {
-        if let Some(scope) = native_stream(&parameter.id) {
-            parameters_by_record.insert((scope, parameter.record_index), parameter);
-        }
-    }
-    let parameters = parameters_by_record;
+    let parameters = parameters_by_record(parameters);
     let readings = frame_readings(presentation_frames, annotation_frames, owners, &parameters);
     let driving = |parameter: &DesignParameter| stored_driving(parameter, &readings);
     let effective_value = |scope: &str, parameter: &DesignParameter| {
@@ -1411,7 +1445,7 @@ fn project_all_dimension_constraints(
                     SketchGeometry::Curve(PlanarCurve::Line { .. })
                 )
             })
-            && line_angle_matches_at_tolerance(
+            && line_angle_matches(
                 &entities[0].geometry,
                 &entities[1].geometry,
                 evaluated_value,
@@ -1426,8 +1460,13 @@ fn project_all_dimension_constraints(
             });
         }
         if source_kind.starts_with("Angular Dimension") && entities.len() == 2 {
-            let (first, second) =
-                indirect_angular_lines(scope, &entities, evaluated_value, &projected)?;
+            let (first, second) = indirect_angular_lines(
+                scope,
+                &entities,
+                evaluated_value,
+                &projected,
+                linear_tolerance,
+            )?;
             return Some(Definition::Angle {
                 first,
                 second,
@@ -1850,7 +1889,7 @@ fn project_all_dimension_constraints(
                 .or_else(|| {
                     annotation_offset_dimension_definition(
                         frame,
-                        (parameter, &parameter_id),
+                        measured,
                         scope,
                         curves,
                         &projected,
@@ -2229,6 +2268,7 @@ fn project_all_dimension_constraints(
                     parameter,
                     effective_value(scope, parameter),
                     &parameter_id,
+                    linear_tolerance,
                 ) else {
                     continue;
                 };
@@ -2260,6 +2300,7 @@ fn project_all_dimension_constraints(
                     &projected,
                     &sketch,
                     (parameter, value, &parameter_id),
+                    linear_tolerance,
                 )
             })
             .or_else(|| {
@@ -2337,9 +2378,9 @@ fn project_all_dimension_constraints(
                 parameter,
                 &parameter_id,
             );
-            let exact_definition = presentation_definition
-                .or(parallel_axis_angle)
-                .or(owner_scoped_definition);
+            let stated_definition = presentation_definition.or(parallel_axis_angle);
+            let sized = stated_definition.is_none() && owner_scoped_definition.is_some();
+            let exact_definition = stated_definition.or(owner_scoped_definition);
             if exact_definition.is_none()
                 && companion
                     .payload()
@@ -2371,11 +2412,15 @@ fn project_all_dimension_constraints(
             };
             let definition = definition.consistent()?;
             let native_ref = companion.id().to_owned();
+            let id = cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                &parameter_id,
+                "companion-payload",
+            );
+            if sized {
+                found_by_size.insert(id.as_str().to_owned());
+            }
             Some(dimension_constraint(
-                cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
-                    &parameter_id,
-                    "companion-payload",
-                ),
+                id,
                 sketch,
                 definition,
                 driving(parameter),
@@ -2449,6 +2494,18 @@ fn owned_parameters(owners: &[DesignParameterOwner]) -> HashMap<(&str, u32), u32
             Some((
                 (scope, owner.record_index()),
                 owner.parameter_record_index(),
+            ))
+        })
+        .collect()
+}
+
+fn parameters_by_record(parameters: &[DesignParameter]) -> HashMap<(&str, u32), &DesignParameter> {
+    parameters
+        .iter()
+        .filter_map(|parameter| {
+            Some((
+                (native_stream(&parameter.id)?, parameter.record_index),
+                parameter,
             ))
         })
         .collect()
@@ -2708,14 +2765,14 @@ fn presentation_dimension_definition(
             )
         }
         [first, second] if parameter.source_kind_str().starts_with("Angular Dimension") => {
-            line_angle_matches(&first.geometry, &second.geometry, value).then(|| {
-                Definition::Angle {
+            line_angle_matches(&first.geometry, &second.geometry, value, linear_tolerance).then(
+                || Definition::Angle {
                     first: first.id().clone(),
                     second: second.id().clone(),
                     sweep: None,
                     parameter: parameter_id.clone(),
-                }
-            })
+                },
+            )
         }
         _ => None,
     }
@@ -2924,6 +2981,7 @@ fn preceding_incident_angular_dimension_definition(
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: (&DesignParameter, f64, &cadmpeg_ir::design::ids::ParameterId),
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -2973,7 +3031,7 @@ fn preceding_incident_angular_dimension_definition(
                 second.geometry,
                 SketchGeometry::Curve(PlanarCurve::Line { .. })
             )
-            || !line_angle_matches(&first.geometry, &second.geometry, value)
+            || !line_angle_matches(&first.geometry, &second.geometry, value, linear_tolerance)
         {
             continue;
         }
@@ -3031,6 +3089,7 @@ fn parallel_group_axis_angle_definition(
     parameter: &DesignParameter,
     value: f64,
     parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -3048,8 +3107,8 @@ fn parallel_group_axis_angle_definition(
         return None;
     }
     let horizontal_axis = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))?;
-    (line_angle_matches(&first.geometry, &horizontal_axis, value)
-        && line_angle_matches(&second.geometry, &horizontal_axis, value))
+    (line_angle_matches(&first.geometry, &horizontal_axis, value, linear_tolerance)
+        && line_angle_matches(&second.geometry, &horizontal_axis, value, linear_tolerance))
     .then(|| Definition::AngleToAxis {
         entity: first.id().clone(),
         axis: SketchAxis::Horizontal,
@@ -3457,16 +3516,25 @@ pub(crate) fn constraint_parameters(
 
 pub(crate) fn bind_offset_dimension_parameters(
     constraints: &mut Vec<crate::design::sketches::SketchConstraint>,
-    parameters: &[DesignParameter],
+    inputs: &DimensionConstraintInputs<'_>,
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
 ) {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
+    let by_record = parameters_by_record(inputs.parameters);
+    let readings = frame_readings(
+        presentation_frames,
+        inputs.annotation_frames,
+        inputs.owners,
+        &by_record,
+    );
     let mut parameter_values = HashMap::new();
-    for parameter in parameters {
-        if let Some(value) = design_length(parameter) {
+    for (&(scope, _), &parameter) in &by_record {
+        if let Some(literal) = design_length(parameter) {
+            let measured = effective_parameter_value(scope, parameter, &readings) * MM_PER_CM;
             parameter_values.insert(
                 crate::record_ids::neutral_parameter_id(parameter),
-                value.get(),
+                measured.abs().copysign(literal.get()),
             );
         }
     }
@@ -3694,6 +3762,7 @@ pub(crate) fn project_spatial_dimension_constraints(
         &[],
         &planar_ids_of_spatial_sketches(placements, spatial_sketches),
         linear_tolerance,
+        found_by_size,
     );
     let source_driving = source_constraints
         .iter()
@@ -5020,12 +5089,16 @@ pub(super) fn null_locus_dimension_definition(
         return None;
     }
     let horizontal_axis = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))?;
-    line_angle_matches(&entity.geometry, &horizontal_axis, evaluated_value).then(|| {
-        Definition::AngleToAxis {
-            entity: entity.id().clone(),
-            axis: SketchAxis::Horizontal,
-            parameter,
-        }
+    line_angle_matches(
+        &entity.geometry,
+        &horizontal_axis,
+        evaluated_value,
+        linear_tolerance,
+    )
+    .then(|| Definition::AngleToAxis {
+        entity: entity.id().clone(),
+        axis: SketchAxis::Horizontal,
+        parameter,
     })
 }
 
@@ -5125,7 +5198,7 @@ fn annotation_ellipse_radius_definition(
 /// own value must equal it also where the dimension is driven.
 fn annotation_offset_dimension_definition(
     frame: &DesignDimensionAnnotationFrame,
-    parameter: (&DesignParameter, &cadmpeg_ir::design::ids::ParameterId),
+    measured: MeasuredParameter<'_>,
     scope: &str,
     curves: &[SketchCurveIdentity],
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
@@ -5134,7 +5207,11 @@ fn annotation_offset_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    let (parameter, parameter_id) = parameter;
+    let MeasuredParameter {
+        parameter,
+        id: parameter_id,
+        value,
+    } = measured;
 
     if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) {
         return None;
@@ -5210,7 +5287,10 @@ fn annotation_offset_dimension_definition(
     };
 
     let source = projected.get(&(scope, source_record_index))?;
-    let expected = parameter.evaluated_value().get() * 10.0;
+    // A driven dimension measures a positive size; the parameter keeps the sign.
+    let expected = (value * MM_PER_CM)
+        .abs()
+        .copysign(parameter.evaluated_value().get());
     if !expected.is_finite() {
         return None;
     }
@@ -5875,6 +5955,7 @@ pub(super) fn exact_atomic_constraint(
 
 pub(super) fn exact_coincident_loci(
     entities: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -5917,10 +5998,9 @@ pub(super) fn exact_coincident_loci(
         solution.push(first_locus.clone());
         for member_loci in loci_by_entity.iter().skip(1) {
             {}
-            let mut matches = member_loci.iter().filter(|(_, candidate)| {
-                (candidate.u - position.u).hypot(candidate.v - position.v)
-                    <= EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9
-            });
+            let mut matches = member_loci
+                .iter()
+                .filter(|(_, candidate)| points_close(*position, *candidate, linear_tolerance));
             let Some(matched) = matches.next() else {
                 solution.clear();
                 break;
@@ -5949,6 +6029,7 @@ fn indirect_angular_lines(
     operands: &[&crate::design::sketches::SketchEntity],
     evaluated_value: f64,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+    linear_tolerance: f64,
 ) -> Option<(
     cadmpeg_ir::design::ids::SketchEntityId,
     cadmpeg_ir::design::ids::SketchEntityId,
@@ -5984,8 +6065,8 @@ fn indirect_angular_lines(
                 else {
                     return None;
                 };
-                (points_close(position.get(), start.get(), 0.0)
-                    || points_close(position.get(), end.get(), 0.0))
+                (points_close(position.get(), start.get(), linear_tolerance)
+                    || points_close(position.get(), end.get(), linear_tolerance))
                 .then_some(*candidate)
             })
             .filter(|candidate| {
@@ -5993,6 +6074,7 @@ fn indirect_angular_lines(
                     &explicit_line.geometry,
                     &candidate.geometry,
                     evaluated_value,
+                    linear_tolerance,
                 )
             });
         let mut candidate = None;
@@ -6942,14 +7024,6 @@ fn offset_parameter(
 }
 
 fn line_angle_matches(
-    first: &crate::design::sketches::SketchGeometry,
-    second: &crate::design::sketches::SketchGeometry,
-    expected: f64,
-) -> bool {
-    line_angle_matches_at_tolerance(first, second, expected, 0.0)
-}
-
-fn line_angle_matches_at_tolerance(
     first: &crate::design::sketches::SketchGeometry,
     second: &crate::design::sketches::SketchGeometry,
     expected: f64,

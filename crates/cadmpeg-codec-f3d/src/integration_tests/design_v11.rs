@@ -229,7 +229,6 @@ fn timeline_group(record: u32, ordinal: u32, members: &[u32], label: &str) -> Ve
 #[test]
 fn timeline_groups_are_folders_and_no_features() {
     const GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
-    const DATA_MODEL_BASE_TYPE: &str = DATA_MODEL_BASE_TYPE;
     const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
     let bytes = timeline_design_on(
         crate::test_support::assembly_fixture::f3d_without_brep(

@@ -397,6 +397,12 @@ fn constraints(
             first.as_str()
         )));
     }
+    if let Some(first) = conflicts.found_by_size.first() {
+        losses.push(crate::loss::F3dLossCode::DimensionOperandsFoundBySize.note(format!(
+            "{} sketch dimension(s), the first {first}, name no operands; their entities were found by the measured size, so equal sizes can bind other entities.",
+            conflicts.found_by_size.len()
+        )));
+    }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions.constraints);
     let kept = conflicts
@@ -409,7 +415,8 @@ fn constraints(
     replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
-        sources.parameters,
+        &inputs,
+        sources.presentation_frames,
     );
     constraints.sort_by(|a, b| a.id.cmp(&b.id));
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
