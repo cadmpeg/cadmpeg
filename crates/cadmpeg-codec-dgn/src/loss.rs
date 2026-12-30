@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Bentley `MicroStation` DGN transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind};
 use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("dgn");
@@ -45,10 +45,8 @@ impl DgnLossCode {
         let (code, taxonomy) = self.descriptor();
         // A recovered container deviation is malformed input (CADIR §3.2).
         let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
-        LossNote::new(
-            LossKind::namespaced(NAMESPACE, code, taxonomy).with_strict_floor(floor),
-            message,
-        )
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(kind.into(), message)
     }
 
     #[cfg(test)]
