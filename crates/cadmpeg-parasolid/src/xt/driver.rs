@@ -3840,7 +3840,7 @@ impl XtDecode {
         &mut self,
         ctx: &DecodeContext<'_>,
         solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
-    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+    ) -> Result<(), CodecError> {
         let orders = state_blend_supports_in_rail_order_with_solves(
             ctx,
             &mut self.ir,

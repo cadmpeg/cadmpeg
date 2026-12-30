@@ -5308,7 +5308,7 @@ pub(super) fn restate_departures_within(
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let max_workers = cadmpeg_core::parallelism();
-        let (permit, workers) = lease_workers(solves.filter(|_| held.len() >= 2), max_workers);
+        let (_permit, workers) = lease_workers(solves.filter(|_| held.len() >= 2), max_workers);
         if workers > 1 && held.len() >= 2 {
             index.warm_procedural();
         }
