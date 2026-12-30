@@ -1210,11 +1210,12 @@ fn finalize_result(
             true,
             &mut body.losses,
         );
-        crate::design_v11::lost_references::charge(
+        crate::design_v11::lost_references::settle(
             ctx,
             &records.lost_references,
             &projected.bound_move_faces,
-            &ir.design.features,
+            &mut ir.design.features,
+            &mut projected.marks,
             &mut body.losses,
         )?;
     } else if root.is_some() {

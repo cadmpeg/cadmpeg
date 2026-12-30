@@ -68,6 +68,12 @@ impl LostReferences {
     }
 }
 
+/// Whether `marker` states that the design uses the geometry that it cached
+/// for the lost entity.
+pub(crate) fn uses_cache(marker: &str) -> bool {
+    marker.ends_with(CACHE_SUFFIX)
+}
+
 fn lost_selections<'a>(bytes: &'a [u8], records: &IndexedRecordOffsets) -> Selections<&'a str> {
     let statuses = records
         .records()
