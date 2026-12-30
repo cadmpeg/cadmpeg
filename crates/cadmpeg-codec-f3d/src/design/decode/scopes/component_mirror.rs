@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::assembly_operand_paths::WIDE_PATH_LOCATOR_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -149,7 +150,7 @@ impl<'a> Reader<'a> {
 }
 
 fn zero_run(frame: &[u8]) -> Option<()> {
-    (frame.get(header::LEN..item::PLACEMENT)? == [0; 10]).then_some(())
+    zeros_in(frame, header::LEN..item::PLACEMENT).then_some(())
 }
 
 fn reference(frame: &[u8], at: &mut usize) -> Option<u64> {
