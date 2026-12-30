@@ -6960,7 +6960,7 @@ fn container_losses(
     losses
 }
 
-pub(crate) fn apply_bodyless_material_losses(
+fn apply_bodyless_material_losses(
     report: &mut DecodeBody,
     ir: &CadIr,
     inputs: &mut DeferredBodylessInputs,
