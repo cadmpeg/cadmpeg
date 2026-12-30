@@ -500,3 +500,197 @@ fn a_curve_without_an_image_is_removed_with_its_uses() {
         assert!(message.contains(undrawn[0].as_str()), "{message}");
     }
 }
+
+#[test]
+fn a_shared_pcurve_on_two_different_arcs_is_redrawn_for_each_chart() {
+    let mut ir = revolved_line(line([15.0, 0.0], [0.0, 1.0]), [0.0, PI]);
+    let shared_id = ir.geometry.pcurves[0].id.clone();
+    let profile2 = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![
+                Point3::new(RADIUS, 0.0, 0.0),
+                Point3::new(RADIUS, 0.0, 30.0),
+            ],
+        },
+        false,
+    )
+    .expect("a profile");
+    let turn2 = RationalArc::circular([0.0, FRAC_PI_2], [0.0, FRAC_PI_2]).expect("quarter turn");
+    let directrix2 = CurveId::mint("test:model:curve#directrix2").expect("id");
+    ir.geometry.curves.push(Curve::new(
+        directrix2.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(RADIUS, 0.0, 0.0), *axis().as_raw()).expect("a line"),
+        )),
+    ));
+    let construction2 = ProceduralSurfaceId::mint("test:model:construction#side2").expect("id");
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction2.clone(),
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                directrix2,
+                (FinitePoint3::new(origin()).expect("an origin"), axis()),
+                [0.0, FRAC_PI_2],
+                None,
+                Some([0.0, 1.0]),
+                false,
+                None,
+            )
+            .expect("a revolution"),
+        ),
+        Some(RecordBounds::try_new([Some(0.0), Some(30.0), None, None]).expect("bounds")),
+    ));
+    let second_surface = ir.geometry.faces[1].surface.clone();
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == second_surface)
+        .expect("second surface")
+        .geometry = SurfaceGeometry::Procedural {
+        construction: construction2,
+        cache: Some(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::revolved(&profile2, origin(), axis(), turn2, false)
+                .expect("quarter cylinder"),
+        )),
+    };
+    let loop2 = ir.geometry.faces[1]
+        .loops
+        .stated()
+        .next()
+        .expect("loop2")
+        .clone();
+    ir.geometry
+        .coedges
+        .iter_mut()
+        .find(|c| c.owner_loop == loop2)
+        .expect("coedge2")
+        .pcurves = vec![PcurveUse::new(shared_id)];
+    let (restated, undrawn) =
+        with_redrawn_pcurves(Standard, Cow::Borrowed(&ir)).expect("no resource limit");
+    assert!(undrawn.is_empty(), "{undrawn:?}");
+    let index_before = ModelIndex::build(&ir);
+    let pcurve_before = &ir.geometry.pcurves[0];
+    for face_idx in [0, 1] {
+        let surface_id = &ir.geometry.faces[face_idx].surface;
+        let loop_id = ir.geometry.faces[face_idx].loops.stated().next().unwrap();
+        let coedge = restated
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| c.owner_loop == *loop_id && !c.pcurves.is_empty())
+            .expect("coedge with pcurve");
+        let used_id = &coedge.pcurves[0].pcurve;
+        let redrawn = restated
+            .geometry
+            .pcurves
+            .iter()
+            .find(|p| p.id == *used_id)
+            .expect("redrawn pcurve");
+        let solved = restated
+            .geometry
+            .surfaces
+            .iter()
+            .find(|s| s.id == *surface_id)
+            .unwrap()
+            .geometry
+            .solved()
+            .unwrap();
+        let mut max_gap = 0.0_f64;
+        for step in 0..=20 {
+            let t = PI * f64::from(step) / 20.0;
+            let native = pcurve_uv(Standard, &pcurve_before.geometry, t)
+                .unwrap()
+                .get();
+            let own = pcurve_uv(Standard, &redrawn.geometry, t).unwrap().get();
+            let expected =
+                model_surface_point_by_id(Standard, &index_before, surface_id, native.u, native.v)
+                    .unwrap()
+                    .get();
+            let actual = surface_point(Standard, solved, own.u, own.v).unwrap().get();
+            max_gap = max_gap.max(actual.distance(expected));
+        }
+        assert!(max_gap < ON_CURVE, "face {face_idx} gap: {max_gap}");
+    }
+}
+
+#[test]
+fn an_unbounded_pcurve_on_a_trimmed_curve_edge_uses_the_local_range() {
+    use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::ProceduralCurve;
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    let mut ir = revolved_line(line([0.0, 0.0], [1.0, 0.0]), [0.0, 1.0]);
+    // Unbounded pcurve (no range on use or metadata)
+    ir.geometry.pcurves[0].metadata = PcurveMetadata::general(None, None, None);
+    let edge_id = {
+        let loop0 = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+        ir.geometry
+            .coedges
+            .iter()
+            .find(|c| c.owner_loop == loop0)
+            .unwrap()
+            .edge
+            .clone()
+    };
+    let source_curve_id = CurveId::mint("test:model:curve#src").unwrap();
+    let trim_curve_id = CurveId::mint("test:model:curve#trim").unwrap();
+    let source_line = SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    );
+    ir.geometry.curves.push(Curve::new(
+        source_curve_id.clone(),
+        CurveGeometry::Solved(source_line),
+    ));
+    let subset =
+        SubsetCurveConstruction::try_new(source_curve_id, [10.0, 15.0], true, None).unwrap();
+    let trim_line = SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    );
+    ir.geometry.curves.push(Curve::new(
+        trim_curve_id.clone(),
+        CurveGeometry::Solved(trim_line),
+    ));
+    ir.geometry
+        .add_procedural_curve(
+            &trim_curve_id,
+            ProceduralCurve::new(
+                ProceduralCurveId::mint("test:model:construction#trim").unwrap(),
+                ProceduralCurveDefinition::Subset(subset),
+            ),
+        )
+        .unwrap();
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .unwrap();
+    edge.carrier = EdgeCarrier::new(Some(trim_curve_id), Some([10.0, 15.0])).unwrap();
+    let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
+    assert_eq!(redrawn.curves.len(), 1);
+    let own = pcurve_uv(Standard, &redrawn.curves[0].geometry, 0.0)
+        .unwrap()
+        .get();
+    let end = pcurve_uv(Standard, &redrawn.curves[0].geometry, 5.0)
+        .unwrap()
+        .get();
+    assert!(own.u.is_finite() && end.u.is_finite());
+    // Wait: local range is [0, 5], NOT source range [10, 15].
+    let expected_end_v = {
+        let solved = ir.geometry.surfaces[0].geometry.solved().unwrap();
+        let _ = solved;
+        // On a half-cylinder of arc [0, PI], u=0 maps to 0 and u=5 is checked via redrawn domain
+        redrawn.curves[0].geometry.clone()
+    };
+    let PcurveGeometry::Nurbs { nurbs } = expected_end_v else {
+        panic!("expected redrawn nurbs pcurve");
+    };
+    let knots = nurbs.knots().as_slice();
+    assert!(
+        (knots[0] - 0.0).abs() < 1e-9 && (knots[knots.len() - 1] - 5.0).abs() < 1e-9,
+        "expected local range [0, 5], got knots {knots:?}"
+    );
+}

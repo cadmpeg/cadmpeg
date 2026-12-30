@@ -445,6 +445,61 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
     }
 }
 
+#[test]
+fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (degree, knots, uv, label) in [
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &[(0.0, 0.0), (5.0, 2.0), (10.0, 0.0)][..],
+            "bulge",
+        ),
+        (
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            &[(0.0, 0.0), (12.0, 0.0), (-2.0, 0.0), (10.0, 0.0)][..],
+            "fold",
+        ),
+    ] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let pcurve = PcurveId::mint("test:model:pcurve#bad").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: nurbs_pcurve(degree, knots, uv),
+            metadata: PcurveMetadata::default(),
+        });
+        let edge = ir.geometry.edges[0].id.clone();
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| coedge.edge == edge)
+            .unwrap();
+        coedge.pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve)
+        }];
+        let owner = coedge.owner_loop.clone();
+        let index = ModelIndex::new_model_only(&ir);
+        let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
+        let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
+        assert!(
+            !trims_meet_vertices(
+                &ir,
+                &index,
+                &[face],
+                [[0.0, 10.0], [-5.0, 10.0]],
+                RESIDUAL,
+                &Approximator::new(&ir, &context).evaluation,
+                &mut |u, v| Some(Point3::new(u, v, 0.0)),
+            ),
+            "{label} trim should be rejected"
+        );
+    }
+}
+
 const RESIDUAL: f64 = 2.5e-7;
 
 #[test]

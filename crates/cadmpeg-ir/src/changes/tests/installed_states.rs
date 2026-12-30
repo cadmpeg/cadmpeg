@@ -113,3 +113,48 @@ fn an_installed_instance_body_is_listed_on_the_owner_of_its_occurrence() {
     assert_eq!(entries[0].occurrence, path);
     assert_eq!(entries[0].bodies, vec![id::<BodyId>("body", 1)]);
 }
+
+#[test]
+fn set_active_configuration_exchanges_occurrence_membership() {
+    let mut document = configured();
+    let child: ProductDefinitionId = id("product-definition", 2);
+    let occurrence: OccurrenceId = id("occurrence", 1);
+    document.model.product_definitions[0]
+        .occurrences
+        .push(occurrence.clone());
+    let nested = ProductDefinition::new(child.clone(), Storage::Embedded);
+    document.model.product_definitions.push(nested);
+    document
+        .model
+        .occurrences
+        .push(Occurrence::new(occurrence.clone(), child.clone(), None));
+    let mut stored = with_bodies(&[1]);
+    stored.delta.members = BTreeMap::from([(occurrence.clone(), Some(child.clone()))]);
+    document.design.evaluations.push(evaluation(
+        8,
+        Evaluated::State(after(1)),
+        Some(configuration(2)),
+        Some(stored),
+    ));
+
+    document
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert!(
+        document.model.product_definitions[0].occurrences.is_empty(),
+        "occurrence stayed under old owner"
+    );
+    assert_eq!(
+        document.model.product_definitions[1].occurrences,
+        vec![occurrence.clone()]
+    );
+
+    document
+        .set_active_configuration(&definition(), &configuration(1))
+        .unwrap();
+    assert_eq!(
+        document.model.product_definitions[0].occurrences,
+        vec![occurrence]
+    );
+    assert!(document.model.product_definitions[1].occurrences.is_empty());
+}

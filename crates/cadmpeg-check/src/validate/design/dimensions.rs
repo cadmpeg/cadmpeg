@@ -291,3 +291,41 @@ fn check_sketch_constraints<S: SketchSpace>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::from_cache;
+    use cadmpeg_ir::design::dimension::Bound;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+    use serde::Deserialize;
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Tagged {
+        Alpha,
+        Native { value: String },
+    }
+
+    impl Bound for Tagged {
+        const NAME: &'static str = "tagged";
+        const NEGATABLE: bool = false;
+        fn kind() -> ValueKind {
+            ValueKind::Text
+        }
+    }
+
+    #[test]
+    fn a_text_cache_matches_tagged_and_native_enum_dimensions() {
+        assert_eq!(
+            from_cache::<Tagged>(&ParameterValue::Text("alpha".into()), false),
+            Some(Tagged::Alpha)
+        );
+        assert_eq!(
+            from_cache::<Tagged>(&ParameterValue::Text("custom".into()), false),
+            Some(Tagged::Native {
+                value: "custom".into(),
+            })
+        );
+    }
+}
