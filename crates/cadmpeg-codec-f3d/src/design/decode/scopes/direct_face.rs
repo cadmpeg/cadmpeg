@@ -400,6 +400,8 @@ fn move_face_operand_markers(
     ))
 }
 
+const PASSED_OVER_FRAME: &str = "another readable frame of the same index";
+
 pub(super) fn exact_move_face_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -417,6 +419,8 @@ pub(super) fn exact_move_face_operation(
     let transform = spelling.record_reference(bytes, transform_at, RIGID_TRANSFORM_TYPE_GUID)?;
     let mut conflicting_registration = None;
     let mut unread_registration = None;
+    let mut seen_readable = false;
+    let mut passed_over = false;
     let readable = transform_frames(bytes, records, transform, false, class_types).filter_map(
         |TransformFrame {
              class,
@@ -433,6 +437,8 @@ pub(super) fn exact_move_face_operation(
                 unread_registration = registered;
             }
             let (operation, breaks) = reading?;
+            passed_over |= seen_readable;
+            seen_readable = true;
             let rank = match version {
                 Some(RIGID_TRANSFORM_TYPE_VERSION) => 0,
                 Some(_) => {
@@ -468,7 +474,16 @@ pub(super) fn exact_move_face_operation(
             "MoveFace scope {} reads marked transform record {transform} by its frame with unavailable type registration (DR-401).",
             scope.id
         )));
-    } else if !breaks.is_empty() {
+    }
+    let mut breaks = if version.is_some() {
+        breaks
+    } else {
+        Vec::new()
+    };
+    if passed_over {
+        breaks.push(PASSED_OVER_FRAME.to_owned());
+    }
+    if !breaks.is_empty() {
         losses.push(crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
             "MoveFace scope {} keeps the rigid matrix of its marked transform record {transform}, which has {} (DR-306).",
             scope.id,
@@ -873,7 +888,7 @@ pub(super) fn marked_move_transform_loss(
     .partition(|(read, _)| read.form_offset == operation.form_offset);
     let (_, mut breaks) = chosen.into_iter().next()?;
     if !others.is_empty() {
-        breaks.push("another readable frame of the same index".to_owned());
+        breaks.push(PASSED_OVER_FRAME.to_owned());
     }
     (!breaks.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
