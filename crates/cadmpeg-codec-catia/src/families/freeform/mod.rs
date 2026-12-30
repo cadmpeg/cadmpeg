@@ -5117,6 +5117,13 @@ mod tests {
             panic!("one exact support remains a parametric surface curve");
         };
         let context = family.context();
+        assert!(
+            context
+                .sides()
+                .iter()
+                .any(|side| side.surface.as_ref() == Some(&support_ids[1])),
+            "the face surface without a pcurve stays named"
+        );
         assert_eq!(
             context
                 .sides()
