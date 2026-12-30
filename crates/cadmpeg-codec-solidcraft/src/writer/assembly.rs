@@ -738,6 +738,20 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             omitted.len()
         )));
     }
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SolidCraft",
+            "omits appearance metadata fields that the format does not hold",
+            reduced_appearances.into_iter(),
+        ),
+    );
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SolidCraft",
+            "does not represent appearance binding precedence",
+            precedence_bindings.into_iter(),
+        ),
+    );
     let coverage = if !complete {
         ArenaDisposition::Omitted
     } else if !omitted.is_empty() {
@@ -987,7 +1001,7 @@ mod tests {
             .model
             .product_definitions
             .iter()
-            .position(|product| product.is_root())
+            .position(ProductDefinition::is_root)
             .unwrap();
         let part_id = ir
             .model

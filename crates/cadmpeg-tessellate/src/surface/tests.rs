@@ -597,7 +597,7 @@ fn cacheless_offset_inherits_reversed_nurbs_normal_sign() {
     use cadmpeg_core::decode::WorkBudget;
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::surface_payloads::ParallelOffsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{
         ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
@@ -626,8 +626,8 @@ fn cacheless_offset_inherits_reversed_nurbs_normal_sign() {
     ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
-        ProceduralSurfaceDefinition::Offset(
-            OffsetSurfaceConstruction::try_new(support, 2.0).unwrap(),
+        ProceduralSurfaceDefinition::ParallelOffset(
+            ParallelOffsetSurfaceConstruction::try_new(support, 2.0, None).unwrap(),
         ),
         None,
     ));

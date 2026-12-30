@@ -487,7 +487,8 @@ impl Mat4 {
         let unit = UnitVector3::normalized(Vector3::new(axis[0], axis[1], axis[2]))?;
         let rigid = cadmpeg_ir::transform::Turn::new(unit, angle_deg.to_radians())
             .transform(Point3::new(0.0, 0.0, 0.0))?;
-        Self::from_rows(cadmpeg_ir::transform::Transform::from(rigid).affine_rows())
+        let [r0, r1, r2] = cadmpeg_ir::transform::Transform::from(rigid).affine_rows();
+        Self::from_rows([r0, r1, r2, [0.0, 0.0, 0.0, 1.0]])
     }
 
     pub(crate) fn mul(&self, rhs: &Self) -> Option<Self> {
