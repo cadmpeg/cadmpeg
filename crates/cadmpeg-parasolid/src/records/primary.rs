@@ -343,19 +343,16 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     if (boundary_lattice && !lattice) || (lattice && !mesh_offset_data) {
         return false;
     }
-    // A mesh body adds the two lattice fields to the schema-30100 BODY.
-    let expected = base::v30100::BODY
+    // A mesh body has the schema-35001 BODY, less what it does not declare.
+    let expected = base::v35001::BODY
         .iter()
-        .flat_map(|field| {
-            let added = match field.name {
-                "attribute_chains" => lattice.then_some("lattice"),
-                "shell" => boundary_lattice.then_some("boundary_lattice"),
-                _ => None,
-            };
-            [Some(field.name), added]
-        })
-        .flatten()
-        .filter(|&name| mesh_offset_data || name != "mesh_offset_data");
+        .map(|field| field.name)
+        .filter(|&name| match name {
+            "lattice" => lattice,
+            "boundary_lattice" => boundary_lattice,
+            "mesh_offset_data" => mesh_offset_data,
+            _ => true,
+        });
     fields.len() == expected.clone().count()
         && fields.iter().zip(expected).all(|(actual, name)| {
             actual.name.as_str() == name

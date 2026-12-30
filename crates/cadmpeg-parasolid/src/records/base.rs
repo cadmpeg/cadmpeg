@@ -10,8 +10,8 @@ mod v16100;
 mod v19008;
 mod v26105;
 mod v30000;
-pub(super) mod v30100;
-mod v35001;
+mod v30100;
+pub(super) mod v35001;
 
 /// Field list of an earlier schema: `index[i]` names the field of `source` at
 /// that position. Schema 30100 holds the field definitions; 30000 is a prefix
@@ -28,6 +28,23 @@ pub(super) const fn select_fields<const N: usize, const M: usize>(
             Some(next) => i = next,
             None => break,
         }
+    }
+    out
+}
+
+/// `source` with `field` at position `at`, for a later schema that adds one.
+const fn with_field<const N: usize, const M: usize>(
+    source: &[BorrowedField<'static>; M],
+    at: usize,
+    field: BorrowedField<'static>,
+) -> [BorrowedField<'static>; N] {
+    let mut out = [field; N];
+    let mut i = 0_usize;
+    while i < N {
+        if i != at {
+            out[i] = source[if i < at { i } else { i.saturating_sub(1) }];
+        }
+        i = i.saturating_add(1);
     }
     out
 }

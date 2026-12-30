@@ -68,7 +68,7 @@ pub(super) const ASSEMBLY: [BorrowedField<'static>; 20] = [
     pointer("mesh_offset_data", 206),
 ];
 
-pub(in crate::records) const BODY: [BorrowedField<'static>; 34] = [
+pub(super) const BODY: [BorrowedField<'static>; 34] = [
     scalar("highest_node_id", DataType::Integer),
     pointer("attributes_features", 1019),
     pointer("attribute_chains", 70),
