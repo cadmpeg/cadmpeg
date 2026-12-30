@@ -36,9 +36,7 @@ pub(super) fn is_stated(scan: &ContainerScan<'_>, site: &str) -> bool {
 
 fn states_no_body(section: Section<'_>) -> bool {
     let streams = section.ps_streams();
-    !streams.is_empty()
-        && reads_each_wrapper(section)
-        && streams.iter().all(stream_states_no_body)
+    !streams.is_empty() && reads_each_wrapper(section) && streams.iter().all(stream_states_no_body)
 }
 
 /// Whether each wrapper that `section` stores gives a stream. The stream split
