@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::{local_name, root_tag};
+
 #[inline]
 fn advance(cursor: &mut usize, delta: usize) -> bool {
     let Some(next) = cursor.checked_add(delta) else {
@@ -344,88 +346,8 @@ fn ascii_starts_with(value: &[u8], prefix: &[u8]) -> bool {
 }
 
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let bytes = &bytes[..bytes.len().min(4096)];
-    let (name, attributes) = xml_root_start_tag(bytes)?;
-    let local_name = name
-        .iter()
-        .rposition(|byte| *byte == b':')
-        .and_then(|separator| name.get(separator.checked_add(1_usize)?..))
-        .unwrap_or(name);
-    Some((local_name, attributes))
-}
-
-fn xml_root_start_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let mut cursor = if bytes.starts_with(b"\xef\xbb\xbf") {
-        3_usize
-    } else {
-        0_usize
-    };
-    loop {
-        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor = cursor.checked_add(1_usize)?;
-        }
-        if bytes.get(cursor) != Some(&b'<') {
-            return None;
-        }
-        let next = cursor.checked_add(1_usize)?;
-        if bytes.get(next) == Some(&b'?') {
-            let body = cursor.checked_add(2_usize)?;
-            let rel = bytes
-                .get(body..)?
-                .windows(2)
-                .position(|window| window == b"?>")?;
-            cursor = body.checked_add(rel)?.checked_add(2_usize)?;
-            continue;
-        }
-        if slice_from(bytes, next, 3_usize) == Some(b"!--") {
-            let body = cursor.checked_add(4_usize)?;
-            let rel = bytes
-                .get(body..)?
-                .windows(3)
-                .position(|window| window == b"-->")?;
-            cursor = body.checked_add(rel)?.checked_add(3_usize)?;
-            continue;
-        }
-        if bytes.get(next) == Some(&b'!') {
-            let body = cursor.checked_add(2_usize)?;
-            let rel = bytes.get(body..)?.iter().position(|byte| *byte == b'>')?;
-            cursor = body.checked_add(rel)?.checked_add(1_usize)?;
-            continue;
-        }
-        break;
-    }
-
-    let name_start = cursor.checked_add(1_usize)?;
-    let tag_end = find_xml_tag_end(bytes, name_start)?;
-    let mut name_end = name_start;
-    while bytes
-        .get(name_end)
-        .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'/' && *byte != b'>')
-    {
-        name_end = name_end.checked_add(1_usize)?;
-    }
-    if name_end == name_start {
-        return None;
-    }
-    Some((
-        bytes.get(name_start..name_end)?,
-        bytes.get(name_end..tag_end)?,
-    ))
-}
-
-fn find_xml_tag_end(bytes: &[u8], mut cursor: usize) -> Option<usize> {
-    let mut quote = None;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        match quote {
-            Some(delimiter) if byte == delimiter => quote = None,
-            Some(_) => {}
-            None if byte == b'\'' || byte == b'"' => quote = Some(byte),
-            None if byte == b'>' => return Some(cursor),
-            None => {}
-        }
-        cursor = cursor.checked_add(1_usize)?;
-    }
-    None
+    let (name, attributes) = root_tag(&bytes[..bytes.len().min(4096)])?;
+    Some((local_name(name), attributes))
 }
 
 fn has_namespace_value(attributes: &[u8], expected: &[u8]) -> bool {

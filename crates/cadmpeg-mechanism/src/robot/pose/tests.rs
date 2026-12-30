@@ -24,6 +24,40 @@ fn turned([roll, pitch, yaw]: [f64; 3]) -> Pose {
 }
 
 #[test]
+fn a_place_in_another_is_undone_by_the_inverse() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let outer = Pose {
+        position: [1.0, 2.0, 3.0],
+        ..turned([0.0, 0.0, quarter])
+    };
+    let inner = Pose {
+        position: [5.0, 0.0, 0.5],
+        ..turned([0.3, -0.7, 2.0])
+    };
+    let close = |found: &Pose, stated: &Pose| {
+        let own = found.position.into_iter().chain(found.rotation);
+        let stated = stated.position.into_iter().chain(stated.rotation);
+        own.zip(stated).all(|(a, b)| (a - b).abs() < 1e-12)
+    };
+    let both = outer.then(&inner);
+    // The quarter turn takes x to y.
+    let there = Pose {
+        position: [1.0, 7.0, 3.5],
+        ..both
+    };
+    assert!(close(&both, &there), "{both:?}");
+    // Turns about the fixed z add to the yaw, which is applied last.
+    let yawed = turned([0.3, -0.7, 2.0 + quarter]);
+    let yawed = Pose {
+        position: both.position,
+        ..yawed
+    };
+    assert!(close(&both, &yawed), "{both:?}");
+    assert!(close(&outer.inverse().then(&both), &inner));
+    assert!(close(&outer.then(&outer.inverse()), &Pose::default()));
+}
+
+#[test]
 fn the_angles_of_a_pose_make_its_rotation() {
     let right = std::f64::consts::FRAC_PI_2;
     for angles in [
