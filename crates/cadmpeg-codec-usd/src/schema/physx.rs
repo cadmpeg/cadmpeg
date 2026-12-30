@@ -469,7 +469,7 @@ fn resolve(
                     }
                 }
             };
-            of(follower).over(of(reference))?
+            of(follower).over(of(reference)).ok_or(UnitMissing::Other)?
         }
         Unit::Switched { switch, off, on } => {
             if crate::schema::boolean(prim, switch, issues).unwrap_or(false) {
