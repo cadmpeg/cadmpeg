@@ -182,6 +182,19 @@ pub(crate) fn structure_entry(flags: u32, object: u32, pairs: Option<u32>) -> Ve
     bytes.extend_from_slice(&object.to_le_bytes());
     bytes.extend_from_slice(&0x8000_0027_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
+    if flags & 0x8_0000 != 0 {
+        bytes.extend_from_slice(&5_u32.to_le_bytes());
+    }
+    if flags & 0x8000 != 0 {
+        for word in [1_u32, 1, 30, 31, 1, 1, 30] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        for index in 0..16 {
+            let value = if index % 5 == 0 { 1.0_f64 } else { 0.0 };
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 4]);
+    }
     if let Some(pairs) = pairs {
         bytes.extend(property_list(pairs));
     }

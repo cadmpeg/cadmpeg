@@ -103,6 +103,7 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+pub(crate) mod locally_refined;
 mod loss_names;
 mod natural_bound;
 mod non_manifold;
@@ -176,6 +177,7 @@ pub(crate) fn write_step_outcome_with_workers(
             edge_overrides: &[],
             coedge_overrides: &[],
             extra_curves_doc: None,
+            locally_refined: &[],
         },
         context,
         WriteRun::new(workers),
@@ -202,6 +204,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             edge_overrides: &[],
             coedge_overrides: &[],
             extra_curves_doc: None,
+            locally_refined: &[],
         },
         context,
         WriteRun {
@@ -243,6 +246,7 @@ struct OverlayInput<'a> {
     edge_overrides: &'a [Edge],
     coedge_overrides: &'a [cadmpeg_ir::topology::Coedge],
     extra_curves_doc: Option<&'a CadIr>,
+    locally_refined: &'a [crate::locally_refined::StepLocallyRefinedSplineRecord],
 }
 
 #[cfg(test)]
@@ -264,12 +268,14 @@ pub(crate) fn write_step_outcome(
             edge_overrides: &[],
             coedge_overrides: &[],
             extra_curves_doc: None,
+            locally_refined: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
     )
 }
 
+#[cfg(test)]
 pub(crate) fn write_step_outcome_overlay(
     ir: &CadIr,
     w: &mut Vec<u8>,
@@ -281,12 +287,45 @@ pub(crate) fn write_step_outcome_overlay(
     write_step_outcome_overlay_sink(ir, w, schema, opts, overlay, context)
 }
 
+pub(crate) fn write_step_outcome_overlay_with_local_splines(
+    ir: &CadIr,
+    w: &mut Vec<u8>,
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    locally_refined: &[crate::locally_refined::StepLocallyRefinedSplineRecord],
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_overlay_sink_with_local_splines(
+        ir,
+        w,
+        schema,
+        opts,
+        overlay,
+        locally_refined,
+        context,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn write_step_outcome_overlay_sink(
     ir: &CadIr,
     w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_overlay_sink_with_local_splines(ir, w, schema, opts, overlay, &[], context)
+}
+
+pub(crate) fn write_step_outcome_overlay_sink_with_local_splines(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    locally_refined: &[crate::locally_refined::StepLocallyRefinedSplineRecord],
     context: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
@@ -305,6 +344,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             edge_overrides: &overlay.edge_overrides,
             coedge_overrides: &overlay.coedge_overrides,
             extra_curves_doc: extra_doc.as_ref(),
+            locally_refined,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -345,6 +385,7 @@ pub(crate) fn write_step_member_with_refs(
             edge_overrides: &overlay.edge_overrides,
             coedge_overrides: &overlay.coedge_overrides,
             extra_curves_doc: extra_doc.as_ref(),
+            locally_refined: &[],
         },
         context,
         WriteRun {
@@ -431,6 +472,23 @@ fn write_step_outcome_core(
         overlay.extra_curves_doc,
         context,
     )?;
+    if schema.supports_locally_refined_splines() {
+        for record in overlay.locally_refined {
+            match record.kind {
+                crate::locally_refined::LocallyRefinedKind::Volume => {
+                    b.locally_refined_volumes.push(record);
+                }
+                crate::locally_refined::LocallyRefinedKind::Curve
+                | crate::locally_refined::LocallyRefinedKind::Surface => {
+                    if let Some(carrier_id) = record.carrier_id.as_deref() {
+                        b.tables
+                            .locally_refined_by_carrier
+                            .insert(carrier_id, record);
+                    }
+                }
+            }
+        }
+    }
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -907,6 +965,7 @@ pub(crate) struct Builder<'a> {
     preserve_source_product_ids: bool,
     region_shells: &'a [RegionShells],
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    locally_refined_volumes: Vec<&'a crate::locally_refined::StepLocallyRefinedSplineRecord>,
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1519,6 +1578,7 @@ impl<'a> Builder<'a> {
             pcurves,
             procedural_surfaces,
             procedural_curves,
+            locally_refined_by_carrier: FastMap::default(),
             edge_coedges,
             coedge_faces,
             model_index,
@@ -1544,6 +1604,7 @@ impl<'a> Builder<'a> {
             preserve_source_product_ids: false,
             region_shells: &[],
             cage_bodies: Vec::new(),
+            locally_refined_volumes: Vec::new(),
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -4814,6 +4875,24 @@ impl<'a> Builder<'a> {
             let reference = self.name_member(point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
+        }
+        if self.schema.supports_locally_refined_splines() {
+            let mut invalid_volume_msgs = Vec::new();
+            for volume in &self.locally_refined_volumes {
+                self.emitter.write_for(None);
+                if let Some(reference) = locally_refined::emit_record(&mut self.emitter, volume) {
+                    members.push(reference);
+                    has_surfaces = true;
+                } else {
+                    invalid_volume_msgs.push(format!(
+                        "LOCALLY_REFINED_SPLINE_VOLUME '{}' ({}) failed validation on export",
+                        volume.name, volume.id
+                    ));
+                }
+            }
+            for msg in invalid_volume_msgs {
+                self.loss(StepLossCode::LocallyRefinedSplineInvalid, msg);
+            }
         }
         self.emitter.write_for(None);
         if members.is_empty() {

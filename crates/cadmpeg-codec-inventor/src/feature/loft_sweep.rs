@@ -121,19 +121,6 @@ pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
     0xc0, 0x8e, 0xf7, 0xcd, 0xd6, 0x11, 0x68, 0x89, 0xbe, 0xf1, 0x47, 0xad, 0x7f, 0x45, 0x82, 0x82,
 ];
 
-pub(super) fn parse_sections(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft section list", |cursor| {
-        Ok(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::LoftSections,
-            items: reference_list(cursor, 2, "loft section list")?,
-        })
-    })
-}
-
 pub(super) fn parse_section(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -228,30 +215,12 @@ pub(super) fn parse_face_loop_group(
     ))
 }
 
-pub(super) fn parse_point_map(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft mapped-point list", |cursor| {
-        let items = reference_list(cursor, 2, "loft mapped-point list")?;
-        Ok(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::MappedPoints,
-            items,
-        })
-    })
-}
-
 pub(super) fn parse_mapped_point(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "loft mapped point", |cursor| {
-        let curve = cursor.reference("loft mapped-point curve")?;
-        let endpoint = cursor.f64("loft mapped-point endpoint")?;
-        Ok(PmDcFeaturePropertyKind::MappedPoint { curve, endpoint })
-    })
+    cursor: &mut crate::reader::Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let curve = cursor.reference("loft mapped-point curve")?;
+    let endpoint = cursor.f64("loft mapped-point endpoint")?;
+    Ok(PmDcFeaturePropertyKind::MappedPoint { curve, endpoint })
 }
 
 pub(crate) fn valid_references<'a, 'b>(

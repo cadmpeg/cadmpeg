@@ -211,10 +211,7 @@ pub(super) fn unheld(
         {
             continue;
         }
-        let Some(engine) = held
-            .iter()
-            .find(|property| property.name == "ExpressionEngine")
-        else {
+        let Some(engine) = crate::native::property(held, "ExpressionEngine") else {
             continue;
         };
         let holders = bound.get(engine.id.as_str()).map_or(&[][..], Vec::as_slice);

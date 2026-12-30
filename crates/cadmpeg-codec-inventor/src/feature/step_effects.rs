@@ -51,11 +51,8 @@ pub(crate) fn part_solid_keys(
 ) -> HashSet<i64> {
     let mut keys = HashSet::new();
     for link in links {
-        if link.identity.segment_token.as_str() != carrier.segment_token.as_str()
-            || link.header_value != 0
-            || link.state != 0
-            || !link.body.qualified()
-            || link.body.record_ordinal() != Some(carrier.record_ordinal)
+        if link.state != 0
+            || !link.targets_carrier(carrier.segment_token.as_str(), carrier.record_ordinal)
         {
             continue;
         }
