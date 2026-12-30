@@ -29,7 +29,6 @@ use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure, Outcome};
-use crate::flux::LoopCut;
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule, Winding};
 use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;
@@ -153,6 +152,13 @@ pub(crate) struct Region {
     pub(crate) apex: Option<Point3>,
     pub(crate) exterior: f64,
     pub(crate) closed: Option<ClosedRegion>,
+}
+
+/// Where a closed region cuts the pieces of one loop.
+#[derive(Clone, Copy)]
+pub(crate) struct LoopCut<'a> {
+    pub(crate) period: f64,
+    pub(crate) breaks: &'a [Vec<f64>],
 }
 
 /// One term of the integral over a face.

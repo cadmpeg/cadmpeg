@@ -10,7 +10,7 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
-use crate::flux::{crease_shift, settled, Bridge, LoopCut};
+use crate::flux::{crease_shift, settled, Bridge};
 use crate::geom::Aabb;
 use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
 
@@ -25,7 +25,7 @@ use crate::quadrature::{
     gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
 };
 use crate::reason::UnavailableReason;
-use crate::region::{polyline_size, LoopIntegral, LoopShape, Region, RegionPart};
+use crate::region::{polyline_size, LoopCut, LoopIntegral, LoopShape, Region, RegionPart};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

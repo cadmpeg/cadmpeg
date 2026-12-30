@@ -30,7 +30,7 @@ use crate::quadrature::{
     Target, GK15, GK7, NODES, NODES_GK7,
 };
 use crate::reason::UnavailableReason;
-use crate::region::{Region, RegionPart};
+use crate::region::{LoopCut, Region, RegionPart};
 
 pub(crate) const FLUX: usize = 16;
 
@@ -1480,12 +1480,6 @@ impl FluxFrame<'_, '_> {
         }
         Ok(flux)
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct LoopCut<'a> {
-    pub(crate) period: f64,
-    pub(crate) breaks: &'a [Vec<f64>],
 }
 
 #[cfg(test)]
