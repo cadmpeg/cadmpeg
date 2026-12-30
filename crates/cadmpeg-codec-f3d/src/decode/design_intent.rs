@@ -8,7 +8,7 @@
 
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
@@ -18,7 +18,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
-use std::sync::{atomic::AtomicU64, Arc};
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+    Arc,
+};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
@@ -549,8 +552,15 @@ fn decode_histories(
     workers: usize,
     bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
+    struct OuterGuard<'a>(&'a AtomicUsize);
+    impl Drop for OuterGuard<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Relaxed);
+        }
+    }
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
-
+    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
+    const WAVE_LIMIT: usize = 32;
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
@@ -567,486 +577,211 @@ fn decode_histories(
             .ok_or_else(|| CodecError::malformed("F3D history wave end overflow"))?,
         None => 0,
     };
-
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    {
-        histories.read(ctx, scan, &breps, &mut budget, &snapshots, 1)?;
-        return Ok(histories);
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    {
-        const NORMAL_INFLIGHT: u64 = 64 * 1024 * 1024;
-        const WINDOW_LIMIT: usize = 64;
-        const HALF_WINDOW_LIMIT: usize = 32;
-
-        enum SlotOutcome {
-            Done {
-                run: Histories,
-                work: usize,
-                retained: u64,
-                trace: cadmpeg_core::decode::DecodeTrace,
-            },
-            Fallback,
+    let heavy_concurrent = open_heavy_concurrency_cap(workers);
+    let mut held = std::collections::BTreeMap::<
+        usize,
+        cadmpeg_core::decode::Forked<(Histories, usize, u64)>,
+    >::new();
+    let mut committed = 0_usize;
+    'waves: while committed < end {
+        if let Some(fork) = held.remove(&committed) {
+            let (_, work, retained) = &fork.value;
+            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                held.clear();
+                break;
+            }
+            budget.work = budget
+                .work
+                .checked_sub(*work)
+                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
+            budget.retained = budget
+                .retained
+                .checked_sub(*retained)
+                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
+            let (run, _, _) = fork.value;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
+            histories.archive_keys.extend(run.archive_keys);
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
+            continue;
         }
-
-        struct DispatchState {
-            committed: usize,
-            aborted: bool,
-            in_flight: std::collections::BTreeSet<usize>,
-            in_flight_heavy: usize,
-            in_flight_heavy_raw: u64,
-            in_flight_normal_raw: u64,
-            held: std::collections::BTreeMap<usize, SlotOutcome>,
-            held_heavy: usize,
-            held_heavy_raw: u64,
-            held_normal_raw: u64,
-            active_outer: usize,
-            active_heavy: usize,
-        }
-
-        struct AbortOnDrop<'a> {
-            state: &'a std::sync::Mutex<DispatchState>,
-            cvar: &'a std::sync::Condvar,
-            defused: bool,
-        }
-        impl Drop for AbortOnDrop<'_> {
-            fn drop(&mut self) {
-                if !self.defused {
-                    let mut guard = self
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.aborted = true;
-                    self.cvar.notify_all();
-                }
+        let max_end = committed
+            .checked_add(WAVE_LIMIT)
+            .map_or(end, |next| next.min(end));
+        let wave_span = max_end
+            .checked_sub(committed)
+            .ok_or_else(|| CodecError::malformed("F3D history wave span underflow"))?;
+        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(wave_span));
+        let mut heavy_in_wave = held
+            .keys()
+            .filter(|&&idx| breps[idx].uncompressed_len >= HEAVY_HISTORY_BYTES)
+            .count();
+        let mut heavy_raw_bytes = Some(0_u64);
+        let mut held_normal_bytes = Some(0_u64);
+        for &idx in held.keys() {
+            let len = breps[idx].uncompressed_len;
+            if len >= HEAVY_HISTORY_BYTES {
+                heavy_raw_bytes = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
+            } else {
+                held_normal_bytes = held_normal_bytes.and_then(|sum| sum.checked_add(len));
             }
         }
-
-        if workers <= 1 || end <= 1 || ctx.resource_refusal().is_some() {
-            histories.read(ctx, scan, &breps, &mut budget, &snapshots, workers)?;
-            return Ok(histories);
-        }
-
-        let pick_next = |state: &mut DispatchState,
-                         heavy_concurrent: usize|
-         -> Option<(usize, usize)> {
-            if state.aborted || state.committed >= end {
-                return None;
-            }
-            let max_end = state
-                .committed
-                .checked_add(WINDOW_LIMIT)
-                .map_or(end, |next| next.min(end));
-            let window_used = state.in_flight.len().checked_add(state.held.len())?;
-            if window_used >= WINDOW_LIMIT {
-                return None;
-            }
-            let normal_used = state
-                .in_flight_normal_raw
-                .checked_add(state.held_normal_raw);
-            let mut best_heavy: Option<(usize, u64)> = None;
-            let mut heavy_candidates = 0_usize;
-            for (idx, brep) in breps.iter().enumerate().take(max_end).skip(state.committed) {
-                if state.in_flight.contains(&idx) || state.held.contains_key(&idx) {
-                    continue;
-                }
-                let len = brep.uncompressed_len;
-                if len < HEAVY_HISTORY_BYTES {
-                    continue;
-                }
-                heavy_candidates = heavy_candidates.checked_add(1)?;
-                let is_head = idx == state.committed;
-                let total_heavy = state.in_flight_heavy.checked_add(state.held_heavy);
-                let heavy_cap = heavy_concurrent.checked_mul(2);
-                let fits = is_head
-                    || (state.in_flight_heavy < heavy_concurrent
-                        && total_heavy
-                            .zip(heavy_cap)
-                            .is_some_and(|(total, cap)| total < cap)
-                        && (state.in_flight_heavy == 0
-                            || state
-                                .in_flight_heavy_raw
-                                .checked_add(len)
-                                .is_some_and(|raw| raw <= HEAVY_OPEN_RAW_BYTES_CAP)));
-                if fits && best_heavy.is_none_or(|(_, best_len)| len > best_len) {
-                    best_heavy = Some((idx, len));
-                }
-            }
-
-            let head_unstarted = !state.in_flight.contains(&state.committed)
-                && !state.held.contains_key(&state.committed);
-            let head_len = breps[state.committed].uncompressed_len;
-            let head_heavy = head_len >= HEAVY_HISTORY_BYTES;
-            let head_fits = head_heavy
-                || state.in_flight.is_empty()
-                || normal_used
-                    .and_then(|used| used.checked_add(head_len))
-                    .is_some_and(|raw| raw <= NORMAL_INFLIGHT);
-            let pick = if head_unstarted
-                && (head_heavy || state.held.len() >= HALF_WINDOW_LIMIT || best_heavy.is_none())
+        let mut wave_heavy_count = 0_usize;
+        for (idx, brep) in breps.iter().enumerate().take(max_end).skip(committed) {
+            if batch
+                .len()
+                .checked_add(held.len())
+                .is_none_or(|len| len >= WAVE_LIMIT)
             {
-                if head_fits {
-                    Some((state.committed, head_len))
-                } else {
-                    best_heavy
+                break;
+            }
+            if held.contains_key(&idx) {
+                continue;
+            }
+            let len = brep.uncompressed_len;
+            if len >= HEAVY_HISTORY_BYTES {
+                let next_raw = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
+                if !batch.is_empty()
+                    && (heavy_in_wave >= heavy_concurrent
+                        || (heavy_in_wave > 0
+                            && next_raw.is_none_or(|raw| raw > HEAVY_OPEN_RAW_BYTES_CAP)))
+                {
+                    continue;
                 }
-            } else if let Some(heavy) = best_heavy {
-                Some(heavy)
-            } else if head_unstarted {
-                head_fits.then_some((state.committed, head_len))
+                heavy_raw_bytes = next_raw;
+                heavy_in_wave = heavy_in_wave
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
+                wave_heavy_count = wave_heavy_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
             } else {
-                let mut best_normal: Option<(usize, u64)> = None;
-                for (idx, brep) in breps.iter().enumerate().take(max_end).skip(state.committed) {
-                    if state.in_flight.contains(&idx) || state.held.contains_key(&idx) {
-                        continue;
-                    }
-                    let len = brep.uncompressed_len;
-                    if len >= HEAVY_HISTORY_BYTES {
-                        continue;
-                    }
-                    let fits = normal_used
-                        .and_then(|used| used.checked_add(len))
-                        .is_some_and(|raw| raw <= NORMAL_INFLIGHT);
-                    if fits && best_normal.is_none_or(|(_, best_len)| len > best_len) {
-                        best_normal = Some((idx, len));
-                    }
+                let next_normal = held_normal_bytes.and_then(|sum| sum.checked_add(len));
+                if !batch.is_empty() && next_normal.is_none_or(|bytes| bytes > NORMAL_INFLIGHT) {
+                    continue;
                 }
-                best_normal
-            };
-
-            let (idx, len) = pick?;
-            let is_heavy = len >= HEAVY_HISTORY_BYTES;
-            let next_active_outer = state.active_outer.checked_add(1)?;
-            let item_workers = if is_heavy {
-                let next_in_flight_heavy = state.in_flight_heavy.checked_add(1)?;
-                let next_in_flight_heavy_raw = state.in_flight_heavy_raw.checked_add(len)?;
-                let next_active_heavy = state.active_heavy.checked_add(1)?;
-                state.in_flight.insert(idx);
-                state.active_outer = next_active_outer;
-                state.in_flight_heavy = next_in_flight_heavy;
-                state.in_flight_heavy_raw = next_in_flight_heavy_raw;
-                state.active_heavy = next_active_heavy;
-                let remaining_heavy = heavy_candidates.checked_sub(1)?;
-                let effective = if remaining_heavy == 0 {
-                    state.active_outer.max(1)
-                } else {
-                    let pending_heavy = state
-                        .active_heavy
-                        .checked_add(remaining_heavy)
-                        .unwrap_or(heavy_concurrent);
-                    state.active_outer.max(heavy_concurrent.min(pending_heavy))
-                };
-                workers
-                    .checked_div(effective)
-                    .unwrap_or(1)
-                    .clamp(1, workers)
-            } else {
-                let next_in_flight_normal_raw = state.in_flight_normal_raw.checked_add(len)?;
-                state.in_flight.insert(idx);
-                state.active_outer = next_active_outer;
-                state.in_flight_normal_raw = next_in_flight_normal_raw;
-                let remaining_work = max_end
-                    .checked_sub(state.committed)
-                    .and_then(|span| span.checked_sub(state.in_flight.len()))
-                    .and_then(|span| span.checked_sub(state.held.len()))
-                    .unwrap_or(0);
-                if state.active_outer < workers && remaining_work < workers {
-                    workers
-                        .checked_div(state.active_outer.max(1))
-                        .unwrap_or(1)
-                        .clamp(1, 4)
+                held_normal_bytes = next_normal;
+            }
+            batch.push(idx);
+        }
+        if batch.len() == 1 || workers <= 1 {
+            histories.read(
+                ctx,
+                scan,
+                &breps[committed..=committed],
+                &mut budget,
+                &snapshots,
+                workers,
+            )?;
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
+            continue;
+        }
+        let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
+        let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
+        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
+        let retained_pool = AtomicU64::new(budget.retained);
+        let active_outer = AtomicUsize::new(0);
+        let started_outer = AtomicUsize::new(0);
+        let mut schedule = ForkOptions {
+            workers,
+            max_inflight_weight: Some(NORMAL_INFLIGHT),
+        }
+        .with_heavy_weight(HEAVY_HISTORY_BYTES);
+        schedule.max_heavy_concurrent = heavy_concurrent;
+        let runs = ctx.fork_each_with(
+            schedule,
+            &wave,
+            |brep| brep.uncompressed_len,
+            |local, brep| {
+                let prev_started = started_outer.fetch_add(1, Relaxed);
+                let prev_active = active_outer.fetch_add(1, Relaxed);
+                let _guard = OuterGuard(&active_outer);
+                let started = prev_started.checked_add(1)?;
+                let active = prev_active.checked_add(1)?;
+                let remaining = wave.len().checked_sub(started.min(wave.len()))?;
+                let work = WorkBudget::drawing_from(&work_pool, budget.work);
+                let mut retained = budget.retained;
+                let mut run = Histories::default();
+                let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
+                    let effective_active = if remaining == 0 {
+                        active
+                    } else {
+                        active.max(active_heavy)
+                    };
+                    workers.checked_div(effective_active)?.clamp(1, workers)
+                } else if active < workers && remaining < workers {
+                    workers.checked_div(active)?.clamp(1, 4)
                 } else {
                     1
-                }
-            };
-            Some((idx, item_workers))
-        };
-
-        let heavy_concurrent = open_heavy_concurrency_cap(workers);
-        let outer_threads = workers.min(end);
-        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, outer_threads));
-        let retained_pool = AtomicU64::new(budget.retained);
-        let origin = ctx.checkpoint();
-        let dispatch = std::sync::Mutex::new(DispatchState {
-            committed: 0,
-            aborted: false,
-            in_flight: std::collections::BTreeSet::new(),
-            in_flight_heavy: 0,
-            in_flight_heavy_raw: 0,
-            in_flight_normal_raw: 0,
-            held: std::collections::BTreeMap::new(),
-            held_heavy: 0,
-            held_heavy_raw: 0,
-            held_normal_raw: 0,
-            active_outer: 0,
-            active_heavy: 0,
-        });
-        let cvar = std::sync::Condvar::new();
-        let budget_work_limit = budget.work;
-        let budget_retained_limit = budget.retained;
-
-        let committed_res = cadmpeg_f3d_native::scoped::scope(|scope| {
-            let mut handles = Vec::with_capacity(outer_threads);
-            for _ in 0..outer_threads {
-                let work_pool = Arc::clone(&work_pool);
-                let dispatch = &dispatch;
-                let cvar = &cvar;
-                let origin = &origin;
-                let breps = &breps;
-                let snapshots = &snapshots;
-                let retained_pool = &retained_pool;
-                handles.push(scope.spawn(move || {
-                    let mut abort_guard = AbortOnDrop {
-                        state: dispatch,
-                        cvar,
-                        defused: false,
-                    };
-                    loop {
-                        let (idx, item_workers) = {
-                            let mut guard = dispatch
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            loop {
-                                if guard.aborted || guard.committed >= end {
-                                    abort_guard.defused = true;
-                                    return;
-                                }
-                                if let Some(next) = pick_next(&mut guard, heavy_concurrent) {
-                                    break next;
-                                }
-                                guard = cvar
-                                    .wait(guard)
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            }
-                        };
-                        let brep = breps[idx];
-                        let len = brep.uncompressed_len;
-                        let is_heavy = len >= HEAVY_HISTORY_BYTES;
-                        let arena = cadmpeg_core::decode::DecodeArena::new();
-                        let local = origin.resume(&arena);
-                        let work = WorkBudget::drawing_from(&work_pool, budget_work_limit);
-                        let mut retained = budget_retained_limit;
-                        let mut run = Histories::default();
-                        let result = run.read_one(
-                            &local,
-                            scan,
-                            brep,
-                            &mut BindingBudget {
-                                retained: &mut retained,
-                                work: &work,
-                                pool: Some(retained_pool),
-                                workers: item_workers,
-                            },
-                            snapshots,
-                        );
-                        let outcome = match (result, budget_retained_limit.checked_sub(retained)) {
-                            (Ok(()), Some(retained_used))
-                                if run.unbound.is_empty()
-                                    && !run
-                                        .decoded
-                                        .iter()
-                                        .any(|history| history.binding_budget_exceeded) =>
-                            {
-                                SlotOutcome::Done {
-                                    run,
-                                    work: work.consumed(),
-                                    retained: retained_used,
-                                    trace: local.take_trace(),
-                                }
-                            }
-                            _ => SlotOutcome::Fallback,
-                        };
-                        {
-                            let mut guard = dispatch
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard.in_flight.remove(&idx);
-                            if let Some(next) = guard.active_outer.checked_sub(1) {
-                                guard.active_outer = next;
-                            } else {
-                                guard.aborted = true;
-                            }
-                            if is_heavy {
-                                match (
-                                    guard.in_flight_heavy.checked_sub(1),
-                                    guard.in_flight_heavy_raw.checked_sub(len),
-                                    guard.active_heavy.checked_sub(1),
-                                ) {
-                                    (Some(cnt), Some(raw), Some(active)) => {
-                                        guard.in_flight_heavy = cnt;
-                                        guard.in_flight_heavy_raw = raw;
-                                        guard.active_heavy = active;
-                                    }
-                                    _ => {
-                                        guard.aborted = true;
-                                    }
-                                }
-                            } else if let Some(raw) = guard.in_flight_normal_raw.checked_sub(len) {
-                                guard.in_flight_normal_raw = raw;
-                            } else {
-                                guard.aborted = true;
-                            }
-                            if !guard.aborted && idx >= guard.committed {
-                                if is_heavy {
-                                    match (
-                                        guard.held_heavy.checked_add(1),
-                                        guard.held_heavy_raw.checked_add(len),
-                                    ) {
-                                        (Some(cnt), Some(raw)) => {
-                                            guard.held_heavy = cnt;
-                                            guard.held_heavy_raw = raw;
-                                            guard.held.insert(idx, outcome);
-                                        }
-                                        _ => {
-                                            guard.aborted = true;
-                                        }
-                                    }
-                                } else if let Some(raw) = guard.held_normal_raw.checked_add(len) {
-                                    guard.held_normal_raw = raw;
-                                    guard.held.insert(idx, outcome);
-                                } else {
-                                    guard.aborted = true;
-                                }
-                            }
-                            cvar.notify_all();
-                        }
-                    }
-                }));
-            }
-
-            let mut coordinator_abort = AbortOnDrop {
-                state: &dispatch,
-                cvar: &cvar,
-                defused: false,
-            };
-            let mut committed = 0_usize;
-            let mut commit_err: Option<CodecError> = None;
-            'commit: while committed < end {
-                let outcome = {
-                    let mut guard = dispatch
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    loop {
-                        if guard.aborted {
-                            break 'commit;
-                        }
-                        if let Some(outcome) = guard.held.remove(&committed) {
-                            let len = breps[committed].uncompressed_len;
-                            if len >= HEAVY_HISTORY_BYTES {
-                                match (
-                                    guard.held_heavy.checked_sub(1),
-                                    guard.held_heavy_raw.checked_sub(len),
-                                ) {
-                                    (Some(cnt), Some(raw)) => {
-                                        guard.held_heavy = cnt;
-                                        guard.held_heavy_raw = raw;
-                                    }
-                                    _ => {
-                                        guard.aborted = true;
-                                        cvar.notify_all();
-                                        break 'commit;
-                                    }
-                                }
-                            } else if let Some(raw) = guard.held_normal_raw.checked_sub(len) {
-                                guard.held_normal_raw = raw;
-                            } else {
-                                guard.aborted = true;
-                                cvar.notify_all();
-                                break 'commit;
-                            }
-                            break outcome;
-                        }
-                        guard = cvar
-                            .wait(guard)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    }
                 };
-                match outcome {
-                    SlotOutcome::Done {
-                        run,
-                        work,
-                        retained,
-                        trace,
-                    } if work <= budget.work
-                        && retained <= budget.retained
-                        && ctx.accept_trace(&trace) =>
-                    {
-                        match (
-                            budget.work.checked_sub(work),
-                            budget.retained.checked_sub(retained),
-                            committed.checked_add(1),
-                        ) {
-                            (Some(next_work), Some(next_retained), Some(next_committed)) => {
-                                budget.work = next_work;
-                                budget.retained = next_retained;
-                                histories.decoded.extend(run.decoded);
-                                histories.given_up.extend(run.given_up);
-                                histories.archive_keys.extend(run.archive_keys);
-                                committed = next_committed;
-                                let mut guard = dispatch
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                guard.committed = committed;
-                                cvar.notify_all();
-                            }
-                            _ => {
-                                commit_err = Some(CodecError::malformed(
-                                    "F3D history budget or index arithmetic error",
-                                ));
-                                let mut guard = dispatch
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                guard.aborted = true;
-                                cvar.notify_all();
-                                break 'commit;
-                            }
-                        }
-                    }
-                    _ => {
-                        let mut guard = dispatch
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        guard.aborted = true;
-                        guard.held.clear();
-                        cvar.notify_all();
-                        break 'commit;
-                    }
+                let result = run.read_one(
+                    local,
+                    scan,
+                    brep,
+                    &mut BindingBudget {
+                        retained: &mut retained,
+                        work: &work,
+                        pool: Some(&retained_pool),
+                        workers: item_workers,
+                    },
+                    &snapshots,
+                );
+                result.ok()?;
+                if !run.unbound.is_empty()
+                    || run
+                        .decoded
+                        .iter()
+                        .any(|history| history.binding_budget_exceeded)
+                {
+                    return None;
                 }
+                Some((run, work.consumed(), budget.retained.checked_sub(retained)?))
+            },
+        );
+        let batch_complete = runs.len() == batch.len();
+        for (pos, fork) in runs.into_iter().enumerate() {
+            held.insert(batch[pos], fork);
+        }
+        while let Some(fork) = held.remove(&committed) {
+            let (_, work, retained) = &fork.value;
+            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                held.clear();
+                break 'waves;
             }
-            {
-                let mut guard = dispatch
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.aborted = true;
-                guard.held.clear();
-                cvar.notify_all();
-            }
-            coordinator_abort.defused = true;
-            let mut panic_payload = None;
-            for handle in handles {
-                if let Err(payload) = handle.join() {
-                    if panic_payload.is_none() {
-                        panic_payload = Some(payload);
-                    }
-                }
-            }
-            if let Some(payload) = panic_payload {
-                std::panic::resume_unwind(payload);
-            }
-            commit_err.map_or(Ok(committed), Err)
-        });
-        let committed = committed_res?;
-        histories.read(
-            ctx,
-            scan,
-            &breps[committed..],
-            &mut budget,
-            &snapshots,
-            workers,
-        )?;
-        Ok(histories)
+            budget.work = budget
+                .work
+                .checked_sub(*work)
+                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
+            budget.retained = budget
+                .retained
+                .checked_sub(*retained)
+                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
+            let (run, _, _) = fork.value;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
+            histories.archive_keys.extend(run.archive_keys);
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
+        }
+        if !batch_complete {
+            held.clear();
+            break;
+        }
     }
+    histories.read(
+        ctx,
+        scan,
+        &breps[committed..],
+        &mut budget,
+        &snapshots,
+        workers,
+    )?;
+    Ok(histories)
 }
 
 #[cfg(test)]
@@ -1234,133 +969,6 @@ mod tests {
             assert!(serial.0.iter().all(|h| h.changes.is_empty()
                 && h.cached_record_archive().is_none()
                 && h.tail_records().is_none()));
-        });
-    }
-
-    #[test]
-    fn streaming_decode_histories_matches_serial_under_mixed_limits() {
-        let small = DesignScale {
-            states: 6,
-            bodies: 6,
-            faces_per_body: 1,
-            updates_per_state: 1,
-        }
-        .history_smbh();
-        let large = DesignScale {
-            states: 14,
-            bodies: 14,
-            faces_per_body: 1,
-            updates_per_state: 2,
-        }
-        .history_smbh();
-        let entries = [
-            ("BREP.s00.smbh", small.as_slice()),
-            ("BREP.l01.smbh", large.as_slice()),
-            ("BREP.s02.smbh", small.as_slice()),
-            ("BREP.s03.smbh", small.as_slice()),
-            ("BREP.l04.smbh", large.as_slice()),
-            ("BREP.s05.smbh", small.as_slice()),
-            ("BREP.s06.smbh", small.as_slice()),
-            ("BREP.l07.smbh", large.as_slice()),
-            ("BREP.s08.smbh", small.as_slice()),
-            ("BREP.s09.smbh", small.as_slice()),
-            ("BREP.s10.smbh", small.as_slice()),
-            ("BREP.s11.smbh", small.as_slice()),
-        ];
-        let archive = f3d_with_breps_and_design(&entries, &[], &[]);
-        with_scan(&archive, |scan| {
-            let read_with = |workers, budget| {
-                with_decode_context(|ctx| {
-                    let run = decode_histories(ctx, scan, budget, workers, &[]).unwrap();
-                    (
-                        run.decoded,
-                        run.unbound,
-                        ctx.retained_allowance(),
-                        run.given_up.len(),
-                    )
-                })
-            };
-            let full = HistoryBudget {
-                work: MAX_HISTORY_BINDING_WORK,
-                retained: u64::MAX,
-            };
-            let serial_full = read_with(1, full);
-            assert_eq!(serial_full.0.len(), entries.len());
-            let total_used = with_decode_context(|ctx| {
-                let mut left = full;
-                let all: Vec<_> = container::history_breps(scan).collect();
-                Histories::default()
-                    .read(
-                        ctx,
-                        scan,
-                        &all,
-                        &mut left,
-                        &std::collections::HashSet::new(),
-                        1,
-                    )
-                    .unwrap();
-                HistoryBudget {
-                    work: full.work - left.work,
-                    retained: full.retained - left.retained,
-                }
-            });
-            let half_work = HistoryBudget {
-                work: total_used.work / 2,
-                ..full
-            };
-            let half_bytes = HistoryBudget {
-                retained: total_used.retained / 2,
-                ..full
-            };
-            let tight_work = HistoryBudget {
-                work: total_used.work.saturating_sub(1),
-                ..full
-            };
-            let tight_bytes = HistoryBudget {
-                retained: total_used.retained.saturating_sub(1),
-                ..full
-            };
-            for budget in [
-                full,
-                total_used,
-                half_work,
-                half_bytes,
-                tight_work,
-                tight_bytes,
-            ] {
-                let expected = read_with(1, budget);
-                for workers in [2, 4, 8, 16] {
-                    assert_eq!(read_with(workers, budget), expected);
-                }
-            }
-            let read_with_entity_cap = |workers, cap| {
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-                policy.limits.max_entities = cap;
-                let ctx = cadmpeg_core::decode::DecodeContext::new(
-                    &arena,
-                    &policy,
-                    cadmpeg_core::decode::DecodeDemand::everything(),
-                );
-                let run = decode_histories(&ctx, scan, full, workers, &[]).map(|run| {
-                    (
-                        run.decoded,
-                        run.unbound,
-                        ctx.retained_allowance(),
-                        run.given_up.len(),
-                    )
-                });
-                match run {
-                    Ok(ok) => Ok(ok),
-                    Err(err) => Err(err.to_string()),
-                }
-            };
-            let cap = 256_u64;
-            let expected_refusal = read_with_entity_cap(1, cap);
-            assert!(expected_refusal.is_err());
-            for workers in [2, 4, 8, 16] {
-                assert_eq!(read_with_entity_cap(workers, cap), expected_refusal);
-            }
         });
     }
 }

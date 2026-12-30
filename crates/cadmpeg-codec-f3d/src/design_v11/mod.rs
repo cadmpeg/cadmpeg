@@ -1210,7 +1210,44 @@ pub(crate) fn project(
 }
 
 fn drop_pre_state_records(records: &mut Records) {
+    const PARALLEL_DROP_MIN_RECORDS: usize = 4096;
+
     let workers = cadmpeg_core::parallelism();
+    let many_records = [
+        records.design_new_components.len(),
+        records.design_timeline_groups.len(),
+        records.design_types.len(),
+        records.design_parameter_owners.len(),
+        records.design_parameters.len(),
+        records.design_dimension_annotation_frames.len(),
+        records.design_dimension_presentation_frames.len(),
+        records.design_face_source_groups.len(),
+        records.design_profile_curve_selections.len(),
+        records.design_fillet_radius_groups.len(),
+        records.design_placement_constructions.len(),
+        records.design_sketch_placements.len(),
+        records.sketch_curve_identities.len(),
+        records.sketch_points.len(),
+        records.sketch_texts.len(),
+        records.sketch_surfaces.len(),
+        records.sketch_relations.len(),
+        records.design_parameter_companions.len(),
+        records.design_dimension_locus_groups.len(),
+        records.design_dimension_recipe_records.len(),
+        records.design_sheet_metal_settings.len(),
+        records.design_joint_motions.len(),
+        records.design_canvas_images.len(),
+        records.design_decal_images.len(),
+        records.design_mesh_features.len(),
+        records.design_inline_meshes.len(),
+        records.xref_references.len(),
+        records.body_visibilities.len(),
+        records.design_configurations.len(),
+    ]
+    .into_iter()
+    .try_fold(0_usize, usize::checked_add)
+    .is_none_or(|total| total >= PARALLEL_DROP_MIN_RECORDS);
+
     let v01 = std::mem::take(&mut records.design_new_components);
     let v02 = std::mem::take(&mut records.design_timeline_groups);
     let v03 = std::mem::take(&mut records.design_types);
@@ -1242,7 +1279,8 @@ fn drop_pre_state_records(records: &mut Records) {
     let v29 = std::mem::take(&mut records.design_dimension_locus_pairs);
     let v30 = std::mem::take(&mut records.design_dimension_null_locus_pairs);
     let v31 = std::mem::take(&mut records.design_configurations);
-    if workers <= 1 {
+
+    if workers <= 1 || cfg!(target_arch = "wasm32") || !many_records {
         drop((
             v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16,
         ));
@@ -1251,17 +1289,16 @@ fn drop_pre_state_records(records: &mut Records) {
         ));
         return;
     }
-    cadmpeg_f3d_native::scoped::scope(|scope| {
-        let h1 = scope.spawn(move || drop((v13, v14, v15, v16, v17)));
-        let h2 = scope.spawn(move || drop((v04, v05, v06, v07, v18, v19, v20, v29, v30)));
-        let h3 = scope.spawn(move || drop((v08, v09, v10, v11, v12, v03)));
-        drop((v01, v02, v21, v22, v23, v24, v25, v26, v27, v28, v31));
-        for handle in [h1, h2, h3] {
-            if let Err(payload) = handle.join() {
-                std::panic::resume_unwind(payload);
-            }
-        }
-    });
+
+    let buckets: Vec<Box<dyn FnOnce() + Send>> = vec![
+        Box::new(move || drop((v13, v14, v15, v16, v17))),
+        Box::new(move || drop((v04, v05, v06, v07, v18, v19, v20, v29, v30))),
+        Box::new(move || drop((v08, v09, v10, v11, v12, v03))),
+        Box::new(move || {
+            drop((v01, v02, v21, v22, v23, v24, v25, v26, v27, v28, v31));
+        }),
+    ];
+    cadmpeg_core::parallelism::Schedule::at_once(workers).map_owned(buckets, |task| task());
 }
 
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
@@ -1343,7 +1380,7 @@ impl<'a> StateTailsIndex<'a> {
         );
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
-            HashMap::with_capacity(records.design_parameter_scopes.len());
+            HashMap::default();
         for scope in &records.design_parameter_scopes {
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) {
                 entries.push((stream, scope.record_index, scope));

@@ -5851,33 +5851,13 @@ fn decode_beside<'a>(
     scan: &ContainerScan<'a>,
     mode: prereqs::PrereqMode,
 ) -> Result<BesidePrereqs, CodecError> {
-    let wants_digest = ctx.wants_native("f3d")
+    let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+    let material_assets = materials::decode_assets(ctx, scan)?;
+    prereqs.design_material_assignments = material_assets.design_assignments();
+    let decode_digest = (ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
-        || ctx.wants(Product::StoredStates);
-    let compute_digest =
-        || wants_digest.then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
-    let parallel_digest =
-        wants_digest && cadmpeg_core::parallelism() > 1 && scan.source_image.len() >= (1 << 20);
-    let (decoded, decode_digest) = if parallel_digest {
-        cadmpeg_f3d_native::scoped::scope(|scope| {
-            let digest_handle = scope.spawn(compute_digest);
-            let decoded = (|| -> Result<_, CodecError> {
-                let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
-                let material_assets = materials::decode_assets(ctx, scan)?;
-                prereqs.design_material_assignments = material_assets.design_assignments();
-                Ok((prereqs, material_assets))
-            })();
-            let digest = digest_handle.join().unwrap_or_else(|_| compute_digest());
-            (decoded, digest)
-        })
-    } else {
-        let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
-        let material_assets = materials::decode_assets(ctx, scan)?;
-        prereqs.design_material_assignments = material_assets.design_assignments();
-        let digest = compute_digest();
-        (Ok((prereqs, material_assets)), digest)
-    };
-    let (prereqs, material_assets) = decoded?;
+        || ctx.wants(Product::StoredStates))
+    .then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
     Ok(BesidePrereqs {
         prereqs,
         material_assets,
@@ -6156,15 +6136,11 @@ impl SelectedBreps {
                 .iter()
                 .filter(|brep| brep.uncompressed_len >= threshold)
                 .count();
-            if large_in_wave <= 1 {
-                workers
-            } else if large_in_wave <= 4 {
-                workers
-                    .checked_div(large_in_wave)
-                    .unwrap_or(1)
-                    .clamp(1, workers)
-            } else {
-                1
+            match large_in_wave {
+                0 => 1,
+                1 => workers,
+                2..=4 => workers.checked_div(large_in_wave).unwrap_or(1).max(1),
+                _ => 1,
             }
         };
         if let [range] = waves.as_slice() {
