@@ -160,10 +160,43 @@ fn a_refused_alternate_tangent_project_leaves_seeds_and_hints_unchanged() {
         span_hints: RefCell::new(initial_hints),
         refusal: RefCell::new(None),
     };
-    let result = super::alternate_tangent_project(&refiner, Point3::new(5.0, 5.0, 0.5));
+    let result = super::alternate_tangent_project(&refiner, Point3::new(5.0, 5.0, 0.5), 1.0);
     assert_eq!(result, None);
     assert_eq!(*refiner.seeds.borrow(), initial_seeds);
     assert_eq!(*refiner.span_hints.borrow(), initial_hints);
+}
+
+#[test]
+fn a_near_tangent_point_already_on_supports_does_not_slide() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use std::cell::RefCell;
+
+    let plane = floor();
+    let cyl = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&plane), Support::Analytic(&cyl)];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new([None, None]),
+        span_hints: RefCell::new([None, None]),
+        refusal: RefCell::new(None),
+    };
+    // At x = 0.0005 the point is on the plane and 1.25e-8 mm off the cylinder
+    // while |n1 x n2|^2 ~= 2.5e-9 < MIN_TRANSVERSALITY (1e-8). Alternating
+    // projection without a reach guard would slide 0.0005 mm to (0, 0, 0).
+    assert!(super::project(&refiner, Point3::new(0.0005, 0.0, 0.0)).is_none());
 }
 
 #[test]

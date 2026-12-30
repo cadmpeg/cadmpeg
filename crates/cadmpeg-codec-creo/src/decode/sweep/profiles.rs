@@ -970,6 +970,8 @@ fn append_nurbs_profile_span_with_midpoint(
     }
     let base_depth = span.depth;
     let tolerance = span.tolerance;
+    let base_points = points.len();
+    let mut accepted = 0_usize;
     let is_linear = nurbs.degree() == 1 && nurbs.weights().is_none();
     let mut midpoints: std::collections::BTreeMap<u64, [f64; 2]> =
         std::collections::BTreeMap::new();
@@ -980,12 +982,27 @@ fn append_nurbs_profile_span_with_midpoint(
         &[span.start, span.end],
         &[span.start_point, span.end_point],
         |sub, _| {
-            let _depth = ctx
-                .enter_nested("creo NURBS profile sampling depth")
-                .map_err(HalveAbort::Codec)?;
+            let mut accept = || {
+                if base_points
+                    .checked_add(accepted)
+                    .is_none_or(|count| count >= MAX_NURBS_PROFILE_POINTS)
+                {
+                    return Err(HalveAbort::Stop(ProfileSamplingStop::Capped {
+                        bound: "MAX_NURBS_PROFILE_POINTS",
+                        value: MAX_NURBS_PROFILE_POINTS,
+                    }));
+                }
+                accepted = accepted.checked_add(1).ok_or(HalveAbort::Stop(
+                    ProfileSamplingStop::Capped {
+                        bound: "MAX_NURBS_PROFILE_POINTS",
+                        value: MAX_NURBS_PROFILE_POINTS,
+                    },
+                ))?;
+                Ok(cadmpeg_ir::numeric::halve::Step::Accept)
+            };
             let middle = sub.start + (sub.end - sub.start) * 0.5;
             if middle == sub.start || middle == sub.end {
-                return Ok(cadmpeg_ir::numeric::halve::Step::Accept);
+                return accept();
             }
             if is_linear
                 && tolerance.is_finite()
@@ -999,7 +1016,7 @@ fn append_nurbs_profile_span_with_midpoint(
                     .iter()
                     .all(|coord| coord.is_finite() && coord.abs() < 1.0e100)
             {
-                return Ok(cadmpeg_ir::numeric::halve::Step::Accept);
+                return accept();
             }
             let middle_point = match midpoints.remove(&middle.to_bits()) {
                 Some(point) => Some(point),
@@ -1034,7 +1051,7 @@ fn append_nurbs_profile_span_with_midpoint(
                 return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
             }
             if flatness <= tolerance {
-                return Ok(cadmpeg_ir::numeric::halve::Step::Accept);
+                return accept();
             }
             let current_depth = usize::try_from(sub.depth)
                 .ok()

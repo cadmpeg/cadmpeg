@@ -754,6 +754,7 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Option<V
 fn alternate_tangent_project(
     refiner: &Refiner<'_, '_>,
     start: Point3,
+    reach: f64,
 ) -> Option<(Point3, Option<Vector3>)> {
     let before = (*refiner.seeds.borrow(), *refiner.span_hints.borrow());
     let restore = || {
@@ -763,7 +764,7 @@ fn alternate_tangent_project(
     let Some([(first, n0), (point, n1)]) = cadmpeg_ir::eval::normal_pair::alternate_projection(
         start,
         MAX_ALTERNATING_STEPS,
-        None,
+        Some(reach),
         |second| NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(second)),
         |side, point| Ok::<_, ()>(support_foot(refiner, side, refiner.supports[side], point)),
     )
@@ -815,7 +816,11 @@ fn project_with_initial_feet(
             nb.dot(b.vector_from(current)),
         ];
         let Some(delta) = pair.least_step(gaps, MIN_TRANSVERSALITY) else {
-            return alternate_tangent_project(refiner, current);
+            let max_off = a.distance(current).max(b.distance(current));
+            if max_off <= REFINED_CHORD_TOLERANCE_MM {
+                return None;
+            }
+            return alternate_tangent_project(refiner, current, 2.0 * max_off);
         };
         let next = current.translated(delta, 1.0);
         if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
