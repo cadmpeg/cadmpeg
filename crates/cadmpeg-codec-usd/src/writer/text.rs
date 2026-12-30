@@ -172,17 +172,17 @@ impl ChunkedLayer {
     }
 }
 
-pub(super) struct StreamState<'a> {
-    sink: cadmpeg_ir::codec::write::SpoolSink<'a>,
+pub(super) struct StreamState {
+    sink: cadmpeg_ir::hash::spooled::SpoolSink,
     skip_header: usize,
     holds_prims: bool,
     aborted: bool,
 }
 
-impl<'a> StreamState<'a> {
-    pub(super) fn new(spool: &'a dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
+impl StreamState {
+    pub(super) fn new(spool: &dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
         Self {
-            sink: cadmpeg_ir::codec::write::SpoolSink::new(spool),
+            sink: cadmpeg_ir::hash::spooled::SpoolSink::new(spool),
             skip_header: header_len,
             holds_prims: false,
             aborted: false,
@@ -220,17 +220,13 @@ impl<'a> StreamState<'a> {
         self.aborted = true;
     }
 
-    pub(super) fn finish(self) -> (cadmpeg_ir::hash::digest::Sha256Digest, bool) {
+    pub(super) fn finish(self) -> (cadmpeg_ir::hash::spooled::SpooledPayload, bool) {
         (self.sink.finish(), self.holds_prims)
     }
 }
 
 impl Emitter {
-    pub(super) fn drain_to_stream(
-        &mut self,
-        stream: &mut StreamState<'_>,
-        flush_text_if_large: bool,
-    ) {
+    pub(super) fn drain_to_stream(&mut self, stream: &mut StreamState, flush_text_if_large: bool) {
         if stream.aborted {
             return;
         }

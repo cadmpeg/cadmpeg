@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result as AnyResult};
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EditSupport, EncodeError, Encoder, ExportPlan, MissingStateForm,
-    OutputNames, Outputs,
+    target::TargetRequest, CadirEncoder, EditSupport, EncodeError, Encoder, ExportPlan,
+    MissingStateForm, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -468,9 +468,10 @@ pub(crate) struct OpenedConversion {
 
 impl OpenedConversion {
     pub(crate) fn emit_cadir(
-        self,
+        mut self,
         limits: ResourceLimits,
     ) -> Result<(LoadedDocument, ExportEmission), ApplicationError> {
+        let rendering = self.document.take_rendering();
         let input = self.document.encode_input().with_limits(limits);
         let plan_error = |error| {
             ApplicationError::from(error)
@@ -478,24 +479,25 @@ impl OpenedConversion {
                 .with_load(&self.document)
         };
         let emitted = if matches!(self.destination, ResolvedDestination::Stdout) {
-            let plan = cadmpeg_ir::codec::write::CadirEncoder
+            let plan = CadirEncoder
                 .plan_stream(input.with_bounds_clean(self.document.bounds_clean))
                 .map_err(plan_error)?;
             emit_cadir_stdout(plan, &self.document.origin)
         } else {
             let mut input = input.with_borrowed_annotations();
             if let Some(spool) = &self.spool {
-                input = input.with_spool(spool, self.document.rendering.as_ref());
+                input = input.with_spool(spool);
             }
-            let plan = cadmpeg_registry::build_encoder(Format::Cadir)
-                .plan(input)
-                .map_err(plan_error)?;
+            let plan = match rendering {
+                Some(rendering) => CadirEncoder.plan_rendered(input, rendering),
+                None => CadirEncoder.plan(input),
+            }
+            .map_err(plan_error)?;
             emit_export_plan(
                 plan,
                 Format::Cadir,
                 &self.destination,
                 &self.document.origin,
-                self.spool,
             )
         };
         let emission = emitted
@@ -673,8 +675,9 @@ fn is_resource_limit(error: &ApplicationError) -> bool {
 }
 
 impl PreparedConversion {
-    pub(crate) fn plan(self) -> Result<PlannedConversion, ApplicationError> {
+    pub(crate) fn plan(mut self) -> Result<PlannedConversion, ApplicationError> {
         let names = self.output_names()?;
+        let rendering = self.document.take_rendering();
         let mut input = self
             .document
             .encode_input()
@@ -690,9 +693,15 @@ impl PreparedConversion {
             input = input.with_outputs(Outputs::Named(names));
         }
         if let Some(spool) = &self.spool {
-            input = input.with_spool(spool, self.document.rendering.as_ref());
+            input = input.with_spool(spool);
         }
-        let plan = match self.encoder.plan(input) {
+        let planned = match rendering {
+            Some(rendering) if self.selection.format == Format::Cadir => {
+                CadirEncoder.plan_rendered(input, rendering)
+            }
+            Some(_) | None => self.encoder.plan(input),
+        };
+        let plan = match planned {
             Ok(plan) => plan,
             Err(error) => {
                 return Err(plan_refusal(
@@ -811,7 +820,6 @@ impl PlannedConversion {
             self.prepared.selection.format,
             &self.prepared.destination,
             &self.prepared.document.origin,
-            self.prepared.spool,
         )
     }
 }
@@ -885,7 +893,6 @@ pub(crate) fn emit_export_plan(
     format: Format,
     destination: &ResolvedDestination,
     origin: &LoadOrigin,
-    spool: Option<PayloadSpool>,
 ) -> AnyResult<ExportEmission> {
     let needs_sidecar = format == Format::Cadir && origin.fidelity().is_some();
     match destination {
@@ -897,7 +904,7 @@ pub(crate) fn emit_export_plan(
                     .then(|| origin.fidelity().map(|fidelity| &fidelity.annotations))
                     .flatten()
             });
-            let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
+            let (report, written) = artifact_store::write_plan_atomic(path, plan)?;
             let sidecar = match written.iter().find(|file| &file.path == path) {
                 Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
                     path,
@@ -913,11 +920,6 @@ pub(crate) fn emit_export_plan(
             })
         }
         ResolvedDestination::Stdout => {
-            if plan.spooled().is_some() {
-                return Err(anyhow!(
-                    "the plan wrote its payload to a spool, which standard output does not take"
-                ));
-            }
             let stdout = io::stdout().lock();
             let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
             let report = plan.write_to(&mut writer)?;

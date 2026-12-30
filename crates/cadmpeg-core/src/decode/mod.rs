@@ -52,7 +52,7 @@ pub use policy::{DecodePolicy, InspectOptions, ResourceLimits};
 pub use probe::{ParseError, ParseErrorKind};
 pub use scope::{ArenaClass, ArenaClasses, ContentScope, ScopeDependency};
 pub use scratch::ScratchContext;
-pub use spool::Spool;
+pub use spool::{MemorySpool, Spool, SpoolStorage, StoredBytes};
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
 pub use unique::{
     extend_unique, insert_unique, insert_unique_with, repeated_keys, unique_btree_index,

@@ -839,18 +839,6 @@ fn model_wire_writes_every_model_arena() {
 #[test]
 fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     use crate::native::NativeRecord;
-    use cadmpeg_core::decode::Spool;
-
-    #[derive(Debug, Default)]
-    struct Buffer(std::cell::RefCell<Vec<u8>>);
-    impl Spool for Buffer {
-        fn restart(&self) {
-            self.0.borrow_mut().clear();
-        }
-        fn append(&self, bytes: &[u8]) {
-            self.0.borrow_mut().extend_from_slice(bytes);
-        }
-    }
 
     let mut ir = unit_cube().unwrap();
     let mut records = Vec::new();
@@ -884,14 +872,17 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
         Some(cadmpeg_core::json!([[1, 0.0]]))
     );
     let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
-    let spool = Buffer::default();
-    let (rendered, bounds) = crate::document_digest::spooled_canonical_json(&ir, &spool).unwrap();
+    let (rendered, bounds) =
+        crate::document_digest::spooled_canonical_json(&ir, &cadmpeg_core::decode::MemorySpool)
+            .unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
         rendered.content_digest().to_string(),
         crate::hash::sha256_hex(expected.as_bytes())
     );
-    assert_eq!(spool.0.into_inner(), expected.as_bytes());
+    let mut spooled = Vec::new();
+    rendered.into_payload().write_to(&mut spooled).unwrap();
+    assert_eq!(spooled.strip_suffix(b"\n"), Some(expected.as_bytes()));
 }
 
 #[test]

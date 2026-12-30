@@ -1096,7 +1096,6 @@ mod tests {
             cadmpeg_registry::Format::Cadir,
             &crate::transcoder::ResolvedDestination::File(destination.clone()),
             &crate::application::document::LoadOrigin::Neutral,
-            None,
         )
         .unwrap();
         assert!(!destination.exists());
