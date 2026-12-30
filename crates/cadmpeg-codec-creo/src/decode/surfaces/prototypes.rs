@@ -469,7 +469,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         let Some(relative) = record.offset.checked_sub(section.offset()) else {
             continue;
         };
-        let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
+        let owners = complete.iter().enumerate().filter(|(index, (row, end))| {
             let next = index
                 .checked_add(1)
                 .and_then(|next_index| complete.get(next_index))
@@ -851,7 +851,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if row.kind != crate::surface::SurfaceKind::Spline || row.offset != parameter.offset {
             continue;
         }
-        let mut sections = scan
+        let sections = scan
             .framing
             .sections
             .iter()
