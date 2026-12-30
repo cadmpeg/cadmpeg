@@ -347,6 +347,28 @@ pub(crate) enum StepLossCode {
     DesignRecipeSchemaUnavailable,
     /// Design-recipe entities appear in a file whose declared schema lacks them.
     DesignRecipeSchemaMismatch,
+    /// Overlapping serial-number effectivity intervals make revision selection ambiguous.
+    ConfigurationEffectivityAmbiguous,
+    /// A configuration, effectivity, qualification, or approval references a missing target.
+    ConfigurationMissingTarget,
+    /// A security classification or risk record omits its responsible role or owner.
+    ConfigurationMissingResponsibleRole,
+    /// A security classification scope was narrowed or lost during conversion.
+    ConfigurationScopeLost,
+    /// A packaged delivery member or derivative signature could not be verified.
+    ConfigurationDeliveryUnverified,
+    /// An interface connector version link violates the same-product or endpoint constraint.
+    ConfigurationInterfaceProductMismatch,
+    /// Qualification links were exchanged or targeted an unpermitted entity kind.
+    ConfigurationQualificationChanged,
+    /// An approval assignment targeted an ACTION_METHOD instead of an EXECUTED_ACTION.
+    ConfigurationApprovalWrongTargetType,
+    /// A risk consequence scope violated formation applicability rules.
+    ConfigurationRiskScopeViolation,
+    /// A target schema cannot carry requested configuration-control or E4 governance links.
+    ConfigurationSchemaUnavailable,
+    /// Configuration-control or E4 governance entities appear under an earlier declared schema.
+    ConfigurationSchemaMismatch,
 }
 }
 
@@ -658,6 +680,21 @@ impl StepLossCode {
             Self::DesignRecipeOpaqueRecovery => "design-recipe.opaque-recovery",
             Self::DesignRecipeSchemaUnavailable => "design-recipe.schema-unavailable",
             Self::DesignRecipeSchemaMismatch => "design-recipe.schema-mismatch",
+            Self::ConfigurationEffectivityAmbiguous => "configuration.effectivity-ambiguous",
+            Self::ConfigurationMissingTarget => "configuration.missing-target",
+            Self::ConfigurationMissingResponsibleRole => "configuration.missing-responsible-role",
+            Self::ConfigurationScopeLost => "configuration.scope-lost",
+            Self::ConfigurationDeliveryUnverified => "configuration.delivery-unverified",
+            Self::ConfigurationInterfaceProductMismatch => {
+                "configuration.interface-product-mismatch"
+            }
+            Self::ConfigurationQualificationChanged => "configuration.qualification-changed",
+            Self::ConfigurationApprovalWrongTargetType => {
+                "configuration.approval-wrong-target-type"
+            }
+            Self::ConfigurationRiskScopeViolation => "configuration.risk-scope-violation",
+            Self::ConfigurationSchemaUnavailable => "configuration.schema-unavailable",
+            Self::ConfigurationSchemaMismatch => "configuration.schema-mismatch",
         }
     }
 
@@ -1006,6 +1043,18 @@ impl StepLossCode {
             | Self::DesignRecipeSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
             Self::DesignRecipeOpaqueRecovery => LossTaxonomy::RecordNotTyped,
             Self::DesignRecipeSchemaUnavailable => LossTaxonomy::ParametricRecordOmitted,
+            Self::ConfigurationEffectivityAmbiguous
+            | Self::ConfigurationMissingTarget
+            | Self::ConfigurationMissingResponsibleRole
+            | Self::ConfigurationDeliveryUnverified
+            | Self::ConfigurationInterfaceProductMismatch
+            | Self::ConfigurationQualificationChanged
+            | Self::ConfigurationApprovalWrongTargetType
+            | Self::ConfigurationRiskScopeViolation
+            | Self::ConfigurationSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::ConfigurationScopeLost | Self::ConfigurationSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
         }
     }
 
@@ -1355,6 +1404,17 @@ mod tests {
                 "design-recipe.opaque-recovery",
                 "design-recipe.schema-unavailable",
                 "design-recipe.schema-mismatch",
+                "configuration.effectivity-ambiguous",
+                "configuration.missing-target",
+                "configuration.missing-responsible-role",
+                "configuration.scope-lost",
+                "configuration.delivery-unverified",
+                "configuration.interface-product-mismatch",
+                "configuration.qualification-changed",
+                "configuration.approval-wrong-target-type",
+                "configuration.risk-scope-violation",
+                "configuration.schema-unavailable",
+                "configuration.schema-mismatch",
             ]
         );
     }

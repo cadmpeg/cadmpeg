@@ -562,7 +562,9 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             scoped_lanes,
             &mut losses,
         );
-        bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
+        bind_unique_sketch_feature(&mut nodes, &read.sketches, histories, |name| {
+            exact.reused_profile(scoped_lanes, name)
+        });
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut nodes, histories,
         );

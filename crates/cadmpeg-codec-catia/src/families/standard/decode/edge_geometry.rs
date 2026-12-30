@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard carrier curves, pcurves, and analytic geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::eval::analytic_surface_parameters;
@@ -53,7 +55,7 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
     if misses.is_empty() {
         return Ok(());
     }
-    let mut widened = 0;
+    let mut widened = 0_usize;
     let mut largest = 0.0_f64;
     for &(index, miss) in &misses {
         let edge = &mut ir.geometry.edges[index];
@@ -62,7 +64,9 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
         if tolerance.is_some() {
             edge.tolerance = tolerance;
             annotations.derived(&edge.id, "tolerance")?;
-            widened += 1;
+            widened = widened
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("edge miss widened count overflow"))?;
         } else {
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), None)
                 .map_err(CodecError::malformed)?;
@@ -70,7 +74,9 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
         }
     }
     let edges = misses.len();
-    let unranged = edges - widened;
+    let unranged = edges
+        .checked_sub(widened)
+        .ok_or_else(|| CodecError::malformed("edge miss unranged count underflow"))?;
     refusal.push_note(
         crate::loss::CatiaLossCode::TopologyEdgeCurveMissesVertex,
         format!(
@@ -1955,7 +1961,12 @@ pub(super) fn circle_axis_from_carrier(
             let radius = cylinder_surface.radius().get();
             let offset = center.vector_from(origin);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             (close_coordinate_incidence(radial.norm(), &[center, origin])
                 && close_length(circle_radius, radius))
             .then_some(*cylinder_surface.frame().axis())
@@ -1967,7 +1978,12 @@ pub(super) fn circle_axis_from_carrier(
             let half_angle = cone_surface.half_angle().get();
             let offset = center.vector_from(origin);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             let section_radius = (radius + axial * half_angle.tan()).abs();
             (close_coordinate_incidence(radial.norm(), &[center, origin])
                 && close_length(circle_radius, section_radius))
@@ -1992,7 +2008,12 @@ pub(super) fn circle_axis_from_carrier(
             let minor_radius = torus_surface.minor_radius().get();
             let offset = center.vector_from(*torus_center);
             let axial = offset.dot(*axis);
-            let radial = offset - (*axis).scale(axial);
+            let axial_part = (*axis).scale(axial);
+            let radial = Vector3::new(
+                offset.x - axial_part.x,
+                offset.y - axial_part.y,
+                offset.z - axial_part.z,
+            );
             let radial_distance = radial.norm();
             if close_coordinate_incidence(axial, &[center, *torus_center])
                 && close_length(radial_distance, major_radius)

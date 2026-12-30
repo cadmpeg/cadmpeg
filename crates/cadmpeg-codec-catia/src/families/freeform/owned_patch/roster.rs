@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-local membership of a wide packed face roster.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -61,7 +63,7 @@ pub(super) fn wide_roster(bytes: &[u8], flags: u8) -> Option<(Vec<usize>, &[u8])
     if count == 0 || view.u8()? != 0x03 {
         return None;
     }
-    view.counted(u64::try_from(count - 1).ok()?, 2)?;
+    view.counted(u64::try_from(count.checked_sub(1)?).ok()?, 2)?;
     let mut refs = Vec::new();
     refs.push(0);
     for _ in 1..count {
@@ -70,7 +72,7 @@ pub(super) fn wide_roster(bytes: &[u8], flags: u8) -> Option<(Vec<usize>, &[u8])
             0x0a => u32::from(view.u16_le()?),
             0x0e => {
                 let low = u32::from(view.u16_le()?);
-                low | (u32::from(view.u8()?) << 16)
+                low | u32::from(view.u8()?).checked_shl(16)?
             }
             _ => return None,
         };
@@ -121,7 +123,9 @@ pub(super) fn roster_tail(tail: &[u8], count: usize) -> Option<&[u8]> {
             })?,
         _ => return None,
     };
-    (matches!(bits.first()? & 0x0f, 1 | 3) && (used % 8 == 0 || bits.last()? >> (used % 8) == 0))
+    let tail_bits = u32::try_from(used.checked_rem(8)?).ok()?;
+    (matches!(bits.first()? & 0x0f, 1 | 3)
+        && (tail_bits == 0 || (*bits.last()?).checked_shr(tail_bits)? == 0))
         .then_some(bits)
 }
 
@@ -155,8 +159,10 @@ fn walk(
                 if !is_frame(&frame, Family::B, 0x5f) || width != 1 {
                     return None;
                 }
-                let bit = slot + 4;
-                faces.push((start, (bits[bit / 8] >> (bit % 8)) & 1 != 0));
+                let bit = slot.checked_add(4)?;
+                let byte = *bits.get(bit.checked_div(8)?)?;
+                let shift = u32::try_from(bit.checked_rem(8)?).ok()?;
+                faces.push((start, (byte.checked_shr(shift)? & 1) != 0));
                 break;
             }
         }
@@ -201,8 +207,9 @@ pub(super) fn members(
     for (source, roots) in roots {
         let bytes = LogicalExtents::of_source(&sources[source])?.read(ctx, data, ROSTER_SOURCE)?;
         for (index, &(body, roster)) in roots.iter().enumerate() {
-            let limit = roots
-                .get(index + 1)
+            let limit = index
+                .checked_add(1)
+                .and_then(|next| roots.get(next))
                 .map_or(bytes.len(), |(next, _)| next.source_range().start);
             let faces = payload(data, roster)
                 .and_then(|bytes| wide_roster(bytes, 1))

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a compact face-mesh node.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -74,19 +76,30 @@ pub(crate) fn attach(
     let mut unread = 0u64;
     let mut assumed = 0u64;
     for (index, node) in nodes.iter().enumerate() {
-        let hi = nodes.get(index + 1).map_or(file.len(), |next| next.at);
-        match emit_node(file, node, hi, index) {
+        let hi = index
+            .checked_add(1)
+            .and_then(|next| nodes.get(next))
+            .map_or(file.len(), |next| next.at);
+        match emit_node(file, node, hi, index)? {
             NodeEmit::Mesh {
                 tessellation,
                 assumed: form,
             } => {
                 if unread_result || mesh_agrees(ctx, ir, &surfaces, &boxes, &tessellation, node)? {
                     if form {
-                        assumed = assumed.checked_add(1).unwrap_or(assumed);
+                        assumed = assumed.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed(
+                                "CATIA assumed compact mesh count overflow",
+                            )
+                        })?;
                     }
                     tessellations.push(tessellation);
                 } else {
-                    unread = unread.checked_add(1).unwrap_or(unread);
+                    unread = unread.checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "CATIA unread compact mesh count overflow",
+                        )
+                    })?;
                 }
             }
             NodeEmit::Partial {
@@ -94,19 +107,33 @@ pub(crate) fn attach(
                 omitted: skipped,
                 assumed: form,
             } => {
-                omitted = omitted.checked_add(skipped).unwrap_or(omitted);
+                omitted = omitted.checked_add(skipped).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA omitted compact face count overflow")
+                })?;
                 if unread_result || mesh_agrees(ctx, ir, &surfaces, &boxes, &tessellation, node)? {
                     if form {
-                        assumed = assumed.checked_add(1).unwrap_or(assumed);
+                        assumed = assumed.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed(
+                                "CATIA assumed compact mesh count overflow",
+                            )
+                        })?;
                     }
                     tessellations.push(tessellation);
                 } else {
-                    unread = unread.checked_add(1).unwrap_or(unread);
+                    unread = unread.checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "CATIA unread compact mesh count overflow",
+                        )
+                    })?;
                 }
             }
             NodeEmit::Unread { omitted: skipped } => {
-                omitted = omitted.checked_add(skipped).unwrap_or(omitted);
-                unread = unread.checked_add(1).unwrap_or(unread);
+                omitted = omitted.checked_add(skipped).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA omitted compact face count overflow")
+                })?;
+                unread = unread.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA unread compact mesh count overflow")
+                })?;
             }
         }
     }
@@ -342,17 +369,25 @@ enum RecordDecode {
     Complete(Vec<[u32; 3]>),
 }
 
-fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEmit {
+fn emit_node(
+    file: &[u8],
+    node: &CompactNode,
+    hi: usize,
+    index: usize,
+) -> Result<NodeEmit, cadmpeg_core::CodecError> {
     let width = if node.points.len() <= 255 { 1 } else { 2 };
     let events = collect_records(file, node.end, hi);
     let mut groups = Vec::new();
-    let mut omitted = 0u64;
+    let mut omitted = 0_u64;
     let mut form = node.assumed;
-    let mut event_index = 0;
-    let mut record_ordinal = 0usize;
+    let mut event_index = 0_usize;
+    let mut record_ordinal = 0_usize;
     while let Some(&start) = events.get(event_index) {
+        let start_next = event_index.checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("CATIA compact face event index overflow")
+        })?;
         let mut decoded = None;
-        for next in event_index + 1..=events.len() {
+        for next in start_next..=events.len() {
             let mut rend = events.get(next).copied().unwrap_or(hi);
             if let Some(term) = terminator(file, start, rend) {
                 rend = term;
@@ -379,17 +414,21 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
                     }
                     groups.push((record_ordinal, triangles));
                 }
-                record_ordinal += 1;
+                record_ordinal = record_ordinal.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA compact face ordinal overflow")
+                })?;
                 event_index = next;
             }
             None => {
-                omitted = omitted.checked_add(1).unwrap_or(omitted);
-                event_index += 1;
+                omitted = omitted.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("CATIA omitted compact face count overflow")
+                })?;
+                event_index = start_next;
             }
         }
     }
     if groups.is_empty() {
-        return NodeEmit::Unread { omitted };
+        return Ok(NodeEmit::Unread { omitted });
     }
     let packets: Vec<_> = groups
         .iter()
@@ -403,19 +442,19 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
     let point = |row| coordinate(&node.points, row);
     let mesh = grouped_mesh(id, &packets, |_| Vec::new(), point, Some(node.sag));
     let Some(GroupedMesh { tessellation, .. }) = mesh else {
-        return NodeEmit::Unread { omitted };
+        return Ok(NodeEmit::Unread { omitted });
     };
     if omitted == 0 {
-        NodeEmit::Mesh {
+        Ok(NodeEmit::Mesh {
             tessellation,
             assumed: form,
-        }
+        })
     } else {
-        NodeEmit::Partial {
+        Ok(NodeEmit::Partial {
             tessellation,
             omitted,
             assumed: form,
-        }
+        })
     }
 }
 

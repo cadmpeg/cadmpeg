@@ -27,18 +27,20 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
     StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
+use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{
+    FinitePoint3, Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, UnitVector3,
+};
 
 use crate::extents::{
-    named_of_class, nonnegative_length, positive_length, simple_limit, slot, FeatureSlots,
-    KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
+    model_point, named_of_class, nonnegative_length, positive_length, simple_limit, slot,
+    FeatureSlots, KIND_AFTER_NAME_HOLE, KIND_FROM_TO, SIDE_AFTER_NAME_HOLE,
 };
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
@@ -55,12 +57,18 @@ use crate::sketches::{
 };
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{is, is_double_class, named, profile_side, real_at, SIDE_BOTH};
+use crate::units::MM_PER_M;
 
 mod edge_run;
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
 const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
+const HOLE_THREAD_DEPTH_KEY: &str = "solidedge:thread-depth";
+
+const EPS_PLANE_PARALLEL: f64 = 1e-9;
+const EPS_PLANE_DISTANCE: f64 = 1e-6;
+const EPS_NOMINAL_DIAMETER: f64 = 1e-6;
 
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 
@@ -135,6 +143,8 @@ struct Read {
     selection_unread: bool,
     thread: ThreadNotes,
     radii_assumed: usize,
+    second_side_unstated: bool,
+    notes: Vec<LossNote>,
     /// The features that are assumed to stop at a straight stored edge.
     edge_stops_assumed: usize,
 }
@@ -179,11 +189,11 @@ fn edges_of<O: MemberOrder>(
 /// The thread a tapped hole's properties object stores (§7.2): the diameters
 /// in millimetres and the designation, which stands as the thread's standard.
 /// `None` where a value does not read.
-fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
+fn thread_spec(prop: &Object<'_>, major_at: usize) -> Option<ThreadSpec> {
     let bytes = prop.bytes;
     let length = |at: usize| View::f64_le_at(bytes, at).and_then(PositiveLength::new);
     let minor = length(hole_thread::MINOR_DIAMETER)?;
-    let major = length(hole_thread::MAJOR_DIAMETER)?;
+    let major = length(major_at)?;
     if major <= minor {
         return None;
     }
@@ -197,6 +207,33 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
         length: depth.map(ThreadLength::Blind),
         ..ThreadSpec::new()
     })
+}
+
+fn is_threaded_bore(prop: &Object<'_>, diameter: f64) -> bool {
+    View::u32_le_at(prop.bytes, hole_thread::DESIGNATION_LENGTH).is_some_and(|count| count > 0)
+        && View::f64_le_at(prop.bytes, hole_thread::NOMINAL_DIAMETER)
+            .is_some_and(|nominal| (nominal - diameter * MM_PER_M).abs() <= EPS_NOMINAL_DIAMETER)
+}
+
+fn tap_drill(prop: &Object<'_>) -> Option<f64> {
+    let bytes = prop.bytes;
+    let read = crate::thread::read_utf16_counted;
+    let (designation, end) = read(bytes, hole_thread::DESIGNATION_LENGTH)?;
+    let (_, end) = read(
+        bytes,
+        end.checked_add(crate::layout::hole_thread_names::FIRST_NAME_LENGTH)?,
+    )?;
+    let (_, end) = read(bytes, end)?;
+    let (size, end) = read(bytes, end)?;
+    if size != designation {
+        return None;
+    }
+    let nominal = View::f64_le_at(bytes, hole_thread::NOMINAL_DIAMETER)?;
+    View::f64_le_at(
+        bytes,
+        end.checked_add(crate::layout::hole_thread_drill::TAP_DRILL)?,
+    )
+    .filter(|drill| drill.is_finite() && *drill > 0.0 && *drill < nominal)
 }
 
 fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
@@ -397,6 +434,11 @@ fn frame_of(
     sketch_frames.get(&id).cloned()
 }
 
+struct Positions {
+    linked: HolePositions,
+    coordinates: Vec<(f64, f64)>,
+}
+
 /// The hole positions of the profile the feature names: the points of its
 /// sketch, which states one point per stored hole position (§7.2).
 fn positions(
@@ -406,26 +448,23 @@ fn positions(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<HolePositions, String> {
+) -> Result<Positions, String> {
     let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT)?;
     let members = profile_members(cluster, types, profile)
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
-    let mut count = 0_usize;
+    let mut coordinates = Vec::new();
     for id in members {
         let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        for at in [hole_2d::X, hole_2d::Y] {
-            let value = real_at(&member, at, "hole position")?;
-            if !value.is_finite() {
-                return Err("a hole position is not finite".to_owned());
-            }
+        let x = real_at(&member, hole_2d::X, "hole position")? * MM_PER_M;
+        let y = real_at(&member, hole_2d::Y, "hole position")? * MM_PER_M;
+        if !x.is_finite() || !y.is_finite() {
+            return Err("a hole position is not finite".to_owned());
         }
-        count = count
-            .checked_add(1)
-            .ok_or_else(|| "the hole position count overflows".to_owned())?;
+        coordinates.push((x, y));
     }
-    if count == 0 {
+    if coordinates.is_empty() {
         return Err("its profile holds no hole position".to_owned());
     }
     let points = profiles_selection(ir, cluster, types, owner, &[profile], true, "hole")?;
@@ -437,16 +476,22 @@ fn positions(
                 .iter()
                 .any(|pick| matches!(pick.target, cadmpeg_ir::design::selection::PickTarget::Sketch(_)))
     );
-    Ok(HolePositions::Points {
-        points,
-        centers: whole_sketch.then(|| BTreeSet::from([CenterSource::Points])),
+    Ok(Positions {
+        linked: HolePositions::Points {
+            points,
+            centers: whole_sketch.then(|| BTreeSet::from([CenterSource::Points])),
+        },
+        coordinates,
     })
 }
 
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
-    let normal = Vector3::from(frame.z_axis);
     let (against, both) = profile_side(side)?;
-    let sign = if against || both { -1.0 } else { 1.0 };
+    along(frame, if against || both { -1.0 } else { 1.0 })
+}
+
+fn along(frame: &FrameValue, sign: f64) -> Result<Construction<kinds::Direction>, String> {
+    let normal = Vector3::from(frame.z_axis);
     let resolved = UnitVector3::normalized(Vector3::new(
         sign * normal.x,
         sign * normal.y,
@@ -456,6 +501,102 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
         ..Construction::default()
+    })
+}
+
+fn placed_positions(
+    frame: &FrameValue,
+    points: &[(f64, f64)],
+    offset: f64,
+) -> Result<HolePositions, String> {
+    let normal = Vector3::from(frame.z_axis);
+    points
+        .iter()
+        .map(|&(u, v)| {
+            let at = model_point(frame, u, v);
+            let point = FinitePoint3::new(Point3::new(
+                at.x + offset * normal.x,
+                at.y + offset * normal.y,
+                at.z + offset * normal.z,
+            ))
+            .ok_or_else(|| "a hole position is not finite".to_owned())?;
+            Ok(Construction::<kinds::Point> {
+                resolved: Some(point),
+                ..Construction::default()
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(HolePositions::Placed)
+}
+
+struct Drilling {
+    direction: Construction<kinds::Direction>,
+    extent: Limit<Length>,
+    start: Option<f64>,
+    lead: f64,
+}
+
+fn between_planes(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    frame: &FrameValue,
+    head: &HoleHead,
+) -> Result<Drilling, String> {
+    let normal = Vector3::from(frame.z_axis);
+    let origin = frame.origin.get();
+    let plane = |after, what| -> Result<_, String> {
+        let found = named_of_class(
+            cluster,
+            types,
+            slot(object, end, after)?,
+            what,
+            crate::feature_list::PLANE_CLASS,
+        )?;
+        let plane = crate::reference_planes::plane(&found)?;
+        let value = plane
+            .resolved
+            .as_ref()
+            .ok_or_else(|| format!("the {what} has no position"))?;
+        if Vector3::from(value.normal).cross(normal).norm() > EPS_PLANE_PARALLEL {
+            return Err(format!("the {what} is not parallel to the profile plane"));
+        }
+        let at = value.origin.get();
+        let height = normal.dot(Vector3::new(
+            at.x - origin.x,
+            at.y - origin.y,
+            at.z - origin.z,
+        ));
+        if !height.is_finite() {
+            return Err(format!("the {what} distance is not finite"));
+        }
+        Ok((plane, height))
+    };
+    let (to_plane, to) = plane(hole_slots::TO_PLANE, "second plane")?;
+    let (sign, start) = if matches!(head, HoleHead::Plain) {
+        let (_, from) = plane(hole_slots::FROM_PLANE, "first plane")?;
+        let gap = to - from;
+        if !gap.is_finite() || gap.abs() <= EPS_PLANE_DISTANCE {
+            return Err(
+                "the two planes of the hole coincide or have no finite separation".to_owned(),
+            );
+        }
+        (
+            gap.signum(),
+            (from.abs() > EPS_PLANE_DISTANCE).then_some(from),
+        )
+    } else {
+        if to.abs() <= EPS_PLANE_DISTANCE {
+            return Err("the second plane of the hole is its profile plane".to_owned());
+        }
+        (to.signum(), None)
+    };
+    Ok(Drilling {
+        direction: along(frame, sign)?,
+        extent: Limit::ToPlane(to_plane),
+        start,
+        lead: start.map_or(0.0, |from| -sign * from),
     })
 }
 
@@ -480,7 +621,10 @@ fn hole(
     end: usize,
     frame: &FrameValue,
 ) -> Result<Read, String> {
-    let positions = positions(ir, owner, cluster, types, object, end)?;
+    let Positions {
+        linked: positions,
+        coordinates,
+    } = positions(ir, owner, cluster, types, object, end)?;
     let prop = named_of_class(
         cluster,
         types,
@@ -492,16 +636,28 @@ fn hole(
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
     let mut unread_operands = Vec::new();
     let notes = &mut unread_operands;
+    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
+    let assumed_thread = code == HOLE_SIMPLE
+        && !threaded
+        && real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")
+            .is_ok_and(|diameter| is_threaded_bore(&prop, diameter));
     let diameter = profile_bore_diameter(cluster, types, object, end)
         .and_then(|bore| {
             bore.map_or_else(
-                || real_at(&prop, hole_prop_data::DIAMETER, "hole diameter"),
+                || {
+                    if assumed_thread {
+                        tap_drill(&prop).map(|mm| mm / MM_PER_M).ok_or_else(|| {
+                            "the tap drill diameter of the threaded hole does not read".to_owned()
+                        })
+                    } else {
+                        real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")
+                    }
+                },
                 Ok,
             )
         })
         .and_then(|diameter| positive_length(diameter, "hole diameter"));
     let diameter = keep(diameter, notes);
-    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
     let slots = FeatureSlots::new(cluster, types, object, end);
     let read_head_diameter = || real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter");
     let read_head_depth = || -> Result<f64, String> {
@@ -516,8 +672,24 @@ fn hole(
     };
     let mut thread = None;
     let mut thread_notes = ThreadNotes::default();
+    let mut losses = Vec::new();
     let head = match code {
-        HOLE_SIMPLE => Some(HoleHead::Plain),
+        HOLE_SIMPLE => {
+            if assumed_thread {
+                if diameter.is_some() {
+                    thread = thread_spec(&prop, hole_thread::NOMINAL_DIAMETER);
+                }
+                thread_notes.unread = thread.is_none();
+                thread_notes.standard_absent = thread.is_some();
+                thread_notes.depth_assumed =
+                    thread.as_ref().is_some_and(|spec| spec.length.is_some());
+                losses.push(SolidEdgeLossCode::FeatureHoleThreadAssumed.note(format!(
+                    "feature object {:#x}: a type-0 hole whose diameter matches its stored nominal thread diameter is assumed threaded; its bore uses the profile diameter or stored tap drill",
+                    object.id
+                )));
+            }
+            Some(HoleHead::Plain)
+        }
         HOLE_COUNTERSINK => {
             let diameter = read_head_diameter()
                 .and_then(|metres| positive_length(metres, "countersink diameter"));
@@ -538,7 +710,7 @@ fn hole(
         HOLE_COUNTERBORE | HOLE_TAPPED => {
             let sizes = [read_head_diameter(), read_head_depth()];
             if code == HOLE_TAPPED {
-                thread = thread_spec(&prop);
+                thread = thread_spec(&prop, hole_thread::MAJOR_DIAMETER);
                 thread_notes.unread = thread.is_none();
                 thread_notes.standard_absent = thread.is_some();
                 thread_notes.depth_assumed = thread
@@ -580,20 +752,120 @@ fn hole(
             Some(depth) => Ok(depth),
             None => real_at(&prop, hole_prop_data::DEPTH, "hole depth"),
         };
-    let extent = slots
-        .scalar(KIND_AFTER_NAME_HOLE, "extent kind", Double)
-        .and_then(|kind| {
-            simple_limit(kind, read_depth, "hole depth")?
-                .ok_or_else(|| format!("the extent kind {kind} is not 13, 14 or 16"))
-        });
-    let extent = keep(extent, notes);
-    let side = keep(
-        slots
-            .scalar(SIDE_AFTER_NAME_HOLE, "side", Double)
-            .and_then(|side| Ok((direction(frame, side)?, side_options(side)))),
+    let kind = keep(
+        slots.scalar(KIND_AFTER_NAME_HOLE, "extent kind", Double),
         notes,
     );
-    let (direction, native_options) = side.unzip();
+    let mut start = None;
+    let mut lead = 0.0;
+    let mut both = false;
+    let mut native_options = BTreeMap::new();
+    let mut second_side_unstated = false;
+    let (direction, mut extent) = if kind.is_some_and(|kind| is(kind, KIND_FROM_TO)) {
+        let drilling = head
+            .as_ref()
+            .ok_or_else(|| "the hole head does not read".to_owned())
+            .and_then(|head| between_planes(cluster, types, object, end, frame, head));
+        match keep(drilling, notes) {
+            Some(drilling) => {
+                if code == HOLE_TAPPED && !matches!(head, Some(HoleHead::Plain)) {
+                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
+                        "feature object {:#x}: a tapped hole with a counterbore between planes is assumed to start on the profile plane and end at the second plane", object.id
+                    )));
+                }
+                start = drilling.start;
+                lead = drilling.lead;
+                (Some(drilling.direction), Some(drilling.extent))
+            }
+            None => (None, None),
+        }
+    } else {
+        let extent = kind.and_then(|kind| {
+            keep(
+                simple_limit(kind, read_depth, "hole depth").and_then(|limit| {
+                    limit.ok_or_else(|| format!("the extent kind {kind} is not 13, 14, 15 or 16"))
+                }),
+                notes,
+            )
+        });
+        let side = keep(
+            slots
+                .scalar(SIDE_AFTER_NAME_HOLE, "side", Double)
+                .and_then(|side| Ok((direction(frame, side)?, side))),
+            notes,
+        );
+        let direction = side.map(|(direction, side)| {
+            both = is(side, SIDE_BOTH);
+            native_options = side_options(side);
+            direction
+        });
+        (direction, extent)
+    };
+    if both {
+        match &mut extent {
+            Some(Limit::Amount(Dimension::Literal(depth)))
+                if matches!(head, Some(HoleHead::Plain)) =>
+            {
+                let original = depth.get();
+                if let Some(total) = keep(
+                    Length::new(2.0 * original)
+                        .ok_or_else(|| "the hole depth is not finite".to_owned()),
+                    notes,
+                ) {
+                    start = Some(original);
+                    *depth = total;
+                } else {
+                    extent = None;
+                }
+            }
+            _ => second_side_unstated = true,
+        }
+    }
+    if let Some(spec) = thread.as_mut() {
+        if let Some(ThreadLength::Blind(Dimension::Literal(depth))) = spec.length {
+            if both {
+                spec.length = None;
+                thread_notes.depth_assumed = false;
+                losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
+                    "feature object {:#x}: the thread depth is assumed to divide equally about the profile plane; the native option {HOLE_THREAD_DEPTH_KEY} retains the depth without a thread length from the hole start", object.id
+                )));
+            } else {
+                spec.length = PositiveLength::new(depth.get() + lead)
+                    .map(|length| ThreadLength::Blind(Dimension::Literal(length)));
+            }
+            if spec.length.is_none() {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!(HOLE_THREAD_DEPTH_KEY),
+                    NativeOption::Length(Dimension::Literal(
+                        Length::new(depth.get())
+                            .ok_or_else(|| "the thread depth is not finite".to_owned())?,
+                    )),
+                );
+            }
+        }
+    }
+    let positions = if let Some(offset) = start {
+        match keep(placed_positions(frame, &coordinates, offset), notes) {
+            Some(placed) => {
+                if let HolePositions::Points { points, .. } = positions {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("solidedge:hole-profile"),
+                        NativeOption::OrderedSelection(points),
+                    );
+                }
+                losses.push(SolidEdgeLossCode::FeatureHolePositionsResolved.note(format!(
+                    "feature object {:#x}: the hole starts away from its profile plane; resolved start positions sever the sketch-point links; solidedge:hole-profile retains the source selection", object.id
+                )));
+                placed
+            }
+            None => {
+                extent = None;
+                positions
+            }
+        }
+    } else {
+        positions
+    };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
             direction,
@@ -603,7 +875,7 @@ fn hole(
                 Anchor::Input,
                 Picks::Unread,
             ))),
-            native_options: native_options.unwrap_or_default(),
+            native_options,
             ..Hole::new(
                 positions,
                 HoleShape::Bore(Bore {
@@ -617,6 +889,8 @@ fn hole(
         selection_unread: false,
         thread: thread_notes,
         radii_assumed: 0,
+        second_side_unstated,
+        notes: losses,
         edge_stops_assumed: 0,
     })
 }
@@ -796,6 +1070,8 @@ fn round(
         selection_unread,
         thread: ThreadNotes::default(),
         radii_assumed,
+        second_side_unstated: false,
+        notes: Vec::new(),
         edge_stops_assumed: usize::from(stop_assumed),
     })
 }
@@ -878,6 +1154,8 @@ fn chamfer(
         selection_unread: !stated || has_reference,
         thread: ThreadNotes::default(),
         radii_assumed: 0,
+        second_side_unstated: false,
+        notes: Vec::new(),
         edge_stops_assumed: 0,
     })
 }
@@ -918,6 +1196,8 @@ fn thinwall(
         selection_unread: !stated,
         thread: ThreadNotes::default(),
         radii_assumed: 0,
+        second_side_unstated: false,
+        notes: Vec::new(),
         edge_stops_assumed: 0,
     })
 }
@@ -984,10 +1264,8 @@ pub(crate) fn project(
                      other operands"
                 )));
             }
-            let second_side_unstated = matches!(
-                &read.operation,
-                FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
-            );
+            losses.extend(read.notes);
+            let second_side_unstated = read.second_side_unstated;
             if second_side_unstated {
                 losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
                     "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
@@ -1074,8 +1352,8 @@ pub(crate) fn project(
     if depths > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
             "{depths} threaded hole feature(s) store a thread depth and no known thread depth \
-             method; each states the depth as a blind thread length, and inline threaded holes \
-             infer the unit from the thread standard name"
+             method; each retains the depth as a blind thread length or a native length option; \
+             inline threaded holes infer the unit from the thread standard name"
         )));
     }
     if radii > 0 {

@@ -6,6 +6,7 @@ mod ap242_editions;
 mod assembly_bodies;
 mod body_names;
 mod closed_faces;
+mod configuration_control;
 mod context_uncertainties;
 mod control_counts;
 mod csg_solids;

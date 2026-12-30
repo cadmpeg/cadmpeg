@@ -5,6 +5,8 @@
 //! `siemens_nx.md` §7.1 "**Owned features.**" and "**Pattern members.**" state
 //! them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::edge_picks::only;
@@ -239,7 +241,7 @@ pub(super) struct Owned {
 
 pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
     bytes.get(*at..)?.starts_with(expected).then_some(())?;
-    *at += expected.len();
+    *at = at.checked_add(expected.len())?;
     Some(())
 }
 
@@ -282,8 +284,13 @@ fn detect_state_len(
                 let Some(holder) = **holder else {
                     return false;
                 };
-                owned_objects_with_len(payload.payload(), holder, state_len)
-                    .is_some_and(|owned| owned.inputs.len() + owned.results.len() >= 2)
+                owned_objects_with_len(payload.payload(), holder, state_len).is_some_and(|owned| {
+                    owned
+                        .inputs
+                        .len()
+                        .checked_add(owned.results.len())
+                        .is_some_and(|count| count >= 2)
+                })
             })
             .count()
     };
@@ -331,8 +338,9 @@ fn owned_rows(
             let row = object(bytes, at, holder)?;
             literal(bytes, at, mark)?;
             read_state_object_id(bytes, at)?;
-            let state = bytes.get(*at..*at + state_len)?;
-            *at += state_len;
+            let state_end = at.checked_add(state_len)?;
+            let state = bytes.get(*at..state_end)?;
+            *at = state_end;
             state.iter().all(|value| *value <= STATE_MAX).then_some(row)
         })
         .collect()
@@ -387,7 +395,7 @@ fn instance_number(payload: &[u8], holder: usize) -> Option<u32> {
         read_model_ref(payload, at, holder)?;
     }
     if literal(payload, at, &[0x00]).is_none() {
-        *at += 1;
+        *at = at.checked_add(1_usize)?;
         for _ in 0..2 {
             read_model_ref(payload, at, holder)?;
         }
@@ -404,7 +412,7 @@ fn instance_number(payload: &[u8], holder: usize) -> Option<u32> {
         literal(payload, at, &[0x00, 0x00])?;
     }
     let number = read_state_object_id(payload, at)?;
-    *at += 2;
+    *at = at.checked_add(2_usize)?;
     literal(payload, at, &LISTS_ANCHOR)?;
     Some(number)
 }

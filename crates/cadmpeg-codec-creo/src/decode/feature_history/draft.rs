@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema, thicken, datum, and sweep-admission feature definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,

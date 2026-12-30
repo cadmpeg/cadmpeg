@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coverage-drop and incomplete-feature loss notes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -27,13 +28,16 @@ struct UnreadRows {
 }
 
 impl UnreadRows {
-    fn cause(&self) -> String {
-        format!(
-            "{}: {} of the {} row(s) the table declares did not decode",
+    fn cause(&self) -> Result<String, CodecError> {
+        let missing = self
+            .expected
+            .checked_sub(self.decoded)
+            .ok_or_else(|| CodecError::malformed("decoded table rows exceed declared count"))?;
+        Ok(format!(
+            "{}: {missing} of the {} row(s) the table declares did not decode",
             self.code.kind(),
-            self.expected - self.decoded,
             self.expected
-        )
+        ))
     }
 }
 
@@ -78,7 +82,7 @@ pub(in crate::decode) fn give_up_unread_section_rows(
                 bytes,
                 [ArenaClass::Design],
             );
-            parts.push(part, Cause::Undecoded, rows.cause())?;
+            parts.push(part, Cause::Undecoded, rows.cause()?)?;
         }
     }
     let mut parts = parts.give_up(ctx)?;
@@ -117,14 +121,18 @@ fn unread_tables(
         if let Some(rows) = relations
             .skamps
             .as_ref()
-            .and_then(|table| solver_rows(CreoLossCode::SectionIncidenceMissing, table))
+            .map(|table| solver_rows(CreoLossCode::SectionIncidenceMissing, table))
+            .transpose()?
+            .flatten()
         {
             tables.push(rows);
         }
         if let Some(rows) = relations
             .triples
             .as_ref()
-            .and_then(|table| solver_rows(CreoLossCode::SectionRelationJoinMissing, table))
+            .map(|table| solver_rows(CreoLossCode::SectionRelationJoinMissing, table))
+            .transpose()?
+            .flatten()
         {
             tables.push(rows);
         }
@@ -142,21 +150,27 @@ fn unread_tables(
     Ok(tables)
 }
 
-fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<UnreadRows> {
+fn solver_rows<T>(
+    code: CreoLossCode,
+    table: &SolverSubtable<T>,
+) -> Result<Option<UnreadRows>, CodecError> {
     let SolverSubtable::Declared {
         header, rows_end, ..
     } = table
     else {
-        return None;
+        return Ok(None);
     };
     let expected = cadmpeg_core::decode::index_from_u32(header.declared_count);
-    Some(UnreadRows {
+    let decoded = expected.checked_sub(table.missing_rows()).ok_or_else(|| {
+        CodecError::malformed("missing solver subtable rows exceed declared count")
+    })?;
+    Ok(Some(UnreadRows {
         code,
         offset: header.offset,
         rows_end: *rows_end,
         expected,
-        decoded: expected - table.missing_rows(),
-    })
+        decoded,
+    }))
 }
 
 fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
@@ -239,14 +253,19 @@ pub(super) fn push_undecoded_row_losses(
             name(&mut dimensions, table.offset, rows.count());
         }
     }
-    let missing = |code: CreoLossCode| {
+    let missing = |code: CreoLossCode| -> Result<Vec<String>, CodecError> {
         let tables = unread.iter().filter(|rows| rows.code == code);
         tables
             .map(|rows| {
-                let missing = rows.expected - rows.decoded;
-                format!("byte {} ({missing} of {})", rows.offset, rows.expected)
+                let missing = rows.expected.checked_sub(rows.decoded).ok_or_else(|| {
+                    CodecError::malformed("decoded table rows exceed declared count")
+                })?;
+                Ok(format!(
+                    "byte {} ({missing} of {})",
+                    rows.offset, rows.expected
+                ))
             })
-            .collect::<Vec<_>>()
+            .collect()
     };
     let cross_sections = scan.curves.cross_section_rows.iter();
     for (code, text, names) in [
@@ -260,13 +279,13 @@ pub(super) fn push_undecoded_row_losses(
             CreoLossCode::SectionSegmentMissing,
             "Declared rows of these section segment tables did not decode and remain unavailable \
              to the defining sketch",
-            missing(CreoLossCode::SectionSegmentMissing),
+            missing(CreoLossCode::SectionSegmentMissing)?,
         ),
         (
             CreoLossCode::SectionRelationMissing,
             "Declared rows of these section relation tables did not decode; the affected \
              complete-table solver identities remain unavailable",
-            missing(CreoLossCode::SectionRelationMissing),
+            missing(CreoLossCode::SectionRelationMissing)?,
         ),
         (
             CreoLossCode::SectionRelationTableMalformed,
@@ -277,13 +296,13 @@ pub(super) fn push_undecoded_row_losses(
             CreoLossCode::SectionIncidenceMissing,
             "Declared rows of these section incidence tables did not decode; the affected \
              complete-table solver identities remain unavailable",
-            missing(CreoLossCode::SectionIncidenceMissing),
+            missing(CreoLossCode::SectionIncidenceMissing)?,
         ),
         (
             CreoLossCode::SectionRelationJoinMissing,
             "Declared rows of these section relation-incidence join tables did not decode; the \
              affected complete-table solver identities remain unavailable",
-            missing(CreoLossCode::SectionRelationJoinMissing),
+            missing(CreoLossCode::SectionRelationJoinMissing)?,
         ),
         (
             CreoLossCode::SectionVariableScalarOpaque,
@@ -295,7 +314,7 @@ pub(super) fn push_undecoded_row_losses(
             CreoLossCode::SectionSolverVariableMissing,
             "Declared rows of these section solver variable tables did not decode; stored and \
              equation-derived coordinates are withheld for the incomplete tables",
-            missing(CreoLossCode::SectionSolverVariableMissing),
+            missing(CreoLossCode::SectionSolverVariableMissing)?,
         ),
         (
             CreoLossCode::SectionDimensionValueUnresolved,

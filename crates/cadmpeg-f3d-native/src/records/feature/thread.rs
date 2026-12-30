@@ -76,6 +76,7 @@ pub enum DesignThreadForm {
     StandardCompact,
     StandardExtended,
     StandardOwnersLeading,
+    StandardOwnersTrailing,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     CompactExtended(Located<NonZeroU32>),
@@ -122,6 +123,7 @@ impl DesignThreadForm {
             && match self {
                 Self::StandardExtended
                 | Self::StandardOwnersLeading
+                | Self::StandardOwnersTrailing
                 | Self::CompactOwnersLeading
                 | Self::CompactOwnersTrailing => count >= 4,
                 Self::CompactExtended(_) => count >= 4,
@@ -136,7 +138,9 @@ impl DesignThreadForm {
     ) -> Option<(usize, usize)> {
         let count = scope.reference_members().len();
         match self {
-            Self::CompactOwnersTrailing => Some((count.checked_sub(2)?, count.checked_sub(1)?)),
+            Self::CompactOwnersTrailing | Self::StandardOwnersTrailing => {
+                Some((count.checked_sub(2)?, count.checked_sub(1)?))
+            }
             Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
                 Some((0, 1))
             }
@@ -174,6 +178,7 @@ impl DesignThreadForm {
             self,
             Self::StandardExtended
                 | Self::StandardOwnersLeading
+                | Self::StandardOwnersTrailing
                 | Self::CompactOwnersTrailing
                 | Self::CompactExtended(_)
                 | Self::CompactOwnersLeading
@@ -196,6 +201,7 @@ impl DesignThreadForm {
                         self,
                         Self::StandardExtended
                             | Self::StandardOwnersLeading
+                            | Self::StandardOwnersTrailing
                             | Self::CompactExtended(_)
                     ) {
                         offset_value >= 0.0
@@ -265,14 +271,15 @@ impl DesignThreadForm {
             | Self::CompactOwnersLeading
             | Self::CompactOwnersTrailing
             | Self::StandardExtended
-            | Self::StandardOwnersLeading => false,
+            | Self::StandardOwnersLeading
+            | Self::StandardOwnersTrailing => false,
         }
     }
 
     pub fn face_groups(self, references: &[u32]) -> Vec<u32> {
         match self {
             Self::StandardExtended => Vec::new(),
-            Self::CompactOwnersTrailing => references
+            Self::CompactOwnersTrailing | Self::StandardOwnersTrailing => references
                 .len()
                 .checked_sub(2)
                 .and_then(|pairs| references.get(..pairs))
@@ -344,6 +351,7 @@ impl DesignThreadConstruction {
             | DesignThreadForm::StandardCompact
             | DesignThreadForm::StandardExtended
             | DesignThreadForm::StandardOwnersLeading
+            | DesignThreadForm::StandardOwnersTrailing
             | DesignThreadForm::CompactOwnersTrailing
             | DesignThreadForm::CompactExtended(_) => 2,
         })
@@ -471,6 +479,9 @@ impl Serialize for DesignThreadConstruction {
             DesignThreadForm::StandardOwnersLeading => {
                 (DesignThreadFormWire::StandardOwnersLeading, None)
             }
+            DesignThreadForm::StandardOwnersTrailing => {
+                (DesignThreadFormWire::StandardOwnersTrailing, None)
+            }
             DesignThreadForm::CompactOwnersLeading => {
                 (DesignThreadFormWire::CompactOwnersLeading, None)
             }
@@ -518,6 +529,7 @@ enum DesignThreadFormWire {
     StandardCompact,
     StandardExtended,
     StandardOwnersLeading,
+    StandardOwnersTrailing,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     CompactExtended,
@@ -629,6 +641,9 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             (DesignThreadFormWire::StandardExtended, None) => DesignThreadForm::StandardExtended,
             (DesignThreadFormWire::StandardOwnersLeading, None) => {
                 DesignThreadForm::StandardOwnersLeading
+            }
+            (DesignThreadFormWire::StandardOwnersTrailing, None) => {
+                DesignThreadForm::StandardOwnersTrailing
             }
             (DesignThreadFormWire::CompactOwnersLeading, None) => {
                 DesignThreadForm::CompactOwnersLeading

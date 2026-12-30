@@ -5,6 +5,8 @@
 //! A position is one distinct coordinate of the counted vertex table. Several
 //! stored vertices can share one position.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::convert::f32_from_f64;
@@ -166,7 +168,7 @@ impl<'a> BoundTable<'a> {
             position_by_entry,
             ends,
             relaxed_positions: relaxed.len(),
-            unselected_positions: positions.vertices.len() - selected.len(),
+            unselected_positions: positions.vertices.len().checked_sub(selected.len())?,
         })
     }
 
@@ -206,9 +208,19 @@ impl<'a> BoundTable<'a> {
             .zip(next)
             .map(|(&(first, start), &(last, end))| {
                 let (between, wrapped) = if last > first {
-                    (&cycle[first + 1..last], &cycle[..0])
+                    let between = cycle
+                        .get(..last)
+                        .and_then(|prefix| prefix.get(first..))
+                        .and_then(|slice| slice.get(1..))
+                        .unwrap_or(&[]);
+                    (between, &cycle[..0])
                 } else {
-                    (&cycle[first + 1..], &cycle[..last])
+                    let between = cycle
+                        .get(first..)
+                        .and_then(|slice| slice.get(1..))
+                        .unwrap_or(&[]);
+                    let wrapped = cycle.get(..last).unwrap_or(&[]);
+                    (between, wrapped)
                 };
                 TrimRun {
                     ends: [start, end],

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source construction ownership survives failure of a neutral owner projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{
     directory::{DirectoryEntry, SeqIndex},
     parameter::{
@@ -118,11 +120,27 @@ fn visit_fixed_items(
     let Some(available) = record.parameter_end().checked_sub(start) else {
         return;
     };
+    if stride == 0 || available == 0 {
+        return;
+    }
+    let Some(max_items) = available
+        .checked_sub(1)
+        .and_then(|last| last.checked_div(stride))
+        .and_then(|idx| idx.checked_add(1))
+    else {
+        return;
+    };
     let count = declared_count(record, count_index)
         .unwrap_or(0)
-        .min(available.div_ceil(stride));
+        .min(max_items);
     for item in 0..count {
-        visit(start + item * stride, SupportSpace::Model);
+        let Some(step) = item.checked_mul(stride) else {
+            break;
+        };
+        let Some(field) = start.checked_add(step) else {
+            break;
+        };
+        visit(field, SupportSpace::Model);
     }
 }
 
@@ -138,7 +156,10 @@ fn visit_curve_uses(
         let Some(count) = uses.pcurve_count(start).filter(|count| *count < end) else {
             break;
         };
-        visit(start + carrier, SupportSpace::Model);
+        let Some(carrier_field) = start.checked_add(carrier) else {
+            break;
+        };
+        visit(carrier_field, SupportSpace::Model);
         let Some(pcurves) = declared_count(record, count) else {
             break;
         };
@@ -201,8 +222,10 @@ impl ArcOwners {
                     model_curves(owner, record, &entries)
                         .into_iter()
                         .filter(|(index, _)| {
-                            [index + 1, index + 2].map(|field| record.integer(field))
-                                != [index + 3, index + 4].map(|field| record.integer(field))
+                            let field = |offset: usize| {
+                                index.checked_add(offset).and_then(|at| record.integer(at))
+                            };
+                            [field(1), field(2)] != [field(3), field(4)]
                         })
                         .map(|(_, curve)| curve),
                 ),

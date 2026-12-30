@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded source-frame and schema readers for CATIA PMI.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
@@ -13,7 +15,7 @@ pub(super) fn entry(catalog: &CatiaCatalog, index: u32) -> Option<&str> {
 }
 
 pub(super) fn same_entity_frame(source: View<'_>, entity: &CatiaEntityRecord) -> Option<()> {
-    let mut frame = framed(source, entity.byte_offset, entity.byte_len(), 5)?;
+    let mut frame = framed(source, entity.byte_offset, entity.byte_len()?, 5)?;
     match &entity.body {
         CatiaEntityRecordBody::Inline(bytes) => (frame.unread() == bytes).then_some(()),
         CatiaEntityRecordBody::Nested {

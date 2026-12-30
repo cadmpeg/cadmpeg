@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of the JT document, segment, and element graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -186,7 +188,8 @@ impl DisplayJtGraph {
                     ));
                 }
                 next_offset = next_offset
-                    .checked_add(25 + u64::from(element.body_byte_len()))
+                    .checked_add(25_u64)
+                    .and_then(|offset| offset.checked_add(u64::from(element.body_byte_len())))
                     .ok_or_else(|| invalid(&sequence.id, "framed_byte_len overflows"))?;
             }
             if next_offset.checked_add(20) != Some(u64::from(sequence.framed_byte_len())) {

@@ -2,6 +2,8 @@
 //! Closed analytic solid from one or two point-run tables, and the neutral
 //! form of every point-run solid.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -151,7 +153,8 @@ pub(super) fn parse_tables_with_mode(
         position = position.checked_add(2)?;
         let count = parse_count(main, &mut position)?;
         let rest = main.get(position..)?;
-        if count == 0 || count > rest.len() / MIN_ROW_BYTES || rest.first() != Some(&0x03) {
+        let max_count = rest.len().checked_div(MIN_ROW_BYTES)?;
+        if count == 0 || count > max_count || rest.first() != Some(&0x03) {
             return None;
         }
         for _ in 0..count {
@@ -444,7 +447,7 @@ pub(super) fn collinear(row: &[[f64; 3]]) -> bool {
 
 fn fit_circle_curve(row: &[[f64; 3]]) -> Option<CurveForm> {
     let a = *row.first()?;
-    let b = *row.get(row.len() / 2)?;
+    let b = *row.get(row.len().checked_div(2)?)?;
     let c = *row.last()?;
     let ab = sub(b, a);
     let ac = sub(c, a);
@@ -763,9 +766,18 @@ pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<PointRunModel>, Code
         {
             return Ok(None);
         }
-        emitted.vertices += solid.vertices.len();
-        emitted.edges += solid.ends.len();
-        emitted.faces += solid.faces.len();
+        emitted.vertices = emitted
+            .vertices
+            .checked_add(solid.vertices.len())
+            .ok_or_else(|| CodecError::malformed("point-run vertex count overflow"))?;
+        emitted.edges = emitted
+            .edges
+            .checked_add(solid.ends.len())
+            .ok_or_else(|| CodecError::malformed("point-run edge count overflow"))?;
+        emitted.faces = emitted
+            .faces
+            .checked_add(solid.faces.len())
+            .ok_or_else(|| CodecError::malformed("point-run face count overflow"))?;
         let shell_id = point_run_id::<ShellId>("shell", body)?;
         let region_id = point_run_id::<RegionId>("region", body)?;
         let body_id = point_run_id::<BodyId>("body", body)?;
@@ -795,7 +807,10 @@ fn emit_boundary(
     before: &Emitted,
 ) -> Result<Option<()>, CodecError> {
     for (index, point) in solid.vertices.iter().enumerate() {
-        let index = before.vertices + index;
+        let index = before
+            .vertices
+            .checked_add(index)
+            .ok_or_else(|| CodecError::malformed("point-run vertex index overflow"))?;
         let Some(position) = FinitePoint3::new(Point3::new(point[0], point[1], point[2])) else {
             return Ok(None);
         };
@@ -809,7 +824,10 @@ fn emit_boundary(
         ));
     }
     for (index, (curve, (start, end))) in solid.curves.iter().zip(&solid.ends).enumerate() {
-        let index = before.edges + index;
+        let index = before
+            .edges
+            .checked_add(index)
+            .ok_or_else(|| CodecError::malformed("point-run edge index overflow"))?;
         let curve_id = point_run_id::<CurveId>("curve", index)?;
         let Some((geometry, range)) = curve_geometry(curve) else {
             return Ok(None);
@@ -821,10 +839,18 @@ fn emit_boundary(
         let Ok(carrier) = EdgeCarrier::new(Some(curve_id), Some(range)) else {
             return Ok(None);
         };
+        let start_vertex = before
+            .vertices
+            .checked_add(*start)
+            .ok_or_else(|| CodecError::malformed("point-run edge start index overflow"))?;
+        let end_vertex = before
+            .vertices
+            .checked_add(*end)
+            .ok_or_else(|| CodecError::malformed("point-run edge end index overflow"))?;
         ir.geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(
-                point_run_id::<VertexId>("vertex", before.vertices + start)?,
-                point_run_id::<VertexId>("vertex", before.vertices + end)?,
+                point_run_id::<VertexId>("vertex", start_vertex)?,
+                point_run_id::<VertexId>("vertex", end_vertex)?,
             )),
             ..Edge::new(point_run_id::<EdgeId>("edge", index)?, carrier)
         });
@@ -873,7 +899,10 @@ fn emit_faces(
     let shell_id = point_run_id::<ShellId>("shell", body)?;
     let first_coedge = ir.geometry.coedges.len();
     for (ordinal, face) in solid.faces.iter().enumerate() {
-        let face_index = before.faces + ordinal;
+        let face_index = before
+            .faces
+            .checked_add(ordinal)
+            .ok_or_else(|| CodecError::malformed("point-run face index overflow"))?;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
         ir.geometry
             .surfaces
@@ -894,10 +923,14 @@ fn emit_faces(
                 return Ok(None);
             };
             for ((edge, forward), coedge_id) in ring.iter().zip(coedge_ids) {
+                let edge_index = before
+                    .edges
+                    .checked_add(*edge)
+                    .ok_or_else(|| CodecError::malformed("point-run coedge edge index overflow"))?;
                 ir.geometry.coedges.push(Coedge::new(
                     coedge_id.clone(),
                     loop_id.clone(),
-                    point_run_id::<EdgeId>("edge", before.edges + edge)?,
+                    point_run_id::<EdgeId>("edge", edge_index)?,
                     coedge_id,
                     if *forward {
                         Sense::Forward

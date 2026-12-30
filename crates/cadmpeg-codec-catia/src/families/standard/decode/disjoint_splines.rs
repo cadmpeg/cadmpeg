@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Spline surfaces that lie outside the stored bounds of their faces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::face_carriers::StatedBounds;
 use super::STANDARD_FACE_BOUNDS_TOLERANCE;
 use crate::families::standard::records::StandardFaceBounds;
@@ -20,27 +22,29 @@ pub(super) fn withhold_disjoint_spline_surfaces(
             .or_default()
             .push(face_bounds.of(face));
     }
-    let mut withheld = 0;
-    for surface in &mut ir.geometry.surfaces {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &surface.geometry else {
-            continue;
-        };
-        let (Some(control), Some(faces)) = (
-            PoleBox::of_surface(nurbs),
-            bounds_by_surface.get(surface.id.as_str()),
-        ) else {
-            continue;
-        };
-        let disjoint = |bounds: &Option<StandardFaceBounds>| {
-            bounds.is_some_and(|bounds| standard_bounds_are_disjoint(control.bounds(), bounds))
-        };
-        if faces.iter().all(disjoint) {
-            surface.geometry =
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-            withheld += 1;
-        }
-    }
-    withheld
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .filter_map(|surface| {
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &surface.geometry
+            else {
+                return None;
+            };
+            let (Some(control), Some(faces)) = (
+                PoleBox::of_surface(nurbs),
+                bounds_by_surface.get(surface.id.as_str()),
+            ) else {
+                return None;
+            };
+            let disjoint = |bounds: &Option<StandardFaceBounds>| {
+                bounds.is_some_and(|bounds| standard_bounds_are_disjoint(control.bounds(), bounds))
+            };
+            faces.iter().all(disjoint).then(|| {
+                surface.geometry =
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+            })
+        })
+        .count()
 }
 
 fn standard_bounds_are_disjoint(control: [[f64; 2]; 3], bounds: StandardFaceBounds) -> bool {

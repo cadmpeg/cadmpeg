@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded decoder for the historical Unix `compress` (`.Z`) LZW stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::layout::unix_compress_header as unix_compress;
 use cadmpeg_core::decode::{
     u64_from_index, DecodeContext, ExpandSpec, LimitScope, ResourceDimension, ResourceLimit,
@@ -90,7 +92,12 @@ pub(crate) fn decode(
     }
     admit_length(expected_length.unwrap_or(0))?;
     let block_mode = flags & BLOCK_MODE != 0;
-    let dictionary_limit = 1usize << max_bits;
+    let Ok(max_bits_u32) = u32::try_from(max_bits) else {
+        return Ok(None);
+    };
+    let Some(dictionary_limit) = 1_usize.checked_shl(max_bits_u32) else {
+        return Ok(None);
+    };
     let mut output = ctx.begin_expand(expected_length.map_or(ExpandSpec::Unknown, |length| {
         ExpandSpec::Exact(u64_from_index(length))
     }))?;
@@ -207,7 +214,9 @@ pub(crate) fn decode(
             };
             prefix[free_entry] = previous;
             suffix[free_entry] = final_byte;
-            free_entry += 1;
+            free_entry = free_entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo LZW dictionary index overflow"))?;
         }
         old_code = input_code;
     }
@@ -267,22 +276,35 @@ impl<'a> CodeReader<'a> {
         if self.cursor != self.data.len() {
             return false;
         }
-        let bits = self.block.len() * 8;
-        if self.bit_offset > bits || bits - self.bit_offset >= self.width {
+        let Some(bits) = self.block.len().checked_mul(8) else {
+            return false;
+        };
+        if self.bit_offset > bits
+            || bits
+                .checked_sub(self.bit_offset)
+                .is_none_or(|rem| rem >= self.width)
+        {
             return false;
         }
-        (self.bit_offset..bits).all(|bit| ((self.block[bit / 8] >> (bit % 8)) & 1) == 0)
+        (self.bit_offset..bits).all(|bit| {
+            u32::try_from(bit % 8)
+                .ok()
+                .and_then(|shift| self.block.get(bit / 8)?.checked_shr(shift))
+                .is_some_and(|byte| (byte & 1) == 0)
+        })
     }
 
     fn next(&mut self, free_entry: usize, clear: bool) -> Option<u16> {
-        let max_code = (1usize << self.width) - 1;
+        let max_code = 1_usize
+            .checked_shl(u32::try_from(self.width).ok()?)?
+            .checked_sub(1)?;
         if clear {
             self.width = 9;
             self.block = &[];
             self.bit_offset = 0;
             self.start_limit = 0;
         } else if free_entry > max_code && self.width < self.max_bits {
-            self.width += 1;
+            self.width = self.width.checked_add(1)?;
             self.block = &[];
             self.bit_offset = 0;
             self.start_limit = 0;
@@ -292,25 +314,29 @@ impl<'a> CodeReader<'a> {
                 return None;
             }
             let end = self.cursor.checked_add(self.width)?.min(self.data.len());
-            self.block = &self.data[self.cursor..end];
+            self.block = self.data.get(self.cursor..end)?;
             self.cursor = end;
             self.bit_offset = 0;
             self.start_limit = self
                 .block
                 .len()
                 .checked_mul(8)?
-                .checked_sub(self.width - 1)?;
+                .checked_sub(self.width.checked_sub(1)?)?;
             if self.start_limit == 0 {
                 return None;
             }
         }
-        let mut code = 0u16;
+        let mut code = 0_u16;
         for bit in 0..self.width {
-            let source = self.bit_offset + bit;
-            let value = (self.block[source / 8] >> (source % 8)) & 1;
-            code |= u16::from(value) << bit;
+            let source = self.bit_offset.checked_add(bit)?;
+            let value = self
+                .block
+                .get(source / 8)?
+                .checked_shr(u32::try_from(source % 8).ok()?)?
+                & 1;
+            code |= u16::from(value).checked_shl(u32::try_from(bit).ok()?)?;
         }
-        self.bit_offset += self.width;
+        self.bit_offset = self.bit_offset.checked_add(self.width)?;
         Some(code)
     }
 }
