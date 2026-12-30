@@ -6839,8 +6839,8 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
 const NESTED_COMPOSITE: &str = "IGES writer composite curve";
 
 #[derive(Clone, Copy)]
-struct CurveEntityRequest<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct CurveEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     curve_id: &'a CurveId,
     geometry: &'a CurveGeometry,
@@ -6886,7 +6886,7 @@ fn append_curve_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<usize, CodecError> {
     let mut emitter = CurveEntityEmitter {
         ctx,
@@ -6910,7 +6910,7 @@ fn append_curve_constituents(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<Vec<usize>, CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) = request.geometry
     else {
@@ -6928,17 +6928,17 @@ fn append_curve_constituents(
     emitter.append_composite_constituents(segments, request.sense)
 }
 
-struct CurveEntityEmitter<'a> {
-    ctx: &'a DecodeContext<'a>,
+struct CurveEntityEmitter<'a, 'c, 'ir> {
+    ctx: &'a DecodeContext<'c>,
     entities: &'a mut Vec<Entity>,
     ir: &'a CadIr,
-    lookup: &'a CurveLookup<'a>,
+    lookup: &'a CurveLookup<'ir>,
     active: BTreeSet<CurveId>,
     version: crate::IgesVersion,
     reference_offset: usize,
 }
 
-impl CurveEntityEmitter<'_> {
+impl CurveEntityEmitter<'_, '_, '_> {
     fn append(
         &mut self,
         curve_id: &CurveId,
