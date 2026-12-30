@@ -85,11 +85,7 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
 }
 
 fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
-    match unit {
-        brep_scale::ParamUnit::Length => scale,
-        brep_scale::ParamUnit::Angle => brep.angle_scale,
-        brep_scale::ParamUnit::One => 1.0,
-    }
+    unit.scale(scale, brep.angle_scale)
 }
 
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
@@ -353,13 +349,7 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     match record.curve {
         None => true,
         Some((Catalog::Nurbs, curve)) => brep.nurbs_curves.get(curve).is_some_and(|curve| {
-            curve.points.iter().all(|point| {
-                (0..3)
-                    .map(|axis| (point[axis] - position[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= brep.tolerance
-            })
+            crate::brep::stays_near(curve.points.iter().copied(), *position, brep.tolerance)
         }),
         Some((Catalog::Analytic, _)) => false,
     }

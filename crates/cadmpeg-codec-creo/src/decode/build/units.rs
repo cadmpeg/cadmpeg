@@ -306,22 +306,14 @@ pub(in crate::decode) fn curve_parameter_scale(
     geometry: &SolvedCurveGeometry,
     length_scale_mm: PositiveReal,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    Ok(match geometry {
-        SolvedCurveGeometry::Line(_) => Some(length_scale_mm),
-        SolvedCurveGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("creo curve parameter scale nesting")?;
-            curve_parameter_scale(ctx, placed.basis(), length_scale_mm)?
-        }
-        SolvedCurveGeometry::Circle(_)
-        | SolvedCurveGeometry::Ellipse(_)
-        | SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_)
-        | SolvedCurveGeometry::Nurbs { .. }
-        | SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Polyline(_)
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    })
+    use cadmpeg_ir::geometry::scaling::ParameterUnit;
+    if let SolvedCurveGeometry::Transformed(placed) = geometry {
+        let _depth = ctx.enter_nested("creo curve parameter scale nesting")?;
+        return curve_parameter_scale(ctx, placed.basis(), length_scale_mm);
+    }
+    Ok(ParameterUnit::of_solved_curve(geometry)
+        .filter(|unit| *unit == ParameterUnit::Length)
+        .map(|_| length_scale_mm))
 }
 
 pub(in crate::decode) fn surface_parameter_scales(

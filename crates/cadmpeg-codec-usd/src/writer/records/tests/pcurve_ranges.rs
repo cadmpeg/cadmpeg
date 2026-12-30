@@ -216,3 +216,99 @@ fn pcurve_nurbs_rejects_negative_weights() {
     };
     assert!(pcurve_nurbs(&negative, Some([0.0, 1.0])).is_none());
 }
+
+#[test]
+fn offset_pcurve_refuses_edge_range_outside_basis_domain() {
+    let offset = PcurveGeometry::Offset(
+        cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.25, Box::new(spline()))
+            .expect("offset pcurve"),
+    );
+    let use_ = use_over(None);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: offset,
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Forward, Some([0.0, 4.0])),
+        UseRange::OutsideDomain
+    );
+}
+
+#[test]
+fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::ids::{EdgeId, LoopId, SurfaceId, VertexId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{Coedge, EdgeCarrier, EdgeEnds};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let surface_id: SurfaceId = face.surface.clone();
+    let loop_id: LoopId = face.loops.stated().next().expect("loop").clone();
+    let edge_id: EdgeId = ir.geometry.edges[0].id.clone();
+    let v0: VertexId = ir.geometry.vertices[0].id.clone();
+    let v1: VertexId = ir.geometry.vertices[1].id.clone();
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == surface_id)
+        .expect("surface");
+    surface.geometry = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let shifted_pcurve = Pcurve {
+        id: PcurveId::mint("test:model:pcurve#shifted").expect("id"),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point2::new(50.0, 50.0), Point2::new(60.0, 50.0)],
+                None,
+                false,
+            )
+            .expect("spline"),
+        },
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    let pcurve_id = shifted_pcurve.id.clone();
+    ir.geometry.pcurves.push(shifted_pcurve);
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+    edge.ends = Some(EdgeEnds::new(v0, v1));
+    let coedge = Coedge {
+        pcurves: vec![PcurveUse::new(pcurve_id.clone())],
+        ..Coedge::new(
+            cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#shifted").expect("id"),
+            loop_id,
+            edge_id,
+            Sense::Forward,
+        )
+    };
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let exporter = super::super::Exporter::new(&index);
+    let curve = pcurve_nurbs(
+        &index
+            .pcurves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            .unwrap()
+            .geometry,
+        None,
+    )
+    .unwrap();
+    let pcurve = index
+        .pcurves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .unwrap();
+    assert!(!exporter.pcurve_meets_ends(&surface_id, &coedge, pcurve, &curve));
+}

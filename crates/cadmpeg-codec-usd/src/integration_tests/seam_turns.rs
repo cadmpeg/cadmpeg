@@ -65,15 +65,7 @@ impl IrBuilder {
     }
 
     fn vertex(&mut self, key: &str, p: Point3) {
-        self.ir.geometry.points.push(Point::new(
-            id(PointId::mint, key),
-            FinitePoint3::new(p).unwrap(),
-            None,
-        ));
-        self.ir
-            .geometry
-            .vertices
-            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
+        cadmpeg_test_support::model::push_vertex(&mut self.ir, key, p);
     }
 
     fn surface(&mut self, key: &str, geometry: SolvedSurfaceGeometry) {
@@ -91,20 +83,7 @@ impl IrBuilder {
         start: &str,
         end: &str,
     ) {
-        self.ir.geometry.curves.push(Curve::new(
-            id(CurveId::mint, key),
-            CurveGeometry::Solved(curve),
-        ));
-        self.ir.geometry.edges.push(Edge {
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, start),
-                id(VertexId::mint, end),
-            )),
-            ..Edge::new(
-                id(EdgeId::mint, key),
-                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
-            )
-        });
+        cadmpeg_test_support::model::push_edge(&mut self.ir, key, curve, range, [start, end]);
     }
 
     fn line_pcurve(&mut self, key: &str, from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
@@ -149,7 +128,7 @@ impl IrBuilder {
                 ..Coedge::new(
                     id(CoedgeId::mint, ckey),
                     id(LoopId::mint, &loop_key),
-                    id(EdgeId::mint, edge),
+                    EdgeId::mint(format!("test:model:edge#{edge}")).unwrap(),
                     id(CoedgeId::mint, next),
                     csense,
                 )

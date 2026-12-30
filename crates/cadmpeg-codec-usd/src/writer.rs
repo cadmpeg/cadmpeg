@@ -773,7 +773,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
         }
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
-            .flat_map(|definition| definition.bodies.iter().cloned())
+            .flat_map(|definition| {
+                definition.bodies.iter().cloned().chain(
+                    definition
+                        .instance_bodies
+                        .iter()
+                        .flat_map(|instance| instance.bodies.iter().cloned()),
+                )
+            })
             .collect();
         let mut placers: BTreeMap<&ProductDefinitionId, Vec<&ProductDefinitionId>> =
             BTreeMap::new();
@@ -1370,15 +1377,53 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         (effective, expand, path)
     }
 
-    fn definition_bodies(&self, definition: &ProductDefinition) -> Vec<&'ir Body> {
-        definition
-            .bodies
+    fn root_definition(&self) -> Option<&'ir ProductDefinition> {
+        self.ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+    }
+
+    fn effective_bodies(
+        &self,
+        definition: &ProductDefinition,
+        path: &[&Occurrence],
+    ) -> Vec<&'ir Body> {
+        let bodies = self
+            .root_definition()
+            .and_then(|root| {
+                cadmpeg_ir::products::instance_bodies(root, path, |id| {
+                    self.definitions.get(id).copied()
+                })
+            })
+            .unwrap_or(definition.bodies.as_slice());
+        bodies
             .iter()
             .filter_map(|id| {
                 self.index
                     .bodies(id.as_str(), cadmpeg_ir::index::StandardIndex)
             })
             .collect()
+    }
+
+    fn has_instance_bodies_on(&self, path: &[&Occurrence]) -> bool {
+        let Some((_, above)) = path.split_last() else {
+            return false;
+        };
+        let owners = std::iter::once(self.root_definition()).chain(
+            above
+                .iter()
+                .map(|occurrence| self.definitions.get(&occurrence.prototype).copied()),
+        );
+        owners.enumerate().any(|(depth, owner)| {
+            owner.is_some_and(|owner| {
+                owner.instance_bodies.iter().any(|instance| {
+                    let ids = path[depth..].iter().map(|occurrence| &occurrence.id);
+                    instance.occurrence.past(ids).is_some()
+                })
+            })
+        })
     }
 
     fn queue_occurrence(
@@ -1393,10 +1438,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             return;
         };
         let (_, expand, path) = Self::effective(occurrence, ancestors);
+        let expand = expand || self.has_instance_bodies_on(&path);
         if !expand && self.shared.contains_key(&definition.id) {
             return;
         }
-        let bodies = self.definition_bodies(definition);
+        let bodies = self.effective_bodies(definition, &path);
         let meshes = self.definition_meshes(&occurrence.prototype);
         let children: Vec<&'ir Occurrence> = self
             .owned_occurrences(definition)
@@ -1432,7 +1478,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let definition = self.definitions.get(id).copied()?;
         let mut prototype = Prototype {
             source_name: definition.source_name.as_deref(),
-            bodies: self.definition_bodies(definition),
+            bodies: self.effective_bodies(definition, &[]),
             occurrences: self.owned_occurrences(definition),
             meshes: self.definition_meshes(id),
             sole: false,
@@ -1517,6 +1563,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) -> bool {
         let root = root.map(|(name, _)| name);
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
+        let expand = expand || self.has_instance_bodies_on(&path);
         let definition = self.definitions.get(&occurrence.prototype).copied();
         if self.presence.absence(&path).is_some() {
             effective.to_mut().suppressed = Some(true);
@@ -1667,7 +1714,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
         let bodies = definition
             .filter(|_| !shared)
-            .map(|d| self.definition_bodies(d))
+            .map(|d| self.effective_bodies(d, &path))
             .unwrap_or_default();
         let meshes: Vec<&'ir Tessellation> = if shared {
             Vec::new()
@@ -1833,7 +1880,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.collapsed_child(
                         occurrence,
                         definition,
-                        &self.definition_bodies(definition),
+                        &self.effective_bodies(definition, &[]),
                         &self.definition_meshes(&definition.id),
                         self.placed_binding(occurrence, expand).is_some(),
                     )

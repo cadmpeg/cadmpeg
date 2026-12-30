@@ -189,11 +189,21 @@ pub(crate) fn read(
         integers(prim, "faceVertexCounts", issues).ok_or_else(|| issues.cause_since(since))?;
     let indices =
         integers(prim, "faceVertexIndices", issues).ok_or_else(|| issues.cause_since(since))?;
-    let holes: BTreeSet<usize> = integers(prim, "holeIndices", issues)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(index)
+    let raw_holes = integers(prim, "holeIndices", issues).unwrap_or_default();
+    let holes: BTreeSet<usize> = raw_holes
+        .iter()
+        .filter_map(|value| index(*value).filter(|face| *face < counts.len()))
         .collect();
+    if raw_holes
+        .iter()
+        .any(|value| index(*value).is_none_or(|face| face >= counts.len()))
+    {
+        issues.malformed(
+            prim,
+            "holeIndices",
+            "a hole index names no face of the mesh",
+        );
+    }
     let mut unread_tokens = Vec::new();
     let left_handed = choice(
         prim,
@@ -218,13 +228,10 @@ pub(crate) fn read(
     let mut face_triangles: Vec<Vec<u32>> = Vec::new();
     for (face, count) in counts.iter().enumerate() {
         face_triangles.push(Vec::new());
-        let Some(count) = index(*count) else {
-            if let Some(next) = rejected_faces.checked_add(1) {
-                rejected_faces = next;
-            }
-            continue;
-        };
-        let Some(end) = start.checked_add(count).filter(|end| *end <= indices.len()) else {
+        let Some(end) = index(*count)
+            .and_then(|count| start.checked_add(count))
+            .filter(|end| *end <= indices.len())
+        else {
             if let Some(next) = counts
                 .len()
                 .checked_sub(face)

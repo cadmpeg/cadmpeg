@@ -1519,14 +1519,25 @@ impl Builder<'_, '_, '_, '_> {
                         package,
                         name: member,
                         ..
-                    } => Asset::embed(
-                        self.ctx,
-                        "retain USD texture image",
-                        asset.clone(),
-                        name,
-                        media_type,
-                        package.snapshot.open(self.ctx, &member)?.window(),
-                    )?,
+                    } => match package.snapshot.open(self.ctx, &member) {
+                        Ok(view) => Asset::embed(
+                            self.ctx,
+                            "retain USD texture image",
+                            asset.clone(),
+                            name,
+                            media_type,
+                            view.window(),
+                        )?,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) => {
+                            self.tallies.given_up.push(GivenUpRecord::new(
+                                identity.clone(),
+                                Cause::Unreadable,
+                                error.to_string(),
+                            ));
+                            None
+                        }
+                    },
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| Asset {
                             name: name.and_then(NonBlankString::new),
@@ -1536,6 +1547,7 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 };
                 let Some(stated) = stated else {
+                    self.assets.remove(&identity);
                     self.tallies.materials.insert(surface.material.clone());
                     continue;
                 };

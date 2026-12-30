@@ -34,7 +34,7 @@ fn id<T: TryFrom<String>>(kind: &str, key: &str) -> T
 where
     T::Error: std::fmt::Debug,
 {
-    T::try_from(format!("test:band:{kind}#{key}")).expect("identity grammar")
+    T::try_from(format!("test:model:{kind}#{key}")).expect("identity grammar")
 }
 
 #[derive(Clone, Copy)]
@@ -118,28 +118,11 @@ fn edge(
     range: [f64; 2],
     ends: (&str, &str),
 ) {
-    ir.geometry
-        .curves
-        .push(Curve::new(id("curve", key), CurveGeometry::Solved(curve)));
-    ir.geometry.edges.push(Edge {
-        ends: Some(EdgeEnds::new(id("vertex", ends.0), id("vertex", ends.1))),
-        ..Edge::new(
-            id("edge", key),
-            EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
-                .expect("a bounded edge"),
-        )
-    });
+    cadmpeg_test_support::model::push_edge(ir, key, curve, range, [ends.0, ends.1]);
 }
 
 fn vertex(ir: &mut CadIr, key: &str, at: Point3) {
-    ir.geometry.points.push(Point::new(
-        id::<PointId>("point", key),
-        FinitePoint3::new(at).expect("a finite vertex"),
-        None,
-    ));
-    ir.geometry
-        .vertices
-        .push(Vertex::new(id("vertex", key), id("point", key)));
+    cadmpeg_test_support::model::push_vertex(ir, key, at);
 }
 
 fn line(from: Point3, to: Point3) -> (SolvedCurveGeometry, [f64; 2]) {
@@ -295,7 +278,7 @@ fn assert_round_trip(label: &str, ir: &CadIr) {
 
 const OPEN_LOOP: &str = "does not close in the parameters of its surface";
 
-const KEPT_OUT: &str = "test:band:face#band is not written, with the records only it uses: ";
+const KEPT_OUT: &str = "test:model:face#band is not written, with the records only it uses: ";
 
 fn assert_kept_out(label: &str, ir: &CadIr, reason: &str) {
     let (_, losses) = written(ir);
@@ -357,7 +340,7 @@ fn a_face_with_a_chord_keeps_its_loss() {
     assert_kept_out(
         "chord",
         &face(Support::CYLINDER, Sense::Forward, &[loop_]),
-        &format!("{KEPT_OUT}edge test:band:edge#outer.right: "),
+        &format!("{KEPT_OUT}edge test:model:edge#outer.right: "),
     );
 }
 
@@ -417,7 +400,7 @@ fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("test:band:vertex#apex")),
+            .any(|loss| loss.contains("test:model:vertex#apex")),
         "{losses:#?}"
     );
 }
@@ -890,7 +873,7 @@ fn a_nurbs_edge_off_the_cylinder_keeps_its_loss() {
     assert_kept_out(
         "edge off the cylinder",
         &half_cylinder_under_a_cut(1.01),
-        &format!("{KEPT_OUT}edge test:band:edge#high: the projected pcurve misses its edge by "),
+        &format!("{KEPT_OUT}edge test:model:edge#high: the projected pcurve misses its edge by "),
     );
 }
 
@@ -1137,7 +1120,7 @@ fn a_taken_patch_pcurve_identity_keeps_the_face_out() {
         "taken identity",
         &ir,
         &format!(
-            "{KEPT_OUT}edge test:band:edge#high: the identity test:band:pcurve#high.analytic of its patch pcurve is taken"
+            "{KEPT_OUT}edge test:model:edge#high: the identity test:model:pcurve#high.analytic of its patch pcurve is taken"
         ),
     );
 }
@@ -1163,7 +1146,7 @@ fn a_nurbs_chord_through_the_axis_keeps_the_face_out() {
         "chord through the axis",
         &cylinder_under(PI, chord, [0.0, PI], [top(0.0), top(PI)]),
         &format!(
-            "{KEPT_OUT}edge test:band:edge#high: the edge has a piece that keeps a control polygon about or through the axis"
+            "{KEPT_OUT}edge test:model:edge#high: the edge has a piece that keeps a control polygon about or through the axis"
         ),
     );
 }
@@ -1389,8 +1372,8 @@ fn assert_written_with_loss(label: &str, ir: &CadIr, code: RhinoLossCode, fragme
 
 fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
     let added = format!(
-        "is written with the seam edge test:band:edge#band.seam, the generator line between \
-         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
+        "is written with the seam edge test:model:edge#band.seam, the generator line between \
+         its ring vertices test:model:vertex#{first} and test:model:vertex#{second}"
     );
     assert_written_with_loss(label, ir, RhinoLossCode::WriterSeamEdgeAdded, &[&added]);
 }
@@ -1500,7 +1483,7 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
         assert_unseamed(
             &format!("taken {label}"),
             &ir,
-            &format!("{KEPT_OUT}the loop of coedge test:band:coedge#low {OPEN_LOOP}"),
+            &format!("{KEPT_OUT}the loop of coedge test:model:coedge#low {OPEN_LOOP}"),
         );
     }
 }

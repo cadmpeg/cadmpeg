@@ -268,11 +268,13 @@ fn curve_nurbs(
 }
 
 pub(crate) fn reversed<const N: usize>(curve: &NurbsCurveRecord<N>) -> NurbsCurveRecord<N> {
+    let (points, weights, knots) =
+        super::nurbs::reverse_spline(&curve.points, &curve.weights, &curve.knots);
     NurbsCurveRecord {
         order: curve.order,
-        points: curve.points.iter().rev().copied().collect(),
-        weights: curve.weights.iter().rev().copied().collect(),
-        knots: reflected_knots(&curve.knots, knot_ends(&curve.knots)),
+        points,
+        weights,
+        knots,
         form: curve.form,
     }
 }
@@ -2486,8 +2488,7 @@ fn on_collapsed_side(
             };
             match (surface.points.get(at), surface.weights.get(at)) {
                 (Some(point), Some(weight)) if *weight > 0.0 => {
-                    let gap = sub(*point, vertex);
-                    dot(gap, gap).sqrt() <= reach
+                    super::stays_near([*point], vertex, reach)
                 }
                 _ => false,
             }

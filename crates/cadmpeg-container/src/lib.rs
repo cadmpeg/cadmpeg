@@ -23,7 +23,10 @@ pub mod scan;
 
 pub use archive::evidence::PackageEvidence;
 pub use archive::local::cp437_to_latin1;
-pub use archive::write::member_options;
+pub use archive::write::{
+    member_options, push_central_header, push_end_of_central_directory, push_local_header,
+    RawZipMember,
+};
 pub use archive::{
     ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression, ZipSpanRole,
 };

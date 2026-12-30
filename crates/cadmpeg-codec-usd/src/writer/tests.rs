@@ -1525,3 +1525,91 @@ fn trim_loops_rejects_multi_pcurve_coedge() {
         "multi-pcurve coedge must not silently drop its second segment"
     );
 }
+
+#[test]
+fn instance_bodies_replace_shared_prototype_bodies_in_usd_output() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{
+        InstanceBodies, Occurrence, OccurrencePath, PathStep, ProductDefinition, StepRef, Storage,
+    };
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let base_body = ir.geometry.bodies[0].id.clone();
+    let mut alt_body = ir.geometry.bodies[0].clone();
+    let alt_id = cadmpeg_ir::ids::BodyId::try_from("test:model:body#alt".to_owned()).unwrap();
+    alt_body.id = alt_id.clone();
+    alt_body.name = Some("AltCube".to_owned());
+    ir.geometry.bodies.push(alt_body);
+
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let plain_id = OccurrenceId::try_from("test:model:occurrence#plain".to_owned()).unwrap();
+    let cut_id = OccurrenceId::try_from("test:model:occurrence#cut".to_owned()).unwrap();
+
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![base_body];
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![plain_id.clone(), cut_id.clone()];
+    root.instance_bodies.push(InstanceBodies {
+        bodies: vec![alt_id],
+        ..InstanceBodies::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            cut_id.clone(),
+        ))]))
+    });
+    let mut plain = Occurrence::new(plain_id, part_id.clone(), None);
+    plain.name = Some("Plain".to_owned());
+    let mut cut = Occurrence::new(cut_id, part_id, None);
+    cut.name = Some("Cut".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![plain, cut];
+
+    let (text, _) = encode(&ir);
+    assert!(
+        text.contains("def Xform \"Cut\"") && text.contains("AltCube"),
+        "expected instance_bodies replacement AltCube under Cut:\n{text}"
+    );
+}
+
+#[test]
+fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let base_body = ir.geometry.bodies[0].id.clone();
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let occ_id = OccurrenceId::try_from("test:model:occurrence#mirrored".to_owned()).unwrap();
+
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![base_body];
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+    let mirror = Transform::try_from_affine_rows([
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("mirror transform");
+    let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
+    occ.name = Some("Mirrored".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+
+    let back = crate::test_support::round_trip(&ir, "usda-1.0");
+    let transform = back
+        .model
+        .occurrences
+        .iter()
+        .find_map(|o| o.transform)
+        .expect("mirrored transform preserved");
+    let rows = transform.affine_rows();
+    assert!((rows[0][0] + 1.0).abs() < 1e-6, "rows={rows:?}");
+    assert!((rows[1][1] - 1.0).abs() < 1e-6, "rows={rows:?}");
+    assert!((rows[2][2] - 1.0).abs() < 1e-6, "rows={rows:?}");
+}

@@ -8103,8 +8103,6 @@ fn advance_by_periods(
     parameter: FiniteReal,
     mut evaluated: PcurveEvaluation,
 ) -> Option<PcurveEvaluation> {
-    use crate::geometry::pcurve::PcurveNurbsPoles;
-
     let Ok(point) = evaluated.point else {
         return Some(evaluated);
     };

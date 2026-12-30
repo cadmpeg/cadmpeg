@@ -15,7 +15,7 @@ pub struct PcurveEvaluatorLanes {
 impl PcurveEvaluatorLanes {
     /// Copy positions and rational weights.
     pub fn new(poles: &PcurveNurbsPoles<FinitePoint2>) -> Self {
-        let points = poles.points().map(FinitePoint2::get).collect();
+        let points = poles.points().into_iter().map(FinitePoint2::get).collect();
         let weights = poles.weights();
         Self { points, weights }
     }
