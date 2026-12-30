@@ -132,7 +132,7 @@ fn set_active_configuration_exchanges_occurrence_membership() {
     stored.delta.members = BTreeMap::from([(occurrence.clone(), Some(child.clone()))]);
     document.design.evaluations.push(evaluation(
         8,
-        Evaluated::State(after(1)),
+        Evaluated::State(after(3)),
         Some(configuration(2)),
         Some(stored),
     ));

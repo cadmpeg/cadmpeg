@@ -142,7 +142,7 @@ impl RedrawnPcurves {
             }
         }
         let mut removed_uses = self.removed_uses;
-        removed_uses.sort_by(|a, b| b.1.cmp(&a.1));
+        removed_uses.sort_by_key(|entry| std::cmp::Reverse(entry.1));
         for (owner, index, from) in removed_uses {
             match owner {
                 ReboundOwner::Coedge(id) => {
@@ -345,6 +345,13 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
     }
 }
 
+struct ChartGroup<'a> {
+    chart: &'a RecordChart,
+    stated: Vec<[f64; 2]>,
+    edge_range: Option<FiniteVector<2>>,
+    sites: Vec<(ReboundOwner, usize)>,
+}
+
 /// The parameter-space curves of `ir` on the surfaces that `as_solved_form`
 /// selects with their construction, redrawn in the parameters of the solved
 /// forms of the surfaces. A curve on an offset, a replica, or a subset that is
@@ -458,12 +465,6 @@ pub fn redrawn_pcurves(
                 }),
         )
     });
-    struct ChartGroup<'a> {
-        chart: &'a RecordChart,
-        stated: Vec<[f64; 2]>,
-        edge_range: Option<FiniteVector<2>>,
-        sites: Vec<(ReboundOwner, usize)>,
-    }
     let mut uses: HashMap<&PcurveId, Vec<ChartGroup<'_>>> = HashMap::new();
     for (use_, chart, edge_range, owner, index) in on_edges.flatten().chain(at_vertices.flatten()) {
         let stated = use_.parameter_range.map(DirectedParameterRange::endpoints);

@@ -1836,25 +1836,12 @@ impl CadIr {
                 (!kept.is_empty()).then(|| (entry.occurrence.clone(), kept))
             })
             .collect();
-        let members = self
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| {
-                definition
-                    .occurrences
-                    .iter()
-                    .map(|occurrence| (occurrence.clone(), definition.id.clone()))
-            })
-            .collect();
         Ok(Extent {
             records,
             local_to_global,
             state: State {
                 names,
                 owners,
-                members,
                 instance_bodies,
                 poses: current.poses.clone(),
                 ..State::default()

@@ -429,6 +429,20 @@ impl CadIr {
             .iter()
             .map(|(body, owner)| (body.clone(), Some(owner.clone())))
             .collect();
+        let members = {
+            let spanned = self.spanned_definitions(scope);
+            self.model
+                .product_definitions
+                .iter()
+                .filter(|definition| spanned.contains(definition.id.as_str()))
+                .flat_map(|definition| {
+                    definition
+                        .occurrences
+                        .iter()
+                        .map(|occurrence| (occurrence.clone(), Some(definition.id.clone())))
+                })
+                .collect()
+        };
         let written = Evaluation {
             configuration: Some(outgoing.clone()),
             content: Some(StateContent {
@@ -441,12 +455,7 @@ impl CadIr {
                         .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
                         .collect(),
                     owners,
-                    members: exchange
-                        .outgoing
-                        .members
-                        .iter()
-                        .map(|(occurrence, owner)| (occurrence.clone(), Some(owner.clone())))
-                        .collect(),
+                    members,
                     instance_bodies: exchange
                         .outgoing
                         .instance_bodies
