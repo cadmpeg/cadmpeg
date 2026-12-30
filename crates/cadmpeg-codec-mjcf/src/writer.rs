@@ -28,9 +28,6 @@ use crate::loss::MjcfLossCode;
 /// A limit that no coordinate reaches: a range has two bounds.
 const UNREACHED: f64 = 1e9;
 
-/// The least range of a joint. A range without a length is no range.
-const LEAST_RANGE: f64 = 1e-6;
-
 /// The least count of vertices of a mesh.
 const LEAST_VERTICES: usize = 4;
 
@@ -283,10 +280,7 @@ fn joint(freedom: &Freedom, indent: &str, out: &mut String) {
         if freedom.at != 0.0 {
             put!(out, " ref=\"{}\"", freedom.at);
         }
-        if freedom.limits != [None; 2] {
-            let [least, most] = freedom.limits;
-            let least = least.unwrap_or(-UNREACHED);
-            let most = most.unwrap_or(UNREACHED).max(least + LEAST_RANGE);
+        if let Some([least, most]) = freedom.range(UNREACHED) {
             put!(out, " range=\"{least} {most}\"");
         }
     }

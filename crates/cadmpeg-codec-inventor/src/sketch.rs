@@ -2976,6 +2976,11 @@ impl SketchPlaces<Planar> for Members<'_> {
         let member = self.0.iter().find(|member| &member.id == entity)?;
         member.class()
     }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        let member = self.0.iter().find(|member| &member.id == entity)?;
+        member.curve.planar.as_ref().map(PlanarCurve::is_bounded)
+    }
 }
 
 fn circular_center(entity: &read::ReadEntity) -> Option<Point2> {

@@ -83,7 +83,7 @@ fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placem
 }
 
 fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
-    match geometry {
+    match geometry.unplaced() {
         SolvedCurveGeometry::Line(_) => CurveKind::Line,
         SolvedCurveGeometry::Circle(_) => CurveKind::Circle,
         SolvedCurveGeometry::Ellipse(_) => CurveKind::Ellipse,
@@ -93,8 +93,9 @@ fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
         SolvedCurveGeometry::Composite { .. } => CurveKind::Composite,
         SolvedCurveGeometry::Nurbs(_) => CurveKind::Nurbs,
         SolvedCurveGeometry::Polyline(_) => CurveKind::Polyline,
-        SolvedCurveGeometry::Transformed(placed) => solved_kind(placed.basis()),
-        SolvedCurveGeometry::Unknown { .. } => CurveKind::Unknown,
+        SolvedCurveGeometry::Transformed(_) | SolvedCurveGeometry::Unknown { .. } => {
+            CurveKind::Unknown
+        }
     }
 }
 

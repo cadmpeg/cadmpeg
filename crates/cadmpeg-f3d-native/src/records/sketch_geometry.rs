@@ -1976,9 +1976,9 @@ impl SketchCurveGeometry {
         .ok_or("line endpoint displacement overflows")?;
         let displacement_raw = displacement.get();
         let source_displacement = FiniteVector3::new(Vector3::new(
-            displacement_raw.x / 10.0,
-            displacement_raw.y / 10.0,
-            displacement_raw.z / 10.0,
+            displacement_raw.x / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
+            displacement_raw.y / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
+            displacement_raw.z / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or("line source-unit displacement overflows")?;
         let canonical = UnitVector3::normalized(source_displacement.get())

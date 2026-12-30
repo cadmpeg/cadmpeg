@@ -11,22 +11,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::graph::keyed_cycles;
 
 use super::body::{self, RunKind};
-use super::{error, Site};
+use super::{error, missing_record, Site};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
-    SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
+    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
+    SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout, SketchPlane,
+    SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
+use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
-use super::super::sketch_shape::{stated_shape, EntityShape, Shape, Shaped};
+use super::super::sketch_shape::{stated_bounded, stated_shape, EntityShape, Shape, Shaped};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
 /// The ids and curves of one sketch space.
@@ -40,6 +41,8 @@ trait Space: Shaped + Sized {
     fn off_plane(curve: &Self::Curve) -> bool;
     /// Whether the curve is an ellipse whose second radius exceeds its first.
     fn minor_exceeds_major(curve: &Self::Curve) -> bool;
+    /// Whether the entity counts as a curve operand (ignoring `construction`).
+    fn is_curve(entity: &SketchEntity<Self>) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
     fn entity_by_id<'a>(index: &DesignRecords<'a>, id: &str) -> Option<&'a SketchEntity<Self>>;
     fn constraints<'a>(index: &DesignRecords<'a>) -> &'a [SketchConstraint<Self>];
@@ -70,6 +73,12 @@ impl Space for Planar {
             curve,
             PlanarCurve::Ellipse { radii: [major, minor], .. } if minor.get() > major.get()
         )
+    }
+
+    fn is_curve(entity: &SketchEntity<Self>) -> bool {
+        let mut arranged = ArrangedEntity::from(entity);
+        arranged.construction = false;
+        arranged.role() == EntityRole::Curve
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -107,6 +116,15 @@ impl Space for Spatial {
 
     fn minor_exceeds_major(_: &SpatialCurve) -> bool {
         false
+    }
+
+    fn is_curve(entity: &SketchEntity<Self>) -> bool {
+        stated_shape(&entity.definition).is_none_or(|shape| shape.entity_class().suits_curve())
+            && !matches!(
+                &entity.definition,
+                EntityDefinition::Defined { form, .. }
+                    if matches!(form.as_ref(), EntityForm::Text(_) | EntityForm::BlockInstance(_))
+            )
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -148,6 +166,10 @@ impl<'a, S: Space> Entities<'a, S> {
         stated_shape(&self.by_id.get(id)?.definition)
     }
 
+    fn bounded(&self, id: &str) -> Option<bool> {
+        stated_bounded(&self.by_id.get(id)?.definition)
+    }
+
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
         match &self.by_id.get(id)?.definition {
             EntityDefinition::Defined { form, .. } => Some(form),
@@ -162,11 +184,7 @@ impl<'a, S: Space> Entities<'a, S> {
     }
 
     fn curve(&self, id: &str) -> bool {
-        self.shape(id) != Some(Shape::Point)
-            && !matches!(
-                self.form(id),
-                Some(EntityForm::Text(_) | EntityForm::BlockInstance(_))
-            )
+        self.by_id.get(id).is_none_or(|entity| S::is_curve(entity))
     }
 
     fn refuses(&self, id: &str, test: impl Fn(Shape) -> bool) -> bool {
@@ -352,9 +370,10 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         );
     for (sketch, owner, named, block) in owners {
         let Some(feature) = index.features.get(owner) else {
-            error(
+            missing_record(
                 findings,
                 sketch,
+                owner,
                 cadmpeg_ir::rule!(
                     "design.sketch-owner-no-feature-design",
                     "the sketch's owner {owner} is no feature of the design"
@@ -425,9 +444,10 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             index.spatial_sketches.get(own).map(|s| s.owner.as_str())
         };
         if owner != Some(feature.id.as_str()) {
-            error(
+            missing_record(
                 findings,
                 feature.id.as_str(),
+                own,
                 cadmpeg_ir::rule!(
                     "design.feature-sketch-operation-names-no-sketch",
                     "the feature's sketch operation names {own}, which is no sketch it owns"
@@ -713,9 +733,10 @@ fn check_sketch_space<S: Space>(
             ),
         );
     } else {
-        error(
+        missing_record(
             findings,
             record,
+            sketch,
             cadmpeg_ir::rule!(
                 "design.record-names-sketch-no-sketch",
                 "the record names sketch {sketch}, which is no {} sketch",
@@ -769,7 +790,7 @@ fn check_role<S: Space>(
     let form = entities.form(of);
     match role {
         DefiningRole::Start | DefiningRole::End => {
-            if target.is_some_and(|shape| !shape.bounded()) {
+            if entities.bounded(of) == Some(false) {
                 refuse(cadmpeg_ir::rule!(
                     "design.targets-no-bounded-curve",
                     "{role:?} targets {of}, which is no bounded curve"
@@ -963,6 +984,14 @@ impl<S: Space> Operands<'_, '_, S> {
         }
     }
 
+    fn bounded(&self, operand: &Operand<S>) -> Option<bool> {
+        match operand {
+            Operand::Entity(entity) => self.entities.bounded(S::entity(entity)),
+            Operand::Frame(_) => Some(false),
+            Operand::Model(_) => None,
+        }
+    }
+
     fn refuse(&self, findings: &mut Vec<Finding>, message: Ruled<'_>) {
         error(findings, self.id, message);
     }
@@ -985,7 +1014,7 @@ impl<S: Space> Operands<'_, '_, S> {
 }
 
 fn line(shape: Shape) -> bool {
-    matches!(shape, Shape::Line | Shape::InfiniteLine)
+    shape.entity_class().suits_line()
 }
 
 fn check_constraint<S: Space>(
@@ -1061,7 +1090,7 @@ fn check_relation<S: Space>(
                 ops.operand(operand, findings);
                 if ops
                     .shape(operand)
-                    .is_some_and(|shape| !shape.circular() && !matches!(shape, Shape::Ellipse(_)))
+                    .is_some_and(|shape| !shape.entity_class().suits_concentric())
                 {
                     ops.refuse(
                         findings,
@@ -1153,7 +1182,12 @@ fn check_relation<S: Space>(
         SketchRelation::Midpoint { point, of } => {
             ops.entity(point, findings);
             ops.operand(of, findings);
-            if !ops.point(point) || ops.shape(of).is_some_and(|shape| !shape.bounded()) {
+            if !ops.point(point)
+                || ops
+                    .shape(of)
+                    .zip(ops.bounded(of))
+                    .is_some_and(|(shape, bounded)| !shape.entity_class().suits_midpoint(bounded))
+            {
                 ops.refuse(
                     findings,
                     cadmpeg_ir::rule!(
@@ -1218,9 +1252,12 @@ fn check_relation<S: Space>(
                 }
                 AngleOperands::Sweep(arc) => {
                     ops.entity(arc, findings);
-                    if ops.entities.refuses(S::entity(arc), |shape| {
-                        matches!(shape, Shape::Arc | Shape::Ellipse(true))
-                    }) {
+                    if ops
+                        .entities
+                        .shape(S::entity(arc))
+                        .zip(ops.entities.bounded(S::entity(arc)))
+                        .is_some_and(|(shape, bounded)| !shape.entity_class().suits_sweep(bounded))
+                    {
                         ops.refuse(
                             findings,
                             cadmpeg_ir::rule!(
@@ -1248,16 +1285,8 @@ fn check_relation<S: Space>(
         }
         SketchRelation::Radial { of, measure, .. } => {
             ops.entity(of, findings);
-            let ellipse = matches!(
-                measure,
-                RadialMeasure::MajorRadius | RadialMeasure::MinorRadius
-            );
             let refused = ops.entities.refuses(S::entity(of), |shape| {
-                if ellipse {
-                    matches!(shape, Shape::Ellipse(_))
-                } else {
-                    shape.circular() || matches!(shape, Shape::Ellipse(_))
-                }
+                shape.entity_class().suits_radial(*measure)
             });
             if refused {
                 ops.refuse(
@@ -1754,9 +1783,7 @@ fn names_region_curve(
         .sketch_entities
         .get(boundary.entity.as_str())
         .is_some_and(|entity| {
-            &entity.sketch == sketch
-                && entity.construction != Some(true)
-                && stated_shape(&entity.definition) != Some(Shape::Point)
+            &entity.sketch == sketch && ArrangedEntity::from(*entity).role() == EntityRole::Curve
         })
 }
 

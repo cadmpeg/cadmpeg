@@ -103,20 +103,16 @@ consumer cannot mistake for the placement declared by the source.
 **Question.** What does a vertex position state for a vertex off its edge's
 carrier?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:193-315` measures
-each edge vertex against its circular carrier. When the miss exceeds the
-document accuracy, the decoder derives the arc parameter range from the
-carrier's closed form, transfers the vertex as authored, sets the edge
-tolerance to `tolerance + worst` (line 300), and reports
-`geometry.edge-vertex-off-carrier`. Which value is authoritative, and whether
-the loosened tolerance counts as an edge-tolerance source, stays open.
+**Known.** The vertex position and the edge carrier disagree by more than the
+document accuracy. `step.md` gives the rule by which the decoder keeps the
+vertex position, takes the parameter interval from the carrier, and gives the
+edge a computed `tolerance` with `derived` exactness. Which of the two values
+the source system holds as authoritative stays open.
 
-**Need.** The transferred vertex and the transferred range disagree past the
-document accuracy, with the loss note as the record of that fact. A consumer that
-holds the edge to the loosened tolerance cannot separate a source-stated
-tolerance from a decoder-widened one. The answer either admits the
-decoder-widened tolerance as an edge-tolerance source with a queryable mark,
-or refuses the disagreeing edge.
+**Need.** Exports of one solid whose edge vertex lies off its analytic carrier
+by more than the document accuracy, with the vertex position and the carrier
+that the source system measures before the export. The comparison shows which
+of the two values moved.
 
 ## 3. Containers and other encodings
 

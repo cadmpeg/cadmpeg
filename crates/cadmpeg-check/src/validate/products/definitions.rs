@@ -245,10 +245,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for body in &listed.bodies {
         if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                body.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-body-definition",
                     "representation `{name}` names {}, which is no body of the definition",
@@ -264,10 +265,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
         if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                occurrence.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-occurrence-definition",
                     "representation `{name}` names {}, which is no occurrence of the definition",
@@ -292,11 +294,11 @@ fn check_listed(
             None => records.members_unstated(),
         };
         if !exists || !in_scope {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
-                cadmpeg_ir::rule!(
+                feature, cadmpeg_ir::rule!(
                     "products.representation-names-no-feature-definition-scope",
                     "representation `{name}` names {feature}, which is no feature of the definition's scope"
                 ),
