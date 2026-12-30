@@ -131,3 +131,322 @@ fn decode_binds_the_override_appearance_over_a_different_assignment_and_charges_
         .count();
     assert_eq!(charged, 1);
 }
+
+#[test]
+fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
+    use cadmpeg_ir::appearance::Appearance;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::topology::Color;
+
+    let id = cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#metal").unwrap();
+    let appearance = Appearance {
+        name: Some("Steel".to_owned()),
+        asset_guid: Some("11111111-2222-3333-4444-555555555555".to_owned()),
+        visual_guid: Some("11111111-2222-3333-4444-555555555555".to_owned()),
+        schema: Some("PrismMetalSchema".to_owned()),
+        base_color: Color::new(0.5, 0.5, 0.5, 1.0),
+        properties: [(
+            cadmpeg_core::text::NonBlankString::new("surface_roughness".to_owned()).unwrap(),
+            FiniteReal::new(0.25).unwrap(),
+        )]
+        .into_iter()
+        .collect(),
+        ..Appearance::new(id)
+    };
+    let paged = crate::materials::encode_protein(&appearance).expect("encode metal protein");
+    let frames = cadmpeg_protein::framing::record_frames(&paged).expect("frame protein");
+    let decoded = crate::materials::decode_fixed_record(frames[0].bytes())
+        .expect("decode fixed record")
+        .expect("metal record decoded");
+    assert_eq!(
+        decoded.properties.get("surface_roughness").map(|v| v.get()),
+        Some(0.25)
+    );
+}
+
+#[test]
+fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
+    use crate::design::decode::body::{BodyBinding, BodyMapPair};
+    use crate::materials::{
+        decode_body_appearance_overrides, BodyAppearances, ScannedDesignBulkStream,
+    };
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::references::DesignVisualToken;
+
+    let first_body = body("1");
+    let visual_late =
+        DesignVisualToken::try_from("zzzzzzzz-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let visual_early =
+        DesignVisualToken::try_from("aaaaaaaa-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let stream_name = "f3d:Asset%2FDesign%2FBulkStream.dat".to_owned();
+    let map_entry = BodyBinding {
+        asm_key: 10,
+        asm_key_offset: 0,
+        entity_suffix: 7,
+        pair: BodyMapPair::Standard,
+    };
+    let design_binding: DesignBodyBinding =
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
+            "id": format!("{stream_name}:body-binding#0"),
+            "asm_body_key": 10,
+            "asm_body_key_offset": 0,
+            "entity_suffix": 7,
+            "entity_suffix_offset": 0,
+            "body": first_body.as_str(),
+        }))
+        .expect("design body binding");
+    let stream = ScannedDesignBulkStream {
+        stream: stream_name.clone(),
+        body_map: vec![map_entry],
+        presentations: Vec::new(),
+        names_without_material: Vec::new(),
+        body_appearances: BodyAppearances {
+            set: vec![
+                (7, visual_late.clone()),
+                (7, visual_early.clone()),
+                (7, visual_late.clone()),
+            ],
+            ..BodyAppearances::default()
+        },
+        occurrence_appearances: Default::default(),
+    };
+    let body_maps = vec![crate::materials::index_body_map(&stream.body_map)];
+    let body_bindings = vec![design_binding];
+    let body_index = crate::materials::index_body_bindings(&body_bindings);
+    let overrides =
+        decode_body_appearance_overrides(&[stream], &body_maps, &body_index).expect("overrides");
+    let tokens: Vec<&str> = overrides.iter().map(|o| o.visual_guid.as_str()).collect();
+    assert_eq!(tokens, [visual_late.as_str(), visual_early.as_str()]);
+}
+
+#[test]
+fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
+    use crate::design::decode::body::{BodyBinding, BodyMapPair};
+    use crate::design::decode::presentation::{
+        BodyPresentation, BodyPresentationMaterial, BodyPresentationOwner,
+    };
+    use crate::materials::{
+        index_body_bindings, index_body_map, resolve_body_physical_materials,
+        ScannedDesignBulkStream,
+    };
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::references::DesignVisualToken;
+    use cadmpeg_protein::physics::DecodedPhysicalMaterial;
+    use std::collections::BTreeMap;
+
+    let first_body = body("1");
+    let stream_name = "f3d:Asset%2FDesign%2FBulkStream.dat".to_owned();
+    let map_entry = BodyBinding {
+        asm_key: 10,
+        asm_key_offset: 0,
+        entity_suffix: 7,
+        pair: BodyMapPair::Standard,
+    };
+    let design_binding: DesignBodyBinding =
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
+            "id": format!("{stream_name}:body-binding#0"),
+            "asm_body_key": 10,
+            "asm_body_key_offset": 0,
+            "entity_suffix": 7,
+            "entity_suffix_offset": 0,
+            "body": first_body.as_str(),
+        }))
+        .expect("design body binding");
+    let make_pres = |offset: usize, guid: &str, token: &str| BodyPresentation {
+        entity_suffix: 7,
+        byte_offset: offset,
+        owner: BodyPresentationOwner::Named { name: "B".into() },
+        browser_node: None,
+        material: Some(BodyPresentationMaterial {
+            visual_guid: DesignVisualToken::try_from(
+                "11111111-1111-1111-1111-111111111111".to_owned(),
+            )
+            .unwrap(),
+            physical_token: token.to_owned(),
+            physical_guid: Some(guid.to_owned()),
+            rgba: None,
+        }),
+    };
+    let stream = ScannedDesignBulkStream {
+        stream: stream_name,
+        body_map: vec![map_entry],
+        presentations: vec![
+            make_pres(100, "aaaaaaaa-0000-0000-0000-000000000001", "Steel"),
+            make_pres(200, "bbbbbbbb-0000-0000-0000-000000000002", "Aluminum"),
+        ],
+        names_without_material: Vec::new(),
+        body_appearances: Default::default(),
+        occurrence_appearances: Default::default(),
+    };
+    let phys_defs = BTreeMap::from([
+        (
+            "aaaaaaaa-0000-0000-0000-000000000001".to_owned(),
+            DecodedPhysicalMaterial {
+                guid: "aaaaaaaa-0000-0000-0000-000000000001".to_owned(),
+                token: "Steel".to_owned(),
+                name: Some("Steel".to_owned()),
+                density: None,
+            },
+        ),
+        (
+            "bbbbbbbb-0000-0000-0000-000000000002".to_owned(),
+            DecodedPhysicalMaterial {
+                guid: "bbbbbbbb-0000-0000-0000-000000000002".to_owned(),
+                token: "Aluminum".to_owned(),
+                name: Some("Aluminum".to_owned()),
+                density: None,
+            },
+        ),
+    ]);
+    let body_maps = vec![index_body_map(&stream.body_map)];
+    let body_bindings = vec![design_binding];
+    let body_index = index_body_bindings(&body_bindings);
+    let mut losses = Vec::new();
+    let (_, mass) = resolve_body_physical_materials(
+        &[stream],
+        &body_maps,
+        &body_index,
+        &phys_defs,
+        &mut losses,
+    )
+    .expect("resolve physical materials");
+    assert_eq!(mass.len(), 1);
+    assert!(losses
+        .iter()
+        .any(|l| l.code == crate::loss::F3dLossCode::BodyPhysicalMaterialConflict.kind()));
+}
+
+#[test]
+fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
+    use cadmpeg_f3d_native::records::act::ActEntity;
+    let first: ActEntity =
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
+            "id": "f3d:Asset%2FACT1%2FBulkStream.dat:act-entity#1",
+            "record_index": 1,
+            "entity_id": "0_7",
+            "channel_record_index_offset": 0,
+            "channel_entity_id_offset": 0,
+            "channel_class_tag": "100",
+            "channels": {"Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"},
+            "channel_class_tail": "00"
+        }))
+        .expect("first act entity");
+    let mut losses = Vec::new();
+    let channels = crate::materials::named_act_channels(
+        format_args!("f3d:test:binding#7"),
+        Some(None),
+        &mut losses,
+    )
+    .expect("ambiguous channels");
+    assert!(channels.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::ActEntityAmbiguous.kind()
+    );
+    let _ = first;
+}
+
+#[test]
+fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
+    use crate::metastream::{MetaStream, PrimaryRecordFrame, SegmentTypeData};
+    use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
+    use cadmpeg_f3d_native::records::presentation::{
+        BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+    };
+
+    let guid = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
+    let mut bytes = Vec::new();
+    // Frame 1: real BROWSER_NODE_TYPE_GUID record with entity_suffix = 42.
+    let f1_start = bytes.len();
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(b"001");
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend(lp_utf16_bytes(guid).unwrap());
+    bytes.extend([0, 1, 1]);
+    bytes.extend_from_slice(&42_u64.to_le_bytes());
+    let f1_end = bytes.len();
+    // Frame 2: non-browser-node record holding same GUID with conflicting entity_suffix = 99.
+    let f2_start = bytes.len();
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(b"002");
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend(lp_utf16_bytes(guid).unwrap());
+    bytes.extend([0, 1, 1]);
+    bytes.extend_from_slice(&99_u64.to_le_bytes());
+    let f2_end = bytes.len();
+
+    let meta = MetaStream {
+        types: vec![SegmentTypeData {
+            type_guid: BROWSER_NODE_TYPE_GUID.to_owned(),
+            base_type_guid: Some(BROWSER_NODE_BASE_TYPE_GUID.to_owned()),
+            module: "Fusion".to_owned(),
+            version: BROWSER_NODE_TYPE_VERSION,
+            entities: [(0, 1_u64)].into_iter().collect(),
+            ..SegmentTypeData::default()
+        }],
+        ..MetaStream::default()
+    };
+    let frames = vec![
+        PrimaryRecordFrame {
+            entity_id: 1,
+            start: f1_start,
+            member_end: f1_end,
+            end: f1_end,
+        },
+        PrimaryRecordFrame {
+            entity_id: 2,
+            start: f2_start,
+            member_end: f2_end,
+            end: f2_end,
+        },
+    ];
+    let nodes =
+        crate::design::decode::presentation::typed_browser_node_entities(&bytes, &meta, &frames);
+    assert_eq!(nodes.get(guid), Some(&42));
+}
+
+#[test]
+fn decode_protein_without_schema_catalog_gives_up_unknown_record() {
+    use cadmpeg_test_support::bytes::push_lp;
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
+
+    let mut logical = cadmpeg_protein::RECORD_MARKER.to_vec();
+    push_lp(&mut logical, "UnknownSchema");
+    push_lp(&mut logical, "11111111-2222-3333-4444-555555555555");
+    push_lp(&mut logical, "Mystery");
+    push_lp(&mut logical, "NO_LIB");
+    let paged = cadmpeg_protein::framing::page_logical(&logical).expect("page unknown record");
+
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut inner = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    inner
+        .start_file("AssetData/InstanceProperties.bin", stored)
+        .unwrap();
+    inner.write_all(&paged).unwrap();
+    let protein_zip = inner.finish().unwrap().into_inner();
+
+    let mut outer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut outer, stored);
+    outer
+        .start_file("FusionAssetName[Active]/Material.protein", stored)
+        .unwrap();
+    outer.write_all(&protein_zip).unwrap();
+    let f3d = outer.finish().unwrap().into_inner();
+
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).expect("decode assets");
+        assert!(
+            assets
+                .given_up
+                .iter()
+                .any(|part| part.part().kind() == "protein-record"),
+            "expected protein-record GivenUpPart, got {:?}",
+            assets.given_up
+        );
+    });
+}

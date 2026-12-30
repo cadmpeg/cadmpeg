@@ -261,6 +261,40 @@ macro_rules! arena_counts {
     };
 }
 
+fn charge_counts(
+    ctx: &DecodeContext<'_>,
+    arenas: [usize; 12],
+    surfaces: usize,
+    curves: usize,
+    attributes: usize,
+) -> Result<(), CodecError> {
+    let total = arenas
+        .into_iter()
+        .chain([surfaces, curves, attributes])
+        .try_fold(0_u64, |total, count| {
+            total
+                .checked_add(u64_from_index(count))
+                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+        })?;
+    ctx.charge_entities(total, "admit ASM entities")
+}
+
+/// Charges the 12 topology/carrier arenas, 2 procedural lists, and `attributes`
+/// of `topology` against `ctx`.
+pub fn charge_topology(
+    ctx: &DecodeContext<'_>,
+    topology: &Topology,
+    attributes: usize,
+) -> Result<(), CodecError> {
+    charge_counts(
+        ctx,
+        arena_counts!(topology),
+        topology.procedural_surfaces.len(),
+        topology.procedural_curves.len(),
+        attributes,
+    )
+}
+
 /// Localizes subset curves, charges entity counts, and attaches procedural
 /// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
 pub fn finalize_state_topology(
@@ -340,15 +374,7 @@ fn transfer_prepared(
         ),
     };
     super::subsets::localize_subsets(dst_curves, dst_edges, dst_coedges, &curves)?;
-    let total = arenas
-        .into_iter()
-        .chain([surfaces.len(), curves.len(), attributes])
-        .try_fold(0_u64, |total, count| {
-            total
-                .checked_add(u64_from_index(count))
-                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-        })?;
-    ctx.charge_entities(total, "admit ASM entities")?;
+    charge_counts(ctx, arenas, surfaces.len(), curves.len(), attributes)?;
     if let Some(brep) = from {
         move_arena(&mut geometry.bodies, &mut brep.bodies);
         move_arena(&mut geometry.regions, &mut brep.regions);

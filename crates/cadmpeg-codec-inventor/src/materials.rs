@@ -36,7 +36,7 @@ pub(crate) fn project_catalog(
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
     let mut conflicts = Vec::new();
     for instance in instances {
-        for material in physical_materials(&instance.records, definitions) {
+        for material in physical_materials(&instance.records, definitions).materials {
             let guid = material.guid.clone();
             if insert_physical_material_def(&mut phys_defs, material).is_err() {
                 conflicts.push(guid);

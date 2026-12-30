@@ -383,6 +383,43 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
     Ok(found)
 }
 
+/// Index browser-node GUIDs (lowercased) to body entity suffixes strictly from
+/// typed `BROWSER_NODE_TYPE_GUID` primary frames in `meta`.
+/// GUIDs mapping to conflicting entity suffixes are excluded.
+pub(crate) fn typed_browser_node_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    frames: &[crate::metastream::PrimaryRecordFrame],
+) -> cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64> {
+    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut ambiguous = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    let versions = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
+    for frame in frames {
+        if !matches!(versions.get(&frame.entity_id), Some(Some(_))) {
+            continue;
+        }
+        let Some(record) = bytes.get(frame.start..frame.end) else {
+            continue;
+        };
+        if View::u32_le_at(record, 7).map(u64::from) != Some(frame.entity_id) {
+            continue;
+        }
+        let Some(payload) = parse_browser_node_payload(record) else {
+            continue;
+        };
+        let key = payload.guid.to_ascii_lowercase();
+        if let Some(previous) = entities.get(&key) {
+            if *previous != payload.entity_suffix {
+                ambiguous.insert(key);
+            }
+        } else {
+            entities.insert(key, payload.entity_suffix);
+        }
+    }
+    entities.retain(|guid, _| !ambiguous.contains(guid));
+    entities
+}
+
 pub(super) fn browser_node_suffixes(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,

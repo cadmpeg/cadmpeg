@@ -250,7 +250,7 @@ pub(crate) struct HiddenBinding {
 impl HiddenBinding {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let note = |records: &NamedRecords, code: F3dLossCode, message: &str| {
-            (!records.is_empty()).then(|| code.note_records(records, message))
+            code.note_records_if_any(records, message)
         };
         [
             note(

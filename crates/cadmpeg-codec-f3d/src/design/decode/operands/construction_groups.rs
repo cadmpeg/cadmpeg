@@ -423,8 +423,13 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Some(search_start) = start.checked_add(1_usize) else {
         return NotAGroup;
     };
-    let end = next_indexed_record_offset_with_index(bytes, search_start, header.record_index)
-        .unwrap_or(bytes.len());
+    let end = match offsets {
+        Some(cell) => cell
+            .get_or_init(|| IndexedRecordOffsets::build(bytes))
+            .first_at_or_after(search_start, header.record_index),
+        None => next_indexed_record_offset_with_index(bytes, search_start, header.record_index),
+    }
+    .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
         return NotAGroup;
     };
@@ -1156,12 +1161,10 @@ pub(crate) fn decode_construction_operand_identities(
 pub(crate) fn untyped_tracking_path_loss(
     groups: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!groups.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records(
-            groups,
-            "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
-        )
-    })
+    crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records_if_any(
+        groups,
+        "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
+    )
 }
 
 pub(crate) fn bind_lost_edge_groups(

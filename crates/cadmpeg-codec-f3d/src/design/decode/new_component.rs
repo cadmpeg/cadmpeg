@@ -219,12 +219,10 @@ pub(crate) fn decode(
         let ([(group_tag, group_type)], [(step_tag, _)], [(carrier_tag, _)]) =
             (groups.as_slice(), steps.as_slice(), carriers.as_slice())
         else {
-            for row in meta.types.iter().filter(|row| row.is_type(GROUP_TYPE)) {
-                for entity in row.entities.values() {
-                    assumed
-                        .unregistered
-                        .push(&format!("record {entity} of {}", entry.name));
-                }
+            for entity in meta.entities_for_guid(GROUP_TYPE) {
+                assumed
+                    .unregistered
+                    .push(&format!("record {entity} of {}", entry.name));
             }
             continue;
         };

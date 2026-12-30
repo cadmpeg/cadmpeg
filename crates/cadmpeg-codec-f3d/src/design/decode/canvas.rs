@@ -5,7 +5,7 @@
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
-use crate::metastream::next_indexed_record_offset_with_index;
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -32,7 +32,10 @@ pub(crate) fn decode_canvas_images(
         scan,
         scopes,
         &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
-        |bytes, stream, scope| Ok(parse_canvas_image(bytes, stream, scope)),
+        |bytes, stream, scope| {
+            let offsets = scan.design_record_offsets(stream)?;
+            Ok(parse_canvas_image(bytes, offsets, stream, scope))
+        },
         |image| image.id.as_str(),
     )
 }
@@ -69,12 +72,13 @@ pub(crate) fn project_canvas_images(
 
 fn parse_canvas_image(
     bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
 ) -> Option<DesignCanvasImage> {
     let mut matches = DesignCanvasGeometryLayout::ALL
         .into_iter()
-        .filter_map(|layout| parse_canvas_layout(bytes, stream, scope, layout));
+        .filter_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout));
     let image = matches.next();
     if matches.next().is_none() {
         image
@@ -122,6 +126,7 @@ fn canvas_reference(
 
 fn parse_canvas_layout(
     bytes: &[u8],
+    record_offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
     layout: DesignCanvasGeometryLayout,
@@ -130,7 +135,7 @@ fn parse_canvas_layout(
     let scope_at = usize::try_from(scope.byte_offset()).ok()?;
     let geometry_reference_at = empty_prologue_end(bytes, scope_at)?;
     let geometry_record_index = marked_reference(bytes, geometry_reference_at)?;
-    let geometry_at = next_indexed_record_offset_with_index(bytes, 0, geometry_record_index)?;
+    let geometry_at = record_offsets.first_at_or_after(0, geometry_record_index)?;
     let (geometry_class_tag, after_geometry_tag) =
         lp_ascii_filtered_view(bytes, geometry_at, 0..=2000, u8::is_ascii_graphic)?;
     let geometry_prologue = DesignCanvasPrologue::from_layout(
@@ -143,11 +148,8 @@ fn parse_canvas_layout(
         return None;
     }
 
-    let paired_at = next_indexed_record_offset_with_index(
-        bytes,
-        geometry_at.checked_add(11)?,
-        geometry_record_index,
-    )?;
+    let paired_at =
+        record_offsets.first_at_or_after(geometry_at.checked_add(11)?, geometry_record_index)?;
     let (paired_geometry_class_tag, after_paired_tag) =
         lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
     let paired_component_at = paired_at.checked_add(19)?;

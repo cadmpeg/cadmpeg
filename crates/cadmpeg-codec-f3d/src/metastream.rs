@@ -56,6 +56,24 @@ pub(crate) fn indexed_header_tag(
 /// The ordinal of the only row of `rows` that registers each entity, and `None`
 /// for an entity that two rows register. A repeat in one row is one
 /// registration.
+/// The `(type_guid, module)` of a sketch curve base row in a Design metastream.
+pub(crate) const SKETCH_CURVE_BASE_TYPE: (&str, &str) =
+    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+
+/// The version of the sole type row matching `(guid, module)`.
+pub(crate) fn sole_type_version<'a>(
+    rows: impl Iterator<Item = (&'a str, &'a str, u32)>,
+    (guid, module): (&str, &str),
+) -> Option<u32> {
+    let mut matched = rows
+        .filter(|&(row_module, row_guid, _)| {
+            row_module == module && row_guid.eq_ignore_ascii_case(guid)
+        })
+        .map(|(_, _, version)| version);
+    let version = matched.next()?;
+    matched.next().is_none().then_some(version)
+}
+
 pub(crate) fn sole_rows<'a>(
     rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
 ) -> FastMap<u64, Option<usize>> {
@@ -146,6 +164,14 @@ impl MetaStream {
     /// The only type row of each entity ([`sole_rows`]).
     pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
         sole_rows(self.types.iter().enumerate())
+    }
+
+    /// Entity IDs registered by any type row whose GUID matches `guid`.
+    pub(crate) fn entities_for_guid<'a>(&'a self, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.types
+            .iter()
+            .filter(move |row| row.is_type(guid))
+            .flat_map(|row| row.entities.values().copied())
     }
 
     /// The version of each entity that a row of type `guid` registers, and

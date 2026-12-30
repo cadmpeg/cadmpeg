@@ -149,75 +149,65 @@ impl SolvedResults {
         traces: &EdgeTraces,
         budget: &WorkBudget,
     ) -> ResultPick {
-        self.search_edge(references, edges, boundaries, traces, budget)
-            .unwrap_or(ResultPick::Open)
-    }
-
-    fn search_edge(
-        &self,
-        references: &[Vec<i64>],
-        edges: &[Vec<i64>],
-        boundaries: &BoundaryEdges,
-        traces: &EdgeTraces,
-        budget: &WorkBudget,
-    ) -> Result<ResultPick, BudgetExhausted> {
-        let named = references
-            .iter()
-            .filter(|faces| !faces.is_empty())
-            .map(|faces| faces.iter().copied().collect::<FastSet<_>>())
-            .collect::<Vec<_>>();
-        if self.curves.len() != 1 || named.len() < 2 {
-            return Ok(ResultPick::NoMatch);
-        }
-        let named_edges = edges
-            .iter()
-            .filter(|edges| !edges.is_empty())
-            .map(|edges| edges.iter().copied().collect::<FastSet<_>>())
-            .collect::<Vec<_>>();
-        let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
-        for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
-            let Some(edges) = boundaries.get(face) else {
-                return Ok(ResultPick::Open);
-            };
-            for edge in edges {
-                spend(budget)?;
-                faces_of.entry(*edge).or_default().push(face);
+        budgeted(|| {
+            let named = references
+                .iter()
+                .filter(|faces| !faces.is_empty())
+                .map(|faces| faces.iter().copied().collect::<FastSet<_>>())
+                .collect::<Vec<_>>();
+            if self.curves.len() != 1 || named.len() < 2 {
+                return Ok(ResultPick::NoMatch);
             }
-        }
-        let mut found = None;
-        for (edge, faces) in faces_of.iter().filter(|(_, faces)| faces.len() >= 2) {
-            let mut admitted = true;
-            for reference in &named {
-                let mut bounds = false;
-                for face in faces {
+            let named_edges = edges
+                .iter()
+                .filter(|edges| !edges.is_empty())
+                .map(|edges| edges.iter().copied().collect::<FastSet<_>>())
+                .collect::<Vec<_>>();
+            let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
+            for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
+                let Some(edges) = boundaries.get(face) else {
+                    return Ok(ResultPick::Open);
+                };
+                for edge in edges {
                     spend(budget)?;
-                    bounds |= reference.contains(face);
+                    faces_of.entry(*edge).or_default().push(face);
                 }
-                admitted &= bounds;
             }
-            for reference in &named_edges {
-                spend(budget)?;
-                admitted &= reference.contains(edge);
+            let mut found = None;
+            for (edge, faces) in faces_of.iter().filter(|(_, faces)| faces.len() >= 2) {
+                let mut admitted = true;
+                for reference in &named {
+                    let mut bounds = false;
+                    for face in faces {
+                        spend(budget)?;
+                        bounds |= reference.contains(face);
+                    }
+                    admitted &= bounds;
+                }
+                for reference in &named_edges {
+                    spend(budget)?;
+                    admitted &= reference.contains(edge);
+                }
+                if !admitted {
+                    continue;
+                }
+                let fit = match self.project(traces, *edge) {
+                    Some(edge) => match self.fits(&edge, budget)?.first() {
+                        Some((_, fit)) => *fit,
+                        None => Fit::No,
+                    },
+                    None => Fit::Unsettled,
+                };
+                if fit == Fit::No {
+                    continue;
+                }
+                if found.is_some() {
+                    return Ok(ResultPick::Open);
+                }
+                found = Some((*edge, fit));
             }
-            if !admitted {
-                continue;
-            }
-            let fit = match self.project(traces, *edge) {
-                Some(edge) => match self.fits(&edge, budget)?.first() {
-                    Some((_, fit)) => *fit,
-                    None => Fit::No,
-                },
-                None => Fit::Unsettled,
-            };
-            if fit == Fit::No {
-                continue;
-            }
-            if found.is_some() {
-                return Ok(ResultPick::Open);
-            }
-            found = Some((*edge, fit));
-        }
-        Ok(settled(found))
+            Ok(settled(found))
+        })
     }
 
     /// The face that gives the results. The first `own` of `references` are
@@ -229,34 +219,25 @@ impl SolvedResults {
         traces: &EdgeTraces,
         budget: &WorkBudget,
     ) -> ResultPick {
-        self.search_face((references, own), boundaries, traces, budget)
-            .unwrap_or(ResultPick::Open)
-    }
-
-    fn search_face(
-        &self,
-        (references, own): (&[Vec<i64>], usize),
-        boundaries: &BoundaryEdges,
-        traces: &EdgeTraces,
-        budget: &WorkBudget,
-    ) -> Result<ResultPick, BudgetExhausted> {
-        if self.curves.len() < 2 {
-            return Ok(ResultPick::NoMatch);
-        }
-        let faces = |references: &[Vec<i64>]| references.iter().flatten().copied().collect();
-        let own: BTreeSet<i64> = faces(references.get(..own).unwrap_or(references));
-        let first = self.search_named(&own, boundaries, traces, budget)?;
-        if first == ResultPick::Open {
-            return Ok(first);
-        }
-        let mut others: BTreeSet<i64> = faces(references);
-        others.retain(|face| !own.contains(face));
-        let other = self.search_named(&others, boundaries, traces, budget);
-        match (first, other) {
-            (ResultPick::One(_), Ok(ResultPick::NoMatch)) => Ok(first),
-            (ResultPick::One(face), _) => Ok(ResultPick::OfFirstOperand(face)),
-            (_, other) => other,
-        }
+        budgeted(|| {
+            if self.curves.len() < 2 {
+                return Ok(ResultPick::NoMatch);
+            }
+            let faces = |references: &[Vec<i64>]| references.iter().flatten().copied().collect();
+            let own: BTreeSet<i64> = faces(references.get(..own).unwrap_or(references));
+            let first = self.search_named(&own, boundaries, traces, budget)?;
+            if first == ResultPick::Open {
+                return Ok(first);
+            }
+            let mut others: BTreeSet<i64> = faces(references);
+            others.retain(|face| !own.contains(face));
+            let other = self.search_named(&others, boundaries, traces, budget);
+            match (first, other) {
+                (ResultPick::One(_), Ok(ResultPick::NoMatch)) => Ok(first),
+                (ResultPick::One(face), _) => Ok(ResultPick::OfFirstOperand(face)),
+                (_, other) => other,
+            }
+        })
     }
 
     fn search_named(
@@ -543,6 +524,10 @@ fn length(vector: [f64; 2]) -> f64 {
 fn direction(first: Point2, second: Point2) -> Option<[f64; 2]> {
     let length = distance(first, second);
     (length > 0.0).then(|| [(second.u - first.u) / length, (second.v - first.v) / length])
+}
+
+fn budgeted(run: impl FnOnce() -> Result<ResultPick, BudgetExhausted>) -> ResultPick {
+    run().unwrap_or(ResultPick::Open)
 }
 
 fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {

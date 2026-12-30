@@ -1123,16 +1123,24 @@ impl<T: Clone> PagedRowArena<T> {
         }
     }
 
+    fn remove_by(
+        &mut self,
+        key: RowOrderKey,
+        slot_of: impl FnOnce(&T) -> Option<i64>,
+    ) -> Option<Arc<T>> {
+        let removed = self.rows.remove(key)?;
+        if let Some(slot) = slot_of(&removed) {
+            self.remove_slot_key(slot, key);
+        }
+        Some(removed)
+    }
+
     pub(crate) fn remove_with_slot(
         &mut self,
         key: RowOrderKey,
         slot: Option<i64>,
     ) -> Option<Arc<T>> {
-        let removed = self.rows.remove(key)?;
-        if let Some(slot) = slot {
-            self.remove_slot_key(slot, key);
-        }
-        Some(removed)
+        self.remove_by(key, |_| slot)
     }
 
     fn add_slot_key(&mut self, slot: i64, key: RowOrderKey) {
@@ -1258,11 +1266,9 @@ impl<T: ArenaRecord + Clone> PagedRowArena<T> {
     }
 
     pub(crate) fn remove_record(&mut self, key: RowOrderKey) -> Option<Arc<T>> {
-        let removed = self.rows.remove(key)?;
-        if let Some(slot) = crate::history::body_closures::stable_ref(removed.record_identity()) {
-            self.remove_slot_key(slot, key);
-        }
-        Some(removed)
+        self.remove_by(key, |removed| {
+            crate::history::body_closures::stable_ref(removed.record_identity())
+        })
     }
 
     pub(crate) fn from_dense(slice: &[T]) -> Self {
@@ -1583,15 +1589,10 @@ pub(crate) struct PersistentOrderedBodies {
 }
 
 impl PersistentOrderedBodies {
-    pub(crate) fn from_arena(arena: &PagedRowArena<cadmpeg_ir::topology::Body>) -> Self {
-        let vec: Vec<BodyId> = arena.values().map(|body| body.id.clone()).collect();
-        Self {
-            bodies: Arc::from(vec),
-        }
-    }
-
-    pub(crate) fn from_slice(bodies: &[cadmpeg_ir::topology::Body]) -> Self {
-        let vec: Vec<BodyId> = bodies.iter().map(|body| body.id.clone()).collect();
+    pub(crate) fn from_bodies<'a>(
+        bodies: impl IntoIterator<Item = &'a cadmpeg_ir::topology::Body>,
+    ) -> Self {
+        let vec: Vec<BodyId> = bodies.into_iter().map(|body| body.id.clone()).collect();
         Self {
             bodies: Arc::from(vec),
         }
@@ -1643,7 +1644,7 @@ impl RowSnapshot {
         projected_ends: usize,
         helix_axes_assumed: usize,
     ) -> Self {
-        let bodies = PersistentOrderedBodies::from_arena(&arenas.bodies);
+        let bodies = PersistentOrderedBodies::from_bodies(arenas.bodies.values().map(Arc::as_ref));
         let logical_entity_count = arenas.entity_count();
         Self {
             arenas,
@@ -1660,7 +1661,7 @@ impl RowSnapshot {
 
     pub(crate) fn from_state_records(records: &StateRecords) -> Self {
         let arenas = PagedArcIrArenas::from_topology(&records.records);
-        let bodies = PersistentOrderedBodies::from_slice(&records.records.bodies);
+        let bodies = PersistentOrderedBodies::from_bodies(&records.records.bodies);
         let logical_entity_count = records.records.entity_count();
         Self {
             arenas,

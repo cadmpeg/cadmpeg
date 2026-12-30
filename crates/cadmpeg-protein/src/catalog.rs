@@ -15,9 +15,32 @@ use crate::{take_lp_utf8, RECORD_MARKER};
 
 type CatalogMap = HashMap<(String, String), Option<String>>;
 
-fn merge_map(target: &mut CatalogMap, source: CatalogMap) {
+fn insert_tracked(
+    target: &mut CatalogMap,
+    key: (String, String),
+    value: Option<String>,
+    field: &str,
+    conflicts: &mut Vec<String>,
+) {
+    let before = target.get(&key).and_then(Option::as_deref);
+    let differs = matches!((before, value.as_deref()), (Some(prev), Some(next)) if prev != next);
+    let conflict_key = differs.then(|| (key.0.clone(), key.1.clone()));
+    insert_consistent_option(target, key, value);
+    if let Some((asset_id, schema)) = conflict_key {
+        conflicts.push(format!(
+            "Protein definition catalog entries for ({asset_id}, {schema}) have conflicting {field} values"
+        ));
+    }
+}
+
+fn merge_map(
+    target: &mut CatalogMap,
+    source: CatalogMap,
+    field: &str,
+    conflicts: &mut Vec<String>,
+) {
     for (key, value) in source {
-        insert_consistent_option(target, key, value);
+        insert_tracked(target, key, value, field, conflicts);
     }
 }
 
@@ -37,13 +60,26 @@ fn non_empty_trimmed(text: &str) -> Option<String> {
 pub struct DefinitionCatalog {
     categories: CatalogMap,
     descriptions: CatalogMap,
+    /// Conflicts observed while aggregating category or description entries.
+    pub conflicts: Vec<String>,
 }
 
 impl DefinitionCatalog {
     /// Merges entries from `other`, collapsing any conflicting values to `None`.
     pub fn merge(&mut self, other: Self) {
-        merge_map(&mut self.categories, other.categories);
-        merge_map(&mut self.descriptions, other.descriptions);
+        self.conflicts.extend(other.conflicts);
+        merge_map(
+            &mut self.categories,
+            other.categories,
+            "category",
+            &mut self.conflicts,
+        );
+        merge_map(
+            &mut self.descriptions,
+            other.descriptions,
+            "description",
+            &mut self.conflicts,
+        );
     }
 
     /// Returns the unambiguous category stated for `(asset_id, schema)`.
@@ -103,11 +139,19 @@ pub fn decode_definition_catalog(frames: &[RecordFrame]) -> Result<DefinitionCat
     for frame in frames {
         let (entry, description) = decode_definition_entry(frame.bytes())?;
         let key = (entry.asset_id, entry.schema);
-        insert_consistent_option(&mut catalog.categories, key.clone(), entry.category);
-        insert_consistent_option(
+        insert_tracked(
+            &mut catalog.categories,
+            key.clone(),
+            entry.category,
+            "category",
+            &mut catalog.conflicts,
+        );
+        insert_tracked(
             &mut catalog.descriptions,
             key,
             non_empty_trimmed(&description),
+            "description",
+            &mut catalog.conflicts,
         );
     }
     Ok(catalog)
@@ -273,6 +317,8 @@ mod tests {
             "Metal/Stainless",
         ));
         assert_eq!(catalog.category("Prism-256", "PrismMetalSchema"), None);
+        assert_eq!(catalog.conflicts.len(), 1);
+        assert!(catalog.conflicts[0].contains("category"));
 
         catalog.merge(catalog_of("GenericSchema", "Prism-256", "Metal/Steel"));
         assert_eq!(catalog.categories.len(), 2);

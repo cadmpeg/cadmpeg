@@ -4090,7 +4090,7 @@ const CONIC_REFERENCE_SLOTS: usize = 5;
 /// Largest difference of the shape ratio that the weights of a conic give from
 /// its stored shape ratio.
 const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
-const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+use crate::metastream::SKETCH_CURVE_BASE_TYPE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
@@ -4848,11 +4848,12 @@ struct SketchCurveMembers {
 const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.module == SKETCH_CURVE_BASE_TYPE.1 && row.is_type(SKETCH_CURVE_BASE_TYPE.0)
-    });
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::metastream::sole_type_version(
+        meta.types
+            .iter()
+            .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+        SKETCH_CURVE_BASE_TYPE,
+    )
 }
 
 struct CurveMembersHead {

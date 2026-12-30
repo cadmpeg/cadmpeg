@@ -396,74 +396,18 @@ impl F3dIncrementalDecoder {
             && self.unapplied.is_empty()
             && pending_delta_slots == Some(planned_slots)
         {
-            #[cfg(test)]
-            let forced_fail = forced_unit_failure();
-            #[cfg(not(test))]
-            let forced_fail = false;
-
-            let Some(mut snapshot) = self.snapshot.take() else {
+            let Some(snapshot) = self.snapshot.take() else {
                 return HotUnitOutcome::IncompleteTable;
             };
-            let Some(asm) = snapshot.asm.as_mut() else {
-                self.snapshot = Some(snapshot);
-                return HotUnitOutcome::IncompleteTable;
-            };
-            let slots = planned_slots.to_vec();
-            let input = AsmStepInput {
-                changes: delta_changes.to_vec(),
-                bulletin_duplicates: Vec::new(),
-                bytes: source.bytes,
-                header: Some(source.header),
-                token_table: source.carriers.table(),
-                shared: None,
-                stream: source.stream,
-                subtype_defs_mutated: false,
-                force_whole_decode: None,
-            };
-            let before = asm.checkpoint();
-            let applied = if forced_fail {
-                Err(AsmStepError::Codec(CodecError::malformed(
-                    "a test fails this unit decode",
-                )))
-            } else {
-                asm.apply_step(ctx, &input, workers.max(1))
-            };
-            return match applied {
-                Ok(out) => match check_added_links(&out) {
-                    Ok(()) => {
-                        if snapshot.sketch_regions.apply_step(&out).is_err() {
-                            return HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(
-                                "the sketch regions of the engine's rows lost count".to_owned(),
-                            ));
-                        }
-                        self.snapshot = Some(snapshot);
-                        HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
-                    }
-                    Err(error) => {
-                        asm.rewind(&before);
-                        self.snapshot = Some(snapshot);
-                        self.unapplied = slots;
-                        HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
-                    }
-                },
-                Err(AsmStepError::Admission(_)) => {
-                    self.snapshot = Some(snapshot);
-                    self.unapplied = slots;
-                    HotUnitOutcome::IncompleteTable
-                }
-                Err(AsmStepError::Codec(_)) => {
-                    self.snapshot = Some(snapshot);
-                    self.unapplied.clone_from(&slots);
-                    HotUnitOutcome::Result(UnitDecodeResult::RetryAsStatePurpose(
-                        RewindCheckpoint {
-                            to: Rewind::Engine {
-                                engine: Box::new(before),
-                                unapplied: slots,
-                            },
-                        },
-                    ))
-                }
-            };
+            return self.apply_step_on_snapshot(
+                ctx,
+                snapshot,
+                delta_changes.to_vec(),
+                planned_slots.to_vec(),
+                false,
+                source,
+                workers,
+            );
         }
         let versions = rev_tree.to_slot_versions();
         self.decode_unit_from_versions(
@@ -476,14 +420,17 @@ impl F3dIncrementalDecoder {
         )
     }
 
-    /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
-    /// (or all active slots on initial step / refill) from `archive`.
-    pub(super) fn decode_unit_from_versions(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal step runner sharing fast path and version refill"
+    )]
+    fn apply_step_on_snapshot(
         &mut self,
         ctx: &DecodeContext<'_>,
-        versions: &SlotVersions,
-        delta_slots: Option<&[i64]>,
-        archive: StateArchive<'_>,
+        mut snapshot: F3dEngineSnapshot,
+        changes: Vec<cadmpeg_asm::brep::incremental::SlotChange<'_>>,
+        slots: Vec<i64>,
+        refill: bool,
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> HotUnitOutcome {
@@ -491,30 +438,6 @@ impl F3dIncrementalDecoder {
         let forced_fail = forced_unit_failure();
         #[cfg(not(test))]
         let forced_fail = false;
-
-        let (mut snapshot, slots, refill) = match (self.snapshot.take(), delta_slots) {
-            (Some(snapshot), Some(delta)) => {
-                let mut changed = std::mem::take(&mut self.unapplied);
-                changed.extend_from_slice(delta);
-                changed.sort_unstable();
-                changed.dedup();
-                (snapshot, changed, false)
-            }
-            _ => {
-                self.unapplied.clear();
-                (
-                    F3dEngineSnapshot::new(self.scope.clone(), self.tolerances),
-                    Vec::new(),
-                    true,
-                )
-            }
-        };
-
-        let changes = if refill {
-            build_full_slot_changes(versions, archive, workers)
-        } else {
-            build_delta_slot_changes(&slots, versions, archive, workers)
-        };
 
         let Some(asm) = snapshot.asm.as_mut() else {
             if !refill {
@@ -563,7 +486,6 @@ impl F3dIncrementalDecoder {
                 }
             },
             Err(AsmStepError::Admission(_)) => {
-                // Incomplete record table (empty, unread, dangling, or slot mismatch).
                 // Keep engine state rolled back and carry unapplied slots forward so a
                 // later complete state sees the full accumulated slot delta.
                 if !refill {
@@ -588,6 +510,43 @@ impl F3dIncrementalDecoder {
                 }))
             }
         }
+    }
+
+    /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
+    /// (or all active slots on initial step / refill) from `archive`.
+    pub(super) fn decode_unit_from_versions(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        versions: &SlotVersions,
+        delta_slots: Option<&[i64]>,
+        archive: StateArchive<'_>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> HotUnitOutcome {
+        let (snapshot, slots, refill) = match (self.snapshot.take(), delta_slots) {
+            (Some(snapshot), Some(delta)) => {
+                let mut changed = std::mem::take(&mut self.unapplied);
+                changed.extend_from_slice(delta);
+                changed.sort_unstable();
+                changed.dedup();
+                (snapshot, changed, false)
+            }
+            _ => {
+                self.unapplied.clear();
+                (
+                    F3dEngineSnapshot::new(self.scope.clone(), self.tolerances),
+                    Vec::new(),
+                    true,
+                )
+            }
+        };
+
+        let changes = if refill {
+            build_full_slot_changes(versions, archive, workers)
+        } else {
+            build_delta_slot_changes(&slots, versions, archive, workers)
+        };
+        self.apply_step_on_snapshot(ctx, snapshot, changes, slots, refill, source, workers)
     }
 
     /// Executes a subphase-barriered multi-step wave of `AsmStepInput`s through

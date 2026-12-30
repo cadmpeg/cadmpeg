@@ -434,15 +434,10 @@ fn component_paths(
 fn occurrence_source_entities(
     meta: &crate::metastream::MetaStream,
 ) -> std::collections::BTreeSet<u64> {
-    meta.types
-        .iter()
-        .filter(|row| {
-            row.is_type(
-                cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
-            )
-        })
-        .flat_map(|row| row.entities.values().copied())
-        .collect()
+    meta.entities_for_guid(
+        cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
+    )
+    .collect()
 }
 
 /// The losses of the occurrences whose source record is not registered, of the
@@ -1961,50 +1956,54 @@ fn stream_records(
     names
 }
 
+fn stream_records_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+    pick: impl Fn(&StreamComponents) -> &NamedRecords,
+    code: crate::loss::F3dLossCode,
+    finding: &str,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let records = stream_records(components, pick);
+    code.note_records_if_any(&records, finding)
+}
+
 pub(crate) fn revised_definitions_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let revised = stream_records(components, |components| &components.revised_definitions);
-    (!revised.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentDefinitionRevised.note_records(
-            &revised,
-            "later revision(s) of component definition records bind their own context UUID; the earliest record defines each component, and every bound UUID selects its naming space.",
-        )
-    })
+    stream_records_loss(
+        components,
+        |components| &components.revised_definitions,
+        crate::loss::F3dLossCode::ComponentDefinitionRevised,
+        "later revision(s) of component definition records bind their own context UUID; the earliest record defines each component, and every bound UUID selects its naming space.",
+    )
 }
 
 pub(crate) fn unbound_naming_spaces_loss(
     components: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!components.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note_records(
-            components,
-            "registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component.",
-        )
-    })
+    crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note_records_if_any(
+        components,
+        "registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component.",
+    )
 }
 
 pub(crate) fn reference_contexts_loss(
     components: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!components.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note_records(
-            components,
-            "unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID.",
-        )
-    })
+    crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note_records_if_any(
+        components,
+        "unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID.",
+    )
 }
 
 pub(crate) fn unbound_roots_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let unbound = stream_records(components, |components| &components.unbound_root_instances);
-    (!unbound.is_empty()).then(|| {
-        crate::loss::F3dLossCode::RootInstanceDefinitionUnbound.note_records(
-            &unbound,
-            "named root-instance record(s) have empty paths without a decoded component-definition reference; these records do not bind a root definition.",
-        )
-    })
+    stream_records_loss(
+        components,
+        |components| &components.unbound_root_instances,
+        crate::loss::F3dLossCode::RootInstanceDefinitionUnbound,
+        "named root-instance record(s) have empty paths without a decoded component-definition reference; these records do not bind a root definition.",
+    )
 }
 
 pub(crate) fn decode_local_components(
