@@ -176,23 +176,9 @@ pub(super) fn check_expressions(
     for feature in &design.features {
         check_feature_expressions(ctx, index, feature, &feature.definition, findings)?;
     }
-    for overrides in design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        )
-    {
-        for (feature_id, state) in &overrides.features {
-            if let (Some(definition), Some(feature)) =
-                (&state.definition, index.features.get(feature_id.as_str()))
-            {
-                check_feature_expressions(ctx, index, feature, definition, findings)?;
-            }
+    for (_, feature_id, definition) in design.overridden_feature_definitions() {
+        if let Some(feature) = index.features.get(feature_id.as_str()) {
+            check_feature_expressions(ctx, index, feature, definition, findings)?;
         }
     }
     check_process_parameters(index, findings);

@@ -54,21 +54,8 @@ impl Design {
         self.programs.walk(ctx, &mut visit)?;
         self.configurations.walk(ctx, &mut visit)?;
         self.arrangements.walk(ctx, &mut visit)?;
-        for overrides in self
-            .configurations
-            .iter()
-            .map(|config| &config.overrides)
-            .chain(
-                self.arrangements
-                    .iter()
-                    .map(|arrangement| &arrangement.overrides),
-            )
-        {
-            for feature_override in overrides.features.values() {
-                if let Some(definition) = &feature_override.definition {
-                    definition.walk(ctx, &mut visit)?;
-                }
-            }
+        for (_, _, definition) in self.overridden_feature_definitions() {
+            definition.walk(ctx, &mut visit)?;
         }
         self.publications.walk(ctx, &mut visit)?;
         for evaluation in &self.evaluations {
