@@ -1126,7 +1126,7 @@ fn export_holds_source_and_reports_edit_dropped_when_xml_drops_control_chars() {
 
 #[test]
 fn patch_document_refuses_overlapping_property_spans() {
-    let source = r#"<Property name="A" type="App::PropertyString"><String value="x"/></Property>"#;
+    let source = r#"<_Property name="A" type="App::PropertyString"/>"#;
     let property = |id: &str, name: &str| PropertyRecord {
         id: id.into(),
         owner: "test:object#owner".into(),
@@ -1140,14 +1140,13 @@ fn patch_document_refuses_overlapping_property_spans() {
     };
     let properties = vec![property("p1", "A"), property("p2", "A")];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let error = match crate::writer::patch_document(
+    let Err(error) = crate::writer::patch_document(
         &ctx,
         source,
         &properties,
         &std::collections::BTreeSet::new(),
-    ) {
-        Ok(_) => panic!("overlapping property spans must fail"),
-        Err(error) => error,
+    ) else {
+        panic!("overlapping property spans must fail");
     };
     assert!(
         error
