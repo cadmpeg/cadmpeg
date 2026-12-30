@@ -116,71 +116,53 @@ pub(crate) fn curve_length(
         }),
         CurveShape::Conic { .. } | CurveShape::Evaluated => {
             let (low, high) = (start.min(end), start.max(end));
+            let mut batch_degree = false;
             if let Some(nurbs) = chart.nurbs() {
                 if let Some(length) =
                     linear_polynomial_nurbs_length(eval, chart, nurbs, [low, high])?
                 {
                     return Ok(length);
                 }
-                if matches!(nurbs.degree(), 2..=3) {
-                    let mut charge = |units| eval.charge(units);
-                    let mut eval_panel = |a: f64, b: f64| -> Measure<[[f64; 1]; NODES]> {
-                        let xs = gauss_kronrod_nodes(a, b);
-                        if let Some(speeds) = chart.sample_speeds_batch::<NODES>(eval, &xs)? {
-                            return Ok(speeds.map(|s| [s]));
-                        }
-                        let mut out = [[0.0; 1]; NODES];
-                        for (slot, &t) in out.iter_mut().zip(&xs) {
-                            *slot = [chart.tangent(eval, t)?.norm()];
-                        }
-                        Ok(out)
-                    };
-                    let integral = integrate_panels(
-                        &mut charge,
-                        &mut eval_panel,
-                        low,
-                        high,
-                        &chart.breaks(),
-                        &GK15,
-                        RuleSpec::gk15(Target::outer([scale])),
-                    )?;
-                    if !integral.converged {
-                        return Err(MeasureFailure::unavailable(
-                            UnavailableReason::QuadratureNotConverged,
-                            Some(chart.id()),
-                            "the length quadrature did not converge",
-                        ));
-                    }
-                    return Ok(Length {
-                        value: integral.value[0],
-                        numeric_error: integral.error[0],
-                        method: Method::BoundaryQuadrature,
-                    });
-                }
+                batch_degree = matches!(nurbs.degree(), 2..=3);
             }
             let mut charge = |units| eval.charge(units);
-            let mut speed = |t: f64| -> Measure<[f64; 1]> { Ok([chart.tangent(eval, t)?.norm()]) };
-            let integral = integrate_point(
-                &mut charge,
-                &mut speed,
-                None,
-                [low, high],
-                &chart.breaks(),
-                &GK15,
-                RuleSpec::gk15(Target::outer([scale])),
-            )?;
-            if !integral.converged {
-                return Err(MeasureFailure::unavailable(
-                    UnavailableReason::QuadratureNotConverged,
-                    Some(chart.id()),
-                    "the length quadrature did not converge",
-                ));
-            }
-            Ok(Length {
-                value: integral.value[0],
-                numeric_error: integral.error[0],
-                method: Method::BoundaryQuadrature,
-            })
+            let breaks = chart.breaks();
+            let spec = RuleSpec::gk15(Target::outer([scale]));
+            let integral = if batch_degree {
+                let mut eval_panel = |a: f64, b: f64| -> Measure<[[f64; 1]; NODES]> {
+                    let xs = gauss_kronrod_nodes(a, b);
+                    if let Some(speeds) = chart.sample_speeds_batch::<NODES>(eval, &xs)? {
+                        return Ok(speeds.map(|s| [s]));
+                    }
+                    let mut out = [[0.0; 1]; NODES];
+                    for (slot, &t) in out.iter_mut().zip(&xs) {
+                        *slot = [chart.tangent(eval, t)?.norm()];
+                    }
+                    Ok(out)
+                };
+                integrate_panels(
+                    &mut charge,
+                    &mut eval_panel,
+                    low,
+                    high,
+                    &breaks,
+                    &GK15,
+                    spec,
+                )?
+            } else {
+                let mut speed =
+                    |t: f64| -> Measure<[f64; 1]> { Ok([chart.tangent(eval, t)?.norm()]) };
+                integrate_point(
+                    &mut charge,
+                    &mut speed,
+                    None,
+                    [low, high],
+                    &breaks,
+                    &GK15,
+                    spec,
+                )?
+            };
+            quadrature_length(integral, Some(chart.id()))
         }
         CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
             *reason,
@@ -188,6 +170,24 @@ pub(crate) fn curve_length(
             "the curve has no parameterization",
         )),
     }
+}
+
+pub(crate) fn quadrature_length(
+    integral: crate::quadrature::Integral<1>,
+    entity: Option<&str>,
+) -> Measure<Length> {
+    if !integral.converged {
+        return Err(MeasureFailure::unavailable(
+            UnavailableReason::QuadratureNotConverged,
+            entity,
+            "the length quadrature did not converge",
+        ));
+    }
+    Ok(Length {
+        value: integral.value[0],
+        numeric_error: integral.error[0],
+        method: Method::BoundaryQuadrature,
+    })
 }
 
 #[cfg(test)]
