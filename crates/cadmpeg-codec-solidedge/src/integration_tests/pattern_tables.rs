@@ -803,7 +803,11 @@ fn pattern_tables_smart_record_bounds_and_seed_refusals() {
 
 #[test]
 fn pattern_tables_an_unread_second_seed_list_keeps_the_group_seeds() {
-    for damage in [false, true] {
+    for (second, damage, expect_assumed) in [
+        ([13, 10], false, false),
+        ([13, 99], false, true),
+        ([13, 10], true, true),
+    ] {
         let mut objects = smart_objects(Some(&SKIPPED));
         let mut body = smart_body([3, 1], &[0, 0, 1], &[10, 13], &[(30, 2)]);
         let name = b"JMSmartPatternFunction\0";
@@ -812,7 +816,7 @@ fn pattern_tables_an_unread_second_seed_list_keeps_the_group_seeds() {
             .position(|bytes| bytes == name)
             .unwrap()
             + name.len();
-        seed_list(&mut body, end, &[13, 10]);
+        seed_list(&mut body, end, &second);
         if damage {
             body[end + 120..end + 124].copy_from_slice(&u32::MAX.to_le_bytes());
         }
@@ -823,10 +827,11 @@ fn pattern_tables_an_unread_second_seed_list_keeps_the_group_seeds() {
             .body = body;
         let result = decode(table_document(objects, &[10, 13, 11]));
         assert_eq!(seeds(pattern(&result, 11)).len(), 2);
-        assert!(has_loss(
-            &result,
-            SolidEdgeLossCode::FeaturePatternSeedsAssumed
-        ));
+        assert_eq!(
+            has_loss(&result, SolidEdgeLossCode::FeaturePatternSeedsAssumed),
+            expect_assumed,
+            "second={second:?} damage={damage}"
+        );
         assert!(!has_loss(&result, SolidEdgeLossCode::FeaturePatternUnread));
     }
 }

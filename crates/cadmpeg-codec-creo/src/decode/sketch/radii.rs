@@ -33,8 +33,9 @@ use crate::decode::sketch_transfer::constraints::relation_incidences;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
-    unique_circle_segment,
+    unique_segment_row,
 };
+use crate::feature::segment_rows::SegmentRow;
 
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
@@ -163,8 +164,10 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             .iter()
             .flat_map(|segments| segments.rows.circles())
             .filter(|segment| {
-                unique_circle_segment(definition, segment.external_id)
-                    .is_some_and(|candidate| candidate == *segment)
+                matches!(
+                    unique_segment_row(definition, segment.external_id),
+                    Some(SegmentRow::Circle(candidate)) if candidate == *segment
+                )
             })
         {
             let radius_id = circle.radius_ref;
@@ -415,7 +418,7 @@ fn section_skamp_radius_source(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
 ) -> Option<SectionRadiusSource> {
-    if let Some(circle) = unique_circle_segment(definition, item.entity_id) {
+    if let Some(SegmentRow::Circle(circle)) = unique_segment_row(definition, item.entity_id) {
         return Some(SectionRadiusSource::Reference(circle.radius_ref));
     }
     if let Some(segment) = unique_decoded_section_segment(definition, item.entity_id) {
@@ -559,6 +562,27 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         segment,
         missing_line,
     ) {
+        if let SectionGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = geometry
+        {
+            if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
+                let scale = radius.get().abs().max(stored.abs()).max(1.0);
+                if (radius.get() - stored).abs() > EPS_RADIUS_AGREEMENT * scale {
+                    return None;
+                }
+                let radius = PositiveLength::new(stored)?;
+                return Some(SectionGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                });
+            }
+        }
         return Some(geometry);
     }
     if let Some(geometry) = section_proven_axis_line_carrier(definition, variable_points, segment) {
@@ -667,10 +691,10 @@ mod tests {
         let mut definition = arc_radius_definition([0.0, 0.0]);
         definition.segments = Some(FeatureSegmentTable {
             declared_count: 1,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: vec![crate::feature::segment_rows::SegmentRow::Circle(
                 FeatureCircleSegment {
+                    construction: false,
                     center_id: 1,
                     radius_ref: 0,
                     external_id: 10,
@@ -844,9 +868,9 @@ mod tests {
             )),
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([2, 3]),
                     directions: [None; 3],
                     center_id: Some(1),

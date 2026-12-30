@@ -883,7 +883,7 @@ fn written_part(
     } else {
         bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
     };
-    let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let (stated, band_losses) = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let without_pcurve = stated
         .geometry
         .coedges
@@ -899,8 +899,9 @@ fn written_part(
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
-    let (restated, omitted_pcurves, seam_cuts) =
+    let (restated, mut omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
+    omitted_pcurves.extend(band_losses);
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let wire_bodies::Restated {
         document: unwired,
@@ -1706,12 +1707,14 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
+    let child_lists = ir.geometry.child_lists();
     if ir.geometry.bodies.iter().any(|body| {
         if is_decoder_free_geometry_body(body) || body.kind != BodyKind::Sheet {
             return false;
         }
-        ir.geometry
+        child_lists
             .stated_body_regions(&body.id)
+            .iter()
             .any(|region| region.stated_shells().count() != 1)
     }) {
         return true;
@@ -2043,7 +2046,14 @@ impl UsedTopology {
                 .bodies
                 .iter()
                 .filter(|body| is_decoder_free_geometry_body(body))
-                .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
+                .flat_map(|body| {
+                    index
+                        .model
+                        .child_lists()
+                        .stated_body_regions(&body.id)
+                        .iter()
+                        .copied()
+                })
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(Shell::free_vertices)
@@ -2199,10 +2209,7 @@ fn validate_brep_topology<'a>(
                     shell_id,
                     format_args!("region {}", region.id),
                 )?;
-                let shell_faces = ir
-                    .geometry
-                    .stated_shell_faces(&shell.id)
-                    .collect::<Vec<_>>();
+                let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
                 if shell.region != region.id || shell_faces.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
@@ -3964,18 +3971,18 @@ fn validate_trimmed_sheet_topology<'a>(
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
+        let child_lists = geometry.child_lists();
         let records = supported_bodies
             .iter()
             .filter(|body| {
-                let regions = geometry.stated_body_regions(&body.id).collect::<Vec<_>>();
-                let [region] = regions[..] else {
+                let [region] = child_lists.stated_body_regions(&body.id) else {
                     return true;
                 };
                 let shells = region.stated_shells().collect::<Vec<_>>();
                 let [shell] = shells[..] else {
                     return true;
                 };
-                geometry.stated_shell_faces(shell).count() != 1
+                child_lists.stated_shell_faces(shell).len() != 1
             })
             .map(|body| body.id.as_str())
             .chain(
@@ -4025,12 +4032,9 @@ fn validate_trimmed_sheet_topology<'a>(
                 shell_id,
                 format_args!("region {}", region.id),
             )?;
-            let shell_faces = ir
-                .geometry
-                .stated_shell_faces(&shell.id)
-                .collect::<Vec<_>>();
+            let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
             let ([face], true) = (
-                &shell_faces[..],
+                shell_faces,
                 shell.region == region.id && shell.members.is_empty(),
             ) else {
                 return Err(CodecError::NotImplemented(format!(
@@ -6603,15 +6607,28 @@ fn encode_nurbs_surface(
 ) -> Result<Entity, CodecError> {
     let u_count = nurbs.u_count();
     let v_count = nurbs.v_count();
-    let u_degree = usize::try_from(nurbs.u_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface u degree overflows usize".into()))?;
-    let v_degree = usize::try_from(nurbs.v_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface v degree overflows usize".into()))?;
     let u_knots = nurbs.u_knots().finite_knots().collect::<Vec<_>>();
     let v_knots = nurbs.v_knots().finite_knots().collect::<Vec<_>>();
+    let domain_of = |degree, knots: &[FiniteReal], count, axis| {
+        let raw: Vec<f64> = knots.iter().map(|knot| knot.get()).collect();
+        let [start, end] = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(degree, &raw, count)
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "IGES NURBS surface has no active {axis} knot domain"
+                ))
+            })?;
+        Ok::<_, CodecError>([
+            FiniteReal::new(start).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain start is non-finite"))
+            })?,
+            FiniteReal::new(end).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain end is non-finite"))
+            })?,
+        ])
+    };
     let natural = [
-        [u_knots[u_degree], u_knots[u_count]],
-        [v_knots[v_degree], v_knots[v_count]],
+        domain_of(nurbs.u_degree(), &u_knots, u_count, "u")?,
+        domain_of(nurbs.v_degree(), &v_knots, v_count, "v")?,
     ];
     let [u_range, v_range] = active_ranges.unwrap_or(natural);
     if [u_range, v_range]

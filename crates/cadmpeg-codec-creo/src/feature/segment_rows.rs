@@ -34,6 +34,19 @@ impl SegmentRow {
         }
     }
 
+    pub(crate) fn construction(&self) -> bool {
+        match self {
+            Self::Ordinary(row) => row.construction,
+            Self::Circle(row) => row.construction,
+            Self::Point(row) => row.construction,
+            Self::CenteredLine(row) => row.construction,
+            Self::ReferenceLine(row) => row.construction,
+            Self::BoundedCurve(row) => row.construction,
+            Self::Conic(row) => row.construction,
+            Self::Opaque(row) => row.construction,
+        }
+    }
+
     fn external_id(&self) -> u32 {
         self.header().0
     }
@@ -49,7 +62,7 @@ impl SegmentRow {
             Self::Conic(row) => &mut row.offset,
             Self::Opaque(row) => &mut row.offset,
         };
-        *offset += base;
+        add_offset(offset, base);
     }
 
     fn offset(&self) -> usize {
@@ -118,6 +131,14 @@ impl SegmentRows {
         self.rows.get((*self.identities.get(&id)?)?)
     }
 
+    pub(crate) fn excludes_profile(&self, id: u32) -> bool {
+        match self.get(id) {
+            Some(SegmentRow::ReferenceLine(_) | SegmentRow::CenteredLine(_)) => true,
+            Some(row) => row.construction(),
+            None => self.contains_id(id),
+        }
+    }
+
     pub(crate) fn contains_id(&self, id: u32) -> bool {
         self.identities.contains_key(&id)
     }
@@ -154,7 +175,7 @@ impl SegmentRows {
         for row in &mut self.rows {
             row.add_offset(base);
         }
-        self.rows_end += base;
+        add_offset(&mut self.rows_end, base);
     }
 
     pub(crate) fn ordinary(&self) -> impl Iterator<Item = &FeatureSegment> {
@@ -211,6 +232,14 @@ impl SegmentRows {
             SegmentRow::Opaque(row) => Some(row),
             _ => None,
         })
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        *offset = shifted;
     }
 }
 

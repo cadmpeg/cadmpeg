@@ -1,5 +1,7 @@
 //! Marker arc, circle and rectangle profile resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact_reference_planes::principal_sketch_frame;
 use super::curve_cells::{
     curve_body, identity, marker_locus, wide_curve_body, ArcTail, CurveHead, Locus,
@@ -100,7 +102,14 @@ fn current_linked_semicircle_record(payload: &[u8], offset: usize) -> bool {
         && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 1, 0x04))
         && wide_curve_body(payload, offset, 1)
         && matches!(ArcTail::at(payload, offset, 64), Some(ArcTail(1, _, 0)))
-        && payload.get(offset + 64..offset + 66) != payload.get(offset + 66..offset + 68)
+        && offset
+            .checked_add(64)
+            .zip(offset.checked_add(66))
+            .and_then(|(s, e)| payload.get(s..e))
+            != offset
+                .checked_add(66)
+                .zip(offset.checked_add(68))
+                .and_then(|(s, e)| payload.get(s..e))
 }
 
 pub(super) fn resolve_two_center_semicircle_profile(
@@ -178,6 +187,7 @@ pub(super) fn resolve_two_center_semicircle_profile(
     if points.len() != 6 {
         return;
     }
+    let points = points.as_slice();
     let mut centers = Vec::new();
     for (center_index, (center_ref, center)) in points.iter().enumerate() {
         let pairs = points
@@ -185,30 +195,35 @@ pub(super) fn resolve_two_center_semicircle_profile(
             .enumerate()
             .filter(|(index, _)| *index != center_index)
             .flat_map(|(first_index, first)| {
-                points
-                    .iter()
-                    .enumerate()
-                    .skip(first_index + 1)
-                    .filter(move |(second_index, _)| *second_index != center_index)
-                    .filter_map(move |(_, second)| {
-                        let midpoint = Point2::new(
-                            (first.1.u + second.1.u) * 0.5,
-                            (first.1.v + second.1.v) * 0.5,
-                        );
-                        let ends = [first.1, second.1].map(<[f64; 2]>::from);
-                        let radius = common_radius(
-                            ends,
-                            (*center).into(),
-                            tolerance,
-                            same_dimension_length,
-                        )?;
-                        (same_dimension_length(midpoint.u, center.u)
-                            && same_dimension_length(midpoint.v, center.v))
-                        .then_some((
-                            [first.0.as_str(), second.0.as_str()],
-                            [first.1, second.1],
-                            radius,
-                        ))
+                first_index
+                    .checked_add(1)
+                    .into_iter()
+                    .flat_map(move |start_second| {
+                        points
+                            .iter()
+                            .enumerate()
+                            .skip(start_second)
+                            .filter(move |(second_index, _)| *second_index != center_index)
+                            .filter_map(move |(_, second)| {
+                                let midpoint = Point2::new(
+                                    (first.1.u + second.1.u) * 0.5,
+                                    (first.1.v + second.1.v) * 0.5,
+                                );
+                                let ends = [first.1, second.1].map(<[f64; 2]>::from);
+                                let radius = common_radius(
+                                    ends,
+                                    (*center).into(),
+                                    tolerance,
+                                    same_dimension_length,
+                                )?;
+                                (same_dimension_length(midpoint.u, center.u)
+                                    && same_dimension_length(midpoint.v, center.v))
+                                .then_some((
+                                    [first.0.as_str(), second.0.as_str()],
+                                    [first.1, second.1],
+                                    radius,
+                                ))
+                            })
                     })
             });
         let Some((endpoint_refs, endpoints, radius)) = sole(pairs) else {
@@ -271,7 +286,7 @@ pub(super) fn resolve_two_center_semicircle_profile(
         let radius = Length::new(radius)?;
         let start_raw = (start.v - center.v).atan2(start.u - center.u);
         let end_raw = (end.v - center.v).atan2(end.u - center.u);
-        let sweep = (end_raw - start_raw).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(end_raw - start_raw, std::f64::consts::TAU);
         if sweep <= 0.0 {
             return None;
         }
@@ -367,20 +382,24 @@ pub(super) fn compact_bounded_curve_tangent(payload: &[u8], offset: usize) -> Op
         84
     };
     let detail = offset.checked_add(record_size)?;
+    let slice = |base: usize, start: usize, end: usize| {
+        base.checked_add(start)
+            .zip(base.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
     if !sketch_marker_prefix_at(payload, detail)
-        || payload.get(detail + 5..detail + 13)
-            != Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
-        || payload.get(detail + 13..detail + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || payload.get(detail + 23..detail + 27) != payload.get(offset + 23..offset + 27)
+        || slice(detail, 5, 13) != Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
+        || slice(detail, 13, 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        || slice(detail, 23, 27) != slice(offset, 23, 27)
         || marker_profile_curve_role(payload, detail) != Some(2)
-        || payload.get(detail + 31..detail + 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || payload.get(detail + 35..detail + 39) != Some(&[0x00, 0x00, 0x0c, 0x00])
-        || View::f64_le_at(payload, detail + 48)? != 1.0
+        || slice(detail, 31, 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        || slice(detail, 35, 39) != Some(&[0x00, 0x00, 0x0c, 0x00])
+        || View::f64_le_at(payload, detail.checked_add(48)?)? != 1.0
     {
         return None;
     }
-    let u = View::f64_le_at(payload, detail + 64)?;
-    let v = View::f64_le_at(payload, detail + 72)?;
+    let u = View::f64_le_at(payload, detail.checked_add(64)?)?;
+    let v = View::f64_le_at(payload, detail.checked_add(72)?)?;
     (u.is_finite() && v.is_finite() && (u.hypot(v) - 1.0).abs() <= EPS_CURVE_GEOMETRY)
         .then_some([u, v])
 }
@@ -471,7 +490,10 @@ fn slot_curve_reference_cells(payload: &[u8], offset: usize) -> Option<SlotRefer
     {
         return None;
     }
-    let layouts = match payload.get(offset..offset + SKETCH_MARKER.len()) {
+    let layouts = match offset
+        .checked_add(SKETCH_MARKER.len())
+        .and_then(|end| payload.get(offset..end))
+    {
         Some(prefix) if prefix == SKETCH_MARKER => vec![(72, 12, None)],
         Some(prefix) if prefix == LEGACY_SKETCH_MARKER => {
             vec![(64, 8, Some(126))]
@@ -484,10 +506,12 @@ fn slot_curve_reference_cells(payload: &[u8], offset: usize) -> Option<SlotRefer
     layouts
         .into_iter()
         .find_map(|(cells_offset, cell_size, continuation_stride)| {
-            let cells: [(u16, usize); 6] = (0..6)
+            let cells: [(u16, usize); 6] = (0_usize..6)
                 .map(|index| {
-                    let start = offset.checked_add(cells_offset + index * cell_size)?;
-                    let cell = payload.get(start..start + cell_size)?;
+                    let start = offset
+                        .checked_add(cells_offset)?
+                        .checked_add(index.checked_mul(cell_size)?)?;
+                    let cell = payload.get(start..start.checked_add(cell_size)?)?;
                     (cell[4..8] == [0xff; 4]
                         && (cell_size == 8 || cell.get(8..12) == Some(&[0; 4])))
                     .then_some((
@@ -549,9 +573,9 @@ pub(super) fn resolve_slot_marker_arcs(
     };
     let cycle = [first, second, third, fourth];
     if cycle.iter().enumerate().any(|(index, marker)| {
-        cycle[index + 1..]
-            .iter()
-            .any(|other| marker.id() == other.id())
+        index
+            .checked_add(1)
+            .is_some_and(|start| cycle[start..].iter().any(|other| marker.id() == other.id()))
     }) {
         return;
     }
@@ -625,7 +649,10 @@ pub(super) fn resolve_slot_marker_arcs(
     else {
         return;
     };
-    if (target_position + 2) % 4 != resolved_position {
+    if target_position
+        .checked_add(2)
+        .is_none_or(|pos| pos % 4 != resolved_position)
+    {
         return;
     }
     let endpoint_refs = |index: usize| {
@@ -644,10 +671,14 @@ pub(super) fn resolve_slot_marker_arcs(
                 .filter(|endpoint| !other.contains(endpoint)),
         )
     };
-    let previous = cycle_entities[(target_position + 3) % 4];
-    let previous_other = cycle_entities[(target_position + 2) % 4];
-    let next = cycle_entities[(target_position + 1) % 4];
-    let next_other = cycle_entities[(target_position + 2) % 4];
+    let cycle_at = |delta: usize| -> Option<usize> {
+        Some(cycle_entities[target_position.checked_add(delta)? % 4])
+    };
+    let (Some(previous), Some(previous_other), Some(next), Some(next_other)) =
+        (cycle_at(3), cycle_at(2), cycle_at(1), cycle_at(2))
+    else {
+        return;
+    };
     let Some(start_ref) = endpoint_not_shared(previous, previous_other) else {
         return;
     };
@@ -916,7 +947,10 @@ fn closed_cycle_marker_arc_geometry(
     }))
 }
 
-pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
+pub(super) fn resolve_connected_marker_arcs(
+    entities: &mut [SketchEntity],
+    tolerance: f64,
+) -> usize {
     let mut points = HashMap::new();
     let mut point_records = HashMap::<&SketchId, Vec<(&str, Point2)>>::new();
     for entity in entities.iter() {
@@ -1013,7 +1047,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         }
     }
     let mut visited = HashSet::new();
-    let mut replacements = Vec::new();
+    let mut arc_components = Vec::new();
     for first in arcs.iter().copied() {
         if visited.contains(&first) {
             continue;
@@ -1021,9 +1055,12 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         visited.insert(first);
         let mut component = Vec::new();
         component.push(first);
-        let mut cursor = 0;
+        let mut cursor = 0_usize;
         while let Some(&current) = component.get(cursor) {
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1) else {
+                break;
+            };
+            cursor = next;
             for endpoint in &entities[current].endpoint_refs {
                 for candidate in arcs_by_endpoint
                     .remove(endpoint.as_str())
@@ -1077,10 +1114,26 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             component_replacements.push((index, geometry));
         }
         if component_replacements.len() >= 2 {
-            replacements.extend(component_replacements);
+            let mut distinct_positions = Vec::<Point2>::new();
+            for &point in &component_points {
+                if !distinct_positions
+                    .iter()
+                    .any(|&seen| (seen.u - point.u).hypot(seen.v - point.v) <= tolerance)
+                {
+                    distinct_positions.push(point);
+                }
+            }
+            arc_components.push((distinct_positions.len() < 4, component_replacements));
         }
     }
-    for (index, geometry) in replacements {
+    let assumed_three_point = arc_components
+        .iter()
+        .filter(|(three_point, _)| *three_point)
+        .count();
+    for (index, geometry) in arc_components
+        .into_iter()
+        .flat_map(|(_, replacements)| replacements)
+    {
         entities[index].geometry = geometry;
     }
     for entity in entities {
@@ -1101,6 +1154,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             entity.endpoint_refs.reverse();
         }
     }
+    assumed_three_point
 }
 
 pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
@@ -1261,8 +1315,18 @@ fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
         if is_line {
             continue;
         }
-        let previous = &profile[(index + count - 1) % count];
-        let next = &profile[(index + 1) % count];
+        let Some(prev_idx) = index
+            .checked_add(count)
+            .and_then(|v| v.checked_sub(1))
+            .and_then(|v| v.checked_rem(count))
+        else {
+            continue;
+        };
+        let Some(next_idx) = index.checked_add(1).and_then(|v| v.checked_rem(count)) else {
+            continue;
+        };
+        let previous = &profile[prev_idx];
+        let next = &profile[next_idx];
         let (Some((_, previous_end)), Some((next_start, _))) = (
             oriented(previous, previous.reversed),
             oriented(next, next.reversed),
@@ -1289,7 +1353,10 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
         return None;
     };
     for (second_index, second) in rest.iter().enumerate() {
-        for third in &rest[second_index + 1..] {
+        let Some(start) = second_index.checked_add(1) else {
+            continue;
+        };
+        for third in &rest[start..] {
             let Some((center, radius)) = circle::through(*first, *second, *third) else {
                 continue;
             };
@@ -1405,22 +1472,34 @@ pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPla
     frames
 }
 
+fn sketch_plane_frame_table(
+    nodes: &[Node],
+    histories: &[crate::records::FeatureHistory],
+) -> HashMap<u32, Option<SketchPlaneFrame>> {
+    let by_record = nodes_by_record(nodes);
+    let frames = node_plane_frames(nodes);
+    let mut by_source = HashMap::<u32, Option<SketchPlaneFrame>>::new();
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let Some(source) = feature.source_value() else {
+            continue;
+        };
+        let frame = by_record
+            .get(feature.id.as_str())
+            .and_then(|node| frames.get(&node.id).copied());
+        cadmpeg_core::decode::insert_unique_with(&mut by_source, source, || frame);
+    }
+    by_source
+}
+
+#[cfg(test)]
 pub(super) fn sketch_plane_frames(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let by_record = nodes_by_record(nodes);
-    let frames = node_plane_frames(nodes);
-    let mut by_source = HashMap::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        if let Some((source, frame)) = by_record
-            .get(feature.id.as_str())
-            .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
-        {
-            by_source.entry(source).or_insert(frame);
-        }
-    }
-    by_source
+    sketch_plane_frame_table(nodes, histories)
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(crate) fn lane_sketch_plane_frames(
@@ -1428,7 +1507,7 @@ pub(crate) fn lane_sketch_plane_frames(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let mut frames = sketch_plane_frames(nodes, histories);
+    let mut table = sketch_plane_frame_table(nodes, histories);
     let by_record = nodes_by_record(nodes);
     let mut lane_candidates = HashMap::<u32, Vec<SketchPlaneFrame>>::new();
     let names = FeatureObjectNames::new(&lane.names);
@@ -1461,45 +1540,51 @@ pub(crate) fn lane_sketch_plane_frames(
         });
         candidates.dedup_by_key(|frame| reference_plane_frame_key(&frame.as_tuple()));
         if let [frame] = candidates.as_slice() {
-            frames.entry(source).or_insert(*frame);
+            table.entry(source).or_insert(Some(*frame));
         }
     }
-    frames
+    table
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> {
     ordered_corners(points, |left, right| left == right)
 }
 
+fn product_corners<T: Copy>(u: [T; 2], v: [T; 2]) -> [(T, T); 4] {
+    [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
+}
+
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
-    let [_, _, _, _] = points else {
+    if !matches!(points.len(), 3 | 4) {
         return None;
-    };
+    }
     let mut u = points.iter().map(|point| point.u).collect::<Vec<_>>();
     u.sort_by(f64::total_cmp);
     u.dedup_by(|left, right| same(*left, *right));
     let mut v = points.iter().map(|point| point.v).collect::<Vec<_>>();
     v.sort_by(f64::total_cmp);
     v.dedup_by(|left, right| same(*left, *right));
-    let ([u0, u1], [v0, v1]) = (u.as_slice(), v.as_slice()) else {
+    let (&[u0, u1], &[v0, v1]) = (u.as_slice(), v.as_slice()) else {
         return None;
     };
-    let corners = [
-        Point2::new(*u0, *v0),
-        Point2::new(*u1, *v0),
-        Point2::new(*u1, *v1),
-        Point2::new(*u0, *v1),
-    ];
-    corners
-        .iter()
-        .all(|corner| {
-            points
+    let corners = product_corners([u0, u1], [v0, v1]).map(|(u, v)| Point2::new(u, v));
+    let mut occupied = [false; 4];
+    for point in points {
+        let (index, _) = sole(
+            corners
                 .iter()
-                .filter(|point| same(point.u, corner.u) && same(point.v, corner.v))
-                .count()
-                == 1
-        })
-        .then_some(corners)
+                .enumerate()
+                .filter(|(_, corner)| same(point.u, corner.u) && same(point.v, corner.v)),
+        )?;
+        if occupied[index] {
+            return None;
+        }
+        occupied[index] = true;
+    }
+    Some(corners)
 }
 
 pub(super) fn indexed_rectangle_from_line_cycle(
@@ -1615,16 +1700,16 @@ pub(super) fn indexed_rectangle_from_line_cycle(
     {
         return None;
     }
-    let mut current_code_count = 0;
-    let mut code_one_count = 0;
-    let mut code_two_count = 0;
+    let mut current_code_count = 0_usize;
+    let mut code_one_count = 0_usize;
+    let mut code_two_count = 0_usize;
     for code in records.iter().filter_map(|record| match record {
         RectangleLineRecord::CurrentWide { code, .. } => *code,
         RectangleLineRecord::Indexed { .. } => None,
     }) {
-        current_code_count += 1;
-        code_one_count += usize::from(code == 1);
-        code_two_count += usize::from(code == 2);
+        current_code_count = current_code_count.checked_add(1)?;
+        code_one_count = code_one_count.checked_add(usize::from(code == 1))?;
+        code_two_count = code_two_count.checked_add(usize::from(code == 2))?;
     }
     if !(current_code_count == 0
         || current_code_count == 4 && code_one_count == 3 && code_two_count == 1
@@ -1662,16 +1747,21 @@ pub(super) fn indexed_rectangle_from_line_cycle(
     for (index, vertex) in edges.iter().flatten().enumerate() {
         vertices[index] = *vertex;
     }
-    vertices[..edge_count * 2].sort_unstable();
+    let vertex_slice_len = edge_count.checked_mul(2)?;
+    vertices[..vertex_slice_len].sort_unstable();
     let mut unique_vertices = [0u32; 4];
-    let mut vertex_count = 0;
-    for vertex in &vertices[..edge_count * 2] {
-        if vertex_count == 0 || unique_vertices[vertex_count - 1] != *vertex {
+    let mut vertex_count = 0_usize;
+    for vertex in &vertices[..vertex_slice_len] {
+        if vertex_count == 0
+            || vertex_count
+                .checked_sub(1)
+                .is_some_and(|prev| unique_vertices[prev] != *vertex)
+        {
             if vertex_count == unique_vertices.len() {
                 return None;
             }
             unique_vertices[vertex_count] = *vertex;
-            vertex_count += 1;
+            vertex_count = vertex_count.checked_add(1)?;
         }
     }
     if vertex_count != 4 {
@@ -1687,7 +1777,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         return None;
     }
     let mut known = [(0u32, [0.0f64; 2]); 4];
-    let mut known_count = 0;
+    let mut known_count = 0_usize;
     for vertex in vertices {
         let candidate = (|| {
             let marker = match endpoint_space {
@@ -1709,7 +1799,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         })();
         if let Some(candidate) = candidate {
             known[known_count] = candidate;
-            known_count += 1;
+            known_count = known_count.checked_add(1)?;
         }
     }
     let known = &known[..known_count];
@@ -1733,52 +1823,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
                 Point2::new(*second_u, *second_v),
             ]
         }
-        [_, _, _] => {
-            let mut u = [0.0; 3];
-            let mut v = [0.0; 3];
-            let mut u_len = 0;
-            let mut v_len = 0;
-            for (_, [point_u, point_v]) in known {
-                if u[..u_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_u))
-                {
-                    u[u_len] = *point_u;
-                    u_len += 1;
-                }
-                if v[..v_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_v))
-                {
-                    v[v_len] = *point_v;
-                    v_len += 1;
-                }
-            }
-            u[..u_len].sort_by(f64::total_cmp);
-            v[..v_len].sort_by(f64::total_cmp);
-            let ([u0, u1], [v0, v1]) = (&u[..u_len], &v[..v_len]) else {
-                return None;
-            };
-            let products = [
-                Point2::new(*u0, *v0),
-                Point2::new(*u1, *v0),
-                Point2::new(*u1, *v1),
-                Point2::new(*u0, *v1),
-            ];
-            let mut occupied = [false; 4];
-            for (_, [point_u, point_v]) in known {
-                let matches = products.iter().enumerate().filter(|(_, product)| {
-                    same_dimension_length(product.u, *point_u)
-                        && same_dimension_length(product.v, *point_v)
-                });
-                let (index, _) = sole(matches)?;
-                if occupied[index] {
-                    return None;
-                }
-                occupied[index] = true;
-            }
-            products
-        }
+        [(_, a), (_, b), (_, c)] => ordered_corners(
+            &[
+                Point2::new(a[0], a[1]),
+                Point2::new(b[0], b[1]),
+                Point2::new(c[0], c[1]),
+            ],
+            same_dimension_length,
+        )?,
         [(_, first), (_, second), (_, third), (_, fourth)] => [
             Point2::new(first[0], first[1]),
             Point2::new(second[0], second[1]),
@@ -1818,11 +1870,17 @@ pub(super) fn compact_legacy_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
     if !compact_legacy_marker_body(payload, offset)
         || marker_native_code(payload, offset) != Some(1)
         || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 25..offset + 27) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 42) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        || slice(25, 27) != Some(&1u16.to_le_bytes())
+        || slice(31, 42) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         || !curve_body(payload, offset, 42, 1)
     {
         return None;
@@ -1853,21 +1911,32 @@ fn compact_rectangle_line_endpoints(
     offset: usize,
     marker: &[u8],
 ) -> Option<[u32; 2]> {
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
     if !marker_head(payload, offset, marker)
         || !matches!(
             CurveHead::at(payload, offset),
             Some(CurveHead(1 | 2, _, 1, 1, 0x04))
         )
         || !curve_body(payload, offset, 56, 1)
-        || payload.get(offset + 72..offset + 74) != Some(&[0; 2])
+        || slice(72, 74) != Some(&[0; 2])
     {
         return None;
     }
-    let endpoint = |relative: usize| View::u16_le_at(payload, offset + relative).map(u32::from);
+    let endpoint = |relative: usize| {
+        offset
+            .checked_add(relative)
+            .and_then(|at| View::u16_le_at(payload, at))
+            .map(u32::from)
+    };
     let endpoints = [endpoint(56)?, endpoint(58)?];
-    let terminal_state = View::u16_le_at(payload, offset + 74)?;
+    let terminal_state = View::u16_le_at(payload, offset.checked_add(74)?)?;
     let continued = sketch_marker_follows(payload, offset, 84);
-    let terminal = payload.get(offset + 72..offset + 84) == Some(&[0; 12]);
+    let terminal = slice(72, 84) == Some(&[0; 12]);
     (matches!(terminal_state, 0 | 2) && endpoints[0] != endpoints[1] && (continued || terminal))
         .then_some(endpoints)
 }
@@ -1894,28 +1963,35 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     marker: &SketchInputEntity,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<2>> {
     let offset = usize::try_from(marker.offset()).ok()?;
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
+        || slice(56, 58) != Some(&[0x1e, 0x00])
     {
         return None;
     }
-    let (first, second, tail_valid) = if payload.get(offset + 74..offset + 78)
-        == Some(&[0x00, 0x00, 0x03, 0x00])
-    {
-        let identity_end = payload.get(offset + 100..offset + 136) == Some(&[0; 36])
-            && payload.get(offset + 136..offset + 140) == Some(&1u32.to_le_bytes())
-            && payload.get(offset + 140..offset + 142) == Some(&[0; 2])
-            && identity(payload, offset + 142).is_some()
+    let (first, second, tail_valid) = if slice(74, 78) == Some(&[0x00, 0x00, 0x03, 0x00]) {
+        let identity_end = slice(100, 136) == Some(&[0; 36])
+            && slice(136, 140) == Some(&1u32.to_le_bytes())
+            && slice(140, 142) == Some(&[0; 2])
+            && offset
+                .checked_add(142)
+                .and_then(|at| identity(payload, at))
+                .is_some()
             && sketch_marker_follows(payload, offset, 146);
-        let terminal_end = payload.get(offset + 100..offset + 142) == Some(&[0; 42])
-            && payload.get(offset + 142..offset + 146) == Some(&[0xff; 4])
+        let terminal_end = slice(100, 142) == Some(&[0; 42])
+            && slice(142, 146) == Some(&[0xff; 4])
             && sketch_marker_follows(payload, offset, 146);
         (
-            payload.get(offset + 78..offset + 86)?,
-            payload.get(offset + 86..offset + 94)?,
-            payload.get(offset + 94..offset + 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
+            slice(78, 86)?,
+            slice(86, 94)?,
+            slice(94, 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
                 && (identity_end || terminal_end),
         )
     } else {
@@ -1932,7 +2008,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset + 58)
+    finite_coordinate_pair(payload, offset.checked_add(58)?)
 }
 
 pub(super) fn unique_dimensioned_rectangle_markers<'a>(
@@ -1989,7 +2065,10 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     let mut selected = None;
     for (&v0, lower) in &rows {
         for (first_u_index, &u0) in lower.iter().enumerate() {
-            for &u1 in &lower[first_u_index + 1..] {
+            let Some(start) = first_u_index.checked_add(1) else {
+                continue;
+            };
+            for &u1 in &lower[start..] {
                 let Some(u_cells) = u1.checked_sub(u0) else {
                     continue;
                 };
@@ -2009,7 +2088,7 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
                     if !distinct_pair(&u_dimensions, &dimensions_of(v_cells)) {
                         continue;
                     }
-                    let rectangle = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                    let rectangle = product_corners([u0, u1], [v0, v1])
                         .map(|corner| corners.get(&corner).copied());
                     let [Some(first), Some(second), Some(third), Some(fourth)] = rectangle else {
                         continue;
@@ -2084,7 +2163,11 @@ pub(super) fn compact_line_region_addresses(
     if region_token == 0 {
         return Ok(None);
     }
-    let Some(count) = View::u16_le_at(payload, header + 2).map(usize::from) else {
+    let Some(count) = header
+        .checked_add(2)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .map(usize::from)
+    else {
         return Ok(None);
     };
     if count < 3 {
@@ -2103,7 +2186,11 @@ pub(super) fn compact_line_region_addresses(
     let mut addresses = ctx.alloc_filled(count, 0u16, "collect SLDPRT compact region addresses")?;
     let mut entry_token = None;
     for (index, slot) in addresses.iter_mut().enumerate() {
-        let Some(entry) = header.checked_add(4 + index * 12) else {
+        let Some(entry) = index
+            .checked_mul(12)
+            .and_then(|offset| 4_usize.checked_add(offset))
+            .and_then(|offset| header.checked_add(offset))
+        else {
             return Ok(None);
         };
         let Some(token) = View::u16_le_at(payload, entry) else {
@@ -2111,31 +2198,51 @@ pub(super) fn compact_line_region_addresses(
         };
         if !matches!(token, 0x80e1 | 0x8386 | 0xbc87)
             || entry_token.is_some_and(|existing| existing != token)
-            || payload.get(entry + 4..entry + 8) != Some(&[0xff; 4])
-            || payload.get(entry + 8..entry + 12) != Some(&[0; 4])
+            || entry
+                .checked_add(4)
+                .zip(entry.checked_add(8))
+                .and_then(|(s, e)| payload.get(s..e))
+                != Some(&[0xff; 4])
+            || entry
+                .checked_add(8)
+                .zip(entry.checked_add(12))
+                .and_then(|(s, e)| payload.get(s..e))
+                != Some(&[0; 4])
         {
             return Ok(None);
         }
         entry_token = Some(token);
-        let Some(address) = View::u16_le_at(payload, entry + 2) else {
+        let Some(address) = entry
+            .checked_add(2)
+            .and_then(|at| View::u16_le_at(payload, at))
+        else {
             return Ok(None);
         };
         *slot = address;
     }
     let mut seen = ctx.alloc_filled(count, false, "validate SLDPRT compact region addresses")?;
-    for address in &addresses {
-        let Some(index) = usize::from(*address)
+    Ok(is_one_based_order(&addresses, &mut seen).then_some(addresses))
+}
+
+fn is_one_based_order(addresses: &[u16], seen: &mut [bool]) -> bool {
+    let count = addresses.len();
+    let Some(seen) = seen.get_mut(..count) else {
+        return false;
+    };
+    seen.fill(false);
+    for &address in addresses {
+        let Some(index) = usize::from(address)
             .checked_sub(1)
             .filter(|index| *index < count)
         else {
-            return Ok(None);
+            return false;
         };
         if seen[index] {
-            return Ok(None);
+            return false;
         }
         seen[index] = true;
     }
-    Ok(Some(addresses))
+    true
 }
 
 pub(super) fn compact_line_chain_addresses(
@@ -2154,11 +2261,14 @@ pub(super) fn compact_line_chain_addresses(
             let trailer = bytes.get(addresses_end..addresses_end.checked_add(40)?)?;
             if View::u32_le_at(trailer, 0)? != 1
                 || trailer.get(4..6)? != [0, 0]
-                || View::u32_le_at(trailer, 6)? != u32::try_from(count + 2).ok()?
+                || View::u32_le_at(trailer, 6)?
+                    != count.checked_add(2).and_then(|v| u32::try_from(v).ok())?
                 || trailer.get(10..14)? != [0xff; 4]
                 || trailer.get(14..22)?.iter().any(|byte| *byte != 0)
-                || View::u32_le_at(trailer, 22)? != u32::try_from(count + 1).ok()?
-                || View::u32_le_at(trailer, 26)? != u32::try_from(count + 1).ok()?
+                || View::u32_le_at(trailer, 22)?
+                    != count.checked_add(1).and_then(|v| u32::try_from(v).ok())?
+                || View::u32_le_at(trailer, 26)?
+                    != count.checked_add(1).and_then(|v| u32::try_from(v).ok())?
                 || trailer.get(30..36)? != [0xff, 0xfe, 0xff, 0, 0, 0]
                 || trailer.get(36..40)? != [0xff; 4]
             {
@@ -2173,27 +2283,18 @@ pub(super) fn compact_line_chain_addresses(
         let mut seen = [false; 64];
         let mut valid = true;
         for (index, address) in addresses.iter_mut().enumerate() {
-            let parsed =
-                View::u32_le_at(bytes, 2 + index * 4).and_then(|value| u16::try_from(value).ok());
-            let Some(parsed) = parsed else {
-                valid = false;
-                break;
-            };
-            let Some(position) = usize::from(parsed)
-                .checked_sub(1)
-                .filter(|value| *value < count)
+            let Some(parsed) = index
+                .checked_mul(4)
+                .and_then(|offset| 2_usize.checked_add(offset))
+                .and_then(|at| View::u32_le_at(bytes, at))
+                .and_then(|value| u16::try_from(value).ok())
             else {
                 valid = false;
                 break;
             };
-            if seen[position] {
-                valid = false;
-                break;
-            }
-            seen[position] = true;
             *address = parsed;
         }
-        if !valid {
+        if !valid || !is_one_based_order(&addresses, &mut seen) {
             continue;
         }
         match selected.as_ref() {

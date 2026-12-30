@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify compact loop selections against analytic extrusion transitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::ResolvedProfileSelection;
 use super::{
     changed_planes_with_gaps, covered_regions, face_cap, oriented_loops, outlines_agree,
@@ -9,8 +11,8 @@ use super::{
     PlaneSides, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
@@ -62,15 +64,16 @@ pub(in crate::design::profile_select) fn selection_agrees(
     if !gaps.is_empty() {
         return Ok(false);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(false);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -241,7 +244,7 @@ fn inserted_sides_agree(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
-    let mut side_count = 0;
+    let mut has_side = false;
     let rows = StateRows::new(after);
     let index = HistoricalTopologyIndex::new(after);
     for face in faces {
@@ -307,9 +310,9 @@ fn inserted_sides_agree(
         if low > high || !spans_cover(&mut spans, [low, high], tolerance) {
             return false;
         }
-        side_count += 1;
+        has_side = true;
     }
-    side_count > 0
+    has_side
 }
 
 /// `piece` cut at the `points` that lie on it.
@@ -428,15 +431,16 @@ pub(in crate::design::profile_select) fn removed_candidate(
     if !gaps.is_empty() {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -534,14 +538,15 @@ pub(in crate::design::profile_select) fn added_candidate(
     if caps.iter().any(Cap::assumed) {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
+    let work = resolution.profile_work.with_isolated_flags();
     let scoped = super::super::ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..resolution
     };
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?
-    else {
+    let candidate =
+        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(ResolvedProfileSelection::Regions(regions)) = candidate else {
         return Ok(None);
     };
     if work.assumed() != ProfileNotes::NONE {
@@ -606,9 +611,11 @@ fn lateral_carrier_agrees(
         return plane.normal.dot(frame.normal).abs() <= PERPENDICULAR_SIDE
             && outline.iter().any(|piece| match piece {
                 PlanarSegment::Line { start, end } => [start, end].iter().all(|point| {
+                    let u = frame.u.scale(point.u);
+                    let v = frame.v.scale(point.v);
                     let position = frame
                         .origin
-                        .translated(frame.u.scale(point.u) + frame.v.scale(point.v), 1.0);
+                        .translated(Vector3::new(u.x + v.x, u.y + v.y, u.z + v.z), 1.0);
                     position.vector_from(plane.origin).dot(plane.normal).abs() <= tolerance
                 }),
                 PlanarSegment::Arc { .. } => false,
@@ -714,8 +721,19 @@ fn bounded_lateral_ellipse(
             -cylinder.origin.vector_from(plane.origin).dot(plane.normal) / denominator,
         );
         let span = |direction: cadmpeg_ir::math::Vector3| {
-            let radial = direction - plane.normal.scale(direction.dot(axis) / denominator);
-            cylinder.radius * (radial - axis.scale(radial.dot(axis))).norm()
+            let scaled_normal = plane.normal.scale(direction.dot(axis) / denominator);
+            let radial = Vector3::new(
+                direction.x - scaled_normal.x,
+                direction.y - scaled_normal.y,
+                direction.z - scaled_normal.z,
+            );
+            let scaled_axis = axis.scale(radial.dot(axis));
+            let perp = Vector3::new(
+                radial.x - scaled_axis.x,
+                radial.y - scaled_axis.y,
+                radial.z - scaled_axis.z,
+            );
+            cylinder.radius * perp.norm()
         };
         let height = frame.height(center);
         let height_span = span(frame.normal);
@@ -926,12 +944,13 @@ pub(in crate::design::profile_select) fn intersect_candidate(
             {
                 Some(index) => index,
                 None => {
+                    let index = planes.len();
                     planes.push(PlaneSides {
                         offset,
                         before: Vec::new(),
                         after: Vec::new(),
                     });
-                    planes.len() - 1
+                    index
                 }
             };
             if is_before {
@@ -941,15 +960,16 @@ pub(in crate::design::profile_select) fn intersect_candidate(
             }
         }
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);

@@ -7,6 +7,7 @@
 //! (§4.7); this module gives each such face the connector it offers: a planar
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeMap;

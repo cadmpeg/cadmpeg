@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Separate attached-plate and bend history operations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -600,7 +601,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
         .filter(|item| item.neutral && item.result.is_some())
         .map(|item| (item.node.id.as_str().to_owned(), item.node.ordinal))
         .collect();
-    let mut rejected = 0;
+    let mut rejected = 0_usize;
     for item in projected {
         let Some(Operation::AttachedPlate { attachment, .. }) = item.operation(operations) else {
             continue;
@@ -649,7 +650,9 @@ pub(in crate::feature) fn reject_unresolved_inputs(
             PlateRefusal::InputProducer,
         );
         retain_native(ctx, item, operations, &sources)?;
-        rejected += 1;
+        rejected = rejected
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor plate rejection count overflow"))?;
     }
     Ok(rejected)
 }
@@ -827,7 +830,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
             bends.insert(bend.clone());
         }
     }
-    let mut rejected = 0;
+    let mut rejected = 0_usize;
     for item in projected {
         let complete = match item.operation(operations) {
             Some(Operation::AttachedPlate { .. }) => plates.contains(&item.node.id),
@@ -842,7 +845,9 @@ pub(in crate::feature) fn reject_incomplete_pairs(
                 PlateRefusal::BendPair,
             );
             retain_native(ctx, item, operations, &sources)?;
-            rejected += 1;
+            rejected = rejected.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor bend-pair rejection count overflow")
+            })?;
         }
     }
     Ok(rejected)
@@ -899,7 +904,7 @@ pub(in crate::feature) fn project_bends(
             .or_default()
             .push(at);
     }
-    let mut added = 0;
+    let mut added = 0_usize;
     for ((token, bend), plate) in pairs {
         let Some(plate) = plate else {
             continue;
@@ -975,7 +980,9 @@ pub(in crate::feature) fn project_bends(
         operations.insert(bend_source.id(), operation);
         item.result = Some(result);
         item.neutral = true;
-        added += 1;
+        added = added
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor bend feature count overflow"))?;
     }
     Ok(added)
 }

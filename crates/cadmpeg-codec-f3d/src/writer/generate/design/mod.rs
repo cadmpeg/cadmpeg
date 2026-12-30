@@ -29,6 +29,8 @@
 //! construction planes and the sketches on them, the design without its
 //! `Sketch` items, then no design ([`dropped_records`]).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod base_feature;
 pub(super) mod configurations;
 pub(super) mod expression;
@@ -660,7 +662,7 @@ pub(super) fn plan_with_expressions<'a>(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
-    let names = item_names(&sketches, item.items(), &rolled_items);
+    let names = item_names(&sketches, item.items(), &rolled_items)?;
     let unwritten = features
         .iter()
         .filter(|feature| !names.contains_key(*feature))
@@ -783,8 +785,12 @@ pub(super) fn plan_with_expressions<'a>(
         written_marker,
         !target.geometry.bodies.is_empty() || body_less.is_some(),
     ));
-    let mut base_feature =
-        base_feature::plan(target, sketches.items.len() + sketches.planes.len())?;
+    let preceding = sketches
+        .items
+        .len()
+        .checked_add(sketches.planes.len())
+        .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))?;
+    let mut base_feature = base_feature::plan(target, preceding)?;
     if body_less.is_some() {
         base_feature = base_feature.without_bodies();
     }
@@ -824,15 +830,15 @@ fn item_names<'a>(
     sketches: &SketchPlan<'a>,
     items: &[Item<'a>],
     rolled: &[Item<'a>],
-) -> BTreeMap<&'a FeatureId, Vec<NonBlankString>> {
+) -> Result<BTreeMap<&'a FeatureId, Vec<NonBlankString>>, CodecError> {
     let geometry = || items.iter().chain(rolled);
-    let mut names = BTreeMap::<_, Vec<_>>::new();
-    for (position, planned) in sketches.items.iter().enumerate() {
+    let mut names = BTreeMap::<&'a FeatureId, Vec<NonBlankString>>::new();
+    for (number, planned) in (1_usize..).zip(&sketches.items) {
         if planned.kept && !geometry().any(|item| item.feature() == planned.owner) {
             continue;
         }
         let name = planned.name.map_or_else(
-            || format!("{}{}", roster::sketches::FAMILY, position + 1),
+            || format!("{}{}", roster::sketches::FAMILY, number),
             str::to_owned,
         );
         names
@@ -840,17 +846,20 @@ fn item_names<'a>(
             .or_default()
             .extend(NonBlankString::new(name));
     }
-    let mut counts = BTreeMap::<_, usize>::new();
+    let mut counts = BTreeMap::<&'static str, usize>::new();
     for item in geometry() {
         let family = item.family();
-        let count = counts.entry(family).or_default();
-        *count += 1;
+        let count: &mut usize = counts.entry(family).or_default();
+        let next = count.checked_add(1).ok_or_else(|| {
+            CodecError::NotImplemented("timeline item family count overflow".into())
+        })?;
+        *count = next;
         names
             .entry(item.feature())
             .or_default()
-            .extend(NonBlankString::new(format!("{family}{count}")));
+            .extend(NonBlankString::new(format!("{family}{next}")));
     }
-    names
+    Ok(names)
 }
 
 /// The freeze that the Base Feature writes: Fusion builds no feature on its
@@ -1768,9 +1777,7 @@ fn unwritten_records(
             .design
             .containers
             .iter()
-            .filter(|container| {
-                !timeline.is_some_and(|timeline| std::ptr::eq(*container, timeline))
-            })
+            .filter(|container| timeline.is_none_or(|timeline| !std::ptr::eq(*container, timeline)))
             .map(|container| container.id().to_string()),
     ));
     if let Some(Container::Ordered {

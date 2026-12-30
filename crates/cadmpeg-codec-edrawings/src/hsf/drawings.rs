@@ -7,6 +7,8 @@
 //! with a `2dmodel` segment. Every stream length is metres and leaves this
 //! module in millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod geometry;
 mod text;
 
@@ -38,8 +40,8 @@ use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
-    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, layer_display_name,
+    slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
@@ -431,45 +433,36 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             .admit_entities(self.emitted_entities, self.admitted, ADMIT_DRAWINGS)
     }
 
-    fn alloc_drawing(&mut self) -> DrawingId {
+    fn alloc_drawing(&mut self) -> Result<DrawingId, CodecError> {
         let id = DrawingId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "record"),
             self.next_drawing,
         );
-        self.next_drawing += 1;
-        id
+        bump(&mut self.next_drawing, "drawing index overflow")?;
+        Ok(id)
     }
 
-    fn alloc_pmi(&mut self) -> PmiId {
+    fn alloc_pmi(&mut self) -> Result<PmiId, CodecError> {
         let id = PmiId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "text"),
             self.next_pmi,
         );
-        self.next_pmi += 1;
-        id
+        bump(&mut self.next_pmi, "drawing text index overflow")?;
+        Ok(id)
     }
 
-    fn alloc_attr(&mut self) -> AttributeId {
+    fn alloc_attr(&mut self) -> Result<AttributeId, CodecError> {
         let id = AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "attribute"),
             self.next_attr,
         );
-        self.next_attr += 1;
-        id
+        bump(&mut self.next_attr, "drawing attribute index overflow")?;
+        Ok(id)
     }
 
-    fn alloc_asset(&mut self) -> AssetId {
-        let id = AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
-            self.next_asset,
-        );
-        self.next_asset += 1;
-        id
-    }
-
-    fn record_layer_visibility(&mut self, name: &str, seg_id: SegmentId) {
+    fn record_layer_visibility(&mut self, name: &str, seg_id: SegmentId) -> Result<(), CodecError> {
         let Some(segment) = self.tree.segment(seg_id) else {
-            return;
+            return Ok(());
         };
         let mut found = None;
         for record in &segment.records {
@@ -483,16 +476,21 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 }
             });
         }
+        let Some(vis) = found else {
+            return Ok(());
+        };
         let entry = self.layers.entry(name.to_owned()).or_default();
-        if let Some(vis) = found {
-            match entry.visible {
-                None => entry.visible = Some(vis),
-                Some(existing) if existing != vis => {
-                    self.layer_visibility_conflicts += 1;
-                }
-                Some(_) => {}
+        match entry.visible {
+            None => entry.visible = Some(vis),
+            Some(existing) if existing != vis => {
+                bump(
+                    &mut self.layer_visibility_conflicts,
+                    "layer visibility conflict count overflow",
+                )?;
             }
+            Some(_) => {}
         }
+        Ok(())
     }
 
     fn collect_line_styles(&mut self, seg_id: SegmentId) {
@@ -511,12 +509,12 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    fn count_perview_bitmaps(&mut self, sheet_seg: SegmentId) {
+    fn count_perview_bitmaps(&mut self, sheet_seg: SegmentId) -> Result<(), CodecError> {
         let Some(textures) = self.tree.child_named(sheet_seg, SEG_TEXTURES) else {
-            return;
+            return Ok(());
         };
         let Some(perview) = self.tree.child_named(textures, SEG_PERVIEW) else {
-            return;
+            return Ok(());
         };
         for &child in self.tree.children(perview) {
             let Some(seg) = self.tree.segment(child) else {
@@ -527,20 +525,30 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 .iter()
                 .any(|r| matches!(r.kind, RecordKind::Texture(_) | RecordKind::Grid));
             if has_placeholder {
-                self.missing_bitmaps += 1;
+                bump(&mut self.missing_bitmaps, "missing bitmap count overflow")?;
             }
         }
+        Ok(())
     }
 
     fn inspect_3dmodel(&mut self, seg_3d: SegmentId) -> Result<Model3dInfo, CodecError> {
         let Some(seg) = self.tree.segment(seg_3d) else {
             return Ok(Model3dInfo::default());
         };
-        let (matrix, extra) = first_segment_matrix(self.tree, seg);
-        self.extra_view_matrices += extra;
+        let (matrix, extra) = first_segment_matrix(self.tree, seg)?;
+        bump_by(
+            &mut self.extra_view_matrices,
+            extra,
+            "extra view matrix count overflow",
+        )?;
         let axis = |column: usize| {
             let matrix = matrix?;
-            NonzeroVector::new([0, 3, 6].map(|row| f64::from(matrix[row + column])))
+            let components = match column {
+                0 => [matrix[0], matrix[3], matrix[6]],
+                1 => [matrix[1], matrix[4], matrix[7]],
+                _ => [matrix[2], matrix[5], matrix[8]],
+            };
+            NonzeroVector::new(components.map(f64::from))
         };
         let mut clip = None;
         for record in &seg.records {
@@ -572,14 +580,39 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let prev_links_len = out.links.len();
         let prev_texts_len = out.texts.len();
         if segment.name.starts_with(PREFIX_LAYER) {
-            style.layer = Some(segment.name.clone());
-            self.record_layer_visibility(&segment.name, seg_id);
+            let (layer_name, layer_assumed) = layer_display_name(self.tree, seg_id);
+            if layer_assumed {
+                bump(
+                    &mut self.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
+            }
+            self.record_layer_visibility(&layer_name, seg_id)?;
+            style.layer = Some(layer_name);
         }
         if segment.name == SEG_HOLE_MARKERS {
             style.in_hole_markers = true;
         }
         let mut child_styles: BTreeMap<SegmentId, StyleState> = BTreeMap::new();
         let mut active_reopen: Vec<(u32, SegmentId)> = Vec::new();
+        if !is_2d_root || apply_root_matrix {
+            let (matrix, extra) = first_segment_matrix(self.tree, segment)?;
+            bump_by(
+                &mut self.extra_view_matrices,
+                extra,
+                "extra view matrix count overflow",
+            )?;
+            if let Some(m) = matrix {
+                if let Some(local) = Affine2D::from_hsf(&m) {
+                    if !style.transform_overflowed {
+                        match local.then(style.transform) {
+                            Some(composed) => style.transform = composed,
+                            None => style.transform_overflowed = true,
+                        }
+                    }
+                }
+            }
+        }
         let version = self.tree.grammar.version();
 
         for record in &segment.records {
@@ -605,20 +638,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 continue;
             }
             match record.kind {
-                RecordKind::ModellingMatrix(span) => {
-                    if !is_2d_root || apply_root_matrix {
-                        if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
-                            if let Some(local) = Affine2D::from_hsf(&m) {
-                                if !style.transform_overflowed {
-                                    match local.then(style.transform) {
-                                        Some(composed) => style.transform = composed,
-                                        None => style.transform_overflowed = true,
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                RecordKind::ModellingMatrix(_) => {}
                 RecordKind::Slot {
                     id, closed_segment, ..
                 } => {
@@ -735,7 +755,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 | RecordKind::Text(_)
         );
         if placed && style.transform_overflowed {
-            self.dropped_items += 1;
+            bump(
+                &mut self.dropped_items,
+                "dropped drawing item count overflow",
+            )?;
             return Ok(());
         }
         let tf = style.transform;
@@ -746,7 +769,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     curves.push((make_curve(geom, vis, src), key, layer));
                     self.note_entities(1)?;
                 }
-                None => self.dropped_items += 1,
+                None => bump(
+                    &mut self.dropped_items,
+                    "dropped drawing item count overflow",
+                )?,
             },
             RecordKind::Polyline(span) | RecordKind::Polygon(span) => {
                 match decode_poly_record(self.ctx, self.tree, span, tf)? {
@@ -754,26 +780,42 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         curves.push((make_curve(geom, vis, src), key, layer));
                         self.note_entities(1)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::PolyPolyline(span) => {
                 match decode_poly_polyline(self.ctx, self.tree, span, tf)? {
                     Some((geoms, dropped)) => {
-                        self.dropped_items += dropped;
+                        bump_by(
+                            &mut self.dropped_items,
+                            dropped,
+                            "dropped drawing item count overflow",
+                        )?;
                         let count = geoms.len();
                         for geom in geoms {
                             curves.push((make_curve(geom, vis, src), key.clone(), layer.clone()));
                         }
                         self.note_entities(count)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::Circle { points, .. } => {
                 if !tf.is_uniform_similarity() {
-                    self.non_uniform_transforms += 1;
-                    self.dropped_items += 1;
+                    bump(
+                        &mut self.non_uniform_transforms,
+                        "non-uniform transform count overflow",
+                    )?;
+                    bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     return Ok(());
                 }
                 match decode_circle_or_arc(points, false, tf) {
@@ -782,13 +824,22 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         curves.push((make_curve(geom, vis, src), key, layer));
                         self.note_entities(1)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::CircularArc { points, .. } => {
                 if !tf.is_uniform_similarity() {
-                    self.non_uniform_transforms += 1;
-                    self.dropped_items += 1;
+                    bump(
+                        &mut self.non_uniform_transforms,
+                        "non-uniform transform count overflow",
+                    )?;
+                    bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     return Ok(());
                 }
                 match decode_circle_or_arc(points, true, tf) {
@@ -797,7 +848,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         curves.push((make_curve(geom, vis, src), key, layer));
                         self.note_entities(1)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::Ellipse { points } => match decode_ellipse(points, None, tf) {
@@ -806,7 +860,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     curves.push((make_curve(geom, vis, src), key, layer));
                     self.note_entities(1)?;
                 }
-                None => self.dropped_items += 1,
+                None => bump(
+                    &mut self.dropped_items,
+                    "dropped drawing item count overflow",
+                )?,
             },
             RecordKind::EllipticalArc(span) => {
                 match self.tree.parse_record(span).and_then(|r| match r {
@@ -820,7 +877,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         curves.push((make_curve(geom, vis, src), key, layer));
                         self.note_entities(1)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::NurbsCurve(span) => {
@@ -829,14 +889,20 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                         curves.push((make_curve(geom, vis, src), key, layer));
                         self.note_entities(1)?;
                     }
-                    None => self.dropped_items += 1,
+                    None => bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?,
                 }
             }
             RecordKind::Marker(_) => {
-                self.dropped_items += 1;
+                bump(
+                    &mut self.dropped_items,
+                    "dropped drawing item count overflow",
+                )?;
             }
             RecordKind::Grid => {
-                self.missing_bitmaps += 1;
+                bump(&mut self.missing_bitmaps, "missing bitmap count overflow")?;
             }
             RecordKind::Text(span) => {
                 let Some(Record::Text {
@@ -846,18 +912,27 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     region,
                 }) = self.tree.parse_record(span)
                 else {
-                    self.dropped_items += 1;
+                    bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     return Ok(());
                 };
                 let Some(decoded) = decode_text(encoding, text) else {
-                    self.dropped_items += 1;
+                    bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     return Ok(());
                 };
                 if decoded.is_empty() {
                     return Ok(());
                 }
                 let Some(at_mm) = tf.point_mm(f64::from(anchor[0]), f64::from(anchor[1])) else {
-                    self.dropped_items += 1;
+                    bump(
+                        &mut self.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     return Ok(());
                 };
                 let charge = u64_from_index(decoded.len())
@@ -884,10 +959,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                             assets.push(id);
                             self.note_entities(1)?;
                         }
-                        None => self.missing_bitmaps += 1,
+                        None => bump(&mut self.missing_bitmaps, "missing bitmap count overflow")?,
                     }
                 } else {
-                    self.missing_bitmaps += 1;
+                    bump(&mut self.missing_bitmaps, "missing bitmap count overflow")?;
                 }
             }
             _ => {}
@@ -896,27 +971,17 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
     }
 
     fn decode_image_asset(&mut self, image: &Image<'_>) -> Result<Option<AssetId>, CodecError> {
-        if image.compression != 2 {
-            return Ok(None);
-        }
-        let Some(media) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
+            self.next_asset,
+        );
+        let Some((asset, _)) =
+            super::images::image_asset(self.ctx, RETAIN_DRAWING, id.clone(), image, None)?
         else {
             return Ok(None);
         };
-        if image.data.is_empty() {
-            return Ok(None);
-        }
-        let id = self.alloc_asset();
-        let name = latin1(image.name);
-        self.assets.extend(Asset::embed(
-            self.ctx,
-            RETAIN_DRAWING,
-            id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media),
-            image.data,
-        )?);
+        bump(&mut self.next_asset, "drawing asset index overflow")?;
+        self.assets.push(asset);
         Ok(Some(id))
     }
 
@@ -924,7 +989,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         &mut self,
         target_id: &DrawingId,
         curve_meta: &[(CurveStyleKey, Option<String>)],
-    ) {
+    ) -> Result<(), CodecError> {
         let mut grouped: BTreeMap<CurveStyleKey, Vec<usize>> = BTreeMap::new();
         for (idx, (style_key, layer)) in curve_meta.iter().enumerate() {
             if !style_key.is_empty() {
@@ -957,7 +1022,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 .map(AttributeValue::Float);
             let pattern = style_key.pattern.map(AttributeValue::String);
             let layer = style_key.layer.map(AttributeValue::String);
-            let aid = self.alloc_attr();
+            let aid = self.alloc_attr()?;
             self.attributes.push(SourceAttribute {
                 values: vec![
                     Some(AttributeValue::String(index_csv)),
@@ -973,6 +1038,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 )
             });
         }
+        Ok(())
     }
 
     fn emit_texts(
@@ -981,7 +1047,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         texts: Vec<CollectedText>,
         scale: f64,
         rot_rad: Option<f64>,
-    ) {
+    ) -> Result<(), CodecError> {
         let (sin_r, cos_r) = rot_rad.unwrap_or(0.0).sin_cos();
         for item in texts {
             let sx = item.at_mm[0] * scale;
@@ -1012,9 +1078,9 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     ..TextStyle::new()
                 });
             }
-            let id = self.alloc_pmi();
+            let id = self.alloc_pmi()?;
             if let Some([r, g, b]) = item.rgb {
-                let aid = self.alloc_attr();
+                let aid = self.alloc_attr()?;
                 self.attributes.push(SourceAttribute {
                     values: vec![Some(AttributeValue::String(format!(
                         "#{r:02x}{g:02x}{b:02x}"
@@ -1041,6 +1107,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 PmiDefinition::Presentation(pres),
             ));
         }
+        Ok(())
     }
 }
 
@@ -1118,13 +1185,16 @@ enum ViewPlacement {
     Invalid,
 }
 
-fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (ViewPlacement, usize) {
+fn view_2d_placement(
+    tree: &SegmentTree<'_>,
+    seg_2d: Option<SegmentId>,
+) -> Result<(ViewPlacement, usize), CodecError> {
     let Some(segment) = seg_2d.and_then(|id| tree.segment(id)) else {
-        return (ViewPlacement::Absent, 0);
+        return Ok((ViewPlacement::Absent, 0));
     };
-    let (matrix, extra) = first_segment_matrix(tree, segment);
+    let (matrix, extra) = first_segment_matrix(tree, segment)?;
     let Some(matrix) = matrix else {
-        return (ViewPlacement::Absent, extra);
+        return Ok((ViewPlacement::Absent, extra));
     };
     let placement = match Affine2D::from_hsf(&matrix) {
         Some(a) => match a.decompose_view() {
@@ -1142,7 +1212,7 @@ fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (View
         },
         None => ViewPlacement::Invalid,
     };
-    (placement, extra)
+    Ok((placement, extra))
 }
 
 fn creates_cycle(from: &DrawingId, to: &DrawingId, edges: &BTreeMap<DrawingId, DrawingId>) -> bool {
@@ -1183,6 +1253,17 @@ fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivatio
     }
 }
 
+fn bump_by(count: &mut usize, delta: usize, what: &'static str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(what))?;
+    Ok(())
+}
+
+fn bump(count: &mut usize, what: &'static str) -> Result<(), CodecError> {
+    bump_by(count, 1, what)
+}
+
 pub(super) fn emit<'a>(
     ctx: &DecodeContext<'a>,
     tree: &SegmentTree<'a>,
@@ -1211,18 +1292,21 @@ pub(super) fn emit<'a>(
     let mut collector = Collector::new(ctx, tree, admitted, u64_from_index(ir.entity_count()));
     collector.collect_line_styles(tree.root());
 
-    let set_id = collector.alloc_drawing();
+    let set_id = collector.alloc_drawing()?;
     let mut set_sheets = Vec::with_capacity(sheet_entries.len());
     let mut view_index: BTreeMap<(usize, usize), (usize, DrawingId)> = BTreeMap::new();
     let mut pending_links: Vec<((usize, usize), Vec<Hyperlink>)> = Vec::new();
     let mut view_names: BTreeMap<(usize, usize), String> = BTreeMap::new();
 
     for &(sheet_idx, sheet_seg) in &sheet_entries {
-        collector.count_perview_bitmaps(sheet_seg);
-        let sheet_id = collector.alloc_drawing();
+        collector.count_perview_bitmaps(sheet_seg)?;
+        let sheet_id = collector.alloc_drawing()?;
         let (sheet_name, sheet_name_slot, name_assumed) = segment_display_name(tree, sheet_seg);
         if name_assumed {
-            collector.assumed_encoding += 1;
+            bump(
+                &mut collector.assumed_encoding,
+                "assumed encoding count overflow",
+            )?;
         }
         if let Some(slot) = sheet_name_slot {
             claimed.texts.insert(slot);
@@ -1256,7 +1340,10 @@ pub(super) fn emit<'a>(
                 if template_name.is_none() {
                     let (bname, bslot, b_assumed) = segment_display_name(tree, border_seg);
                     if b_assumed {
-                        collector.assumed_encoding += 1;
+                        bump(
+                            &mut collector.assumed_encoding,
+                            "assumed encoding count overflow",
+                        )?;
                     }
                     if bname.is_some() {
                         template_name = bname;
@@ -1277,7 +1364,7 @@ pub(super) fn emit<'a>(
                 }
             }
             if !border.curves.is_empty() || !border.assets.is_empty() {
-                let tid = collector.alloc_drawing();
+                let tid = collector.alloc_drawing()?;
                 let mut curve_geoms: Vec<DrawingCurveGeometry> =
                     Vec::with_capacity(border.curves.len());
                 let mut curve_meta = Vec::with_capacity(border.curves.len());
@@ -1285,7 +1372,7 @@ pub(super) fn emit<'a>(
                     curve_geoms.push(curve.geometry);
                     curve_meta.push((key, layer));
                 }
-                collector.emit_curve_styles_and_layers(&tid, &curve_meta);
+                collector.emit_curve_styles_and_layers(&tid, &curve_meta)?;
                 let mut drawing = Drawing::new(
                     tid.clone(),
                     DrawingDefinition::Template(Template {
@@ -1302,7 +1389,7 @@ pub(super) fn emit<'a>(
                 collector.note_entities(1)?;
                 template_id = Some(tid);
             }
-            collector.emit_texts(&sheet_id, border.texts, 1.0, None);
+            collector.emit_texts(&sheet_id, border.texts, 1.0, None)?;
         }
 
         for (view_idx, view_seg) in views {
@@ -1311,8 +1398,12 @@ pub(super) fn emit<'a>(
             if seg_2d.is_none() && seg_3d.is_none() {
                 continue;
             }
-            let (placement, extra_mats) = view_2d_placement(tree, seg_2d);
-            collector.extra_view_matrices += extra_mats;
+            let (placement, extra_mats) = view_2d_placement(tree, seg_2d)?;
+            bump_by(
+                &mut collector.extra_view_matrices,
+                extra_mats,
+                "extra view matrix count overflow",
+            )?;
             let (scale_opt, rot_opt, pos_opt, baked_style) = match placement {
                 ViewPlacement::Absent => (None, None, None, StyleState::default()),
                 ViewPlacement::Uniform {
@@ -1321,7 +1412,10 @@ pub(super) fn emit<'a>(
                     position,
                 } => (Some(scale), rotation, Some(position), StyleState::default()),
                 ViewPlacement::Baked { linear, position } => {
-                    collector.baked_view_transforms += 1;
+                    bump(
+                        &mut collector.baked_view_transforms,
+                        "baked view transform count overflow",
+                    )?;
                     (
                         None,
                         None,
@@ -1333,7 +1427,10 @@ pub(super) fn emit<'a>(
                     )
                 }
                 ViewPlacement::Invalid => {
-                    collector.dropped_items += 1;
+                    bump(
+                        &mut collector.dropped_items,
+                        "dropped drawing item count overflow",
+                    )?;
                     (None, None, None, StyleState::default())
                 }
             };
@@ -1350,20 +1447,23 @@ pub(super) fn emit<'a>(
             if let Some(s2) = seg_2d {
                 collector.walk_2d(s2, true, false, &baked_style, &mut v_out, claimed)?;
             }
-            let vid = collector.alloc_drawing();
+            let vid = collector.alloc_drawing()?;
             let mut curves = Vec::with_capacity(v_out.curves.len());
             let mut curve_meta = Vec::with_capacity(v_out.curves.len());
             for (curve, key, layer) in v_out.curves {
                 curves.push(curve);
                 curve_meta.push((key, layer));
             }
-            collector.emit_curve_styles_and_layers(&vid, &curve_meta);
+            collector.emit_curve_styles_and_layers(&vid, &curve_meta)?;
             let scale_f64 = scale_opt.unwrap_or(1.0);
-            collector.emit_texts(&vid, v_out.texts, scale_f64, rot_opt);
+            collector.emit_texts(&vid, v_out.texts, scale_f64, rot_opt)?;
 
             let (vname, vname_slot, v_assumed) = segment_display_name(tree, view_seg);
             if v_assumed {
-                collector.assumed_encoding += 1;
+                bump(
+                    &mut collector.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
             }
             if let Some(slot) = vname_slot {
                 claimed.texts.insert(slot);
@@ -1389,7 +1489,10 @@ pub(super) fn emit<'a>(
             };
             if view.has_parallel_axes() {
                 view.x_direction = None;
-                collector.parallel_view_axes += 1;
+                bump(
+                    &mut collector.parallel_view_axes,
+                    "parallel view axis count overflow",
+                )?;
             }
             let mut v_drawing = Drawing::new(vid.clone(), DrawingDefinition::View(Box::new(view)));
             v_drawing.name = vname;
@@ -1405,9 +1508,12 @@ pub(super) fn emit<'a>(
             let rotation = rot_opt.and_then(nonzero_angle);
             if let Some(clip) = clip_3d {
                 if clip.approximated {
-                    collector.clips_approximated += 1;
+                    bump(
+                        &mut collector.clips_approximated,
+                        "approximated clip count overflow",
+                    )?;
                 }
-                let clip_id = collector.alloc_drawing();
+                let clip_id = collector.alloc_drawing()?;
                 let vp = pos_opt.unwrap_or([0.0, 0.0]);
                 let inside = [vp[0] - clip.center_mm[0], vp[1] - clip.center_mm[1]];
                 let clip_def = Clip {
@@ -1461,11 +1567,17 @@ pub(super) fn emit<'a>(
         for link in links {
             let Some((_, target_id)) = view_index.get(&(link.target_sheet, link.target_view))
             else {
-                collector.unclassified_viewlinks += 1;
+                bump(
+                    &mut collector.unclassified_viewlinks,
+                    "unclassified view link count overflow",
+                )?;
                 continue;
             };
             if *target_id == src_id || creates_cycle(&src_id, target_id, &deriv_edges) {
-                collector.unclassified_viewlinks += 1;
+                bump(
+                    &mut collector.unclassified_viewlinks,
+                    "unclassified view link count overflow",
+                )?;
                 continue;
             }
             let label = link
@@ -1478,13 +1590,19 @@ pub(super) fn emit<'a>(
                 if let DrawingDefinition::View(view) = &mut collector.drawings[src_pos].definition {
                     if view.derivation.is_none() {
                         view.derivation = Some(derivation);
-                        collector.derivations_assumed += 1;
+                        bump(
+                            &mut collector.derivations_assumed,
+                            "assumed derivation count overflow",
+                        )?;
                         deriv_edges.insert(src_id.clone(), target_id.clone());
                         break;
                     }
                 }
             } else {
-                collector.unclassified_viewlinks += 1;
+                bump(
+                    &mut collector.unclassified_viewlinks,
+                    "unclassified view link count overflow",
+                )?;
             }
         }
     }
@@ -1504,7 +1622,7 @@ pub(super) fn emit<'a>(
     ir.model.assets.append(&mut collector.assets);
 
     for (name, def) in std::mem::take(&mut collector.line_styles) {
-        let id = collector.alloc_attr();
+        let id = collector.alloc_attr()?;
         ir.model.attributes.push(SourceAttribute {
             values: vec![
                 Some(AttributeValue::String(name)),
@@ -1533,8 +1651,8 @@ pub(super) fn emit<'a>(
 
     if collector.assumed_encoding > 0 {
         losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-            "{} narrow drawing option strings contain non-ASCII bytes without a stated code page; \
-             Latin-1 decoding was assumed",
+            "{} drawing option strings contain non-ASCII bytes without a stated code page or \
+             malformed UTF-16LE; Latin-1 or lossy UTF-16 decoding was assumed",
             collector.assumed_encoding
         )));
     }
@@ -1585,13 +1703,15 @@ pub(super) fn emit<'a>(
         || collector.non_uniform_transforms > 0
         || collector.unclassified_viewlinks > 0
     {
+        let dropped_total = collector
+            .dropped_items
+            .checked_add(collector.unclassified_viewlinks)
+            .ok_or_else(|| CodecError::malformed("dropped drawing item count overflow"))?;
         losses.push(EdrawingsLossCode::DrawingsItemDropped.note(format!(
             "{} drawing item(s) could not be represented (markers, degenerate or unsupported \
              curves, malformed Unicode text, {} non-uniform conic transform(s), or {} \
              unclassified view link(s))",
-            collector.dropped_items + collector.unclassified_viewlinks,
-            collector.non_uniform_transforms,
-            collector.unclassified_viewlinks
+            dropped_total, collector.non_uniform_transforms, collector.unclassified_viewlinks
         )));
     }
     if collector.baked_view_transforms > 0 {

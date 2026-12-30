@@ -2315,6 +2315,10 @@
         "root": {
           "description": "The root: a body in the tree, or an occurrence or a definition that\nholds the tree.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
+        },
+        "joint": {
+          "description": "The joint that holds the root to the world as a joint of the tree;\n`None` where the source states the root alone.",
+          "$ref": "#/$defs/FeatureId"
         }
       },
       "additionalProperties": false,
@@ -27577,6 +27581,10 @@
           "description": "The relative sense of the connectors' z axes or normals; its only home.",
           "$ref": "#/$defs/Alignment"
         },
+        "outside_articulation": {
+          "description": "Whether a solver keeps the joint out of the articulation of the\ncomponents that it connects, as a joint that closes a loop of it.",
+          "type": "boolean"
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -28383,6 +28391,20 @@
           "required": [
             "kind",
             "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Two axes coincide, and neither component turns about them against the\nother.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concentric_locked"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "additionalProperties": false
         }

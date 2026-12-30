@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-history record extractors and their record types.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::om::parse_positive_decimal_suffix;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -13,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
-use construction_records::{resolved_feature_payload_references, unique_offset_data_block_id};
+use construction_records::unique_offset_data_block_id;
 
 pub(super) mod delete;
 pub(super) mod draft;
@@ -42,7 +43,7 @@ pub(super) mod block_reference;
 mod body_reference_wire;
 pub(super) mod body_scalar_triple;
 mod body_write_wire;
-mod borrowed_wires;
+pub(in crate::native) mod borrowed_wires;
 mod branch_reference;
 mod common_frame_wire;
 mod datum_plane_wire;
@@ -1358,7 +1359,9 @@ impl Serialize for FeaturePayloadScalarPair {
             };
         let mut record = serializer.serialize_struct(
             "FeaturePayloadScalarPair",
-            10 + usize::from(discriminator.is_some()),
+            10_usize
+                .checked_add(usize::from(discriminator.is_some()))
+                .ok_or_else(|| serde::ser::Error::custom("struct field count overflows"))?,
         )?;
         record.serialize_field("id", &self.id)?;
         record.serialize_field("operation_label", &self.operation_label)?;
@@ -1714,7 +1717,7 @@ impl TryFrom<FeatureDatumPlanePayloadWire> for FeatureDatumPlanePayload {
         ) {
             (None, None, None, true) => None,
             (Some(offset), Some(declared_count), Some(trailer), _) => {
-                if declared_count != wire.index_lane_values.len() + 1 {
+                if wire.index_lane_values.len().checked_add(1) != Some(declared_count) {
                     return Err("index_lane_declared_count must fit a byte and equal the nonempty entry count plus one".to_owned());
                 }
                 if wire.index_lane_values.len() != wire.index_lane_raw_indices.len()
@@ -4068,8 +4071,12 @@ pub(super) fn feature_operation_bodies(
     container: &Container,
 ) -> Result<BTreeMap<String, FeatureBodies>, cadmpeg_core::CodecError> {
     let mut bodies = BTreeMap::new();
-    let mut section = 0;
+    let mut section = 0_usize;
+    let mut section_overflow = false;
     visit_feature_history_operations(container, |bytes, operations, labels| {
+        if section_overflow {
+            return;
+        }
         let named = |numbers: Vec<usize>| {
             numbers
                 .into_iter()
@@ -4086,8 +4093,17 @@ pub(super) fn feature_operation_bodies(
             };
             bodies.insert(label.clone(), bodies_of);
         }
-        section += 1;
+        if let Some(next) = section.checked_add(1) {
+            section = next;
+        } else {
+            section_overflow = true;
+        }
     })?;
+    if section_overflow {
+        return Err(CodecError::malformed(
+            "NX feature history section count overflows",
+        ));
+    }
     Ok(bodies)
 }
 
@@ -4161,7 +4177,7 @@ pub(super) fn feature_boolean_operations(
     let mut operations = Vec::new();
     let mut indexed_section = None;
     let mut by_offset = BTreeMap::new();
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
             if indexed_section.as_deref() != Some(section_key) {
@@ -4172,7 +4188,7 @@ pub(super) fn feature_boolean_operations(
                 }
             }
             let Some(operation) = by_offset.get(&record.label().header.end_offset()) else {
-                return;
+                return Ok(());
             };
             let kind = match operation.kind {
                 crate::om::BooleanOperationKind::Unite => FeatureBooleanKind::Unite,
@@ -4181,11 +4197,28 @@ pub(super) fn feature_boolean_operations(
             };
             let mut tools = Vec::new();
             for tool in &operation.tools {
+                let offset = entry_offset
+                    .checked_add(cadmpeg_core::decode::u64_from_index(tool.offset))
+                    .ok_or_else(|| {
+                        CodecError::malformed("NX boolean operation tool offset overflows")
+                    })?;
                 tools.push(crate::om::PayloadObjectReference {
                     token: tool.token,
-                    offset: entry_offset + cadmpeg_core::decode::u64_from_index(tool.offset),
+                    offset,
                 });
             }
+            let target_offset = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(
+                    operation.target.offset,
+                ))
+                .ok_or_else(|| {
+                    CodecError::malformed("NX boolean operation target offset overflows")
+                })?;
+            let source_offset = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(operation.offset))
+                .ok_or_else(|| {
+                    CodecError::malformed("NX boolean operation source offset overflows")
+                })?;
             operations.push(FeatureBooleanOperation {
                 id: format_feature_history_id("boolean", section_key, operation_ordinal, None),
                 operation_label: format_feature_history_id(
@@ -4197,13 +4230,12 @@ pub(super) fn feature_boolean_operations(
                 kind,
                 target: crate::om::PayloadObjectReference {
                     token: operation.target.token,
-                    offset: entry_offset
-                        + cadmpeg_core::decode::u64_from_index(operation.target.offset),
+                    offset: target_offset,
                 },
                 tools,
-                source_offset: entry_offset
-                    + cadmpeg_core::decode::u64_from_index(operation.offset),
+                source_offset,
             });
+            Ok(())
         },
     )?;
     Ok(operations)
@@ -4520,12 +4552,12 @@ fn body_history_partition_streams(
                     .and_then(|key| plain_bindings.get(&key).copied().flatten())
                     .is_some_and(|binding| {
                         (binding.stream_role == BODY_HISTORY_TERMINAL_STREAM_ROLE)
-                            == (ordinal + 1 == run.end)
+                            == (ordinal.checked_add(1) == Some(run.end))
                     })
             })
     };
     let mut partitions = BTreeMap::new();
-    let mut run_start = 0;
+    let mut run_start = 0_usize;
     for (ordinal, stream) in streams.iter().enumerate() {
         if stream.kind() == crate::parasolid::StreamKind::Plain {
             continue;
@@ -4539,7 +4571,10 @@ fn body_history_partition_streams(
                 }
             }
         }
-        run_start = ordinal + 1;
+        let Some(next_start) = ordinal.checked_add(1) else {
+            break;
+        };
+        run_start = next_start;
     }
     partitions
 }
@@ -4891,14 +4926,8 @@ pub(super) fn feature_operation_state_journal_uses(
     terminal_frames: &[FeatureOperationTerminalFrame],
     journal_groups: &[OmOperationStateJournalGroup],
 ) -> Vec<FeatureOperationStateJournalUse> {
-    let records_by_id = records
-        .iter()
-        .map(|record| (record.id.as_str(), record))
-        .collect::<BTreeMap<_, _>>();
-    let labels_by_id = labels
-        .iter()
-        .map(|label| (label.id.as_str(), label))
-        .collect::<BTreeMap<_, _>>();
+    let records_by_id = super::attach::index_last_by_id(records, |record| record.id.as_str());
+    let labels_by_id = super::attach::index_last_by_id(labels, |label| label.id.as_str());
     let mut journal_rows = BTreeMap::new();
     for group in journal_groups {
         for (row_ordinal, row) in group.frame.rows().iter().enumerate() {
@@ -5619,46 +5648,34 @@ pub(super) fn feature_datum_csys_constructions(
     stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumCsysConstruction>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut constructions = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "datum-csys-construction",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(field) = crate::om::datum_csys::datum_csys_references(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-
             let Some(input_prefix) = stores.unique(&operation_label) else {
-                return Ok(());
+                return Ok(None);
             };
             let Some(field) = field.relocate(entry_offset) else {
-                return Ok(());
+                return Ok(None);
             };
             let Some(frame) = field.resolve(|index| {
                 let data_block = unique_offset_data_block_id(&indexed, index)?;
                 (crate::container::OffsetBlockId::store(&data_block) == Some(input_prefix))
                     .then_some(data_block)
             }) else {
-                return Ok(());
+                return Ok(None);
             };
-            let id = format_feature_history_id(
-                "datum-csys-construction",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-
-            constructions.push(FeatureDatumCsysConstruction {
+            Ok(Some(FeatureDatumCsysConstruction {
                 id,
                 operation_label,
                 frame,
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(constructions)
+    )
 }
 
 pub(super) fn feature_datum_plane_payloads(
@@ -5787,20 +5804,6 @@ pub(super) fn has_dense_ordinals<T>(items: &[&T], ordinal: impl Fn(&T) -> u32) -
         .iter()
         .enumerate()
         .all(|(i, item)| u32::try_from(i) == Ok(ordinal(item)))
-}
-
-pub(super) fn ordered_by_ordinal<'a, T>(
-    items: &'a [T],
-    operation_label: &str,
-    owner: impl Fn(&T) -> &str,
-    ordinal: impl Fn(&T) -> u32,
-) -> Option<Vec<&'a T>> {
-    let mut group = items
-        .iter()
-        .filter(|item| owner(item) == operation_label)
-        .collect::<Vec<_>>();
-    group.sort_by_key(|item| ordinal(item));
-    has_dense_ordinals(&group, ordinal).then_some(group)
 }
 
 pub(super) fn collect_operation_records<R>(
@@ -6314,17 +6317,15 @@ pub(super) fn feature_datum_csys_payload_scalars(
     container: &Container,
     payloads: &[FeatureDatumCsysPayload],
 ) -> Result<Vec<FeaturePayloadScalar>, CodecError> {
-    construction_payload_children(
+    construction_payload_scalar_lanes(
         container,
         payloads,
         "-scalar-",
         "NX datum CSYS scalar ordinal exceeds u32",
         crate::om::construction_payload_scalar_fields,
         |payload, id, ordinal, scalar, joined| {
-            let Some(source_offset) = joined.source_offset_at(scalar.offset) else {
-                return Ok(None);
-            };
-            Ok(Some(FeaturePayloadScalar {
+            let source_offset = joined.source_offset_at(scalar.offset)?;
+            Some(FeaturePayloadScalar {
                 id,
                 operation_label: payload.operation_label.clone(),
                 payload: FeatureScalarPayload::DatumCsys {
@@ -6335,7 +6336,7 @@ pub(super) fn feature_datum_csys_payload_scalars(
                 scalar: scalar.scalar,
                 payload_offset: cadmpeg_core::decode::u64_from_index(scalar.offset),
                 source_offset,
-            }))
+            })
         },
     )
 }
@@ -6581,6 +6582,10 @@ pub(super) fn feature_sketch_records(
     inputs: &[FeatureInputBlock],
     references: &[FeatureSketchReference],
 ) -> Vec<FeatureSketchRecord> {
+    let mut inputs_by_op =
+        surface_allocation::group_by_operation(inputs, |input| input.operation_label.as_str());
+    let mut references_by_op =
+        surface_allocation::group_by_operation(references, |r| r.operation_label.as_str());
     let mut sketches = Vec::new();
     for label in labels.iter().filter(|label| label.value == "SKETCH") {
         let Some(record) = crate::om::unique_candidate(
@@ -6591,16 +6596,12 @@ pub(super) fn feature_sketch_records(
             continue;
         };
 
-        let mut input_blocks = inputs
-            .iter()
-            .filter(|input| input.operation_label == label.id)
-            .collect::<Vec<_>>();
+        let mut input_blocks = inputs_by_op.remove(label.id.as_str()).unwrap_or_default();
         input_blocks.sort_by_key(|left| left.input_slot);
 
-        let mut payload_references = references
-            .iter()
-            .filter(|reference| reference.operation_label == label.id)
-            .collect::<Vec<_>>();
+        let mut payload_references = references_by_op
+            .remove(label.id.as_str())
+            .unwrap_or_default();
         payload_references.sort_by_key(|left| left.position.ordinal());
 
         let input_ids = input_blocks
@@ -6632,16 +6633,18 @@ pub(super) fn feature_sketch_construction_inputs(
     sketches: &[FeatureSketchRecord],
     references: &[FeatureSketchReference],
 ) -> Vec<FeatureSketchConstructionInputs> {
+    let mut references_by_op = surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut inputs = Vec::new();
     for sketch in sketches {
-        let Some(field) = ordered_by_ordinal(
-            references,
-            &sketch.operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.position.ordinal(),
-        ) else {
+        let Some(mut field) = references_by_op.remove(sketch.operation_label.as_str()) else {
             continue;
         };
+        field.sort_by_key(|reference| reference.position.ordinal());
+        if !has_dense_ordinals(&field, |reference| reference.position.ordinal()) {
+            continue;
+        }
         let Some((terminal, members)) = field.split_last() else {
             continue;
         };
@@ -7182,20 +7185,29 @@ pub(super) fn offset_store_named_points(
             ) else {
                 continue;
             };
-            let records = &records[ordinal..ordinal + point.block_count];
-            let first_source =
-                entry_offset + cadmpeg_core::decode::u64_from_index(records[0].offset);
+            let Some(records) = ordinal
+                .checked_add(point.block_count)
+                .and_then(|end| records.get(ordinal..end))
+            else {
+                continue;
+            };
+            let Some(first_record) = records.first() else {
+                continue;
+            };
+            let first_source = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(first_record.offset))
+                .ok_or_else(|| CodecError::malformed("NX named point source offset overflows"))?;
             let value_source_offset = |payload_offset: usize| {
                 let mut relative = payload_offset;
                 for record in records {
                     if relative < record.bytes.len() {
-                        return Some(
-                            entry_offset
-                                + cadmpeg_core::decode::u64_from_index(record.offset)
-                                + cadmpeg_core::decode::u64_from_index(relative),
-                        );
+                        return entry_offset
+                            .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                            .and_then(|base| {
+                                base.checked_add(cadmpeg_core::decode::u64_from_index(relative))
+                            });
                     }
-                    relative -= record.bytes.len();
+                    relative = relative.checked_sub(record.bytes.len())?;
                 }
                 None
             };
@@ -7468,10 +7480,7 @@ pub(super) fn feature_sketch_datum_csys_dependencies(
         .enumerate()
         .map(|(position, label)| (label.id.as_str(), position))
         .collect::<BTreeMap<_, _>>();
-    let points = named_points
-        .iter()
-        .map(|point| (point.id.as_str(), point))
-        .collect::<BTreeMap<_, _>>();
+    let points = super::attach::index_last_by_id(named_points, |point| point.id.as_str());
     let mut dependencies = Vec::new();
     for construction in constructions {
         let Some(consumer_position) = positions.get(construction.operation_label.as_str()) else {
@@ -7616,47 +7625,38 @@ fn parse_sketch_point_name(value: &str) -> Option<u32> {
 pub(super) fn feature_sketch_references(
     container: &Container,
 ) -> Result<Vec<FeatureSketchReference>, cadmpeg_core::CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        let Some(decoded) = crate::om::sketch_payload_references(record) else {
-            return Ok(None);
-        };
-        decoded
-            .into_positioned()
-            .map(|(position, reference)| {
-                let offset = base
-                    .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX sketch reference source offset overflows")
-                    })?;
-                Ok(((reference.token, position), offset))
-            })
-            .collect::<Result<Vec<_>, CodecError>>()
-            .map(Some)
-    })?;
-    Ok(references
-        .into_iter()
-        .map(|reference| {
-            let (token, position) = reference.token;
+    collect_resolved_feature_references(
+        container,
+        "sketch-reference",
+        "NX sketch reference ordinal exceeds u32",
+        |record, base| {
+            let Some(decoded) = crate::om::sketch_payload_references(record) else {
+                return Ok(None);
+            };
+            decoded
+                .into_positioned()
+                .map(|(position, reference)| {
+                    let offset = base
+                        .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
+                        .ok_or_else(|| {
+                            CodecError::malformed("NX sketch reference source offset overflows")
+                        })?;
+                    Ok(((reference.token, position), offset))
+                })
+                .collect::<Result<Vec<_>, CodecError>>()
+                .map(Some)
+        },
+        |id, operation_label, _ordinal, (token, position), data_block, source_offset| {
             FeatureSketchReference {
-                id: format_feature_history_id(
-                    "sketch-reference",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    Some(reference.ordinal),
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    None,
-                ),
+                id,
+                operation_label,
                 position,
                 token,
-                data_block: reference.data_block,
-                source_offset: reference.source_offset,
+                data_block,
+                source_offset,
             }
-        })
-        .collect())
+        },
+    )
 }
 
 pub(super) fn feature_parameter_bindings(

@@ -3,6 +3,8 @@
 //! parameters, the parameters of lines, and the length axes of each
 //! surface's `(u, v)`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use super::{Brep, Catalog, CurveKind, Reference, SurfaceKind};

@@ -13,6 +13,7 @@ members = [
   "crates/cadmpeg-ir",
   "crates/cadmpeg-jt",
   "crates/cadmpeg-lower",
+  "crates/cadmpeg-mechanism",
   "crates/cadmpeg-measure",
   "crates/cadmpeg-parasolid",
   "crates/cadmpeg-registry",
@@ -49,6 +50,7 @@ members = [
   "crates/cadmpeg-codec-fbx",
   "crates/cadmpeg-codec-vda",
 
+  "crates/cadmpeg-codec-mjcf",
   "crates/cadmpeg-codec-nwd",
   "crates/cadmpeg-codec-ckd",
 
@@ -112,6 +114,7 @@ cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.19" }
 cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.19" }
 cadmpeg-jt = { path = "crates/cadmpeg-jt", version = "=0.7.19" }
 cadmpeg-lower = { path = "crates/cadmpeg-lower", version = "=0.7.19" }
+cadmpeg-mechanism = { path = "crates/cadmpeg-mechanism", version = "=0.7.19" }
 cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.19" }
 cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.19" }
 cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.19", default-features = false }
@@ -152,6 +155,7 @@ cadmpeg-codec-dwf = { path = "crates/cadmpeg-codec-dwf", version = "=0.7.19" }
 cadmpeg-codec-fbx = { path = "crates/cadmpeg-codec-fbx", version = "=0.7.19" }
 cadmpeg-codec-vda = { path = "crates/cadmpeg-codec-vda", version = "=0.7.19" }
 
+cadmpeg-codec-mjcf = { path = "crates/cadmpeg-codec-mjcf", version = "=0.7.19" }
 cadmpeg-codec-nwd = { path = "crates/cadmpeg-codec-nwd", version = "=0.7.19" }
 cadmpeg-codec-ckd = { path = "crates/cadmpeg-codec-ckd", version = "=0.7.19" }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::psb::{array_header, expect, framing, skip_class_ref, ArrayHeader, ArrayHeaderError};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -12,7 +14,7 @@ pub(crate) enum Value<'a> {
     Text(&'a [u8]),
     Real(Option<f64>),
     Logical(Option<bool>),
-    Other,
+    Integer(Option<i64>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,20 +33,23 @@ impl Integer {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Attribute<'a> {
-    pub(super) name: &'a [u8],
-    pub(super) value: Value<'a>,
-    pub(super) owner: Option<u32>,
-    pub(super) owner_type: Option<u32>,
-    pub(super) unit: &'a [u8],
-    pub(super) offset: usize,
-    pub(super) end: usize,
+pub(crate) struct Attribute<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) value: Value<'a>,
+    /// The magnitude of the stored owner number.
+    pub(crate) owner: Option<u32>,
+    /// Whether the stored owner number has a minus sign.
+    pub(crate) negative_owner: bool,
+    pub(crate) owner_type: Option<u32>,
+    pub(crate) unit: &'a [u8],
+    pub(crate) offset: usize,
+    pub(crate) end: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct TableUnread {
-    pub(super) cause: Cause,
-    pub(super) why: &'static str,
+pub(crate) struct TableUnread {
+    pub(crate) cause: Cause,
+    pub(crate) why: &'static str,
 }
 
 impl TableUnread {
@@ -56,10 +61,12 @@ impl TableUnread {
     }
 }
 
-pub(super) fn attributes<'a>(
+pub(crate) type AttributeTable<'a> = Result<Vec<Option<Attribute<'a>>>, TableUnread>;
+
+pub(crate) fn attributes<'a>(
     ctx: &DecodeContext<'_>,
     mut section: View<'a>,
-) -> Result<Result<Vec<Option<Attribute<'a>>>, TableUnread>, CodecError> {
+) -> Result<AttributeTable<'a>, CodecError> {
     const LABEL: &[u8] = b"\xe0\x00attributes\0";
     let mut hits = find_iter(section.window(), LABEL);
     let (Some(offset), None) = (hits.next(), hits.next()) else {
@@ -68,7 +75,10 @@ pub(super) fn attributes<'a>(
         )));
     };
     let header = TableUnread::undecoded("the attributes field holds no object-array header");
-    let Some(position) = section.start().checked_add(offset + LABEL.len()) else {
+    let Some(position) = offset
+        .checked_add(LABEL.len())
+        .and_then(|end| section.start().checked_add(end))
+    else {
         return Ok(Err(header));
     };
     if section.seek(position).is_none() {
@@ -123,6 +133,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
     let value = typed_value(view, kind, true)?;
     expect(view, b"\xe0\x01ref_id\0")?;
     framing(view)?;
+    let negative_owner = view.unread().first() == Some(&0xf5);
     let owner = integer(view)?.value();
     expect(view, b"\xe0\x01ref_type\0")?;
     let owner_type = integer(view)?.value();
@@ -138,6 +149,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         name,
         value,
         owner,
+        negative_owner,
         owner_type,
         unit,
         offset,
@@ -159,6 +171,7 @@ fn positional<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         expect(view, b"\xf1\xf7")?;
         stated(view)?;
     }
+    let negative_owner = view.unread().first() == Some(&0xf5);
     let owner = integer(view)?.value();
     let owner_type = integer(view)?.value();
     text(view)?;
@@ -168,6 +181,7 @@ fn positional<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         name,
         value,
         owner,
+        negative_owner,
         owner_type,
         unit,
         offset,
@@ -190,10 +204,7 @@ fn typed_value<'a>(view: &mut View<'a>, kind: u32, labeled: bool) -> Option<Valu
     Some(match kind {
         0x32 => real(view)?,
         0x33 => Value::Text(text(view)?),
-        0x34 => {
-            integer(view)?;
-            Value::Other
-        }
+        0x34 => Value::Integer(signed_integer(view)?.0),
         0x35 => Value::Logical(match integer(view)? {
             Integer::Value(0) => Some(false),
             Integer::Value(1) => Some(true),
@@ -207,33 +218,42 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let mut probe = *view;
     let head = probe.u8()?;
     let decoded = match head {
-        0x07 | 0x09..=0x0e => constant(head),
+        0x07..=0x0e => constant(head),
         0x00..=0x02 => {
             let selector = probe.u8()?;
-            let width = usize::from(head) + 1;
+            let width = usize::from(head).checked_add(1)?;
             let tail = probe.take(width)?;
-            constant(selector).map(|value| {
-                let mut bits = value.to_bits();
-                for (index, byte) in tail.iter().rev().enumerate() {
-                    let shift = index * 8;
-                    bits = (bits & !(0xff_u64 << shift)) | (u64::from(*byte) << shift);
-                }
-                f64::from_bits(bits)
-            })
+            constant(selector)
+                .or_else(|| {
+                    (selector == 0x12)
+                        .then(|| crate::scalar::named_constant(0x12))
+                        .flatten()
+                })
+                .and_then(|value| {
+                    let mut bits = value.to_bits();
+                    for (index, byte) in tail.iter().rev().enumerate() {
+                        let shift = u32::try_from(index.checked_mul(8)?).ok()?;
+                        bits = (bits & !(0xff_u64.checked_shl(shift)?))
+                            | (u64::from(*byte).checked_shl(shift)?);
+                    }
+                    Some(f64::from_bits(bits))
+                })
         }
         _ => crate::scalar::frame_scalar(head, &mut probe),
     };
     let len = match head {
-        0x00..=0x02 => usize::from(head) + 3,
+        0x00..=0x02 => usize::from(head).checked_add(3)?,
         0x04..=0x10 | 0x18 => 1,
         0x19..=0x4a => match crate::scalar::grouped_ieee_variant(head)?.1 {
             0 => 8,
             1 | 2 => 3,
+            3 => 4,
             4 => 7,
             _ => return None,
         },
         0x4b..=0xdf => 7,
         0xea | 0xee => 4,
+        0xeb => 5,
         0xec => 8,
         0xed => 9,
         _ => return None,
@@ -243,17 +263,48 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
 }
 
 fn constant(head: u8) -> Option<f64> {
-    matches!(
-        head,
-        0x04 | 0x07 | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x0e | 0x0f | 0x10
-    )
-    .then(|| crate::scalar::named_constant(head))
-    .flatten()
+    matches!(head, 0x04 | 0x07..=0x10)
+        .then(|| crate::scalar::named_constant(head))
+        .flatten()
 }
 
 /// Read an integer that is not null.
 pub(super) fn stated(view: &mut View<'_>) -> Option<u32> {
     integer(view)?.value()
+}
+
+/// A stored signed integer, `None` for the null byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StoredInteger(pub(crate) Option<i64>);
+
+pub(crate) fn signed_integer(view: &mut View<'_>) -> Option<StoredInteger> {
+    if view.unread().first() == Some(&0xf6) {
+        view.skip(1)?;
+        return Some(StoredInteger(None));
+    }
+    let negative = view.unread().first() == Some(&0xf5);
+    if negative {
+        view.skip(1)?;
+    }
+    let value = match view.unread().first()? {
+        head @ (0xea | 0xeb) => {
+            let width = if *head == 0xea { 3 } else { 4 };
+            view.skip(1)?;
+            view.take(width)?
+                .iter()
+                .fold(0_i64, |value, byte| (value << 8) | i64::from(*byte))
+        }
+        _ => {
+            let (value, length) = crate::psb::packed_compact_int(view.unread(), 0)?;
+            view.skip(length)?;
+            i64::from(value)
+        }
+    };
+    Some(StoredInteger(Some(if negative {
+        value.checked_neg()?
+    } else {
+        value
+    })))
 }
 
 pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
@@ -276,7 +327,7 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     Some(Integer::Value(value))
 }
 
-fn text<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+pub(crate) fn text<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     if view.unread().first() == Some(&0xe1) {
         view.skip(1)?;
         return Some(&[]);

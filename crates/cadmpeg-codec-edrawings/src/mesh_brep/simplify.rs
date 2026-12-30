@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Choice of the vertices that survive as B-rep vertices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::segment_distance;
 
 use super::geom::{to_usize, Slot, NONE};
@@ -37,8 +39,14 @@ pub(super) fn select_kept(
             he < to_usize(other)?
         };
         if counted {
-            *degree.slot_mut(to_usize(mesh.from(he)?)?)? += 1;
-            *degree.slot_mut(to_usize(mesh.to(he)?)?)? += 1;
+            let from_deg = degree.slot_mut(to_usize(mesh.from(he)?)?)?;
+            *from_deg = from_deg
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("vertex degree overflow"))?;
+            let to_deg = degree.slot_mut(to_usize(mesh.to(he)?)?)?;
+            *to_deg = to_deg
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("vertex degree overflow"))?;
         }
     }
     let mut keep = Vec::with_capacity(vertex_count);
@@ -94,24 +102,39 @@ fn simplify_ring(
             0
         }
     };
-    let mut walked = 0;
+    let mut walked = 0_usize;
     let mut at = first;
+    let max_chain = len
+        .checked_add(1)
+        .ok_or(MeshBrepError::Internal("chain length overflow"))?;
     while walked < len {
         chain.clear();
         chain.push(*verts.slot(at)?);
-        let mut next = (at + 1) % len;
+        let mut next = at
+            .checked_add(1)
+            .and_then(|sum| sum.checked_rem(len))
+            .ok_or(MeshBrepError::Internal("ring index overflow"))?;
         loop {
             let vertex = *verts.slot(next)?;
             chain.push(vertex);
-            if *keep.slot(to_usize(vertex)?)? || chain.len() > len + 1 {
+            if *keep.slot(to_usize(vertex)?)? || chain.len() > max_chain {
                 break;
             }
-            next = (next + 1) % len;
+            next = next
+                .checked_add(1)
+                .and_then(|sum| sum.checked_rem(len))
+                .ok_or(MeshBrepError::Internal("ring index overflow"))?;
         }
-        walked += chain.len() - 1;
+        let step = chain
+            .len()
+            .checked_sub(1)
+            .ok_or(MeshBrepError::Internal("empty chain"))?;
+        walked = walked
+            .checked_add(step)
+            .ok_or(MeshBrepError::Internal("ring walk overflow"))?;
         at = next;
         let interior = chain
-            .get(1..chain.len() - 1)
+            .get(1..step)
             .ok_or(MeshBrepError::Internal("chain interior"))?;
         let Some(&probe) = interior.first() else {
             continue;
@@ -138,24 +161,35 @@ pub(super) fn douglas_peucker(
         .checked_mul(64)
         .ok_or(MeshBrepError::Internal("simplify budget overflow"))?;
     stack.clear();
-    stack.push((0_usize, chain.len() - 1));
+    let last = chain
+        .len()
+        .checked_sub(1)
+        .ok_or(MeshBrepError::Internal("empty simplify chain"))?;
+    stack.push((0_usize, last));
     while let Some((low, high)) = stack.pop() {
-        if high <= low + 1 {
+        let Some(low_next) = low.checked_add(1) else {
+            return Err(MeshBrepError::Internal("simplify index overflow"));
+        };
+        if high <= low_next {
             continue;
         }
-        let interior = high - (low + 1);
+        let interior = high
+            .checked_sub(low_next)
+            .ok_or(MeshBrepError::Internal("simplify range underflow"))?;
         if interior > budget {
-            for index in low + 1..high {
+            for index in low_next..high {
                 *keep.slot_mut(to_usize(*chain.slot(index)?)?)? = true;
             }
             continue;
         }
-        budget -= interior;
+        budget = budget
+            .checked_sub(interior)
+            .ok_or(MeshBrepError::Internal("simplify budget underflow"))?;
         let a = *mesh.pos.slot(to_usize(*chain.slot(low)?)?)?;
         let b = *mesh.pos.slot(to_usize(*chain.slot(high)?)?)?;
         let mut worst = None;
-        let mut worst_distance = COLLINEAR_TOLERANCE_MM;
-        for index in low + 1..high {
+        let mut worst_distance = COLLINEAR_TOLERANCE_MM.max(mesh.tolerance);
+        for index in low_next..high {
             let p = *mesh.pos.slot(to_usize(*chain.slot(index)?)?)?;
             let distance = segment_distance(p, a, b);
             if distance > worst_distance {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod cap_sketch;
@@ -28,9 +30,9 @@ use cadmpeg_ir::design::options::{
     BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{
-    NativeOwner, Ordered, OrderedSelection, PickTarget, Picked, Picks,
-};
+#[cfg(test)]
+use cadmpeg_ir::design::selection::NativeOwner;
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -424,7 +426,7 @@ fn thin_wall(
             ..ThinWall::new(wall(0)?)
         }),
         Sides::Ahead { last } if second => Some(ThinWall {
-            start: Some(wall(1 - last)?),
+            start: Some(wall(1_usize.checked_sub(last)?)?),
             ..ThinWall::new(wall(last)?)
         }),
         Sides::One
@@ -576,13 +578,7 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     let Some(profile) = source.read.stored_profile(source.scope) else {
         return source.unread("the profile selection");
     };
-    let part_of_sketch = |picks: &Picks<Ordered>| {
-        matches!(picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| matches!(
-            pick.target,
-            PickTarget::Native { within: Some(NativeOwner::Sketch(_)) }
-        )))
-    };
-    if part_of_sketch(&profile.picks) {
+    if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
         source.unread.push("the regions of the profile selection");
     }
     let whole = matches!(&profile.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| {

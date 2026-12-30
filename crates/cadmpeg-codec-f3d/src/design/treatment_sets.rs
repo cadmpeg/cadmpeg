@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
@@ -125,17 +126,24 @@ pub(crate) fn rounds<'a>(
             (None, _) => Vec::new(),
         };
     }
-    for group in groups {
-        if !held(&rounds, Some(group)) {
-            rounds.push(Round {
-                group: Some(group),
-                law: Law::Unread,
-                weight: None,
-                stored: None,
-            });
-        }
+    for group in unheld(&groups, rounds.iter().filter_map(|round| round.group)) {
+        rounds.push(Round {
+            group: Some(group),
+            law: Law::Unread,
+            weight: None,
+            stored: None,
+        });
     }
     rounds
+}
+
+fn unheld<'a>(groups: &[&'a Group], held: impl Iterator<Item = &'a Group>) -> Vec<&'a Group> {
+    let held: std::collections::HashSet<u32> = held.map(|group| group.record_index).collect();
+    groups
+        .iter()
+        .copied()
+        .filter(|group| !held.contains(&group.record_index))
+        .collect()
 }
 
 fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
@@ -589,18 +597,12 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             group: Some(group),
             ..named
         }));
-        if sets.len() - first > 1 {
+        if sets.get(first..).is_some_and(|added| added.len() > 1) {
             sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
-    for group in groups {
-        let held = |set: &BevelSet<'_>| {
-            set.group
-                .is_some_and(|held| held.record_index == group.record_index)
-        };
-        if !sets.iter().any(held) {
-            sets.push(BevelSet::new(Some(group), Bevel::Unread));
-        }
+    for group in unheld(groups, sets.iter().filter_map(|set| set.group)) {
+        sets.push(BevelSet::new(Some(group), Bevel::Unread));
     }
     sets
 }
@@ -611,7 +613,12 @@ fn paired<'a>(bevels: &[Bevel<'a>], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
         .count();
     let shared = match bevels {
-        [bevel] if groups.len() <= 1 || (faces != 0 && groups.len() - faces == 1) => Some(*bevel),
+        [bevel]
+            if groups.len() <= 1
+                || (faces != 0 && groups.len().checked_sub(faces) == Some(1_usize)) =>
+        {
+            Some(*bevel)
+        }
         _ => None,
     };
     if groups.is_empty() {

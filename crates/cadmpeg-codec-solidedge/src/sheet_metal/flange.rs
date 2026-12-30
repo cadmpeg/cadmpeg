@@ -6,6 +6,7 @@
 //! A slot that does not read adds `sheet-metal.flange-field-unread` and leaves
 //! its field unstated; the flange is still stated. Stored lengths are metres;
 //! the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -133,8 +134,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         object: &'a Object<'b>,
         end: usize,
     ) -> Self {
-        let edge_count = Self::detect_edge_count(object.bytes, end);
-        let edge_shift = (edge_count - 1) * EDGE_SLOT_STRIDE;
+        let (edge_count, edge_shift) = Self::detect_edge_count(object.bytes, end);
         Self {
             cluster,
             types,
@@ -145,32 +145,50 @@ impl<'a, 'b> Slots<'a, 'b> {
         }
     }
 
-    fn detect_edge_count(bytes: &[u8], end: usize) -> usize {
-        let Some(header_at) = end.checked_add(flange_slots::EDGE - 12) else {
-            return 1;
+    fn detect_edge_count(bytes: &[u8], end: usize) -> (usize, usize) {
+        let Some(header_at) = flange_slots::EDGE
+            .checked_sub(12)
+            .and_then(|offset| end.checked_add(offset))
+        else {
+            return (1, 0);
+        };
+        let (Some(count_at), Some(mark_at), Some(rows_at)) = (
+            header_at.checked_add(4),
+            header_at.checked_add(8),
+            header_at.checked_add(12),
+        ) else {
+            return (1, 0);
         };
         let (Some(tag), Some((rows, _)), Some(mark)) = (
             View::u32_le_at(bytes, header_at),
-            crate::counted_rows(bytes, header_at + 4, header_at + 12, EDGE_SLOT_STRIDE),
-            View::u32_le_at(bytes, header_at + 8),
+            crate::counted_rows(bytes, count_at, rows_at, EDGE_SLOT_STRIDE),
+            View::u32_le_at(bytes, mark_at),
         ) else {
-            return 1;
+            return (1, 0);
         };
-        let count = rows.len() / EDGE_SLOT_STRIDE;
+        let count = rows.chunks_exact(EDGE_SLOT_STRIDE).len();
         if tag == EDGE_LIST_TAG && mark == EDGE_LIST_MARK && (2..=MAX_FLANGE_EDGES).contains(&count)
         {
-            count
+            let Some(shift) = count
+                .checked_sub(1)
+                .and_then(|extra| extra.checked_mul(EDGE_SLOT_STRIDE))
+            else {
+                return (1, 0);
+            };
+            (count, shift)
         } else {
-            1
+            (1, 0)
         }
     }
 
-    fn shifted(&self, after: usize) -> usize {
-        after + self.edge_shift
+    fn shifted(&self, after: usize) -> Result<usize, String> {
+        after
+            .checked_add(self.edge_shift)
+            .ok_or_else(|| "a flange slot offset overflows".to_owned())
     }
 
     fn raw_slot(&self, after: usize) -> Result<u32, String> {
-        slot(self.object, self.end, self.shifted(after))
+        slot(self.object, self.end, self.shifted(after)?)
     }
 
     fn slots(&self) -> FeatureSlots<'a, 'b> {
@@ -178,7 +196,7 @@ impl<'a, 'b> Slots<'a, 'b> {
     }
 
     fn scalar(&self, after: usize, what: &str, kind: ScalarSlot) -> Result<f64, String> {
-        self.slots().scalar(self.shifted(after), what, kind)
+        self.slots().scalar(self.shifted(after)?, what, kind)
     }
 
     fn bound(&self, after: usize, bound: &BTreeSet<u32>) -> Result<bool, String> {
@@ -195,11 +213,11 @@ impl<'a, 'b> Slots<'a, 'b> {
         let mut combined = Vec::new();
         let mut all_stated = true;
         for index in 0..self.edge_count {
-            let id = slot(
-                self.object,
-                self.end,
-                flange_slots::EDGE + index * EDGE_SLOT_STRIDE,
-            )?;
+            let offset = index
+                .checked_mul(EDGE_SLOT_STRIDE)
+                .and_then(|span| flange_slots::EDGE.checked_add(span))
+                .ok_or_else(|| "a flange edge slot offset overflows".to_owned())?;
+            let id = slot(self.object, self.end, offset)?;
             let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
             self.cluster.charge_scan(&proxy)?;
             let (selection, stated) =
@@ -249,7 +267,7 @@ fn relief(
     governed: bool,
     losses: &mut Losses<'_>,
 ) -> Option<(Relief, Vec<&'static str>)> {
-    let after = flange_slots::RELIEF_TYPE + shift;
+    let after = flange_slots::RELIEF_TYPE.checked_add(shift)?;
     let code = match slots.scalar(after, "relief type", Double) {
         Ok(code) => code,
         Err(reason) => {
@@ -333,9 +351,9 @@ fn bend_method(
     options: &mut NativeOptions,
     losses: &mut Losses<'_>,
 ) -> Option<BendAllowance> {
-    let method_at = flange_slots::BEND_METHOD + shift;
-    let deduction_at = flange_slots::BEND_DEDUCTION + shift;
-    let allowance_at = flange_slots::BEND_ALLOWANCE + shift;
+    let method_at = flange_slots::BEND_METHOD.checked_add(shift)?;
+    let deduction_at = flange_slots::BEND_DEDUCTION.checked_add(shift)?;
+    let allowance_at = flange_slots::BEND_ALLOWANCE.checked_add(shift)?;
     // Older/neutral-factor-only documents leave all three bend-method slots
     // null (0) and store only `NEUTRAL_FACTOR` (§15.1, §15.3).
     if slots.raw_slot(method_at) == Ok(0)
@@ -369,17 +387,9 @@ fn bend_method(
             flange_slots::NEUTRAL_FACTOR,
         )
     } else if is(method, METHOD_BEND_DEDUCTION) {
-        (
-            "bend_deduction",
-            "bend deduction",
-            flange_slots::BEND_DEDUCTION + shift,
-        )
+        ("bend_deduction", "bend deduction", deduction_at)
     } else if is(method, METHOD_BEND_ALLOWANCE) {
-        (
-            "bend_allowance",
-            "bend allowance",
-            flange_slots::BEND_ALLOWANCE + shift,
-        )
+        ("bend_allowance", "bend allowance", allowance_at)
     } else {
         unread(
             losses,
@@ -650,8 +660,8 @@ fn flange(
         (flange_slots::RELIEF_EXTENSION, "relief_extension", 44.0),
         (flange_slots::OPTION_MASK, "flange_options", 0.0),
     ];
-    if let Some(shift) = shift {
-        options.push((flange_slots::CORNER_RELIEF + shift, "corner_relief", 56.0));
+    if let Some(after) = shift.and_then(|shift| flange_slots::CORNER_RELIEF.checked_add(shift)) {
+        options.push((after, "corner_relief", 56.0));
     }
     for (after, name, default) in options {
         let Some(value) = take(losses, object, slots.scalar(after, name, Double)) else {

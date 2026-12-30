@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material, texture, PBR channel, and per-face UV mapping emission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceDimension};

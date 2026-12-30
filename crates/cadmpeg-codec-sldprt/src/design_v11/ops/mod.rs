@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod agreement;
 mod body;
 mod body_move;
@@ -21,6 +23,7 @@ pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;
@@ -58,6 +61,8 @@ pub(super) struct Out {
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
     pattern_centers: Vec<FeatureId>,
+    /// The structural members.
+    members: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -136,6 +141,8 @@ pub(super) struct Out {
     flex_trims: Vec<FeatureId>,
     /// The thickens whose side and merge follow from their words.
     thicken_words: Vec<FeatureId>,
+    /// The domes with no option byte set.
+    plain_domes: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -366,6 +373,14 @@ impl Out {
                     NamedCount::of(&self.fillet_distances),
                 )),
             );
+        }
+        if !self.plain_domes.is_empty() {
+            notes.push(SldprtLossCode::DesignDomeFormAssumed.note(format!(
+                "{} domes set none of the option bytes that close their object: {}. Assumed: a \
+                 convex cap of the default form.",
+                self.plain_domes.len(),
+                NamedCount::of(&self.plain_domes),
+            )));
         }
         for feature in &self.planar_boundaries {
             notes.push(
@@ -691,6 +706,15 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.members.is_empty() {
+            let features = self.members.iter();
+            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
+                "{} structural members keep the placement of the profile, the words of the segments \
+                 and the trims as native options: {}",
+                self.members.len(),
+                NamedCount::of(features),
+            )));
+        }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
@@ -912,7 +936,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
         body |= changes_body(feature, context.read)
             && (modeled_thread
-                || (!record.is_some_and(is_sheet_record)
+                || (record.is_none_or(|record| !is_sheet_record(record))
                     && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);

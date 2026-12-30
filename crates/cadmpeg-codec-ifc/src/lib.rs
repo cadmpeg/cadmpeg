@@ -6,20 +6,27 @@
 //! an `IFC*` schema identifier, opens `.ifczip` packages under decode resource
 //! ceilings, refuses `ifcXML` alternate encodings as
 //! [`cadmpeg_core::CodecError::UnsupportedDialect`], extracts Part 21 header
-//! metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), inventories
-//! spatial hierarchy, unit assignments, applications, and entity populations,
-//! and reports pending geometry, property, and spatial-structure transfer as
-//! explicit losses.
+//! metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), normalizes
+//! units, projects spatial hierarchies, relative placements, tessellated,
+//! faceted, extruded, and mapped geometry, property sets, quantities,
+//! materials, and surface styles into CADIR, and reports unsupported items
+//! and malformed syntax as explicit losses.
 //!
 //! <!-- generated: capability ifc -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#industry-foundation-classes-ifc-and-ifczip)).
 //! <!-- /generated: capability ifc -->
 
+mod clipping;
 mod container;
+mod curves;
 mod decode;
 mod dialect;
+mod geom_math;
+mod geometry;
 mod loss;
 mod parse;
+mod project;
+mod units;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;

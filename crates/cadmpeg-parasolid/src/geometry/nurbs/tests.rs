@@ -107,6 +107,13 @@ fn a_multiplicity_past_the_knot_total_has_no_geometry() {
 }
 
 #[test]
+fn knot_total_refuses_overflowing_vertex_count() {
+    let mut fields = linear(3, false, &[]);
+    fields.vertex_count = usize::MAX;
+    assert_eq!(b_curve(&fields), Err(Refusal::Fields));
+}
+
+#[test]
 fn a_bilinear_surface_keeps_its_u_major_grid_and_normal_sense() {
     let vertices = [
         0.0, 0.0, 0.0, 0.0, 0.001, 0.0, 0.001, 0.0, 0.0, 0.001, 0.001, 0.002,

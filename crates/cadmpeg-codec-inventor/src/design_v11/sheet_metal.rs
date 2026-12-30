@@ -13,7 +13,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
 
-use crate::design::{ParameterIndex, PmDcUnitDimension, ReadParameter};
+use super::FinishIndex;
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::{style::Style, unfold};
 use crate::feature::FeatureInventory;
 use crate::loss::InventorLossCode;
@@ -26,11 +27,11 @@ pub(super) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
-    read: &[ReadParameter],
+    finish_index: &FinishIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let index = ParameterIndex::new(parameters, read);
-    let properties = crate::record_identity::record_index(&inventory.properties);
+    let index = &finish_index.parameters;
+    let properties = &finish_index.properties;
     let named = |style: &Style, reference: PmDcReference| {
         index.at(
             style.identity.segment_token.as_str(),
@@ -129,8 +130,8 @@ pub(super) fn project(
         let width = positive(style.bend_relief_width);
         let depth = positive(style.bend_relief_depth);
         if style.bend_relief_form.index() != 0
-            || style.bend_relief_width.index() != 0
-            || style.bend_relief_depth.index() != 0
+            || (style.bend_relief_width.index() != 0 && width.is_none())
+            || (style.bend_relief_depth.index() != 0 && depth.is_none())
         {
             losses.push(InventorLossCode::FeatureSheetMetalReliefNative.note(format!(
                 "Sheet-metal rule {} keeps its relief-form source and unadmitted relief dimensions in native records.", rule.id
@@ -346,8 +347,7 @@ mod tests;
 pub(super) fn feature_reliefs(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
-    parameters: &[crate::design::PmDcParameter],
-    read: &[ReadParameter],
+    finish_index: &FinishIndex<'_>,
 ) -> Vec<LossNote> {
     use crate::feature::sheet_metal::{operands, SheetMetalProperty};
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -359,9 +359,9 @@ pub(super) fn feature_reliefs(
             .iter()
             .map(|style| (style.identity.segment_token.as_str(), style)),
     );
-    let sources = crate::record_identity::records_by_id(&inventory.features);
-    let properties = crate::record_identity::record_index(&inventory.properties);
-    let index = ParameterIndex::new(parameters, read);
+    let sources = &finish_index.sources;
+    let properties = &finish_index.properties;
+    let index = &finish_index.parameters;
     for feature in &mut ir.design.features {
         let FeatureOperation::SheetMetal(operation) = &mut feature.definition.operation else {
             continue;
@@ -412,7 +412,9 @@ pub(super) fn feature_reliefs(
             style.save_version_major == source.save_version_major()
                 && local_form.is_some()
                 && property(style.bend_relief_form).and_then(operands::enumeration) == local_form
-        }) && property(*control).and_then(operands::boolean).is_some();
+        }) && property(*control)
+            .and_then(crate::feature::boolean_value)
+            .is_some();
         losses.push(
             InventorLossCode::FeatureSheetMetalReliefNative.note(format!(
                 "Feature {} retains its relief form and unadmitted relief controls natively.",

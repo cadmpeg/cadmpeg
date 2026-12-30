@@ -2,6 +2,8 @@
 //! Edge samples and face meshes computed before the calls that ask for
 //! them, and taken by those calls where their inputs match.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -117,12 +119,18 @@ pub(crate) fn take_or_run<T: Sync, R: Send>(
     let mut early = early.into_iter().peekable();
     while done.len() < items.len() {
         let start = done.len();
-        let mut missed = 0;
+        let mut missed = 0_usize;
         while early.next_if(Option::is_none).is_some() {
-            missed += 1;
+            if let Some(next) = missed.checked_add(1) {
+                missed = next;
+            }
         }
         if missed > 0 {
-            let missed = &items[start..(start + missed).min(items.len())];
+            let Some(tail) = items.get(start..) else {
+                break;
+            };
+            let take = missed.min(tail.len());
+            let missed = &tail[..take];
             done.extend(crate::ordered::map(schedule, admission, missed, &run));
             continue;
         }

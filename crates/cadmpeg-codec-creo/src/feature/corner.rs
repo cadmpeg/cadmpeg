@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The corner of a saved section at which trimmed segments meet.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::{
     circle_touch, line_circle_intersections, line_crossing, point_segment_distance,
@@ -47,7 +49,9 @@ pub(crate) fn corner(carriers: &[Carrier]) -> Option<FinitePoint2> {
     let mut scale = 1.0_f64;
     let mut spread = 0.0_f64;
     for (index, left) in carriers.iter().enumerate() {
-        for right in &carriers[index + 1..] {
+        let rest_start = index.checked_add(1)?;
+        let rest = carriers.get(rest_start..)?;
+        for right in rest {
             let point = crossing(left, right)?;
             let start = *first.get_or_insert(point);
             scale = scale.max(point.u.abs()).max(point.v.abs());
@@ -70,11 +74,24 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
         | (Carrier::Segment(ends), Carrier::Circle { center, radius }) => {
             segment_circle(*ends, center.get(), *radius)
         }
+        (Carrier::Circle { center, radius }, line @ Carrier::Line { .. })
+        | (line @ Carrier::Line { .. }, Carrier::Circle { center, radius }) => {
+            let [start, end] = line.line()?;
+            line_circle(start, end, center.get(), *radius)
+        }
         _ => {
             let ([a, b], [c, d]) = (first.line()?, second.line()?);
             line_crossing(a, b, c, d, EPS_PARALLEL_SINE)
         }
     }
+}
+
+fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Option<FinitePoint2> {
+    crate::uniqueness::all_equal(
+        line_circle_intersections(start, end, center, radius)?
+            .into_iter()
+            .map(|(_, point)| point),
+    )
 }
 
 fn segment_circle(
@@ -186,5 +203,14 @@ mod tests {
         assert_eq!(corner(&[across, upright, diagonal]), Some(point(0.0, 0.0)));
         assert_eq!(corner(&[across, upright, beside]), None);
         assert_eq!(corner(&[across]), None);
+    }
+
+    #[test]
+    fn an_infinite_line_tangent_to_a_circle_forms_a_corner() {
+        let tangent = line([2.0, 0.0], [0.0, 1.0]);
+        assert_eq!(corner(&[circle(0.0, 2.0), tangent]), Some(point(2.0, 0.0)));
+        assert_eq!(corner(&[tangent, circle(0.0, 2.0)]), Some(point(2.0, 0.0)));
+        let chord = line([0.0, 0.0], [0.0, 1.0]);
+        assert_eq!(corner(&[circle(0.0, 2.0), chord]), None);
     }
 }

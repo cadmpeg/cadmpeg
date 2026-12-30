@@ -2,6 +2,8 @@
 //! `SceneGraph` stream classification, nested `V5_CFV2` inventory, and
 //! `A3 FF` `BagRep`/`3DRep` scene-tree walk (`catia.md` §3.6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -208,14 +210,14 @@ fn walk_bagrep(
         _ => return None,
     };
 
-    stats.bagrep_nodes += 1;
+    stats.bagrep_nodes = stats.bagrep_nodes.checked_add(1)?;
     if vis_byte == 0 {
-        stats.hidden_nodes += 1;
+        stats.hidden_nodes = stats.hidden_nodes.checked_add(1)?;
     } else {
-        stats.visible_nodes += 1;
+        stats.visible_nodes = stats.visible_nodes.checked_add(1)?;
     }
     if has_sphere != 0 {
-        stats.sphere_flagged_nodes += 1;
+        stats.sphere_flagged_nodes = stats.sphere_flagged_nodes.checked_add(1)?;
     }
 
     let count = index_from_u32(child_count);
@@ -224,7 +226,7 @@ fn walk_bagrep(
             stats.capped = true;
             return None;
         }
-        *seen_children += 1;
+        *seen_children = seen_children.checked_add(1)?;
         if data.get(cursor) == Some(&0x01)
             && data
                 .get(cursor.checked_add(1)?)
@@ -245,7 +247,7 @@ fn walk_bagrep(
                 cursor = walk_bagrep(
                     data,
                     cursor.checked_add(2)?,
-                    depth + 1,
+                    depth.checked_add(1)?,
                     work,
                     seen_children,
                     stats,
@@ -254,15 +256,15 @@ fn walk_bagrep(
             0x95 | 0x73 => {
                 let end = rep_span_end(data, cursor)?;
                 if opcode == 0x95 {
-                    stats.rep3d_spans += 1;
+                    stats.rep3d_spans = stats.rep3d_spans.checked_add(1)?;
                 } else {
-                    stats.auxiliary_spans += 1;
+                    stats.auxiliary_spans = stats.auxiliary_spans.checked_add(1)?;
                 }
                 cursor = end;
             }
             0x64 | 0x78 => {
                 let end = aux_span_end(data, cursor)?;
-                stats.auxiliary_spans += 1;
+                stats.auxiliary_spans = stats.auxiliary_spans.checked_add(1)?;
                 cursor = end;
             }
             _ => return None,
@@ -274,24 +276,30 @@ fn walk_bagrep(
 fn find_bagrep_marker(data: &[u8], start: usize, limit: usize) -> Option<usize> {
     let end = limit.min(data.len());
     let mut at = start;
-    while at + 3 <= end {
-        let tri = data.get(at..at + 3)?;
+    while let Some(tri_end) = at.checked_add(3) {
+        if tri_end > end {
+            break;
+        }
+        let tri = data.get(at..tri_end)?;
         if tri == BAGREP_MARKER_FD || tri == BAGREP_MARKER_FF {
             return Some(at);
         }
-        at += 1;
+        at = at.checked_add(1)?;
     }
     None
 }
 
 fn find_extended_terminator(data: &[u8], start: usize) -> Option<usize> {
     let mut at = start;
-    while at + 3 <= data.len() {
-        let tri = data.get(at..at + 3)?;
+    while let Some(tri_end) = at.checked_add(3) {
+        if tri_end > data.len() {
+            break;
+        }
+        let tri = data.get(at..tri_end)?;
         if tri == [0x01, 0x00, 0xff] || tri == [0x02, 0x00, 0xff] {
             return Some(at);
         }
-        at += 1;
+        at = at.checked_add(1)?;
     }
     None
 }
@@ -312,7 +320,7 @@ fn rep_span_end(data: &[u8], cursor: usize) -> Option<usize> {
         if rend == 0 || rend > data.len() {
             return None;
         }
-        if data.get(rend - 1) == Some(&0xff) {
+        if data.get(rend.checked_sub(1)?) == Some(&0xff) {
             rend = rend.checked_add(4)?;
         }
         (rend <= data.len()).then_some(rend)
@@ -328,7 +336,7 @@ fn aux_span_end(data: &[u8], cursor: usize) -> Option<usize> {
     }
     let raw_len = View::u32_le_at(data, cursor.checked_add(3)?)?;
     let abs_len = if raw_len >= 0x8000_0000 {
-        let delta = 0x1_0000_0000_u64 - u64::from(raw_len);
+        let delta = 0x1_0000_0000_u64.checked_sub(u64::from(raw_len))?;
         u32::try_from(delta).ok()?
     } else {
         raw_len

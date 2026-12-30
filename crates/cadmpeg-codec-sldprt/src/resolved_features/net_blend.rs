@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native net-blend reference cells and control cells.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
@@ -31,11 +32,13 @@ struct Inputs {
 fn inputs(bytes: &[u8]) -> Option<Inputs> {
     let head = bytes.get(..prefix::LEN)?;
     if View::u16_le_at(head, prefix::ZERO)? != prefix::ZERO_VALUE
-        || head.get(prefix::FIRST_MARKER..prefix::FIRST_MARKER + prefix::FIRST_MARKER_VALUE.len())
-            != Some(prefix::FIRST_MARKER_VALUE.as_slice())
-        || head
-            .get(prefix::SECOND_MARKER..prefix::SECOND_MARKER + prefix::SECOND_MARKER_VALUE.len())
-            != Some(prefix::SECOND_MARKER_VALUE.as_slice())
+        || head.get(
+            prefix::FIRST_MARKER..const { prefix::FIRST_MARKER + prefix::FIRST_MARKER_VALUE.len() },
+        ) != Some(prefix::FIRST_MARKER_VALUE.as_slice())
+        || head.get(
+            prefix::SECOND_MARKER
+                ..const { prefix::SECOND_MARKER + prefix::SECOND_MARKER_VALUE.len() },
+        ) != Some(prefix::SECOND_MARKER_VALUE.as_slice())
     {
         return None;
     }
@@ -80,7 +83,9 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
         let Some(end) = text_range(bytes, at).map(|text| text.end) else {
             continue;
         };
-        if !bytes.get(end..).is_some_and(opens_with_tail_marker)
+        if bytes
+            .get(end..)
+            .is_none_or(|tail| !opens_with_tail_marker(tail))
             || View::u16_le_at(bytes, end.checked_add(tail::TWO)?) != Some(2)
         {
             continue;
@@ -146,8 +151,8 @@ pub(crate) fn enrich(
                 feature.properties.entry(name).or_insert(text);
             }
         }
-        for (index, value) in value.controls.iter().enumerate() {
-            if let Some(name) = NonBlankString::new(format!("NetBlendControl{}", index + 1)) {
+        for (index, value) in (1_usize..).zip(&value.controls) {
+            if let Some(name) = NonBlankString::new(format!("NetBlendControl{index}")) {
                 feature
                     .properties
                     .entry(name)

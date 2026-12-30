@@ -7,6 +7,8 @@
 //! boundary of the face an odd number of times. All vectors here are in the
 //! frame of the Sketch: two components in the plane, then the height.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -66,7 +68,15 @@ pub(super) struct HalfCylinder {
 }
 
 fn between(from: f64, to: f64) -> f64 {
-    (to - from).rem_euclid(TAU)
+    f64::rem_euclid(to - from, TAU)
+}
+
+fn vec_add(left: Vector3, right: Vector3) -> Vector3 {
+    Vector3::new(left.x + right.x, left.y + right.y, left.z + right.z)
+}
+
+fn vec_sub(left: Vector3, right: Vector3) -> Vector3 {
+    Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
 }
 
 impl Cylinder {
@@ -85,30 +95,30 @@ impl Cylinder {
     }
 
     fn radial(&self, at: Vector3) -> Vector3 {
-        at - self.axis.scale(at.dot(self.axis))
+        vec_sub(at, self.axis.scale(at.dot(self.axis)))
     }
 
     /// `None` when nothing bounds where the edge lies.
     fn rim(&self, edge: &Edge, tolerance: f64) -> Option<Rim> {
         self.known_rim(edge, tolerance).or_else(|| {
             let margin = Vector3::new(tolerance, tolerance, tolerance);
-            let [low, high] = edge.bounds?.map(|corner| corner - self.origin);
-            Some(Rim::Within([low - margin, high + margin]))
+            let [low, high] = edge.bounds?.map(|corner| vec_sub(corner, self.origin));
+            Some(Rim::Within([vec_sub(low, margin), vec_add(high, margin)]))
         })
     }
 
     fn known_rim(&self, edge: &Edge, tolerance: f64) -> Option<Rim> {
-        let [start, end] = edge.ends.map(|point| point - self.origin);
-        let middle = edge.interior? - self.origin;
+        let [start, end] = edge.ends.map(|point| vec_sub(point, self.origin));
+        let middle = vec_sub(edge.interior?, self.origin);
         let is_on = |point: &Vector3| (self.radial(*point).norm() - self.radius).abs() <= tolerance;
         if ![start, end, middle].iter().all(is_on) {
             return None;
         }
-        let is_closed = (end - start).norm() <= tolerance;
-        let beside = |point: Vector3| self.radial(point - start).norm() > tolerance;
+        let is_closed = vec_sub(end, start).norm() <= tolerance;
+        let beside = |point: Vector3| self.radial(vec_sub(point, start)).norm() > tolerance;
         let [at, normal] = edge.axis?;
         let normal = normal.unit()?;
-        let at = at - self.origin;
+        let at = vec_sub(at, self.origin);
         let along = normal.dot(self.axis);
         if !beside(end) && !beside(middle) {
             // A helix can hold its three points on one line too.
@@ -118,7 +128,7 @@ impl Cylinder {
         if along.abs() <= PERPENDICULAR_WALL
             || [start, end, middle]
                 .iter()
-                .any(|point| (*point - at).dot(normal).abs() > tolerance)
+                .any(|point| vec_sub(*point, at).dot(normal).abs() > tolerance)
         {
             return None;
         }
@@ -192,10 +202,13 @@ impl HalfCylinder {
     /// distance from the axis.
     fn column(&self, point: Point2) -> (f64, f64) {
         let cylinder = &self.cylinder;
-        let from = cylinder.radial(Vector3::new(point.u, point.v, 0.0) - cylinder.origin);
+        let from = cylinder.radial(vec_sub(
+            Vector3::new(point.u, point.v, 0.0),
+            cylinder.origin,
+        ));
         let step = cylinder.radial(Vector3::new(0.0, 0.0, 1.0));
         let middle = -from.dot(step) / step.dot(step);
-        (middle, (from + step.scale(middle)).norm())
+        (middle, vec_add(from, step.scale(middle)).norm())
     }
 
     /// Half the length within the cylinder of a line along the normal at
@@ -276,7 +289,7 @@ impl HalfCylinder {
         if low < high {
             return Meets::Unread([low, high]);
         }
-        let at = Vector3::new(point.u, point.v, low) - self.cylinder.origin;
+        let at = vec_sub(Vector3::new(point.u, point.v, low), self.cylinder.origin);
         match self.holds(at, tolerance) {
             Some(true) => Meets::At(low),
             Some(false) => Meets::Beside,
@@ -292,8 +305,9 @@ impl HalfCylinder {
         let radial = cylinder.radial(at);
         let angle = cylinder.angle(at);
         let is_near = |angle: f64| cylinder.radius * angle.min(TAU - angle).abs() <= tolerance;
-        // How often the line crosses the boundary before and after the point.
-        let mut crossings = [Some(0_usize); 2];
+        // Whether the line crosses the boundary an odd number of times before
+        // and after the point.
+        let mut crossings = [Some(false); 2];
         for rim in &self.rims {
             match rim {
                 Rim::Along(other) => {
@@ -315,7 +329,7 @@ impl HalfCylinder {
                         return None;
                     }
                     let side = &mut crossings[usize::from(ahead > 0.0)];
-                    *side = side.filter(|_| !is_at_end).map(|count| count + 1);
+                    *side = side.filter(|_| !is_at_end).map(|odd| !odd);
                 }
                 Rim::Within(bounds) => {
                     let Some([from, to]) = cylinder.part_within(at, *bounds) else {
@@ -328,7 +342,7 @@ impl HalfCylinder {
                 }
             }
         }
-        match crossings.map(|count| count.map(|count| count % 2 == 1)) {
+        match crossings {
             [Some(before), Some(after)] => (before == after).then_some(before),
             [before, after] => before.or(after),
         }

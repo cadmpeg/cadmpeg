@@ -6,6 +6,8 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use std::collections::{BTreeMap, BTreeSet};
@@ -569,8 +571,16 @@ fn count_untyped_carriers(model: &cadmpeg_ir::brep::Topology, extras: &mut HostE
                 .is_some_and(|curve| opaque_curves.contains(curve.as_str()))
         })
         .count();
-    extras.stats.unknown_surface_faces += faces;
-    extras.stats.unknown_curve_edges += edges;
+    add_stat(&mut extras.stats.unknown_surface_faces, faces);
+    add_stat(&mut extras.stats.unknown_curve_edges, edges);
+}
+
+fn add_stat(slot: &mut usize, by: usize) {
+    if let Some(next) = slot.checked_add(by) {
+        *slot = next;
+    } else {
+        debug_assert!(false, "xt_host stat counter overflow");
+    }
 }
 
 struct StreamInput {
@@ -618,7 +628,10 @@ impl XtHostHooks for SldprtXtHost {
     ) -> Result<(), CodecError> {
         for (index, stream) in parsed.iter() {
             let graph = &stream.graph;
-            self.extras.stats.source_entity_records += graph.nodes().count();
+            add_stat(
+                &mut self.extras.stats.source_entity_records,
+                graph.nodes().count(),
+            );
             let primary = parsed.primary(index);
             let partition = self.inputs.get(index).is_some_and(|input| !input.deltas);
             if self.read == SiteRead::StoredState {
@@ -898,7 +911,14 @@ fn bind_entity_facts(
         std::mem::take(&mut facts.face_colors),
         std::mem::take(&mut facts.face_color_versions),
     );
-    extras.stats.unresolved_face_colors = facts.unresolved_face_colors + conflicting;
+    extras.stats.unresolved_face_colors =
+        match facts.unresolved_face_colors.checked_add(conflicting) {
+            Some(total) => total,
+            None => {
+                debug_assert!(false, "unresolved face colors overflow");
+                facts.unresolved_face_colors
+            }
+        };
     extras.face_colors = face_colors
         .into_iter()
         .map(|value| OwnedFaceColor {
@@ -977,16 +997,26 @@ fn derive_boundaries(
             blends.dropped.coedges
         )));
     }
-    extras.stats.ambiguous_pcurve_parameters += derived.ambiguous_pcurve_parameters;
-    extras.stats.off_surface_nurbs_pcurves += derived.off_surface_nurbs_pcurves;
+    add_stat(
+        &mut extras.stats.ambiguous_pcurve_parameters,
+        derived.ambiguous_pcurve_parameters,
+    );
+    add_stat(
+        &mut extras.stats.off_surface_nurbs_pcurves,
+        derived.off_surface_nurbs_pcurves,
+    );
     for record in derived.refusals {
         extras.losses.push(crate::loss::spline_lane_refusal(record));
     }
-    extras.stats.tolerant_edges_without_curve += model
+    let missing_curve = model
         .edges
         .iter()
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
+    add_stat(
+        &mut extras.stats.tolerant_edges_without_curve,
+        missing_curve,
+    );
     extras.approximations.measure_model(model, solves)?;
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);

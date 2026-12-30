@@ -3,6 +3,8 @@
 //! `UsdUVTexture` network of the universal render context, the `MaterialX`
 //! image nodes, and the texture inputs of an `OmniPBR` material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 
 use crate::schema::shading::{source, Source, MAX_CONNECTION_HOPS};
@@ -103,11 +105,10 @@ pub(crate) struct Texture {
     pub(crate) transform: Transform2d,
     pub(crate) mapped: bool,
     pub(crate) repeat: [bool; 2],
-    unstated_wraps: Vec<String>,
+    unstated: Vec<String>,
     scale: [f64; 4],
     bias: [f64; 4],
     pub(crate) normal_scale: Option<f64>,
-    normal_scale_unread: bool,
 }
 
 impl Texture {
@@ -121,12 +122,15 @@ impl Texture {
             transform: Transform2d::IDENTITY,
             mapped: true,
             repeat: [true, true],
-            unstated_wraps: Vec::new(),
+            unstated: Vec::new(),
             scale: [1.0; 4],
             bias: [0.0; 4],
             normal_scale: None,
-            normal_scale_unread: false,
         }
+    }
+
+    fn note_unstated(&mut self, input: &str) {
+        push_unstated(&mut self.unstated, input);
     }
 
     /// Reads the wrap mode along each image axis. A texture states only
@@ -138,7 +142,7 @@ impl Texture {
             };
             *repeat = !matches!(mode.as_str(), "clamp" | "black" | "constant");
             if !matches!(mode.as_str(), "repeat" | "periodic" | "clamp") {
-                self.unstated_wraps.push(format!("{input} ({mode})"));
+                self.unstated.push(format!("{input} ({mode})"));
             }
         }
     }
@@ -146,7 +150,7 @@ impl Texture {
     /// The shader inputs whose effect on a `kind` input the texture does not
     /// state: a wrap mode, and a scale and bias of the texels.
     pub(crate) fn approximated(&self, kind: SlotKind) -> Vec<String> {
-        let mut out = self.unstated_wraps.clone();
+        let mut out = self.unstated.clone();
         let read = match self.channel {
             Some('g') => 1..2,
             Some('b') => 2..3,
@@ -156,18 +160,24 @@ impl Texture {
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
-        if self.normal_scale_unread || (kind != SlotKind::Normal && self.normal_scale.is_some()) {
-            out.push("inputs:scale".to_owned());
+        if kind != SlotKind::Normal && self.normal_scale.is_some() {
+            push_unstated(&mut out, "inputs:scale");
         }
         if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
             return out;
         }
         for (input, values, neutral) in [("inputs:scale", scale, 1.0), ("inputs:bias", bias, 0.0)] {
             if !is(values, neutral) {
-                out.push(input.to_owned());
+                push_unstated(&mut out, input);
             }
         }
         out
+    }
+}
+
+fn push_unstated(out: &mut Vec<String>, input: &str) {
+    if !out.iter().any(|item| item == input) {
+        out.push(input.to_owned());
     }
 }
 
@@ -263,6 +273,8 @@ pub(crate) fn connected(
                     }
                     _ => normal_scale_unread = true,
                 }
+            } else if connected_unvalued(stage, node, "inputs:scale") {
+                normal_scale_unread = true;
             }
             (node, output) = driver(stage, node, "inputs:in")?;
         } else if id.starts_with("ND_extract_") {
@@ -283,15 +295,21 @@ pub(crate) fn connected(
     ) {
         let (file, layer) = asset(stage, node, "inputs:file", issues)?;
         let mut texture = Texture::new(id, file, layer);
-        texture.channel = channel(&output);
+        texture.channel = channel(&output).or(extracted);
+        if normal_scale_unread {
+            texture.note_unstated("inputs:scale");
+        }
         texture.normal_scale = normal_scale;
-        texture.normal_scale_unread = normal_scale_unread;
         texture.wrap(stage, node, ["inputs:wrapS", "inputs:wrapT"], issues);
         if let Some(scale) = reals(stage, node, "inputs:scale", issues) {
             texture.scale = scale;
+        } else if connected_unvalued(stage, node, "inputs:scale") {
+            texture.note_unstated("inputs:scale");
         }
         if let Some(bias) = reals(stage, node, "inputs:bias", issues) {
             texture.bias = bias;
+        } else if connected_unvalued(stage, node, "inputs:bias") {
+            texture.note_unstated("inputs:bias");
         }
         coordinates(stage, node, "inputs:st", &mut texture, issues);
         return Some(texture);
@@ -301,8 +319,10 @@ pub(crate) fn connected(
         let tiled = id.starts_with("ND_tiledimage_");
         let mut texture = Texture::new(id, file, layer);
         texture.channel = extracted;
+        if normal_scale_unread {
+            texture.note_unstated("inputs:scale");
+        }
         texture.normal_scale = normal_scale;
-        texture.normal_scale_unread = normal_scale_unread;
         texture.wrap(
             stage,
             node,
@@ -321,6 +341,13 @@ pub(crate) fn connected(
         return Some(texture);
     }
     None
+}
+
+fn connected_unvalued(stage: &Stage<'_>, node: &Prim<'_>, name: &str) -> bool {
+    matches!(
+        source(stage, node, name),
+        Source::Output { .. } | Source::Endless
+    )
 }
 
 fn operand(

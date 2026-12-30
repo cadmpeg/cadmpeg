@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::bezier::{quintic_poles, segment_knots};
 use super::interval_parameter;
@@ -35,6 +36,7 @@ const MAX_EDGE_ERROR_MM: f64 = 0.001;
 const MAX_EDGE_SPLIT_DEPTH: usize = 12;
 // resource-cap: MAX_EDGE_SPANS = 4
 const MAX_EDGE_SPANS: usize = 128;
+const INTERIOR_SEED_STEP_DIVISOR: usize = MAX_EDGE_SPANS / 2;
 
 fn surface_evaluator<'a>(
     ir: &'a CadIr,
@@ -246,8 +248,11 @@ fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f
         }
     }
     let step = if interior.len() >= MAX_EDGE_SPANS {
-        let max_interior = (MAX_EDGE_SPANS / 2).max(1);
-        interior.len().div_ceil(max_interior)
+        interior
+            .len()
+            .checked_sub(1)?
+            .checked_div(INTERIOR_SEED_STEP_DIVISOR)?
+            .checked_add(1)?
     } else {
         1
     };
@@ -324,7 +329,7 @@ fn fit_bezier_lanes<const N: usize>(
                 controls.extend(poles?.into_iter().skip(shared));
                 breaks.push(upper);
             }
-            let knots = segment_knots(&breaks, EDGE_DEGREE);
+            let knots = segment_knots(&breaks, EDGE_DEGREE)?;
             return Some((knots, controls));
         }
         if next.len() > MAX_EDGE_SPANS {
@@ -412,7 +417,7 @@ pub(super) fn closed_patch(
     }
     let mut closed = Vec::new();
     for (index, first) in candidates.iter().enumerate() {
-        for second in candidates.iter().skip(index + 1) {
+        for second in candidates.iter().skip(index.checked_add(1)?) {
             let distance = |left: &[f64; 3], right: &[f64; 3]| {
                 (0..3)
                     .map(|axis| (left[axis] - right[axis]).powi(2))

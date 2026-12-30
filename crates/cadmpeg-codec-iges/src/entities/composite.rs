@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered composite-curve projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{
-    entry_transform, points_coincide, WireProjectionInput, WireProjectionOutcome,
-};
+use super::geometry::{points_coincide, WireProjectionInput, WireProjectionOutcome};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
@@ -146,18 +146,15 @@ impl CompositePointContext<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        let transform = match entry_transform(
+        let Some(transform) = super::try_entry_transform(
             entry,
             self.entries,
             self.records,
             self.global.matrix_context(),
             self.ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                error.non_resource()?;
-                return Ok(None);
-            }
+        )?
+        else {
+            return Ok(None);
         };
         let point = transform.apply_point(Point3::new(
             x * self.global.length_factor_mm(),
@@ -194,8 +191,13 @@ fn composite_point_adjacency_valid(
         let Some(point) = context.member_point(*sequence)? else {
             return Ok(false);
         };
-        if position > 0 && !context.is_point(child_sequences[position - 1]) {
-            let Some(curve_id) = curve_carriers.get(&child_sequences[position - 1]) else {
+        if let Some(previous) = position
+            .checked_sub(1_usize)
+            .and_then(|index| child_sequences.get(index))
+            .copied()
+            .filter(|sequence| !context.is_point(*sequence))
+        {
+            let Some(curve_id) = curve_carriers.get(&previous) else {
                 return Ok(false);
             };
             let Some((_, end)) = curve_endpoints(ctx, ir, curve_id, index, context.tolerance)?
@@ -206,9 +208,13 @@ fn composite_point_adjacency_valid(
                 return Ok(false);
             }
         }
-        if position + 1 < child_sequences.len() && !context.is_point(child_sequences[position + 1])
+        if let Some(next) = position
+            .checked_add(1_usize)
+            .and_then(|index| child_sequences.get(index))
+            .copied()
+            .filter(|sequence| !context.is_point(*sequence))
         {
-            let Some(curve_id) = curve_carriers.get(&child_sequences[position + 1]) else {
+            let Some(curve_id) = curve_carriers.get(&next) else {
                 return Ok(false);
             };
             let Some((start, _)) = curve_endpoints(ctx, ir, curve_id, index, context.tolerance)?
@@ -626,7 +632,8 @@ fn composed_child<T>(
     {
         return Err(CompositeCurveError::ChildWeight { weight });
     }
-    let ends = [0, count - 1].map(|index| poles.point_at(index));
+    let ends = [Some(0_usize), count.checked_sub(1_usize)]
+        .map(|index| index.and_then(|index| poles.point_at(index)));
     if spline.degree() < degree {
         if usize::try_from(degree).map_or(true, |degree| degree > MAX_COMPOSITE_DEGREE) {
             return Err(DegreeElevationError::TargetDegree {
@@ -839,10 +846,15 @@ fn bounded_nurbs_for_id(
         let mut children = Vec::new();
         let mut poles = 0;
         for segment in segments {
+            let Some(next_depth) = depth.checked_add(1_usize) else {
+                return Err(CompositeCurveError::NestingLimit {
+                    limit: MAX_COMPOSITE_DEPTH,
+                });
+            };
             let Some(child) = bounded_nurbs_for_id(
                 ir,
                 &segment.curve,
-                depth + 1,
+                next_depth,
                 join_tolerance,
                 ctx,
                 index,
@@ -1159,18 +1171,24 @@ fn project_native_composite(
     };
     let mut segments = Vec::new();
     for (position, (curve, sense)) in child_curves.iter().zip(senses).enumerate() {
+        let next_index = match position.checked_add(1_usize) {
+            Some(next) if next < endpoints.len() => next,
+            _ => 0,
+        };
+        let transition = if endpoints
+            .get(position)
+            .zip(endpoints.get(next_index))
+            .is_some_and(|(current, next)| {
+                close_with_tolerance(current.1.get(), next.0.get(), Some(join_tolerance))
+            }) {
+            CompositeCurveTransition::Continuous
+        } else {
+            CompositeCurveTransition::Discontinuous
+        };
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
             same_sense: sense == Sense::Forward,
-            transition: if close_with_tolerance(
-                endpoints[position].1.get(),
-                endpoints[(position + 1) % endpoints.len()].0.get(),
-                Some(join_tolerance),
-            ) {
-                CompositeCurveTransition::Continuous
-            } else {
-                CompositeCurveTransition::Discontinuous
-            },
+            transition,
         });
     }
     let segments = match cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments) {
@@ -1421,7 +1439,9 @@ fn has_type_130_child(
         return false;
     };
     (0..child_count).any(|index| {
-        super::pointer(record, index + 2)
+        index
+            .checked_add(2_usize)
+            .and_then(|field| super::pointer(record, field))
             .and_then(|child_sequence| entries.get(child_sequence).copied())
             .is_some_and(|child| {
                 child.entity_type == 130
@@ -1551,7 +1571,11 @@ pub(super) fn project(
         let mut child_sequences = Vec::new();
         let mut valid_child_pointers = true;
         for index in 0..child_count {
-            let Some(sequence) = super::pointer(record, index + 2) else {
+            let Some(field) = index.checked_add(2_usize) else {
+                valid_child_pointers = false;
+                break;
+            };
+            let Some(sequence) = super::pointer(record, field) else {
                 valid_child_pointers = false;
                 break;
             };

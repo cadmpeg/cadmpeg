@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular-pattern operands and bounded neutral projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +17,6 @@ use super::{
     history, pattern, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
 };
-use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
 use crate::pmdc::{content_header, PmDcReference};
@@ -117,10 +117,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
-        ParameterValue::Angle(value) => Some(*value),
-        _ => None,
-    }
+    index.angle_value(source.identity.segment_token.as_str(), ordinal)
 }
 
 fn axis_line(
@@ -146,7 +143,7 @@ fn omitted(
     if !suppression_pairs_valid(pairs, Some(1), Some(count)) {
         return None;
     }
-    Some(pairs.iter().map(|pair| pair[0] - 1).collect())
+    pairs.iter().map(|pair| pair[0].checked_sub(1)).collect()
 }
 
 pub(super) fn project(
@@ -172,7 +169,7 @@ pub(super) fn project(
     let mut angle = None;
     let mut axis = None;
     let mut collection = None;
-    let mut modes = 0;
+    let mut mode_seen = false;
     for reference in tail(source)
         .iter()
         .filter(|reference| reference.qualified())
@@ -208,7 +205,12 @@ pub(super) fn project(
                         return None;
                     }
                 }
-                PmDcFeaturePropertyKind::CircularPatternMode { .. } => modes += 1,
+                PmDcFeaturePropertyKind::CircularPatternMode { .. } => {
+                    if mode_seen {
+                        return None;
+                    }
+                    mode_seen = true;
+                }
                 PmDcFeaturePropertyKind::Boolean { value: false, .. } => {}
                 _ => return None,
             }
@@ -220,9 +222,6 @@ pub(super) fn project(
             }
             continue;
         }
-        return None;
-    }
-    if modes > 1 {
         return None;
     }
     let (count_record, count) = count?;

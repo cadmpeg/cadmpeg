@@ -2,6 +2,8 @@
 //! Emit decoded carriers, pcurves, and topology entities into the [`AsmBrep`]
 //! graph, one pass per entity kind.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::count_kind;
 use super::records::{
     BodyNativeKey, EdgeContinuity, EdgeOwnership, EndpointSlot, EvaluatedToleranceSlot,
@@ -67,17 +69,17 @@ pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
 #[must_use]
 pub fn is_saved_free_edge_body(id: &BodyId) -> bool {
     let bytes = id.as_str().as_bytes();
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b':' {
-            let tail = &bytes[i + 1..];
+    let mut i: usize = bytes.len();
+    while let Some(prev) = i.checked_sub(1) {
+        if bytes[prev] == b':' {
+            let tail = &bytes[i..];
             let origin = SAVED_EDGE_BODY_ORIGIN;
             let prefix = origin.as_str().as_bytes();
             return tail.len() > prefix.len()
                 && tail[..prefix.len()] == *prefix
                 && tail[prefix.len()] == b'#';
         }
+        i = prev;
     }
     false
 }
@@ -277,7 +279,16 @@ pub(super) fn emit_carrier_surface_dense(
                 out.curves.truncate(curve_start);
                 out.procedural_curves.truncate(curve_construction_start);
                 out.procedural_surfaces.truncate(construction_start);
-                let geometry = &mut out.surfaces[support_start - 1].geometry;
+                let support_index = support_start.checked_sub(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("procedural support index underflow")
+                })?;
+                let geometry = &mut out
+                    .surfaces
+                    .get_mut(support_index)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("procedural support index out of range")
+                    })?
+                    .geometry;
                 match geometry {
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }) => {}
                     SurfaceGeometry::Procedural { .. }
@@ -1220,10 +1231,12 @@ fn emit_compound_loft_surface(
     let map_scale = |out: &mut AsmBrep, name: cadmpeg_ir::ids::IdentityKey, scale| {
         emit_compound_loft_scale(out, format, &brep_key!(i, ":cloft:", name), scale)
     };
-    let mut scale_index = 0;
+    let mut scale_index: usize = 0;
     let scales = (*embedded.scales).map(|scale| {
         let name = brep_key!("scale", scale_index);
-        scale_index += 1;
+        if let Some(next) = scale_index.checked_add(1) {
+            scale_index = next;
+        }
         scale.map(|scale| map_scale(&mut *out, name, scale))
     });
     let fifth_scale = embedded
@@ -1332,10 +1345,12 @@ fn emit_scaled_compound_loft_surface(
     let map_scale = |out: &mut AsmBrep, name: cadmpeg_ir::ids::IdentityKey, scale| {
         emit_compound_loft_scale(out, format, &brep_key!(i, ":scaled_cloft:", name), scale)
     };
-    let mut scale_index = 0;
+    let mut scale_index: usize = 0;
     let scales = (*embedded.scales).map(|scale| {
         let name = brep_key!("scale", scale_index);
-        scale_index += 1;
+        if let Some(next) = scale_index.checked_add(1) {
+            scale_index = next;
+        }
         scale.map(|scale| map_scale(&mut *out, name, scale))
     });
     let branch = match embedded.branch {
@@ -3097,7 +3112,11 @@ fn emit_blend_surface_at(
             )
         })
         .map_err(cadmpeg_core::CodecError::malformed)?;
-    out.stats.partial_procedural_supports += usize::from(partial);
+    out.stats.partial_procedural_supports = out
+        .stats
+        .partial_procedural_supports
+        .checked_add(usize::from(partial))
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("ASM partial support count overflow"))?;
     Ok(ProceduralSurfaceDefinition::Blend(payload))
 }
 
@@ -3501,7 +3520,11 @@ pub(super) fn emit_carrier_curve_dense(
     let mut emitted_proc = false;
     match procedural {
         Ok(procedural) => {
-            out.stats.helix_axes_assumed += usize::from(helix_axis_assumed);
+            out.stats.helix_axes_assumed = out
+                .stats
+                .helix_axes_assumed
+                .checked_add(usize::from(helix_axis_assumed))
+                .ok_or_else(|| cadmpeg_core::CodecError::malformed("ASM helix count overflow"))?;
             out.procedural_curves.push((curve_id, procedural));
             emitted_proc = true;
         }
@@ -3826,6 +3849,36 @@ fn emit_support_slot(
                     native: None,
                 },
                 format,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+        SupportSlot::Extrusion(extrusion) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_extrusion_surface(
+                out,
+                format,
+                construction_key,
+                ExtrusionParts {
+                    directrix: extrusion.directrix,
+                    parameter_interval: extrusion.parameter_interval,
+                    direction: extrusion.direction,
+                    native_position: extrusion.native_position,
+                    revision_form: Some(extrusion.revision_form),
+                },
             )
             .ok()?;
             out.procedural_surfaces.push((

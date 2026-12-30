@@ -63,21 +63,29 @@ pub(super) fn read_extended_prologue(
     )
     .ok()?;
 
-    let operation = expanded::OPERATION + prefix_shift;
-    let first = expanded::FIRST_REFERENCE + prefix_shift;
-    if window.get(expanded::REFERENCE_GAP + prefix_shift) != Some(&0)
-        || window.get(first..first + 2)? != [1, 1]
-        || window.get(first + 6..first + 11)? != [0; 5]
+    let operation = expanded::OPERATION.checked_add(prefix_shift)?;
+    let first = expanded::FIRST_REFERENCE.checked_add(prefix_shift)?;
+    let first_end = first.checked_add(2_usize)?;
+    let pad_start = first.checked_add(6_usize)?;
+    let pad_end = first.checked_add(11_usize)?;
+    if window.get(expanded::REFERENCE_GAP.checked_add(prefix_shift)?) != Some(&0)
+        || window.get(first..first_end)? != [1, 1]
+        || window.get(pad_start..pad_end)? != [0; 5]
     {
         return None;
     }
-    let mut prefix_references = [View::u32_le_at(window, first + 2)?, 0, 0, 0];
+    let mut prefix_references = [
+        View::u32_le_at(window, first.checked_add(2_usize)?)?,
+        0,
+        0,
+        0,
+    ];
     for (slot, offset) in prefix_references[1..].iter_mut().zip([
         expanded::SECOND_REFERENCE,
         expanded::THIRD_REFERENCE,
         expanded::FOURTH_REFERENCE,
     ]) {
-        *slot = marked_record_reference(window, offset + prefix_shift)?;
+        *slot = marked_record_reference(window, offset.checked_add(prefix_shift)?)?;
     }
     let placement_record_index = prefix_references[3];
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
@@ -86,7 +94,7 @@ pub(super) fn read_extended_prologue(
         return None;
     }
 
-    let compact_form = match window.get(expanded::ZERO_BEFORE_MATRIX + prefix_shift)? {
+    let compact_form = match window.get(expanded::ZERO_BEFORE_MATRIX.checked_add(prefix_shift)?)? {
         0 => false,
         1 => true,
         _ => return None,
@@ -95,26 +103,28 @@ pub(super) fn read_extended_prologue(
     let (body_runs, local_frame) = if compact_form {
         if prefix_shift == 0
             || members.len() != CYLINDER_MEMBERS
-            || reference_count != compact::REFERENCE_COUNT + prefix_shift
+            || Some(reference_count) != compact::REFERENCE_COUNT.checked_add(prefix_shift)
         {
             return None;
         }
-        (compact::COMPACT_TAIL_COUNT + prefix_shift, None)
+        (compact::COMPACT_TAIL_COUNT.checked_add(prefix_shift)?, None)
     } else {
-        let matrix = expanded::MATRIX + prefix_shift;
-        let matrix_end = expanded::ZERO_RUN_8_AFTER_MATRIX + prefix_shift;
+        let matrix = expanded::MATRIX.checked_add(prefix_shift)?;
+        let matrix_end = expanded::ZERO_RUN_8_AFTER_MATRIX.checked_add(prefix_shift)?;
         (
             matrix_end,
             Some(read_rigid_frame(frame, matrix, matrix_end)?),
         )
     };
+    let ref_pad = reference_count.checked_sub(3_usize)?;
     if View::u32_le_at(window, reference_count)? != u32::try_from(members.len()).ok()?
-        || fixed_guid_end(window, guid)? != reference_count.checked_sub(3)?
-        || window.get(reference_count - 3..reference_count)? != [0; 3]
+        || fixed_guid_end(window, guid)? != ref_pad
+        || window.get(ref_pad..reference_count)? != [0; 3]
     {
         return None;
     }
-    let outside = [&members[..run], &members[run + CYLINDER_MEMBERS..]].concat();
+    let run_end = run.checked_add(CYLINDER_MEMBERS)?;
+    let outside = [members.get(..run)?, members.get(run_end..)?].concat();
     let bodies = read_bodies(window.get(body_runs..guid)?).filter(|bodies| {
         bodies
             .target_group
@@ -122,7 +132,7 @@ pub(super) fn read_extended_prologue(
     });
     Some(ExtendedCylinderPrologue {
         operation: extrude_operation_at(window, operation)?,
-        operation_offset: start + operation,
+        operation_offset: start.checked_add(operation)?,
         construction: DesignCylinderConstruction {
             placement_record_index,
             bodies,
@@ -133,9 +143,10 @@ pub(super) fn read_extended_prologue(
 
 fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
     let last = members.len().checked_sub(CYLINDER_MEMBERS)?;
-    [0, last].into_iter().find(|run| {
-        members
-            .get(run + 1..run + CYLINDER_MEMBERS)
+    [0_usize, last].into_iter().find(|run| {
+        run.checked_add(1_usize)
+            .zip(run.checked_add(CYLINDER_MEMBERS))
+            .and_then(|(from, to)| members.get(from..to))
             .is_some_and(|named| named.iter().rev().eq(prefix_references.iter()))
     })
 }
@@ -212,19 +223,18 @@ fn read_typed_prologue(
     }
     let roles = members.clone().zip(TYPED_ROLES);
     for (ordinal, pair) in roles.clone().enumerate() {
-        if pair.0 == 0
-            || typed_local_reference(window, typed::LEN + ordinal * TYPED_LOCAL_REFERENCE_LEN)
-                != Some(pair)
-        {
+        let at = ordinal
+            .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
+            .and_then(|offset| typed::LEN.checked_add(offset))?;
+        if pair.0 == 0 || typed_local_reference(window, at) != Some(pair) {
             return None;
         }
     }
     for (ordinal, pair) in roles.rev().take(4).enumerate() {
-        if typed_local_reference(
-            window,
-            typed::TYPED_REFERENCES + ordinal * TYPED_LOCAL_REFERENCE_LEN,
-        ) != Some(pair)
-        {
+        let at = ordinal
+            .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
+            .and_then(|offset| typed::TYPED_REFERENCES.checked_add(offset))?;
+        if typed_local_reference(window, at) != Some(pair) {
             return None;
         }
     }
@@ -234,7 +244,7 @@ fn read_typed_prologue(
     }
     Some(ExtendedCylinderPrologue {
         operation: extrude_operation_at(window, expanded::OPERATION)?,
-        operation_offset: frame.start() + expanded::OPERATION,
+        operation_offset: frame.start().checked_add(expanded::OPERATION)?,
         construction: DesignCylinderConstruction {
             placement_record_index: members.nth(1)?,
             bodies: Some(DesignCylinderBodies {

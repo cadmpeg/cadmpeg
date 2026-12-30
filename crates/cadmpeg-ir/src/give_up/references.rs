@@ -19,13 +19,7 @@ macro_rules! add_references {
         $references.add_records($arena, $records)
     };
     ($home:ident, $references:ident, $arena:expr, $records:expr) => {
-        for entity in $records {
-            $references.add(
-                $arena,
-                $crate::schema::ArenaRecord::record_identity(entity),
-                entity,
-            );
-        }
+        $references.add_json_records($arena, $records)
     };
 }
 

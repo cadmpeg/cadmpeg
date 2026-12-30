@@ -50,6 +50,7 @@ default = [
   "ironcad",
   "jt",
   "kompas",
+  "mjcf",
   "nwd",
   "nx",
   "onshape",
@@ -113,6 +114,7 @@ inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 kompas = ["cadmpeg-registry/kompas"]
+mjcf = ["cadmpeg-registry/mjcf"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
@@ -151,6 +153,7 @@ cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-mechanism.workspace = true
 cadmpeg-tessellate.workspace = true
 cadmpeg-registry.workspace = true
 cadmpeg-codec-freecad = { workspace = true, optional = true }

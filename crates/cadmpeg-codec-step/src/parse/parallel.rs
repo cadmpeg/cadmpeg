@@ -10,6 +10,8 @@
 //! the rest of the section from where the accepted prefix ends, so the
 //! records, diagnostics, charges and any refusal are those of a serial parse.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -160,10 +162,17 @@ pub(super) fn range_starts(input: &[u8], start: usize, threads: usize) -> Vec<us
         .min(RANGE_CEILING)
         .min(length / MIN_RANGE_BYTES)
         .max(1);
-    let step = length / ranges;
+    let Some(step) = length.checked_div(ranges) else {
+        return Vec::new();
+    };
     let mut starts = vec![start];
     for index in 1..ranges {
-        let cut = start + step * index;
+        let Some(cut) = step
+            .checked_mul(index)
+            .and_then(|offset| start.checked_add(offset))
+        else {
+            break;
+        };
         let Some(next) = instance_after_semicolon(input, cut) else {
             break;
         };
@@ -177,8 +186,10 @@ pub(super) fn range_starts(input: &[u8], start: usize, threads: usize) -> Vec<us
 fn instance_after_semicolon(input: &[u8], at: usize) -> Option<usize> {
     let mut search = at;
     loop {
-        let hash = search + input.get(search..)?.iter().position(|&byte| byte == b'#')?;
-        let digit = input.get(hash + 1).is_some_and(u8::is_ascii_digit);
+        let rel = input.get(search..)?.iter().position(|&byte| byte == b'#')?;
+        let hash = search.checked_add(rel)?;
+        let next = hash.checked_add(1)?;
+        let digit = input.get(next).is_some_and(u8::is_ascii_digit);
         let after_semicolon = input[..hash]
             .iter()
             .rev()
@@ -187,6 +198,6 @@ fn instance_after_semicolon(input: &[u8], at: usize) -> Option<usize> {
         if digit && after_semicolon {
             return Some(hash);
         }
-        search = hash + 1;
+        search = next;
     }
 }

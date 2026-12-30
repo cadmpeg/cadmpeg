@@ -4,6 +4,7 @@
 //! Resolves feature-history payloads through the section's `ExtLinkTable` into
 //! `model` objects (`UGS::DIRR`, `UGS::AXIS`, `DatumPlane`, sketch curves) and
 //! `expressions` objects (`UGS::EXP_expression` names and constant scalars).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -213,13 +214,15 @@ pub(super) fn resolve_unique_expression<'a, T>(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'a>],
-    mut decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
+    decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
 ) -> Option<T> {
     let link = ext_links.get(ref_index)?;
-    super::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
-        decode(table, idx)
-    }))
+    super::model_objects::resolve_unique_oid(
+        exp_tables,
+        link.object_id,
+        ExpressionObjectTable::index_by_oid,
+        decode,
+    )
 }
 
 fn resolve_expression_name<'a>(
@@ -265,14 +268,19 @@ fn collect_linked_sketches(
 
 fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {
     let mut refs = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while at < payload.len() {
-        if let Some(token) = PayloadIndexToken::read(&payload[at..]) {
+        let step = if let Some(token) = PayloadIndexToken::read(&payload[at..]) {
+            let step = token.raw().len();
             refs.push((at, token));
-            at += token.raw().len();
+            step
         } else {
-            at += 1;
-        }
+            1
+        };
+        let Some(next) = at.checked_add(step) else {
+            break;
+        };
+        at = next;
     }
     refs
 }
@@ -281,18 +289,18 @@ fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {
 /// (`e0 7f ff ff ff 01 ... <mode> 01 00 00 01 00 (00|01) 01 00`).
 pub(crate) fn parse_boolean_component_mode(payload: &[u8]) -> Option<FeatureBooleanMode> {
     let bp = find(payload, &BOOLEAN_COMPONENT_MARKER)?;
-    let after = bp + BOOLEAN_COMPONENT_MARKER.len();
+    let after = bp.checked_add(BOOLEAN_COMPONENT_MARKER.len())?;
     if payload.get(after) != Some(&0x01) {
         return None;
     }
-    let window = payload.get(after..payload.len().min(after + 48))?;
+    let window_end = after
+        .checked_add(48)
+        .map_or(payload.len(), |end| payload.len().min(end));
+    let window = payload.get(after..window_end)?;
     let has_target = matches!(window.get(1..4), Some([0x01 | 0x00, 0x01, 0x02]));
     let sp =
         find(window, &BOOLEAN_MODE_SUFFIX).or_else(|| find(window, &BOOLEAN_MODE_SUFFIX_ALT))?;
-    if sp < 1 {
-        return None;
-    }
-    match window[sp - 1] {
+    match *window.get(sp.checked_sub(1)?)? {
         0x01 if !has_target => Some(FeatureBooleanMode::Create),
         0x02 if has_target => Some(FeatureBooleanMode::Unite),
         0x03 if has_target => Some(FeatureBooleanMode::Subtract),
@@ -306,11 +314,15 @@ fn find_anchored_extrude_direction(
     ext_links: &ExtLinkTable,
     model_tables: &[ModelObjectTable<'_>],
 ) -> Option<UnitVector3> {
-    let mut scan = 0;
-    while scan + EXTRUDE_DIR_ANCHOR.len() + 2 <= payload.len() {
+    const ANCHOR_MIN_LEN: usize = EXTRUDE_DIR_ANCHOR.len() + 2;
+    let mut scan = 0_usize;
+    while scan
+        .checked_add(ANCHOR_MIN_LEN)
+        .is_some_and(|end| end <= payload.len())
+    {
         let rel = find(&payload[scan..], &EXTRUDE_DIR_ANCHOR)?;
-        let pos = scan + rel;
-        let ref_at = pos + EXTRUDE_DIR_ANCHOR.len();
+        let pos = scan.checked_add(rel)?;
+        let ref_at = pos.checked_add(EXTRUDE_DIR_ANCHOR.len())?;
         if let Some(tok) = PayloadIndexToken::read(payload.get(ref_at..).unwrap_or(&[])) {
             if let Some(link) = ext_links.get(tok.value()) {
                 if let Some(dir) =
@@ -323,7 +335,7 @@ fn find_anchored_extrude_direction(
                 }
             }
         }
-        scan = pos + 1;
+        scan = pos.checked_add(1)?;
     }
     None
 }
@@ -434,10 +446,21 @@ fn loop_sources(curves: &[u32], row: impl Fn(u32) -> Option<ChainRow>) -> Vec<Op
         .map(|at| match rows[at]?.source {
             ChainSource::Curve(source) => source,
             ChainSource::Between { .. } => {
-                let ChainSource::Between { next, .. } = rows[(at + len - 1) % len]?.source else {
+                let prev_at = if at == 0 {
+                    len.checked_sub(1)?
+                } else {
+                    at.checked_sub(1)?
+                };
+                let next_at = if at.checked_add(1) == Some(len) {
+                    0
+                } else {
+                    at.checked_add(1)?
+                };
+                let ChainSource::Between { next, .. } = rows.get(prev_at).copied()??.source else {
                     return None;
                 };
-                let ChainSource::Between { previous, .. } = rows[(at + 1) % len]?.source else {
+                let ChainSource::Between { previous, .. } = rows.get(next_at).copied()??.source
+                else {
                     return None;
                 };
                 next.filter(|own| Some(*own) == previous)
@@ -449,9 +472,9 @@ fn loop_sources(curves: &[u32], row: impl Fn(u32) -> Option<ChainRow>) -> Vec<Op
 fn skip_compact_u15(bytes: &[u8], at: usize) -> Option<usize> {
     let b0 = *bytes.get(at)?;
     if b0 < 0x80 {
-        Some(at + 1)
-    } else if b0 != 0xff && at + 1 < bytes.len() {
-        Some(at + 2)
+        at.checked_add(1)
+    } else if b0 != 0xff && at.checked_add(1).is_some_and(|next| next < bytes.len()) {
+        at.checked_add(2)
     } else {
         None
     }
@@ -467,47 +490,57 @@ fn parse_extrude_limit_item(
 ) -> Option<(ResolvedExtrudeLimit, usize)> {
     let sub_cls = *payload.get(at)?;
     let sub_name = class_name(types, sub_cls);
-    if matches!(sub_name, None | Some("UGS::SNAP_TO_distance"))
-        && payload.get(at + 1..at + 5) == Some(&[0x01, 0x01, 0x00, side])
-    {
-        let token = PayloadIndexToken::read(payload.get(at + 5..)?)?;
-        let after = at + 5 + token.raw().len();
-        if payload.get(after) != Some(&0x01) {
-            return None;
+    if matches!(sub_name, None | Some("UGS::SNAP_TO_distance")) {
+        let start = at.checked_add(1)?;
+        let end = at.checked_add(5)?;
+        if payload.get(start..end) == Some(&[0x01, 0x01, 0x00, side]) {
+            let token = PayloadIndexToken::read(payload.get(end..)?)?;
+            let after = end.checked_add(token.raw().len())?;
+            if payload.get(after) != Some(&0x01) {
+                return None;
+            }
+            let name = resolve_expression_name(token.value(), ext_links, exp_tables)?;
+            return Some((
+                ResolvedExtrudeLimit::Distance(name.to_owned()),
+                after.checked_add(1)?,
+            ));
         }
-        let name = resolve_expression_name(token.value(), ext_links, exp_tables)?;
-        return Some((ResolvedExtrudeLimit::Distance(name.to_owned()), after + 1));
     }
     if sub_name == Some("UGS::SNAP_TO_thru_all")
-        && payload.get(at + 1..at + 6) == Some(&[0x01, 0x01, 0x00, side, 0xff])
+        && payload.get(at.checked_add(1)?..at.checked_add(6)?)
+            == Some(&[0x01, 0x01, 0x00, side, 0xff])
     {
-        let next = skip_compact_u15(payload, at + 6)?;
+        let next = skip_compact_u15(payload, at.checked_add(6)?)?;
         return Some((ResolvedExtrudeLimit::ThroughAll, next));
     }
     if sub_name == Some("UGS::SNAP_TO_thru_next")
-        && payload.get(at + 1..at + 6) == Some(&[0x01, 0x0a, 0x00, side, 0xff])
+        && payload.get(at.checked_add(1)?..at.checked_add(6)?)
+            == Some(&[0x01, 0x0a, 0x00, side, 0xff])
     {
-        let next = skip_compact_u15(payload, at + 6)?;
+        let next = skip_compact_u15(payload, at.checked_add(6)?)?;
         return Some((ResolvedExtrudeLimit::Next, next));
     }
     if sub_name == Some("UGS::SNAP_TO_selected") {
-        if payload.get(at + 1..at + 6) == Some(&[0x03, 0x03, 0x00, side, 0x00]) {
-            let mut cursor = at + 6;
+        let start = at.checked_add(1)?;
+        let end6 = at.checked_add(6)?;
+        if payload.get(start..end6) == Some(&[0x03, 0x03, 0x00, side, 0x00]) {
+            let mut cursor = end6;
             if payload.get(cursor) == Some(&0xff) {
-                cursor += 1;
+                cursor = cursor.checked_add(1)?;
             } else {
                 let token = PayloadIndexToken::read(payload.get(cursor..)?)?;
                 resolve_expression_name(token.value(), ext_links, exp_tables)?;
-                cursor += token.raw().len();
+                cursor = cursor.checked_add(token.raw().len())?;
             }
             let next = skip_compact_u15(payload, cursor)?;
             return Some((ResolvedExtrudeLimit::Selected, next));
         }
+        let end7 = at.checked_add(7)?;
         if matches!(
-            payload.get(at + 1..at + 7),
+            payload.get(start..end7),
             Some([0x01, 0x06, 0x00 | 0x01, 0x00, 0x00, 0xff])
         ) {
-            let next = skip_compact_u15(payload, at + 7)?;
+            let next = skip_compact_u15(payload, end7)?;
             return Some((ResolvedExtrudeLimit::Selected, next));
         }
     }
@@ -529,7 +562,11 @@ fn parse_extrude_limits(
         parse_extrude_limit_item(payload, 25, 0x01, types, ext_links, exp_tables)?;
 
     // Symmetric limit: `<start_distance> 00 00 (01|02)`
-    if is_extrude_limit_tail(payload.get(after_start..after_start + 3)) {
+    if is_extrude_limit_tail(
+        after_start
+            .checked_add(3)
+            .and_then(|end| payload.get(after_start..end)),
+    ) {
         if let ResolvedExtrudeLimit::Distance(name) = start {
             if matches!(lim_class, None | Some("UGS::LIMITS_SYMMETRIC")) {
                 return Some(ResolvedExtrudeLimits::SymmetricTotal(name));
@@ -544,17 +581,14 @@ fn parse_extrude_limits(
     }
     let (end, after_end) =
         parse_extrude_limit_item(payload, after_start, 0x00, types, ext_links, exp_tables)?;
-    let has_tail = is_extrude_limit_tail(payload.get(after_end..after_end + 3))
-        || (payload.get(after_end) == payload.get(24)
-            && parse_extrude_limit_item(
-                payload,
-                after_end + 1,
-                0x01,
-                types,
-                ext_links,
-                exp_tables,
-            )
-            .is_some());
+    let has_tail = is_extrude_limit_tail(
+        after_end
+            .checked_add(3)
+            .and_then(|end_pos| payload.get(after_end..end_pos)),
+    ) || (payload.get(after_end) == payload.get(24)
+        && after_end.checked_add(1).is_some_and(|next| {
+            parse_extrude_limit_item(payload, next, 0x01, types, ext_links, exp_tables).is_some()
+        }));
     has_tail.then_some(ResolvedExtrudeLimits::Between { start, end })
 }
 
@@ -576,8 +610,8 @@ pub(crate) fn parse_revolve_construction(
     out.boolean = parse_boolean_component_mode(payload);
 
     // Angle + axis frame: `(01|81) 00 00 00 <start_ref> <end_ref> ff ff ff <axis_ref>`
-    let mut scan = 0;
-    while scan + 12 <= payload.len() {
+    let mut scan = 0_usize;
+    while scan.checked_add(12).is_some_and(|end| end <= payload.len()) {
         let next_pos = find(&payload[scan..], &REVOLVE_ANGLES_PREFIX);
         let next_neg = find(&payload[scan..], &REVOLVE_ANGLES_PREFIX_NEG);
         let Some(rel) = (match (next_pos, next_neg) {
@@ -586,38 +620,46 @@ pub(crate) fn parse_revolve_construction(
         }) else {
             break;
         };
-        let pos = scan + rel;
-        let start_at = pos + 4;
-        if let Some(start_tok) = PayloadIndexToken::read(&payload[start_at..]) {
-            let end_at = start_at + start_tok.raw().len();
-            if let Some(end_tok) = PayloadIndexToken::read(payload.get(end_at..).unwrap_or(&[])) {
-                let gap_at = end_at + end_tok.raw().len();
-                if payload.get(gap_at..gap_at + 3) == Some(&REVOLVE_AXIS_GAP) {
-                    let axis_at = gap_at + 3;
-                    if let Some(axis_tok) =
-                        PayloadIndexToken::read(payload.get(axis_at..).unwrap_or(&[]))
-                    {
-                        let axis = ext_links.get(axis_tok.value()).and_then(|link| {
-                            resolve_unique_model(model_tables, link.object_id, |table, idx| {
-                                let (bytes, _) = table.object(idx)?;
-                                parse_axis_object(bytes, length_scale)
-                            })
-                        });
-                        let start_exp =
-                            resolve_expression_name(start_tok.value(), ext_links, exp_tables);
-                        let end_exp =
-                            resolve_expression_name(end_tok.value(), ext_links, exp_tables);
-                        if axis.is_some() || (start_exp.is_some() && end_exp.is_some()) {
-                            out.axis = axis;
-                            out.start_angle_expression = start_exp.map(str::to_owned);
-                            out.end_angle_expression = end_exp.map(str::to_owned);
-                            break;
-                        }
-                    }
-                }
+        let Some(pos) = scan.checked_add(rel) else {
+            break;
+        };
+        let matched = (|| {
+            let start_at = pos.checked_add(4)?;
+            let start_tok = PayloadIndexToken::read(payload.get(start_at..)?)?;
+            let end_at = start_at.checked_add(start_tok.raw().len())?;
+            let end_tok = PayloadIndexToken::read(payload.get(end_at..)?)?;
+            let gap_at = end_at.checked_add(end_tok.raw().len())?;
+            let gap_end = gap_at.checked_add(3)?;
+            if payload.get(gap_at..gap_end) != Some(&REVOLVE_AXIS_GAP) {
+                return None;
             }
+            let axis_tok = PayloadIndexToken::read(payload.get(gap_end..)?)?;
+            let axis = ext_links.get(axis_tok.value()).and_then(|link| {
+                resolve_unique_model(model_tables, link.object_id, |table, idx| {
+                    let (bytes, _) = table.object(idx)?;
+                    parse_axis_object(bytes, length_scale)
+                })
+            });
+            let start_exp = resolve_expression_name(start_tok.value(), ext_links, exp_tables);
+            let end_exp = resolve_expression_name(end_tok.value(), ext_links, exp_tables);
+            (axis.is_some() || (start_exp.is_some() && end_exp.is_some())).then(|| {
+                (
+                    axis,
+                    start_exp.map(str::to_owned),
+                    end_exp.map(str::to_owned),
+                )
+            })
+        })();
+        if let Some((axis, start_angle_expression, end_angle_expression)) = matched {
+            out.axis = axis;
+            out.start_angle_expression = start_angle_expression;
+            out.end_angle_expression = end_angle_expression;
+            break;
         }
-        scan = pos + 1;
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        scan = next;
     }
 
     let mut sketches = BTreeSet::new();
@@ -675,27 +717,39 @@ pub(crate) fn parse_blend_construction(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<ResolvedBlend> {
+    const BLEND_MIN_LEN: usize = BLEND_RADIUS_SUFFIX.len() + 8;
     let mut candidates = BTreeSet::new();
-    let mut scan = 0;
-    while scan + BLEND_RADIUS_SUFFIX.len() + 8 <= payload.len() {
+    let mut scan = 0_usize;
+    while scan
+        .checked_add(BLEND_MIN_LEN)
+        .is_some_and(|end| end <= payload.len())
+    {
         let Some(rel) = find(&payload[scan..], &BLEND_RADIUS_SUFFIX) else {
             break;
         };
-        let pos = scan + rel;
-        let tol_at = pos + BLEND_RADIUS_SUFFIX.len();
+        let Some(pos) = scan.checked_add(rel) else {
+            break;
+        };
+        let Some(tol_at) = pos.checked_add(BLEND_RADIUS_SUFFIX.len()) else {
+            break;
+        };
+        let Some(tol_end) = tol_at.checked_add(8) else {
+            break;
+        };
         if payload
-            .get(tol_at..tol_at + 8)
+            .get(tol_at..tol_end)
             .and_then(ShiftedBinary64::read)
             .is_some()
         {
-            let token = (pos >= 3)
-                .then(|| PayloadIndexToken::read(&payload[pos - 3..pos]))
-                .flatten()
+            let token = pos
+                .checked_sub(3)
+                .and_then(|start| payload.get(start..pos))
+                .and_then(PayloadIndexToken::read)
                 .filter(|t| t.raw().len() == 3)
                 .or_else(|| {
-                    (pos >= 2)
-                        .then(|| PayloadIndexToken::read(&payload[pos - 2..pos]))
-                        .flatten()
+                    pos.checked_sub(2)
+                        .and_then(|start| payload.get(start..pos))
+                        .and_then(PayloadIndexToken::read)
                         .filter(|t| t.raw().len() == 2)
                 });
             if let Some(tok) = token {
@@ -704,7 +758,10 @@ pub(crate) fn parse_blend_construction(
                 }
             }
         }
-        scan = pos + 1;
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        scan = next;
     }
     if candidates.len() == 1 {
         return Some(ResolvedBlend {
@@ -717,38 +774,45 @@ pub(crate) fn parse_blend_construction(
     // Legacy edge-blend constant-radius frame:
     // `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`
     let mut legacy = BTreeSet::new();
-    let mut lscan = 0;
-    while lscan + 28 <= payload.len() {
+    let mut lscan = 0_usize;
+    while lscan
+        .checked_add(28)
+        .is_some_and(|end| end <= payload.len())
+    {
         let Some(rel) = find(&payload[lscan..], &[0x00, 0x00, 0x01, 0x02]) else {
             break;
         };
-        let pos = lscan + rel;
-        let ref1_at = pos + 4;
-        if let Some(tok1) = PayloadIndexToken::read(payload.get(ref1_at..).unwrap_or(&[])) {
-            let mid = ref1_at + tok1.raw().len();
-            if payload.get(mid..mid + 2) == Some(&[0x01, 0x02]) {
-                if let Some(tok2) = PayloadIndexToken::read(payload.get(mid + 2..).unwrap_or(&[])) {
-                    let tail = mid + 2 + tok2.raw().len();
-                    if payload.get(tail..tail + LEGACY_BLEND_TAIL_PREFIX.len())
-                        == Some(&LEGACY_BLEND_TAIL_PREFIX)
-                        && payload.get(
-                            tail + LEGACY_BLEND_TAIL_PREFIX.len() + 1
-                                ..tail
-                                    + LEGACY_BLEND_TAIL_PREFIX.len()
-                                    + 1
-                                    + LEGACY_BLEND_TAIL_SUFFIX.len(),
-                        ) == Some(&LEGACY_BLEND_TAIL_SUFFIX)
-                    {
-                        if let Some(name) =
-                            resolve_expression_name(tok2.value(), ext_links, exp_tables)
-                        {
-                            legacy.insert(name.to_owned());
-                        }
-                    }
-                }
+        let Some(pos) = lscan.checked_add(rel) else {
+            break;
+        };
+        let matched = (|| {
+            let ref1_at = pos.checked_add(4)?;
+            let tok1 = PayloadIndexToken::read(payload.get(ref1_at..)?)?;
+            let mid = ref1_at.checked_add(tok1.raw().len())?;
+            let mid_end = mid.checked_add(2)?;
+            if payload.get(mid..mid_end) != Some(&[0x01, 0x02]) {
+                return None;
             }
+            let tok2 = PayloadIndexToken::read(payload.get(mid_end..)?)?;
+            let tail = mid_end.checked_add(tok2.raw().len())?;
+            let tail_prefix_end = tail.checked_add(LEGACY_BLEND_TAIL_PREFIX.len())?;
+            let tail_suffix_start = tail_prefix_end.checked_add(1)?;
+            let tail_suffix_end = tail_suffix_start.checked_add(LEGACY_BLEND_TAIL_SUFFIX.len())?;
+            if payload.get(tail..tail_prefix_end) != Some(&LEGACY_BLEND_TAIL_PREFIX)
+                || payload.get(tail_suffix_start..tail_suffix_end)
+                    != Some(&LEGACY_BLEND_TAIL_SUFFIX)
+            {
+                return None;
+            }
+            resolve_expression_name(tok2.value(), ext_links, exp_tables).map(str::to_owned)
+        })();
+        if let Some(name) = matched {
+            legacy.insert(name);
         }
-        lscan = pos + 1;
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        lscan = next;
     }
     if legacy.len() != 1 {
         return None;
@@ -771,12 +835,12 @@ pub(crate) fn parse_chamfer_construction(
     ShiftedBinary64::read(payload.get(5..13)?)?;
     if payload.get(13..15) == Some(&[0x01, 0x02]) {
         let edge_collector = PayloadIndexToken::read(payload.get(15..)?)?;
-        let mut at = 15 + edge_collector.raw().len();
-        if payload.get(at..at + 2) != Some(&[0x01, 0x02]) {
+        let mut at = 15_usize.checked_add(edge_collector.raw().len())?;
+        if payload.get(at..at.checked_add(2)?) != Some(&[0x01, 0x02]) {
             return None;
         }
         // Skip `01 02 <chain_set_cls>`.
-        at += 3;
+        at = at.checked_add(3)?;
         let slot0 = read_nullable_payload_ref(payload, &mut at)?;
         let slot1 = read_nullable_payload_ref(payload, &mut at)?;
         let slot2 = read_nullable_payload_ref(payload, &mut at)?;
@@ -808,16 +872,16 @@ pub(crate) fn parse_chamfer_construction(
     }
 
     // Legacy chamfer layout: `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff`.
-    let mut at = 13;
+    let mut at = 13_usize;
     for _ in 0..15 {
         read_om_scalar(payload, &mut at)?;
     }
     let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += t0.raw().len();
+    at = at.checked_add(t0.raw().len())?;
     let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += t1.raw().len();
+    at = at.checked_add(t1.raw().len())?;
     let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += t2.raw().len();
+    at = at.checked_add(t2.raw().len())?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }
@@ -851,11 +915,11 @@ pub(super) fn read_nullable_payload_ref(
     at: &mut usize,
 ) -> Option<NullablePayloadRef> {
     if payload.get(*at) == Some(&0xff) {
-        *at += 1;
+        *at = at.checked_add(1)?;
         return Some(NullablePayloadRef::Null);
     }
     let tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at += tok.raw().len();
+    *at = at.checked_add(tok.raw().len())?;
     Some(NullablePayloadRef::Ref(tok))
 }
 
@@ -870,13 +934,13 @@ pub(crate) fn parse_shell_construction(
         return None;
     }
     ShiftedBinary64::read(payload.get(5..13)?)?;
-    let mut at = 13;
+    let mut at = 13_usize;
     for _ in 0..6 {
         read_om_scalar(payload, &mut at)?;
     }
     let thick = PayloadIndexToken::read(payload.get(at..)?)?;
-    let after = at + thick.raw().len();
-    if payload.get(after..after + 2) != Some(&[0xff, 0xff]) {
+    let after = at.checked_add(thick.raw().len())?;
+    if payload.get(after..after.checked_add(2)?) != Some(&[0xff, 0xff]) {
         return None;
     }
     let name = resolve_expression_name(thick.value(), ext_links, exp_tables)?;
@@ -979,12 +1043,12 @@ fn parse_inline_mirror_plane(
 ) -> Option<PlaneValue> {
     let mp = find(payload, &MIRROR_MATRIX_MARKER)?;
     // Skip `MIRROR_MATRIX_MARKER` plus the 1-byte matrix class ordinal.
-    let mut at = mp + MIRROR_MATRIX_MARKER.len() + 1;
+    let mut at = mp.checked_add(MIRROR_MATRIX_MARKER.len())?.checked_add(1)?;
     let mut vals = [0.0; 12];
     for dst in &mut vals {
         *dst = read_om_scalar(payload, &mut at)?;
     }
-    if payload.get(at..at + MIRROR_MATRIX_SUFFIX.len()) != Some(&MIRROR_MATRIX_SUFFIX) {
+    if payload.get(at..at.checked_add(MIRROR_MATRIX_SUFFIX.len())?) != Some(&MIRROR_MATRIX_SUFFIX) {
         return None;
     }
     let m = [
@@ -1080,12 +1144,21 @@ pub(crate) fn parse_cylinder_construction(
                 break;
             };
             *slot = Some(tok);
-            at += tok.raw().len();
+            let Some(next) = at.checked_add(tok.raw().len()) else {
+                ok = false;
+                break;
+            };
+            at = next;
         }
         if !ok {
             continue;
         }
-        let tokens = tokens.map(Option::unwrap);
+        let [Some(t0), Some(t1), Some(t2), Some(t3), Some(t4), Some(t5), Some(t6), Some(t7)] =
+            tokens
+        else {
+            continue;
+        };
+        let tokens = [t0, t1, t2, t3, t4, t5, t6, t7];
         let mut scalars = [0.0; 6];
         let mut all_scalars = true;
         for (dst, tok) in scalars.iter_mut().zip(&tokens[..6]) {
@@ -1131,15 +1204,15 @@ pub(crate) fn parse_sphere_construction(
     if payload.get(1..12) != Some(&SPHERE_HEADER_PREFIX) {
         return None;
     }
-    let mut at = 12;
+    let mut at = 12_usize;
     let mut coords = [0.0; 3];
     for dst in &mut coords {
         let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at += tok.raw().len();
+        at = at.checked_add(tok.raw().len())?;
         *dst = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
     }
     let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += dia_tok.raw().len();
+    at = at.checked_add(dia_tok.raw().len())?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }
@@ -1168,10 +1241,10 @@ pub(crate) fn parse_block_construction(
     if payload.get(1..6) != Some(&[0x00, 0x00, 0x01, 0x00, 0x00]) {
         return None;
     }
-    let mut at = 6;
+    let mut at = 6_usize;
     let read_const = |cur: &mut usize| -> Option<f64> {
         let tok = PayloadIndexToken::read(payload.get(*cur..)?)?;
-        *cur += tok.raw().len();
+        *cur = cur.checked_add(tok.raw().len())?;
         resolve_constant_scalar(tok.value(), ext_links, exp_tables)
     };
     let origin = [
@@ -1182,7 +1255,7 @@ pub(crate) fn parse_block_construction(
     let mut size_exps = Vec::with_capacity(3);
     for _ in 0..3 {
         let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at += tok.raw().len();
+        at = at.checked_add(tok.raw().len())?;
         size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
     }
     for _ in 0..6 {
@@ -1233,10 +1306,10 @@ pub(crate) fn parse_thicken_construction(
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<ResolvedThicken> {
     let hdr = find(payload.get(..payload.len().min(32))?, &STD_FEATURE_HEADER)?;
-    let mut at = hdr + STD_FEATURE_HEADER.len();
+    let mut at = hdr.checked_add(STD_FEATURE_HEADER.len())?;
     read_om_scalar(payload, &mut at)?;
     let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at += t1.raw().len();
+    at = at.checked_add(t1.raw().len())?;
     let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
     let first_offset_expression =
         resolve_expression_name(t1.value(), ext_links, exp_tables)?.to_owned();

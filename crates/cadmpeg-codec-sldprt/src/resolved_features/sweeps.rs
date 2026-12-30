@@ -1,5 +1,7 @@
 //! Owned sweep path references and generated circular sections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod paths;
 pub(super) mod read;
 pub(super) mod section;
@@ -53,8 +55,9 @@ fn bind<E, G>(
                 Some((at, true)) => at,
                 Some((_, false)) => return None,
                 None => {
+                    let index = entities.len().checked_add(added.len())?;
                     added.push(entity);
-                    entities.len() + added.len() - 1
+                    index
                 }
             }
         };

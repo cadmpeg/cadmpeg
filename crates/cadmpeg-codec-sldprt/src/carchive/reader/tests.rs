@@ -392,17 +392,19 @@ fn the_edge_of_a_contour_names_its_curve_and_the_curves_at_its_ends() {
 fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
     let ctx = service_decode_context();
     let bytes = [0; 128];
-    let selected = |chooser: bool| {
+    // The stream position up to which the parts stand, the feature being read from 30 on.
+    let selected = |chooser: bool, earlier: bool, parts: usize| {
         let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
         reader.p = bytes.len();
-        for (end, curve) in [(20, 1), (50, 2), (90, 3)] {
+        let chains = [(20, 1), (50, 2), (90, 3)].into_iter();
+        for (end, curve) in chains.filter(|(end, _)| *end <= parts) {
             reader.sketch_chains.push(SketchChain {
                 end,
                 contour: 1,
                 curves: vec![curve],
             });
         }
-        for at in [5, 45, 85] {
+        for at in [5, 45, 85].into_iter().filter(|at| *at < parts) {
             let curves = Vec::new();
             reader.region_contours.push(WalkedContour { at, curves });
         }
@@ -416,15 +418,124 @@ fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
             let span = 80..100;
             reader.contour_holders.push((ContourHolder::Chooser, span));
         }
+        if earlier {
+            reader.shared_sketches.push(("Sketch1".to_owned(), 7));
+            reader.positions.insert(7, 2);
+            reader.ends.insert(2, 30);
+        }
         reader.note_selection(30, &V::map([("name", V::from("Sketch1"))]));
-        let [selection] = &reader.selections[..] else {
-            panic!("one selection: {:?}", reader.selections);
-        };
+        let selection = reader.selections.first()?;
+        assert_eq!(reader.selections.len(), 1);
         let regions = selection.regions.iter();
         let boxed = regions.map(|region| region.around.is_some()).collect();
-        (selection.chains.clone(), boxed, selection.chosen)
+        Some((selection.chains.clone(), boxed, selection.chosen))
     };
-    assert_eq!(selected(true), (vec![vec![3]], vec![true], true));
+    assert_eq!(
+        selected(true, false, 100),
+        Some((vec![vec![3]], vec![true], true))
+    );
     // The feature does not take the chain in the region, and one box is not that of two contours.
-    assert_eq!(selected(false), (vec![vec![3]], vec![false, false], false));
+    assert_eq!(
+        selected(false, false, 100),
+        Some((vec![vec![3]], vec![false, false], false))
+    );
+    // The feature names a sketch object before it, and takes its own parts where it holds some.
+    for chooser in [true, false] {
+        let own = selected(chooser, false, 100);
+        assert_eq!(selected(chooser, true, 100), own);
+    }
+    let before = (vec![vec![1]], vec![false], false);
+    assert_eq!(selected(false, true, 30), Some(before));
+    // A chooser that names nothing gives no parts of another object.
+    assert_eq!(selected(true, true, 30), None);
+}
+
+/// The references of a weldment object follow it.
+#[test]
+fn the_references_after_a_weldment_object_are_its_parts() {
+    let run = |old: bool, version: u32| {
+        let mut bytes = (-12345_i32).to_le_bytes().repeat(if old { 2 } else { 3 });
+        bytes.extend([0; 4]);
+        bytes.extend(version.to_le_bytes());
+        bytes
+    };
+    let doubles = |values: &[f64]| {
+        let values = values.iter().flat_map(|value| value.to_le_bytes());
+        values.collect::<Vec<_>>()
+    };
+    for old in [true, false] {
+        let block = run(old, 11000);
+        // A line and the words of a segment after it.
+        let mut bytes = block.clone();
+        bytes.extend(vec![0; if old { 16 } else { 20 }]);
+        bytes.extend(doubles(&[0.5, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8]));
+        bytes.push(0);
+        bytes.extend([1_u32, 5, 6].iter().flat_map(|word| word.to_le_bytes()));
+        // The point of a trim, the f64 after it and a zero u32.
+        let trim = bytes.len();
+        bytes.extend(&block);
+        if old {
+            bytes.extend([0; 8]);
+        } else {
+            bytes.extend([0; 12]);
+            bytes.extend([0xff; 4]);
+        }
+        bytes.extend(doubles(&[0.7, 0.8, 0.9, 0.25]));
+        bytes.extend([0; 4]);
+        let by = bytes.len();
+        bytes.extend(&block);
+        bytes.extend(vec![0; if old { 16 } else { 20 }]);
+        bytes.extend(doubles(&[0.5, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8]));
+
+        let ctx = service_decode_context();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let line_at = |reader: &mut Reader<'_>, reference: usize, p: usize| {
+            reader.p = p;
+            reader.open.push(("moLineRef_w".into(), reference));
+            reader.open.push(("moCompSketchEntHandle_c".into(), 900));
+            reader.note_sketch_line(8, 2);
+            reader.open.clear();
+        };
+        reader.note_member_part("moWeldSegment_c", 300);
+        // A reference that does not stand right after the object is not its line.
+        line_at(&mut reader, 17, 0);
+        assert_eq!(reader.member_parts, [(300, MemberPart::Segment(None))]);
+        line_at(&mut reader, 0, 0);
+        reader.p = trim;
+        reader.note_member_part("moXPointRef_w", 400);
+        reader.open.push(("moCompSketchEntHandle_c".into(), trim));
+        reader.note_sketch_line(8, 2);
+        reader.open.clear();
+        line_at(&mut reader, by, by);
+
+        let [first, last] = reader.lines[1..] else {
+            panic!("the lines of the segment and of the trim")
+        };
+        let trim = ([0.7, 0.8, 0.9], 0.25, Some(last));
+        let parts = [
+            (300, MemberPart::Segment(Some((first, [1, 5, 6])))),
+            (400, MemberPart::Trim(Some(trim))),
+        ];
+        assert_eq!(reader.member_parts, parts);
+    }
+}
+
+/// The identifiers of a body follow its component. Its own stands first.
+#[test]
+fn a_body_with_no_face_reference_has_its_identifiers() {
+    let ctx = service_decode_context();
+    for (words, body) in [
+        (
+            vec![2, 187, 182, u32::MAX],
+            WalkedEntity::BodyIds(vec![187, 182]),
+        ),
+        (vec![0, u32::MAX], WalkedEntity::BodyIds(Vec::new())),
+        (vec![2, 187, 182, 0], WalkedEntity::Body(None)),
+        (vec![u32::MAX; 4], WalkedEntity::Body(None)),
+    ] {
+        let bytes = words.into_iter().flat_map(u32::to_le_bytes);
+        let bytes = bytes.collect::<Vec<_>>();
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert_eq!(reader.numbered_body(), body);
+    }
 }

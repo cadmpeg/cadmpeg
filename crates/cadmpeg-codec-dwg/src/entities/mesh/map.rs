@@ -2,6 +2,8 @@
 //! Maps parsed DWG face, solid, trace, polygon mesh, polyface mesh, and
 //! subdivision mesh entities into CADIR `Tessellation` and `SubdSurface` records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::any::Any;
 use std::collections::HashMap;
 
@@ -14,7 +16,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 
 use crate::entities::curves::map::{
-    bump_count, collect_owned_vertex_indices, source_assoc, MapContext,
+    bump_count, collect_owned_vertex_indices, source_assoc, wrap_next_index, MapContext,
 };
 use crate::ids::{self, ObjectKey};
 use crate::model::ObjectPayload;
@@ -295,16 +297,26 @@ fn map_polyline_mesh(
     }
     let closed_m = (entity.flags & 0x01) != 0;
     let closed_n = (entity.flags & 0x20) != 0;
-    let m_segs = if closed_m { rows } else { rows - 1 };
-    let n_segs = if closed_n { cols } else { cols - 1 };
+    let Some(open_m) = rows.checked_sub(1) else {
+        return false;
+    };
+    let Some(open_n) = cols.checked_sub(1) else {
+        return false;
+    };
+    let m_segs = if closed_m { rows } else { open_m };
+    let n_segs = if closed_n { cols } else { open_n };
     let Some(tri_cap) = m_segs.checked_mul(n_segs).and_then(|v| v.checked_mul(2)) else {
         return false;
     };
     let mut tris = Vec::with_capacity(tri_cap);
     for i in 0..m_segs {
-        let i_next = (i + 1) % rows;
+        let Some(i_next) = wrap_next_index(i, rows) else {
+            return false;
+        };
         for j in 0..n_segs {
-            let j_next = (j + 1) % cols;
+            let Some(j_next) = wrap_next_index(j, cols) else {
+                return false;
+            };
             let Some(i00_idx) = i.checked_mul(cols).and_then(|v| v.checked_add(j)) else {
                 return false;
             };
@@ -312,6 +324,9 @@ fn map_polyline_mesh(
                 return false;
             };
             let Some(i11_idx) = i_next.checked_mul(cols).and_then(|v| v.checked_add(j_next)) else {
+                return false;
+            };
+            let Some(i01_idx) = i.checked_mul(cols).and_then(|v| v.checked_add(j_next)) else {
                 return false;
             };
             let Ok(i00) = u32::try_from(i00_idx) else {
@@ -323,7 +338,7 @@ fn map_polyline_mesh(
             let Ok(i11) = u32::try_from(i11_idx) else {
                 return false;
             };
-            let Ok(i01) = u32::try_from(i * cols + j_next) else {
+            let Ok(i01) = u32::try_from(i01_idx) else {
                 return false;
             };
             tris.push([i00, i10, i11]);
@@ -376,7 +391,10 @@ fn map_polyline_pface(
             if one_based == 0 || one_based > verts.len() {
                 continue;
             }
-            let Ok(idx0) = u32::try_from(one_based - 1) else {
+            let Some(zero_based) = one_based.checked_sub(1) else {
+                continue;
+            };
+            let Ok(idx0) = u32::try_from(zero_based) else {
                 continue;
             };
             ring.push((idx0, invisible));
@@ -384,15 +402,17 @@ fn map_polyline_pface(
         if ring.len() < 3 {
             continue;
         }
-        for i in 0..ring.len() {
-            let (a, invis) = ring[i];
-            let (b, _) = ring[(i + 1) % ring.len()];
+        for (i, &(a, invis)) in ring.iter().enumerate() {
+            let Some(next) = wrap_next_index(i, ring.len()) else {
+                continue;
+            };
+            let (b, _) = ring[next];
             if !invis && a != b {
                 visible_edges.push([a, b]);
             }
         }
-        for k in 1..ring.len() - 1 {
-            let (t0, t1, t2) = (ring[0].0, ring[k].0, ring[k + 1].0);
+        for pair in ring[1..].windows(2) {
+            let (t0, t1, t2) = (ring[0].0, pair[0].0, pair[1].0);
             if t0 != t1 && t1 != t2 && t2 != t0 {
                 tris.push([t0, t1, t2]);
             }
@@ -432,16 +452,17 @@ fn map_subd_mesh(
     let mut cursor = 0_usize;
     while cursor < e.faces.len() {
         let arity = cadmpeg_core::decode::index_from_u32(e.faces[cursor]);
-        cursor += 1;
-        if arity < 3
-            || cursor
-                .checked_add(arity)
-                .is_none_or(|end| end > e.faces.len())
-        {
+        let Some(ring_start) = cursor.checked_add(1) else {
+            break;
+        };
+        let Some(ring_end) = ring_start.checked_add(arity) else {
+            break;
+        };
+        if arity < 3 || ring_end > e.faces.len() {
             break;
         }
-        let ring = &e.faces[cursor..cursor + arity];
-        cursor += arity;
+        let ring = &e.faces[ring_start..ring_end];
+        cursor = ring_end;
         if ring
             .iter()
             .any(|&v| cadmpeg_core::decode::index_from_u32(v) >= verts_mm.len())
@@ -470,8 +491,10 @@ fn map_subd_mesh(
     bump_count(&mut ctx.counts.mesh_subd_fallback);
     let mut tris = Vec::new();
     for ring in &face_rings {
-        for k in 1..ring.len() - 1 {
-            tris.push([ring[0], ring[k], ring[k + 1]]);
+        if let Some((&first, rest)) = ring.split_first() {
+            for pair in rest.windows(2) {
+                tris.push([first, pair[0], pair[1]]);
+            }
         }
     }
     push_tessellation(ctx, def_idx, key, verts_mm, tris, Vec::new(), Some("mesh"))
@@ -503,9 +526,9 @@ fn build_subd_surface(
             return None;
         }
         let mut uses = Vec::with_capacity(ring.len());
-        for i in 0..ring.len() {
-            let a = ring[i];
-            let b = ring[(i + 1) % ring.len()];
+        for (i, &a) in ring.iter().enumerate() {
+            let next = wrap_next_index(i, ring.len())?;
+            let b = ring[next];
             if a == b {
                 return None;
             }
@@ -533,12 +556,12 @@ fn build_subd_surface(
                 if counts.1 >= 1 {
                     return None;
                 }
-                counts.1 += 1;
+                counts.1 = counts.1.checked_add(1)?;
             } else {
                 if counts.0 >= 1 {
                     return None;
                 }
-                counts.0 += 1;
+                counts.0 = counts.0.checked_add(1)?;
             }
             uses.push(SubdEdgeUse {
                 edge: edge_id,

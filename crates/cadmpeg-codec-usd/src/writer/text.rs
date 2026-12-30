@@ -9,7 +9,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
 use crate::text::syntax::{Numbers, Packed, Value};
-pub(super) use crate::text::value::unsigned_zero;
+use cadmpeg_ir::math::normalize_zero;
 
 const INDENT: usize = 4;
 const CHUNK_LIMIT: usize = 8 << 20;
@@ -335,24 +335,28 @@ impl Emitter {
             self.skipping = content != ")";
             return;
         }
-        self.left_out.has_physx_placeholders |= content.contains(super::physx::MARK);
-        if content.contains(PAST_RANGE_POINT) {
-            if let Some((_, _, head)) = &mut self.pending {
-                *head = true;
-            } else if let Some(prim) = self
-                .blocks
-                .iter_mut()
-                .rev()
-                .find(|block| block.name.is_some())
-            {
-                prim.past_range = true;
-            } else {
+        // Fast single-pass check: PAST_RANGE_POINT = 0, physx::MARK = 1, PAST_RANGE_VALUE = 2.
+        // Multi-byte UTF-8 sequences never contain bytes <= 2.
+        if content.as_bytes().iter().any(|&b| b <= 2) {
+            self.left_out.has_physx_placeholders |= content.contains(super::physx::MARK);
+            if content.contains(PAST_RANGE_POINT) {
+                if let Some((_, _, head)) = &mut self.pending {
+                    *head = true;
+                } else if let Some(prim) = self
+                    .blocks
+                    .iter_mut()
+                    .rev()
+                    .find(|block| block.name.is_some())
+                {
+                    prim.past_range = true;
+                } else {
+                    self.leave_out(content);
+                    return;
+                }
+            } else if content.contains(PAST_RANGE_VALUE) {
                 self.leave_out(content);
                 return;
             }
-        } else if content.contains(PAST_RANGE_VALUE) {
-            self.leave_out(content);
-            return;
         }
         self.raw_line(content);
     }
@@ -474,6 +478,99 @@ impl Emitter {
         for (index, chunk) in chunks.iter().enumerate() {
             let separator = if index + 1 == chunks.len() { "" } else { "," };
             self.line(&format!("{}{separator}", chunk.join(", ")));
+        }
+        self.outdent();
+        self.line(&format!("]{tail}"));
+    }
+
+    pub(crate) fn integers(&mut self, head: &str, items: &[i64], tail: &str) {
+        let push_i64 = |out: &mut String, value: i64| {
+            let mut digits = [0u8; 20];
+            let mut start = digits.len();
+            if value < 0 {
+                out.push('-');
+            }
+            let mut v = value.unsigned_abs();
+            loop {
+                let pair = usize::try_from(v % 100).unwrap_or_default() * 2;
+                start -= 2;
+                digits[start..start + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+                if v < 100 {
+                    start += usize::from(v < 10);
+                    break;
+                }
+                v /= 100;
+            }
+            if let Ok(text) = std::str::from_utf8(&digits[start..]) {
+                out.push_str(text);
+            }
+        };
+        if items.len() <= VALUES_PER_LINE {
+            let mut line = format!("{head} = [");
+            for (at, value) in items.iter().enumerate() {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                push_i64(&mut line, *value);
+            }
+            line.push(']');
+            line.push_str(tail);
+            self.line(&line);
+            return;
+        }
+        self.line(&format!("{head} = ["));
+        self.depth += 1;
+        let last = items.len().div_ceil(VALUES_PER_LINE) - 1;
+        let mut line = String::new();
+        for (index, chunk) in items.chunks(VALUES_PER_LINE).enumerate() {
+            line.clear();
+            for (at, value) in chunk.iter().enumerate() {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                push_i64(&mut line, *value);
+            }
+            if index < last {
+                line.push(',');
+            }
+            if !self.skipping {
+                self.raw_line(&line);
+            }
+        }
+        self.outdent();
+        self.line(&format!("]{tail}"));
+    }
+
+    pub(crate) fn texts(&mut self, head: &str, items: &[String], tail: &str) {
+        if items.len() <= VALUES_PER_LINE {
+            let mut line = format!("{head} = [");
+            for (at, value) in items.iter().enumerate() {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                line.push_str(&quoted(value));
+            }
+            line.push(']');
+            line.push_str(tail);
+            self.line(&line);
+            return;
+        }
+        self.line(&format!("{head} = ["));
+        self.depth += 1;
+        let last = items.len().div_ceil(VALUES_PER_LINE) - 1;
+        let mut line = String::new();
+        for (index, chunk) in items.chunks(VALUES_PER_LINE).enumerate() {
+            line.clear();
+            for (at, value) in chunk.iter().enumerate() {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                line.push_str(&quoted(value));
+            }
+            if index < last {
+                line.push(',');
+            }
+            self.line(&line);
         }
         self.outdent();
         self.line(&format!("]{tail}"));
@@ -728,13 +825,13 @@ pub(crate) struct Reals;
 
 impl Format<f64> for Reals {
     fn text(&self, out: &mut String, value: f64) {
-        push_real(out, unsigned_zero(value));
+        push_real(out, normalize_zero(value));
     }
 
     fn pack(&self, items: &[f64]) -> Option<Numbers> {
         items
             .iter()
-            .map(|&v| v.is_finite().then(|| unsigned_zero(v)))
+            .map(|&v| v.is_finite().then(|| normalize_zero(v)))
             .collect::<Option<Vec<_>>>()
             .map(Numbers::DirectF64)
     }
@@ -742,7 +839,7 @@ impl Format<f64> for Reals {
 
 impl<const N: usize> Format<[f64; N]> for Reals {
     fn text(&self, out: &mut String, value: [f64; N]) {
-        push_tuple(out, &value.map(unsigned_zero));
+        push_tuple(out, &value.map(normalize_zero));
     }
 
     fn width(&self) -> usize {
@@ -1260,6 +1357,71 @@ pub(super) fn tuple32(values: &[f32]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod sentinel_tests {
+    use super::*;
+
+    #[test]
+    fn line_detects_sentinels_and_streams_integers_and_texts() {
+        let mut emitter = Emitter::default();
+        emitter.name_next("Root");
+        emitter.open();
+        emitter.line("string label = \"hello café — 日本語\"");
+        emitter.line(&format!(
+            "custom string p = \"{}\"",
+            super::super::physx::MARK
+        ));
+        emitter.line(&format!("custom double bad = {PAST_RANGE_VALUE}"));
+        emitter.integers(
+            "custom uniform int64[] nums",
+            &[-42, 0, 7, i64::MIN, i64::MAX],
+            "",
+        );
+        emitter.texts(
+            "custom uniform string[] names",
+            &["a".to_owned(), "b\"c".to_owned(), "\u{2}ctrl".to_owned()],
+            "",
+        );
+        let mut expected = Emitter::default();
+        expected.name_next("Root");
+        expected.open();
+        expected.line("string label = \"hello café — 日本語\"");
+        expected.line(&format!(
+            "custom string p = \"{}\"",
+            super::super::physx::MARK
+        ));
+        expected.line(&format!("custom double bad = {PAST_RANGE_VALUE}"));
+        let int_strs: Vec<String> = [-42, 0, 7, i64::MIN, i64::MAX]
+            .iter()
+            .map(i64::to_string)
+            .collect();
+        expected.array("custom uniform int64[] nums", &int_strs, "");
+        let text_strs: Vec<String> = ["a", "b\"c", "\u{2}ctrl"]
+            .iter()
+            .map(|s| quoted(s))
+            .collect();
+        expected.array("custom uniform string[] names", &text_strs, "");
+        assert!(emitter.left_out.has_physx_placeholders);
+        assert_eq!(emitter.text, expected.text);
+        assert_eq!(emitter.left_out.values, expected.left_out.values);
+
+        let many: Vec<i64> = (0..25).collect();
+        let mut skipping = Emitter {
+            skipping: true,
+            ..Default::default()
+        };
+        skipping.integers("custom uniform int64[] many", &many, "");
+        assert!(skipping.text.is_empty());
+
+        let mut pt_emitter = Emitter::default();
+        pt_emitter.name_next("BadPrim");
+        pt_emitter.open();
+        pt_emitter.line(&format!("point3f[] points = [{PAST_RANGE_POINT}]"));
+        pt_emitter.close();
+        assert_eq!(pt_emitter.left_out.prims, vec!["/BadPrim".to_owned()]);
+    }
+}
 
 #[cfg(test)]
 mod format_parity_tests {

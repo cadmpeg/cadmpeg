@@ -3,7 +3,6 @@
 use crate::feature::definitions::decode_variable_scalar;
 
 use crate::feature::definitions::positional_variable_table;
-use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::FeatureVariableRow;
 use crate::feature::definitions::FeatureVariableTable;
@@ -53,6 +52,8 @@ fn variable_table_withholds_duplicate_coordinate_identities() {
     assert_eq!(table.points()[0].v, Some(3.0));
 }
 
+mod order_tables;
+mod segment_tables;
 mod trim_tables;
 
 #[test]

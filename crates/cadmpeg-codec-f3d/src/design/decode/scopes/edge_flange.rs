@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::as_built_joint_code::flag;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
@@ -156,7 +158,7 @@ fn candidate<'a>(
     let results = view;
     for ordinal in 0..results_count {
         local(&mut view, types)?;
-        if view.u32_le()? != u32::from(ordinal + 1 < results_count) {
+        if view.u32_le()? != u32::from(ordinal.checked_add(1)? < results_count) {
             return None;
         }
     }

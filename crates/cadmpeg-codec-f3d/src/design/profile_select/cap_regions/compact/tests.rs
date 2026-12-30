@@ -1045,3 +1045,113 @@ fn an_intersect_refuses_material_gained_over_a_removed_region() {
     assert!(run(&[]).is_some());
     assert!(run(&[strip(2, -1.0, 0.0, 1.0)]).is_none());
 }
+
+#[test]
+fn intersect_candidate_reports_arrangement_skip_under_low_cap() {
+    use std::collections::{BTreeMap, HashSet};
+
+    use crate::design::geometry::ProfileGeometryWork;
+    use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+    use cadmpeg_f3d_native::history_records::{
+        AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+
+    let lines = rectangle("outer", 0.0, 2.0);
+    let id = SketchId::mint("synthetic:test:sketch#cap").unwrap();
+    let sketch = Sketch {
+        id: id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+    };
+    let entities = lines
+        .iter()
+        .map(|(name, start, end)| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+                id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let topologies = [plane_faces(&[]), plane_faces(&[])];
+    let empty = BTreeMap::new();
+    let snapshot = |index: usize| AsmStateSnapshot {
+        state_id: i64::try_from(index + 1).unwrap(),
+        topology: &topologies[index],
+        versions: &empty,
+    };
+    let states = (0..2usize)
+        .map(|index| {
+            let transition = AsmHistoricalTransition::between(
+                index.checked_sub(1).map(snapshot),
+                snapshot(index),
+            )
+            .unwrap();
+            AsmDeltaState {
+                id: format!("synthetic:test:state#{}", index + 1),
+                parent: "synthetic:test:history#cap".into(),
+                byte_offset: 0,
+                state_id: i64::try_from(index + 1).unwrap(),
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: (index == 0).then_some(2),
+                next_ref: (index == 1).then_some(1),
+                node_index: i64::try_from(index + 1).unwrap(),
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: Some(transition),
+            }
+        })
+        .collect::<Vec<_>>();
+    let history = AsmHistory::new("synthetic:test:history#cap".into(), 0, None, false, states);
+    let named = lines
+        .iter()
+        .map(|(name, _, _)| SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap())
+        .collect::<HashSet<_>>();
+    let (start, direction, extent) = two_down();
+    crate::test_support::with_decode_context(|ctx| {
+        let mut work = ProfileGeometryWork::new();
+        work.isolated_limit = 0;
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            linear_tolerance: TOLERANCE,
+            angular_tolerance: TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        let _ = super::intersect_candidate(
+            &sketch,
+            resolution,
+            (2, 1),
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Intersect,
+                reversed: Some(direction),
+                start,
+                sides: extent,
+            },
+            &named,
+        )
+        .unwrap();
+        assert!(
+            work.skipped(),
+            "expected arrangement work cap skip to be noted on caller work"
+        );
+    });
+}

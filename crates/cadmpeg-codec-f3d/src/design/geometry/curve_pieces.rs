@@ -2,6 +2,8 @@
 //! The pieces into which points divide a sketch curve. A stored piece number
 //! counts them along the curve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound, Point2};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -133,11 +135,7 @@ fn node_angles<'a>(
 ) -> Vec<f64> {
     let mut angles = nodes
         .into_iter()
-        .map(|point| {
-            (point.v - center.v)
-                .atan2(point.u - center.u)
-                .rem_euclid(TAU)
-        })
+        .map(|point| f64::rem_euclid((point.v - center.v).atan2(point.u - center.u), TAU))
         .collect::<Vec<_>>();
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|next, kept| *next - *kept <= tolerance);

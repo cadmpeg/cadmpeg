@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier equation types and vector/quadric/conic algebra.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
@@ -51,7 +53,57 @@ impl From<&CylinderSurface> for CylinderEquation {
     }
 }
 
+impl From<&crate::surface::PositionalCylinderFrame> for CylinderEquation {
+    fn from(frame: &crate::surface::PositionalCylinderFrame) -> Self {
+        Self {
+            origin: frame.frame().origin(),
+            axis: frame.frame().axis(),
+            ref_direction: frame.frame().ref_direction(),
+            radius: frame.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders have the same oriented frame, radius, and
+    /// axis line within `tolerance` (relative to coordinate and radius scale).
+    pub(in crate::decode) fn same_oriented_frame(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |a: [f64; 3], b: [f64; 3]| {
+            a.into_iter()
+                .zip(b)
+                .all(|(l, r)| (l - r).abs() <= tolerance * l.abs().max(r.abs()).max(1.0))
+        };
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let (Some(ref_dir), Some(other_ref)) = (
+            unit_direction(self.ref_direction),
+            unit_direction(other.ref_direction),
+        ) else {
+            return false;
+        };
+        let scale = self
+            .origin
+            .into_iter()
+            .chain(other.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let radius_scale = self.radius.abs().max(other.radius.abs()).max(1.0);
+        close((*axis.as_raw()).into(), (*other_axis.as_raw()).into())
+            && close((*ref_dir.as_raw()).into(), (*other_ref.as_raw()).into())
+            && (self.radius - other.radius).abs() <= tolerance * radius_scale
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                tolerance,
+            )
+            .is_some_and(|(sense, distance)| {
+                sense == cadmpeg_ir::topology::Sense::Forward && distance <= tolerance * scale
+            })
+    }
+
     /// Whether two stored cylinders are one: their radii agree and their axes
     /// are one line.
     pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {
@@ -423,8 +475,14 @@ fn restrict_quadric_to_plane(
 
 pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 3]> {
     for first in 0..planes.len() {
-        for second in first + 1..planes.len() {
-            for third in second + 1..planes.len() {
+        let Some(second_start) = first.checked_add(1_usize) else {
+            continue;
+        };
+        for second in second_start..planes.len() {
+            let Some(third_start) = second.checked_add(1_usize) else {
+                continue;
+            };
+            for third in third_start..planes.len() {
                 let a = planes[first];
                 let b = planes[second];
                 let c = planes[third];
@@ -729,7 +787,9 @@ fn real_polynomial_roots(
     {
         scaled.pop();
     }
-    let degree = scaled.len() - 1;
+    let Some(degree) = scaled.len().checked_sub(1_usize) else {
+        return Ok(Vec::new());
+    };
     if degree == 0 {
         return Ok(Vec::new());
     }
@@ -903,7 +963,13 @@ fn polynomial_product(
     let mut product = ctx.alloc_filled(count, 0.0, "creo polynomial product")?;
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
-            product[first_power + second_power] += first_coefficient * second_coefficient;
+            let slot = first_power
+                .checked_add(second_power)
+                .ok_or_else(|| CodecError::malformed("Creo polynomial product degree overflow"))?;
+            let entry = product.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo polynomial product index out of bounds")
+            })?;
+            *entry += first_coefficient * second_coefficient;
         }
     }
     Ok(product)
@@ -1429,9 +1495,17 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     let mut polynomial_terms = [0.0; 5];
     for (left_power, left) in shifted_distance.into_iter().enumerate() {
         for (right_power, right) in shifted_distance.into_iter().enumerate() {
-            polynomial[left_power + right_power] += left * right;
-            polynomial_terms[left_power + right_power] +=
-                shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
+            let slot = left_power
+                .checked_add(right_power)
+                .ok_or_else(|| CodecError::malformed("Creo torus polynomial degree overflow"))?;
+            let entry = polynomial.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial index out of bounds")
+            })?;
+            *entry += left * right;
+            let term_entry = polynomial_terms.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial term index out of bounds")
+            })?;
+            *term_entry += shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
         }
     }
     let radial_scale = 4.0 * torus.major_radius * torus.major_radius;

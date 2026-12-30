@@ -829,7 +829,7 @@ fn admit_brep_draft_falls_back_when_edge_misses_vertex() {
 }
 
 #[test]
-fn admit_brep_draft_falls_back_when_pcurve_misses_surface_vertex() {
+fn admit_brep_draft_drops_bad_pcurve_and_keeps_body() {
     let (mut data, mut raw) = source_shaped_plane_brep();
     let shifted = append_line_payload(&mut data, [0.0, 5.0, 0.0], [1.0, 5.0, 0.0], 2);
     let line = crate::wire::Uuid::from_wire(crate::test_support::test_archive::LINE_CLASS);
@@ -858,18 +858,23 @@ fn admit_brep_draft_falls_back_when_pcurve_misses_surface_vertex() {
         super::super::admit_brep_draft(expand.ctx(), CadIr::empty().tolerances, staged)
             .expect("admit mismatched pcurve Brep")
     });
-    assert_eq!(admitted.kind, BrepTransferKind::FreeCarrierFallback);
-    assert!(admitted.draft.geometry().bodies.is_empty());
-    assert!(!admitted.draft.geometry().curves.is_empty());
-    assert!(!admitted.draft.geometry().surfaces.is_empty());
+    assert_eq!(admitted.kind, BrepTransferKind::FullTopology);
+    assert_eq!(admitted.draft.geometry().bodies.len(), 1);
     assert!(
-        admitted.warnings.iter().any(|warning| {
-            warning.code == Some(crate::loss::RhinoLossCode::TopologyBrepFallback)
-                && warning.message.contains(
-                    "pcurve mapped through the face surface misses the edge's vertex positions",
-                )
-        }),
-        "expected pcurve consistency fallback warning, got {:?}",
+        admitted
+            .draft
+            .geometry()
+            .coedges
+            .iter()
+            .any(|coedge| coedge.pcurves.is_empty()),
+        "expected failing coedge pcurve to be dropped"
+    );
+    assert!(
+        admitted
+            .warnings
+            .iter()
+            .any(|warning| { warning.code == Some(crate::loss::RhinoLossCode::TrimPcurveDropped) }),
+        "expected TrimPcurveDropped warning, got {:?}",
         admitted.warnings
     );
 }

@@ -4,6 +4,8 @@
 //!
 //! `siemens_nx.md` §7.1 "**Extrude labels.**" states it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::feature_constructions::{class_name, read_nullable_payload_ref, NullablePayloadRef};
 use super::model_objects::{read_list_len, read_state_object_id};
 use super::TypeDefinition;
@@ -30,7 +32,7 @@ pub(super) fn extrude_labels(
 
 fn byte(payload: &[u8], at: &mut usize) -> Option<u8> {
     let value = *payload.get(*at)?;
-    *at += 1;
+    *at = at.checked_add(1_usize)?;
     Some(value)
 }
 

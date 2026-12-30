@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference,
-    PlaneValue, Relation, ScalarDimension, Subject,
+    PlaneValue, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
@@ -121,6 +121,17 @@ fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
         .then_some(plane.resolved.as_ref())?
 }
 
+pub(super) fn literal_flip(steps: &[PostStep]) -> Option<bool> {
+    let mut flipped = false;
+    for step in steps {
+        match step {
+            PostStep::Flip(Dimension::Literal(value)) => flipped ^= *value,
+            _ => return None,
+        }
+    }
+    Some(flipped)
+}
+
 fn plane_ref(
     ir: &CadIr,
     plane: &Construction<kinds::Plane>,
@@ -130,9 +141,8 @@ fn plane_ref(
     if has_native_options(plane) {
         return Err(refuse("has unsupported native options"));
     }
-    if !plane.after.is_empty() {
-        return Err(refuse("has unsupported steps after its inputs"));
-    }
+    let after_flip = literal_flip(&plane.after)
+        .ok_or_else(|| refuse("has unsupported steps after its inputs"))?;
     if plane.inputs.is_empty() {
         let resolved = plane
             .resolved
@@ -146,7 +156,7 @@ fn plane_ref(
     let [input] = plane.inputs.as_slice() else {
         return Err(refuse("has unsupported inputs"));
     };
-    live_plane(ir, plane, input, lineage, ownership)
+    live_plane(ir, plane, input, lineage, ownership, after_flip)
 }
 
 fn live_plane(
@@ -155,6 +165,7 @@ fn live_plane(
     input: &ConstructionInput,
     lineage: &Lineage,
     ownership: Option<PlaneOwnership<'_>>,
+    after_flip: bool,
 ) -> Result<LoweredPlane, CodecError> {
     let Some(role) = &input.role else {
         return Err(refuse("input has no role"));
@@ -170,7 +181,7 @@ fn live_plane(
             }
             let base = base_plane(ir, plane, input, lineage, ownership, None)?;
             let mut frame = base.frame;
-            let json_plane = if reversed {
+            let json_plane = if reversed ^ after_flip {
                 frame.normal = neg(frame.normal);
                 json!({"type": "flipped", "base": base.plane})
             } else {
@@ -198,16 +209,20 @@ fn live_plane(
                     return Err(refuse("resolved origin is not on the emitted plane"));
                 }
             }
-            (
-                json!({"type": "offset", "base": base.plane, "distance": distance}),
-                PlaneFrame {
-                    origin: std::array::from_fn(|axis| {
-                        base.frame.origin[axis] + base.frame.normal[axis] * signed
-                    }),
-                    x_axis: base.frame.x_axis,
-                    normal: base.frame.normal,
-                },
-            )
+            let mut json_plane =
+                json!({"type": "offset", "base": base.plane, "distance": distance});
+            let mut frame = PlaneFrame {
+                origin: std::array::from_fn(|axis| {
+                    base.frame.origin[axis] + base.frame.normal[axis] * signed
+                }),
+                x_axis: base.frame.x_axis,
+                normal: base.frame.normal,
+            };
+            if after_flip {
+                frame.normal = neg(frame.normal);
+                json_plane = json!({"type": "flipped", "base": json_plane});
+            }
+            (json_plane, frame)
         }
         _ => return Err(refuse("has an unsupported relation")),
     };
@@ -219,6 +234,9 @@ fn live_plane(
         }
         let alignment = dot(resolved_frame.normal, frame.normal);
         if alignment <= -1.0 + FRAME_AGREEMENT {
+            if after_flip {
+                return Err(refuse("resolved normal does not match the emitted plane"));
+            }
             json_plane = json!({"type": "flipped", "base": json_plane});
             frame.normal = neg(frame.normal);
         } else if alignment < 1.0 - FRAME_AGREEMENT {

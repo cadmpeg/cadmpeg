@@ -36,7 +36,6 @@ fn pending_replay(external_ids: &[u32]) -> FeatureDefinition {
         trim_vertices: None,
         order_table: Some(FeatureOrderTable {
             declared_count: u32::try_from(external_ids.len()).expect("fixture value fits u32"),
-            has_prototype: false,
             entity_ref: Some(1),
             rows: external_ids
                 .iter()

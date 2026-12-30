@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy ASCON KOMPAS-3D OLE2 Compound File Binary (CFBF) property-set and
 //! bounded header/stream metadata extraction.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16, VT_LPWSTR};
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
-    USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY,
+    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -123,7 +124,9 @@ pub(crate) fn extract_ole2_metadata(
             meta.capped = true;
             break;
         }
-        scanned += 1;
+        scanned = scanned
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("OLE2 stream scan count overflow"))?;
         if let Some(view) = read_bounded_stream(ctx, snapshot, stream, losses)? {
             let slice = view.window();
             let cap = slice.len().min(MAX_OLE_SCAN_BYTES);
@@ -298,7 +301,7 @@ fn parse_ole_property_stream(
         };
 
         for prop in section.properties() {
-            if prop.id == PID_DICTIONARY || prop.id == PID_CODE_PAGE {
+            if !is_user_pid(prop.id) {
                 continue;
             }
             let Some(text_val) = read_string_property(&section, prop.offset, code_page) else {
@@ -435,20 +438,22 @@ fn collect_ascii_runs(bytes: &[u8], out: &mut Vec<String>, budget: &WorkBudget) 
                 start = Some(idx);
             }
         } else if let Some(begin) = start.take() {
-            if idx - begin >= 4 {
+            if let Some(slice) = bytes.get(begin..idx).filter(|slice| slice.len() >= 4) {
                 if !budget.charge() {
                     return;
                 }
-                if let Ok(text) = std::str::from_utf8(&bytes[begin..idx]) {
+                if let Ok(text) = std::str::from_utf8(slice) {
                     out.push(text.to_owned());
                 }
             }
         }
     }
     if let Some(begin) = start {
-        if bytes.len() - begin >= 4 && budget.charge() {
-            if let Ok(text) = std::str::from_utf8(&bytes[begin..]) {
-                out.push(text.to_owned());
+        if let Some(slice) = bytes.get(begin..).filter(|slice| slice.len() >= 4) {
+            if budget.charge() {
+                if let Ok(text) = std::str::from_utf8(slice) {
+                    out.push(text.to_owned());
+                }
             }
         }
     }
@@ -457,9 +462,10 @@ fn collect_ascii_runs(bytes: &[u8], out: &mut Vec<String>, budget: &WorkBudget) 
 fn collect_utf16le_runs(bytes: &[u8], out: &mut Vec<String>, budget: &WorkBudget) {
     for phase in 0..2 {
         let mut current = String::new();
-        let mut at = phase;
-        while let Some(unit) = View::u16_le_at(bytes, at) {
-            at += 2;
+        for pair in bytes.get(phase..).unwrap_or(&[]).chunks_exact(2) {
+            let Some(unit) = View::u16_le_at(pair, 0) else {
+                continue;
+            };
             if (0x0020..=0x007e).contains(&unit) || (0x0410..=0x044f).contains(&unit) {
                 if let Some(ch) = char::from_u32(u32::from(unit)) {
                     current.push(ch);
@@ -529,32 +535,38 @@ fn extract_key_value_fields(text: &str, meta: &mut KompasMetadata) {
 fn extract_kompas_file_refs(text: &str, meta: &mut KompasMetadata) {
     let lower = text.to_ascii_lowercase();
     for ext in [".m3d", ".a3d", ".cdw"] {
-        let mut search = 0;
-        while let Some(pos) = lower[search..].find(ext) {
-            let ext_start = search + pos;
-            let ext_end = ext_start + ext.len();
+        let mut search = 0_usize;
+        while let Some(pos) = lower.get(search..).and_then(|tail| tail.find(ext)) {
+            let Some(ext_start) = search.checked_add(pos) else {
+                break;
+            };
+            let Some(ext_end) = ext_start.checked_add(ext.len()) else {
+                break;
+            };
             let boundary_ok = text
                 .as_bytes()
                 .get(ext_end)
                 .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-');
             if boundary_ok {
-                let prefix = &text[..ext_start];
-                let start = prefix
-                    .rfind(|ch: char| {
-                        matches!(
-                            ch,
-                            '"' | '\'' | '<' | '>' | '|' | ';' | ',' | '?' | '*' | '\t' | '='
-                        )
-                    })
-                    .map_or(0, |idx| idx + 1);
-                let candidate = text[start..ext_end].trim();
-                if candidate.len() > ext.len() && candidate.len() <= 512 {
-                    meta.push_external_ref(ExternalRef {
-                        path: candidate.to_owned(),
-                        name: None,
-                        designation: None,
-                        kind: xml::kind_from_path(candidate),
-                    });
+                if let Some(prefix) = text.get(..ext_start) {
+                    let start = prefix
+                        .rfind(|ch: char| {
+                            matches!(
+                                ch,
+                                '"' | '\'' | '<' | '>' | '|' | ';' | ',' | '?' | '*' | '\t' | '='
+                            )
+                        })
+                        .map_or(0, |idx| idx.checked_add(1).unwrap_or(ext_start));
+                    if let Some(candidate) = text.get(start..ext_end).map(str::trim) {
+                        if candidate.len() > ext.len() && candidate.len() <= 512 {
+                            meta.push_external_ref(ExternalRef {
+                                path: candidate.to_owned(),
+                                name: None,
+                                designation: None,
+                                kind: xml::kind_from_path(candidate),
+                            });
+                        }
+                    }
                 }
             }
             search = ext_end;

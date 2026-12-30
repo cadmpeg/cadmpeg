@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Encoded XMT indices (`parasolid.md` §1): a nonnegative `int16`, or a
 //! negative `int16` remainder and a positive `int16` quotient.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -20,7 +21,9 @@ pub(crate) fn from_words(word: &mut impl FnMut() -> Option<i16>) -> Option<u32> 
     let remainder = first.checked_neg()?;
     let quotient = word()?;
     (quotient > 0).then_some(())?;
-    Some(u32::from(quotient.unsigned_abs()) * QUOTIENT_UNIT + u32::from(remainder.unsigned_abs()))
+    u32::from(quotient.unsigned_abs())
+        .checked_mul(QUOTIENT_UNIT)?
+        .checked_add(u32::from(remainder.unsigned_abs()))
 }
 
 #[must_use]
@@ -49,10 +52,12 @@ pub fn write(out: &mut Vec<u8>, value: u32) -> Option<()> {
         out.extend_from_slice(&short.to_be_bytes());
         return Some(());
     }
-    let quotient = (value - 1) / QUOTIENT_UNIT;
-    let remainder = i16::try_from(value - quotient * QUOTIENT_UNIT).ok()?;
+    let quotient = value.checked_sub(1)?.checked_div(QUOTIENT_UNIT)?;
+    let base = quotient.checked_mul(QUOTIENT_UNIT)?;
+    let remainder = i16::try_from(value.checked_sub(base)?).ok()?;
     let quotient = i16::try_from(quotient).ok()?;
-    out.extend_from_slice(&(-remainder).to_be_bytes());
+    let neg_remainder = remainder.checked_neg()?;
+    out.extend_from_slice(&neg_remainder.to_be_bytes());
     out.extend_from_slice(&quotient.to_be_bytes());
     Some(())
 }

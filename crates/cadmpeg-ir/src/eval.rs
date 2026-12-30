@@ -133,7 +133,7 @@ mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
-pub use basis::{differentiate_window_const, SpanBasis};
+pub use basis::{de_boor_blend, differentiate_window_const, ClampedBezierUnit, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -1577,7 +1577,9 @@ fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
     }
     std::array::from_fn(|axis| {
         let (sum, largest) = (sum[axis], largest[axis]);
-        let cancelled = largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+        let cancelled = largest != 0.0
+            && sum.abs() < largest * (2.0 * f64::EPSILON)
+            && sum.abs() / largest < f64::EPSILON;
         (settled[axis] && !cancelled).then_some(if sum == 0.0 { 0.0 } else { sum })
     })
 }

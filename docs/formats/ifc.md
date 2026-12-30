@@ -58,25 +58,156 @@ Real-world exporters frequently place multi-kilobyte `/* ... */` comment blocks
 between `HEADER;` and `FILE_DESCRIPTION` and may emit whitespace between the
 keyword and opening parenthesis (for example `FILE_SCHEMA (('IFC4X3_ADD2'));`).
 
-## 3. `DATA;` inventory
+## 3. `DATA;` typed entity graph and inventory
 
-Entity instances use `#id = ENTITY_NAME(args...);`. Initial inspection and
-decode scan `DATA;` sections in one bounded pass under `WorkBudget` to record:
+Entity instances use `#id = ENTITY_NAME(args...);`. Inspection scans `DATA;`
+in one bounded pass under `WorkBudget` to record entity counts, spatial nodes,
+units, authoring applications, and duplicate `#id` occurrences. Full decode
+retains a bounded typed Part 21 entity graph (entity references `#id`, integers,
+finite reals, raw escaped strings, enumerations/booleans, `$`/`*`, typed values
+such as `IFCLABEL(...)`, and nested lists up to a fixed nesting depth limit)
+for semantic CADIR projection.
 
-- **Total and per-type counts:** Total entity count, unique entity type count,
-  top entity types by frequency, and duplicate `#id` occurrences.
-- **Project and spatial structure:** `IFCPROJECT` (`GlobalId`, `Name`,
-  `Description`), `IFCSITE`, `IFCBUILDING`, `IFCBUILDINGSTOREY`, `IFCSPACE`,
-  and IFC 4.3 facility entities (`IFCFACILITY`, `IFCFACILITYPART`, `IFCBRIDGE`,
-  `IFCROAD`, `IFCRAILWAY`, `IFCMARINEFACILITY`).
-- **Units and authoring application:** `IFCSIUNIT` (unit type, optional prefix,
-  name), `IFCCONVERSIONBASEDUNIT` (unit name), and `IFCAPPLICATION` (version,
-  full name).
-- **Pending transfer counts:** Counts of product/element entities, shape and
-  geometry representation entities, and property/quantity/material/relationship
-  entities that trigger explicit pending-transfer losses.
+## 4. Unit normalization
 
-## 4. `.ifczip` archive handling
+`IFCUNITASSIGNMENT` referenced by `IFCPROJECT.UnitsInContext` (or the first
+assignment in the exchange when no project references one) normalizes source
+values into canonical CADIR units (millimetres, radians, kilograms, seconds):
+
+- `IFCSIUNIT`: supports SI prefixes (`EXA` through `ATTO`) for `LENGTHUNIT`
+  (`METRE`), `AREAUNIT` (`SQUARE_METRE`), `VOLUMEUNIT` (`CUBIC_METRE`),
+  `PLANEANGLEUNIT` (`RADIAN`), `MASSUNIT` (`GRAM`), and `TIMEUNIT` (`SECOND`).
+- `IFCCONVERSIONBASEDUNIT`: resolves explicit `IFCMEASUREWITHUNIT` conversion
+  factors recursively (cycle- and depth-guarded), with standard fallbacks for
+  `INCH`, `FOOT`/`FEET`, `YARD`, `MILE`, `DEGREE`, `GRADIAN`, square/cubic
+  inch/foot, and `POUND`/`LB`.
+- Missing or unrecognized `IFCUNITASSIGNMENT` / `LENGTHUNIT` defaults lengths
+  to metres (`1000.0 mm/m`) and emits `ifc/units.unrecognized`. Unrecognized
+  explicit `PLANEANGLEUNIT` defaults angles to radians and emits
+  `ifc/units.unrecognized`.
+
+## 5. Spatial hierarchy and relative placements
+
+Spatial entities (`IFCPROJECT`, `IFCSITE`, `IFCBUILDING`, `IFCBUILDINGSTOREY`,
+`IFCSPACE`, and IFC 4.3 facility entities `IFCFACILITY`, `IFCFACILITYPART`,
+`IFCBRIDGE`, `IFCROAD`, `IFCRAILWAY`, `IFCMARINEFACILITY`) and product elements
+(`IFCWALL*`, `IFCSLAB*`, `IFCBEAM*`, `IFCCOLUMN*`, `IFCDOOR*`, `IFCWINDOW*`,
+`IFCPLATE*`, `IFCMEMBER*`, `IFCFOOTING`, `IFCROOF`, `IFCSTAIR*`, `IFCRAMP*`,
+`IFCCOVERING`, `IFCBUILDINGELEMENTPROXY`, `IFCFURNISHINGELEMENT`, etc.) are
+projected into CADIR `ProductDefinition` and `Occurrence` records with `UpAxis::Z`:
+
+- `IFCRELAGGREGATES` and `IFCRELCONTAINEDINSPATIALSTRUCTURE` form parent-to-child
+  edges. Cycle-closing edges are skipped deterministically and reported as
+  `ifc/hierarchy.cycle`.
+- The first `IFCPROJECT` becomes the single CADIR root definition (or a
+  synthetic root is created if absent). Unparented non-root nodes attach to the
+  root definition.
+- `IFCLOCALPLACEMENT` chains referencing `IFCAXIS2PLACEMENT3D` /
+  `IFCAXIS2PLACEMENT2D` compose into world transforms with cycle/depth guards
+  (`ifc/placement.cycle`). Per ISO 16739-1, omitted `Axis` defaults to
+  `(0, 0, 1)` and omitted `RefDirection` defaults to `(1, 0, 0)` with
+  right-handed orthonormalization. Each CADIR `Occurrence::transform` stores
+  the child's transform in its owning parent definition's local frame.
+- `ifc.class`, `ifc.global_id`, `ifc.name`, `ifc.description`,
+  `ifc.object_type`, and `ifc.tag` are attached as `SourceAttribute` records on
+  the product definition.
+
+## 6. Geometry representations
+
+`IFCPRODUCTDEFINITIONSHAPE` -> `IFCSHAPEREPRESENTATION` 3D representations
+(`Body`, `Tessellation`, `Facetation`, `Brep`, `SweptSolid`,
+`MappedRepresentation`, `SurfaceModel`) decode to CADIR `Tessellation` meshes
+and reusable `IFCREPRESENTATIONMAP` definitions:
+
+- **`IFCTRIANGULATEDFACESET`:** decodes `IFCCARTESIANPOINTLIST3D`, 1-based
+  `CoordIndex`, and optional per-vertex normals into `TessellationMesh::List`
+  or `TessellationMesh::ShadedList`.
+- **`IFCPOLYGONALFACESET`:** decodes `IFCCARTESIANPOINTLIST3D`, optional
+  1-based `PnIndex`, `IFCINDEXEDPOLYGONALFACE`, and
+  `IFCINDEXEDPOLYGONALFACEWITHVOIDS` using hole-bridging and ear-clipping
+  triangulation.
+- **`IFCFACETEDBREP` / `IFCFACETEDBREPWITHVOIDS`:** decodes outer
+  `IFCCLOSEDSHELL`/`IFCOPENSHELL` and inner `Voids` shells -> `IFCFACE` ->
+  `IFCFACEOUTERBOUND`/`IFCFACEBOUND` -> `IFCPOLYLOOP` loops with orientation
+  reversal and triangulation. Void shells are oriented inward (negative signed
+  volume) so closed cavities subtract from the outer solid.
+- **`IFCSHELLBASEDSURFACEMODEL` / `IFCFACEBASEDSURFACEMODEL`:** decodes
+  `IFCCLOSEDSHELL`, `IFCOPENSHELL`, and `IFCCONNECTEDFACESET` boundaries through
+  the same hole-bridging ear-clipping face pipeline.
+- **`IFCEXTRUDEDAREASOLID`:** tessellates `IFCRECTANGLEPROFILEDEF`,
+  `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
+  `IFCCIRCLEHOLLOWPROFILEDEF`, `IFCELLIPSEPROFILEDEF`, `IFCISHAPEPROFILEDEF`,
+  `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`, `IFCUSHAPEPROFILEDEF`,
+  `IFCCSHAPEPROFILEDEF`, and `IFCARBITRARYCLOSEDPROFILEDEF` /
+  `IFCARBITRARYPROFILEDEFWITHVOIDS` (with `IFCPOLYLINE`,
+  `IFCINDEXEDPOLYCURVE` line and `IFCARCINDEX` circular-arc segments,
+  `IFCCOMPOSITECURVE` / `IFCCOMPOSITECURVESEGMENT`, `IFCTRIMMEDCURVE` over
+  `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`, `IFCCIRCLE`, and `IFCELLIPSE`) along
+  `ExtrudedDirection` by positive `Depth` into closed triangle meshes, with
+  hole-bridged caps and inward-facing inner void walls.
+- **`IFCREVOLVEDAREASOLID`:** revolves any supported 2D profile (including
+  hollow and voided profiles) around `Axis` (`IFCAXIS1PLACEMENT`) by `Angle`
+  normalized via plane-angle units. Full 2π revolutions wrap seamlessly without
+  duplicate seam caps; partial revolutions emit oriented start and end caps.
+- **`IFCSWEPTDISKSOLID`:** sweeps a solid or hollow (`InnerRadius`) circular
+  cross section along a 3D `Directrix` (`IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE`,
+  `IFCCOMPOSITECURVE`, `IFCTRIMMEDCURVE`, `IFCCIRCLE`, `IFCELLIPSE`) with
+  optional `StartParam`/`EndParam` trimming using rotation-minimizing (Bishop)
+  frames and watertight disk or annulus caps.
+- **`IFCBOOLEANCLIPPINGRESULT`:** supports `DIFFERENCE` (including nested
+  clipping chains) against `IFCHALFSPACESOLID` with planar `IFCPLANE` base
+  surfaces using Sutherland-Hodgman triangle clipping, cut-plane boundary edge
+  reconstruction, and hole-bridged planar cap triangulation respecting
+  ISO 16739-1 `AgreementFlag` polarity. Non-`DIFFERENCE` operators,
+  non-planar surfaces, and `IFCPOLYGONALBOUNDEDHALFSPACE` operands emit
+  `ifc/geometry.unsupported` without failing the rest of the exchange.
+- **`IFCMAPPEDITEM`:** creates one reusable `ProductDefinition` per
+  `IFCREPRESENTATIONMAP` and places it via an `Occurrence` carrying
+  `MappingTarget * MappingOrigin^-1` (`IFCCARTESIANTRANSFORMATIONOPERATOR3D` /
+  `3DNONUNIFORM`). Cyclic or overly deep mappings are refused with
+  `ifc/geometry.invalid`.
+- Unsupported 3D items (such as `IFCADVANCEDBREP`,
+  `IFCSURFACECURVESWEPTAREASOLID`, and non-clipping boolean operations) are
+  summarized per type with `ifc/geometry.unsupported` without failing the rest
+  of the exchange.
+- Non-3D representations (`Axis`, `FootPrint`, `Annotation`, `Box`,
+  `SurveyPoints`, `Clearance`, `Curve2D`, `BoundingBox`) are ignored without
+  spurious geometry-loss diagnostics.
+
+## 7. Property sets, quantities, materials, and surface styles
+
+- **Property sets and quantities:** `IFCRELDEFINESBYPROPERTIES` and
+  `IFCRELDEFINESBYTYPE` attach `IFCPROPERTYSET` (`IFCPROPERTYSINGLEVALUE`,
+  `IFCPROPERTYENUMERATEDVALUE`, `IFCPROPERTYLISTVALUE`,
+  `IFCPROPERTYBOUNDEDVALUE`, `IFCPROPERTYTABLEVALUE`, and recursively flattened
+  `IFCCOMPLEXPROPERTY` with cycle/depth guards) and `IFCELEMENTQUANTITY`
+  (`IFCQUANTITYLENGTH`, `IFCQUANTITYAREA`, `IFCQUANTITYVOLUME`,
+  `IFCQUANTITYWEIGHT`, `IFCQUANTITYTIME`, `IFCQUANTITYCOUNT`) as
+  `{set_name}.{item_name}` `SourceAttribute` records on each product
+  definition. Explicit per-property and per-quantity `Unit` overrides resolve
+  through `IFCSIUNIT` / `IFCCONVERSIONBASEDUNIT` ahead of the exchange default.
+  Typed length, area, volume, mass, angle, and time measures are converted to
+  canonical CADIR units. Instance values override type values on key collision.
+- **Materials:** `IFCRELASSOCIATESMATERIAL` resolves `IFCMATERIAL`,
+  `IFCMATERIALLAYERSETUSAGE`, `IFCMATERIALLAYERSET`, `IFCMATERIALCONSTITUENTSET`,
+  `IFCMATERIALLIST`, `IFCMATERIALPROFILESETUSAGE`, `IFCMATERIALPROFILESET`, and
+  `IFCMATERIALPROFILE` into `ifc.material`, `ifc.material.category`,
+  `ifc.material.layers`, `ifc.material.constituents`, and
+  `ifc.material.profiles` attributes, with instance associations overriding type
+  associations.
+- **Void and fill relationships:** `IFCRELVOIDSELEMENT` and
+  `IFCRELFILLSELEMENT` attach `ifc.voided_by`, `ifc.voids_element`,
+  `ifc.filled_by`, and `ifc.fills_opening` `SourceAttribute` records without
+  altering the spatial tree.
+- **Surface styles:** `IFCSTYLEDITEM` (supporting both IFC 2x3
+  `IFCPRESENTATIONSTYLEASSIGNMENT` and direct IFC 4/4x3 `IFCSURFACESTYLE`)
+  extracts `IFCSURFACESTYLERENDERING` / `IFCSURFACESTYLESHADING`
+  `IFCCOLOURRGB` and `Transparency` (`alpha = 1 - transparency`) into
+  deduplicated CADIR `Appearance` and `AppearanceBinding` records. Instance
+  styles take precedence over type-level styles and
+  `IFCMATERIALDEFINITIONREPRESENTATION` material styles.
+
+## 8. `.ifczip` archive handling
 
 - Archive entries are validated against `MemberPath::Unsafe` before opening.
 - A package with exactly one `.ifc` Part 21 member opens that member as the

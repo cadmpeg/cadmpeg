@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the header of a PNG or JPEG image states about its size.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::decode::View;
 
@@ -37,16 +38,16 @@ impl JpegFrame {
         let height = fields.u16_be()?;
         let width = fields.u16_be()?;
         let components = fields.u8()?;
-        (width != 0
-            && height != 0
-            && components != 0
-            && segment.len() == 6 + 3 * usize::from(components))
-        .then_some(Self {
-            width,
-            height,
-            precision,
-            components,
-        })
+        let expected_len = usize::from(components)
+            .checked_mul(3)
+            .and_then(|bytes| bytes.checked_add(6));
+        (width != 0 && height != 0 && components != 0 && Some(segment.len()) == expected_len)
+            .then_some(Self {
+                width,
+                height,
+                precision,
+                components,
+            })
     }
 
     /// The first frame header of a JPEG image, which precedes its first scan.

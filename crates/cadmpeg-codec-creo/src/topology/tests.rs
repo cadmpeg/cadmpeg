@@ -157,6 +157,25 @@ fn vertex_orbits_close_predecessor_relations_in_both_directions() {
 }
 
 #[test]
+fn curve_end_faces_are_the_faces_at_the_start_vertices() {
+    let (edges, _) = build(&[row(1, 2), row(2, 3), row(3, 1)]);
+    let orbits = vertex_orbits(&edges).expect("find the vertex orbits");
+    let starts = super::edge_start_vertex_pairs(&orbits.incidence);
+    let incident = super::vertex_incident_faces(&orbits.vertices, &edges);
+    let end_faces = super::CurveEndFaces::new(&orbits.vertices, &edges, &orbits.incidence);
+    assert!(!starts.is_empty());
+    for (curve_id, vertices) in starts {
+        let faces = end_faces
+            .of(curve_id)
+            .expect("curve with two start vertices");
+        for (vertex, faces) in vertices.into_iter().zip(faces) {
+            assert_eq!(faces.collect::<BTreeSet<_>>(), incident[&vertex]);
+        }
+    }
+    assert!(end_faces.of(99).is_none());
+}
+
+#[test]
 fn vertex_orbits_do_not_join_ambiguous_predecessors() {
     let first = orphan_edge();
     let second = HalfEdge {

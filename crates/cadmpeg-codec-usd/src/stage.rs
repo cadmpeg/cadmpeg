@@ -9,6 +9,8 @@
 //! did not open stay as [`External`] arcs on the prim. Attribute and metadata
 //! lookups resolve the strongest opinion over the sites.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -316,21 +318,26 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn connections(&self, name: &str) -> Vec<String> {
-        self.composed_paths(Site::map_path, |property| match property {
-            PropertySpec::Attribute(attribute) if attribute.name == name => {
-                match &attribute.field {
-                    AttributeField::Connect(PathList::None) => {
-                        Some((attribute.list_op, Vec::new()))
+        self.composed_paths(
+            Site::map_path,
+            |property| match property {
+                PropertySpec::Attribute(attribute) if attribute.name == name => {
+                    match &attribute.field {
+                        AttributeField::Connect(PathList::None) => {
+                            Some((attribute.list_op, Vec::new()))
+                        }
+                        AttributeField::Connect(PathList::Paths(paths)) => Some((
+                            attribute.list_op,
+                            paths.iter().map(String::as_str).collect(),
+                        )),
+                        _ => None,
                     }
-                    AttributeField::Connect(PathList::Paths(paths)) => Some((
-                        attribute.list_op,
-                        paths.iter().map(String::as_str).collect(),
-                    )),
-                    _ => None,
                 }
-            }
-            _ => None,
-        })
+                _ => None,
+            },
+            false,
+        )
+        .0
     }
 
     pub(crate) fn relationship_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
@@ -349,43 +356,72 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn authored_relationship_targets(&self, name: &str) -> Vec<String> {
-        self.composed_relationship_targets(name, |_, path| Some(path.to_owned()))
+        self.compose_relationship(name, |_, path| Some(path.to_owned()), false)
+            .0
     }
 
     pub(crate) fn relationship_targets(&self, name: &str) -> Vec<String> {
-        self.composed_relationship_targets(name, Site::map_path)
+        self.compose_relationship(name, Site::map_path, false).0
     }
 
-    fn composed_relationship_targets(
+    /// The composed targets of relationship `name`, and whether composing it
+    /// left any authored target unmapped across a reference boundary.
+    pub(crate) fn relationship_targets_checked(&self, name: &str) -> (Vec<String>, bool) {
+        self.compose_relationship(name, Site::map_path, true)
+    }
+
+    fn compose_relationship(
         &self,
         name: &str,
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
-    ) -> Vec<String> {
-        self.composed_paths(map, |property| match property {
-            PropertySpec::Relationship(relationship) if relationship.name == name => {
-                relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
-            }
-            _ => None,
-        })
+        track_unmapped: bool,
+    ) -> (Vec<String>, bool) {
+        self.composed_paths(
+            map,
+            |property| match property {
+                PropertySpec::Relationship(relationship) if relationship.name == name => {
+                    relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
+                }
+                _ => None,
+            },
+            track_unmapped,
+        )
     }
 
     fn composed_paths(
         &self,
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
         statement: impl Fn(&'l PropertySpec) -> Option<Statement<&'l str>>,
-    ) -> Vec<String> {
+        track_unmapped: bool,
+    ) -> (Vec<String>, bool) {
         let statements = |site: &Site<'l>| {
-            let body: &'l PrimBody = site.body;
-            body.properties
+            site.body
+                .properties
                 .iter()
                 .filter_map(&statement)
                 .map(|(op, paths)| {
-                    let paths = paths.into_iter().filter_map(|path| map(site, path));
-                    (op, paths.collect())
+                    let mapped = paths
+                        .into_iter()
+                        .filter_map(|path| match map(site, path) {
+                            Some(mapped) => Some(Ok(mapped)),
+                            None => track_unmapped.then(|| Err(path.to_owned())),
+                        })
+                        .collect();
+                    (op, mapped)
                 })
                 .collect()
         };
-        composed_list(&self.sites, statements, String::as_str)
+        let composed = composed_list(&self.sites, statements, |item| match item {
+            Ok(path) | Err(path) => path.as_str(),
+        });
+        let (mut mapped, mut has_unmapped) = (Vec::new(), false);
+        for item in composed {
+            match item {
+                Ok(path) => mapped.push(path),
+                Err(_) => has_unmapped = true,
+            }
+        }
+        (mapped, has_unmapped)
     }
 
     pub(crate) fn attribute_layer(&self, name: &str) -> Option<usize> {
@@ -809,7 +845,9 @@ fn selected_variants<'l>(
         for set in &body.variant_sets {
             for variant in &set.variants {
                 if Some(&variant.name) != chosen.get(&set.name) {
-                    *unselected += 1;
+                    if let Some(next) = unselected.checked_add(1) {
+                        *unselected = next;
+                    }
                     continue;
                 }
                 let place = *places.entry(&set.name).or_insert(nodes.len());
@@ -1062,12 +1100,20 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
             let next = selections(&expansion.sites);
             if next == chosen {
-                self.tally.unselected_variants += expansion.unselected;
+                self.tally.unselected_variants = self
+                    .tally
+                    .unselected_variants
+                    .checked_add(expansion.unselected)
+                    .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
                 return Ok(expansion);
             }
             chosen = next;
         }
-        self.tally.unselected_variants += expansion.unselected.max(1);
+        self.tally.unselected_variants = self
+            .tally
+            .unselected_variants
+            .checked_add(expansion.unselected.max(1))
+            .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
         Ok(expansion)
     }
 
@@ -1094,7 +1140,10 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let references = ["references", "payload"].map(|key| self.references(&node, key));
         let variants = selected_variants(&node, chosen, &mut out.unselected);
         let index = out.nodes;
-        out.nodes += 1;
+        out.nodes = out
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("stage node count overflows"))?;
         out.sites.extend(node.into_iter().map(|site| Site {
             node: index,
             ..site

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Autodesk Revit compound file detection, opening, and container inspection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
@@ -40,7 +42,11 @@ const SECONDARY_MARKERS: [&str; 8] = [
 ];
 
 fn has_revit_evidence(has: impl Fn(&str) -> bool) -> bool {
-    has(BASIC_FILE_INFO) && SECONDARY_MARKERS.iter().any(|marker| has(marker))
+    (has(BASIC_FILE_INFO) && SECONDARY_MARKERS.iter().any(|marker| has(marker)))
+        || (has("Formats/Latest")
+            && has("Global/ElemTable")
+            && (has("Global/History") || has(REVIT_PREVIEW))
+            && has(CONTENTS))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {

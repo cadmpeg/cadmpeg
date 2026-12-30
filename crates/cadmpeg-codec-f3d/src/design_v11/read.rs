@@ -48,9 +48,8 @@ use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_axis_entity,
-    is_construction_plane_entity, registers_one_component, sole_origin, OriginClassification,
-    OriginEntity, ORIGIN_POINT_TYPE_GUID,
+    registers_one_component, OriginClassification, OriginEntity, OriginSummaryIndex,
+    ORIGIN_POINT_TYPE_GUID,
 };
 use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
@@ -113,6 +112,76 @@ type OperandKey<'a> = (&'a str, u32, u32);
 
 type EdgeSlot = (Option<i64>, i64);
 
+/// What the members of an operand group select together.
+pub(super) enum Together<O: MemberOrder> {
+    /// Nothing more than they select each.
+    Alone,
+    /// These entities, which are more than they select each.
+    Held(Members<Picked, O>),
+    /// More than they select each, but the stored input state does not hold
+    /// every one of those entities.
+    Unheld,
+}
+
+/// The rule of an operand group whose members select more than they name.
+pub(super) fn group_rule() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+}
+
+/// The rule of the edges of faces that an operand group selects, where the
+/// stored input state does not hold every one of those faces.
+pub(super) fn unheld_face_edges() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:unheld_group_face_edges"))
+}
+
+/// The rule of the edges of loops that an operand group selects, where the
+/// stored input state does not hold every one of those loops.
+pub(super) fn unheld_loop_edges() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:unheld_group_loop_edges"))
+}
+
+/// The picks of an operand group that selects `resolved` from `seeds`.
+pub(super) fn group_picks<O: MemberOrder>(
+    seeds: Members<Picked, O>,
+    resolved: Option<Members<Picked, O>>,
+) -> Picks<O> {
+    Picks::Rule {
+        terms: vec![RuleTerm::new(group_rule(), seeds)],
+        excluded: Vec::new(),
+        resolved,
+    }
+}
+
+/// The first integer of the native name of a held face or edge. The second is
+/// its history slot. One integer alone names a record.
+const HELD_FACE: i64 = 0;
+const HELD_EDGE: i64 = 1;
+
+/// The native name of a held entity. It identifies the pick, since two
+/// entities of a state can have one witness.
+fn held_name(entity: DesignGroupEntity, slot: i64) -> NativeName {
+    let tag = match entity {
+        DesignGroupEntity::Face => HELD_FACE,
+        DesignGroupEntity::Edge => HELD_EDGE,
+    };
+    NativeName {
+        codec: cadmpeg_ir::codec_id!("f3d"),
+        value: NativeNameValue::Integers(vec![tag, slot]),
+    }
+}
+
+/// The held entity that a pick names.
+pub(super) fn held_entity(pick: &Picked) -> Option<(DesignGroupEntity, i64)> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    match *values.as_slice() {
+        [HELD_FACE, slot] => Some((DesignGroupEntity::Face, slot)),
+        [HELD_EDGE, slot] => Some((DesignGroupEntity::Edge, slot)),
+        _ => None,
+    }
+}
+
 pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
@@ -126,6 +195,7 @@ pub(super) struct Index<'a> {
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     body_recipes: HashMap<OperandKey<'a>, Option<&'a DesignBodyRecipeOperand>>,
     pub(super) design_types: &'a [SegmentType],
+    origin_summary: OriginSummaryIndex,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
@@ -539,6 +609,26 @@ impl<'a> Index<'a> {
         for groups in fillet_radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
         }
+        let origin_summary = OriginSummaryIndex::new(&records.design_types);
+        let origin_streams = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| native_stream(&scope.id))
+            .collect::<BTreeSet<_>>();
+        let origins = origin_streams
+            .iter()
+            .map(|&stream| (stream, origin_summary.sole_origin(stream)))
+            .collect();
+        let component_origins = origin_streams
+            .iter()
+            .map(|&stream| {
+                (
+                    stream,
+                    origin_summary
+                        .component_origins(stream, &records.design_component_naming_spaces),
+                )
+            })
+            .collect();
         Self {
             body_tails: Vec::new(),
             assets,
@@ -546,6 +636,7 @@ impl<'a> Index<'a> {
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
+            origin_summary,
             body_recipes: unique_index(records.design_body_recipe_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
@@ -644,36 +735,8 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
-            origins: {
-                let streams = records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| native_stream(&scope.id))
-                    .collect::<BTreeSet<_>>();
-                streams
-                    .into_iter()
-                    .map(|stream| (stream, sole_origin(&records.design_types, stream)))
-                    .collect()
-            },
-            component_origins: {
-                let mut map = HashMap::new();
-                for stream in records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| native_stream(&scope.id))
-                    .collect::<BTreeSet<_>>()
-                {
-                    map.insert(
-                        stream,
-                        component_origins(
-                            &records.design_types,
-                            stream,
-                            &records.design_component_naming_spaces,
-                        ),
-                    );
-                }
-                map
-            },
+            origins,
+            component_origins,
             root_component_uuids: records
                 .design_parameter_scopes
                 .iter()
@@ -1588,34 +1651,26 @@ impl<'a> Read<'a> {
             Picks::Named(seeds) => seeds,
             _ => return None,
         };
-        let together = Members::new(Self::together(scope, group))
-            .ok()
-            .filter(|together| !together.as_slice().is_empty());
-        let picks = match together {
-            None => Picks::Named(seeds),
-            Some(together) => Picks::Rule {
-                terms: vec![RuleTerm::new(
-                    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
-                    seeds,
-                )],
-                excluded: Vec::new(),
-                resolved: Some(together),
-            },
+        let picks = match Self::together(scope, group) {
+            Together::Alone => Picks::Named(seeds),
+            Together::Held(together) => group_picks(seeds, Some(together)),
+            Together::Unheld => group_picks(seeds, None),
         };
         let at = self.face_state_anchor(scope, group).unwrap_or(selection.at);
         Some(Selection::new(at, picks))
     }
 
-    fn together(
+    /// What the members of `group` select together.
+    pub(super) fn together<O: MemberOrder>(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Vec<Picked> {
+    ) -> Together<O> {
         let Some(selected) = group
             .selected
             .as_ref()
             .filter(|selected| selects_together(selected))
         else {
-            return Vec::new();
+            return Together::Alone;
         };
         selected
             .slots
@@ -1623,12 +1678,14 @@ impl<'a> Read<'a> {
             .map(|slot| {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
+                    native: Some(held_name(selected.entity, *slot)),
                     witness: Some(held.witness.clone()),
                     ..Picked::new(PickTarget::Native { within: None })
                 })
             })
-            .collect::<Option<_>>()
-            .unwrap_or_default()
+            .collect::<Option<Vec<_>>>()
+            .and_then(|picks| Members::new(picks).ok())
+            .map_or(Together::Unheld, Together::Held)
     }
 
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
@@ -2759,7 +2816,7 @@ impl<'a> Read<'a> {
                 .flatten()
         });
         matches!(
-            classify_origin_entity(self.index.design_types, stream, identity),
+            self.index.origin_summary.classify(stream, identity),
             OriginClassification::Origin(OriginEntity::Plane(_))
         ) && own.is_none()
     }
@@ -2968,9 +3025,11 @@ impl<'a> Read<'a> {
         stream: &str,
         identity: u64,
     ) -> Option<Picked> {
-        if classify_origin_entity(self.index.design_types, stream, identity)
-            != OriginClassification::NotOrigin
-            || !is_construction_plane_entity(self.index.design_types, stream, identity)
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin
+            || !self
+                .index
+                .origin_summary
+                .is_construction_plane(stream, identity)
         {
             return None;
         }
@@ -3029,11 +3088,13 @@ impl<'a> Read<'a> {
             return Some((principal(entity), *axes.get(axis)?));
         }
         let stream = native_stream(&scope.id)?;
-        let types = self.index.design_types;
-        if classify_origin_entity(types, stream, identity) != OriginClassification::NotOrigin {
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin {
             return None;
         }
-        let plane = is_construction_plane_entity(types, stream, identity)
+        let plane = self
+            .index
+            .origin_summary
+            .is_construction_plane(stream, identity)
             .then(|| self.work_plane_for_identity(scope, identity))
             .flatten();
         let datum = plane.or_else(|| self.work_axis(scope, identity))?;
@@ -3058,9 +3119,11 @@ impl<'a> Read<'a> {
         identity: u64,
     ) -> Option<&'a DesignParameterScope> {
         let stream = native_stream(&scope.id)?;
-        if classify_origin_entity(self.index.design_types, stream, identity)
-            != OriginClassification::NotOrigin
-            || !is_construction_axis_entity(self.index.design_types, stream, identity)
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin
+            || !self
+                .index
+                .origin_summary
+                .is_construction_axis(stream, identity)
         {
             return None;
         }
@@ -4066,7 +4129,10 @@ fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
 pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
-    !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
+    // No member slots: the members name a body, and the slots are its faces.
+    !selected.member_slots.is_empty()
+        && !selected.slots.is_empty()
+        && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {

@@ -4,6 +4,8 @@
 //! names and texts of the history are made writable before it gets here
 //! (`writer::keywords_text`); this module escapes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
@@ -89,12 +91,16 @@ fn prefix(member: &[u8]) -> Option<&[u8]> {
     if !text.starts_with(b"<?xml") {
         return text.starts_with(b"<").then(|| &member[..lead]);
     }
-    let declaration = text.windows(2).position(|pair| pair == b"?>")? + 2;
+    let declaration = text
+        .windows(2)
+        .position(|pair| pair == b"?>")?
+        .checked_add(2)?;
     let space = text[declaration..]
         .iter()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
         .count();
-    Some(&member[..lead + declaration + space])
+    let end = lead.checked_add(declaration)?.checked_add(space)?;
+    member.get(..end)
 }
 
 fn checked_member(

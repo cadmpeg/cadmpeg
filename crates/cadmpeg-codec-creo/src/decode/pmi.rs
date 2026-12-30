@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod dimensions;
 mod elements;
 mod frame;
@@ -44,6 +46,8 @@ struct Tolerance<'a> {
     text: Option<&'a [u8]>,
     flags: frame::Flags<'a>,
     all_around: Option<bool>,
+    text_left: Option<(&'a [u8], usize)>,
+    text_right: Option<(&'a [u8], usize)>,
     text_below: Option<(&'a [u8], usize)>,
     invalid_decoration: bool,
     invalid_datums: [bool; 2],
@@ -85,7 +89,12 @@ fn transfer_tolerances(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BTreeMap<u32, Vec<PmiTarget>>, CodecError> {
-    let Some(neutral) = section(scan, "NeuPrtSld") else {
+    let neutral = section(scan, "NeuPrtSld");
+    let stored = neutral
+        .map(|view| attributes::attributes(ctx, view))
+        .transpose()?;
+    super::metadata::transfer(ctx, scan, ir, losses, stored.as_ref())?;
+    let Some(neutral) = neutral else {
         return Ok(BTreeMap::new());
     };
     let has_pmi_attributes = [
@@ -99,9 +108,9 @@ fn transfer_tolerances(
     if !has_pmi_attributes {
         return Ok(BTreeMap::new());
     }
-    let attributes = match attributes::attributes(ctx, neutral)? {
-        Ok(attributes) => attributes,
-        Err(unread) => {
+    let attributes = match stored {
+        Some(Ok(attributes)) => attributes,
+        Some(Err(unread)) => {
             given_up.push(give_up_neutral(
                 ctx,
                 scan,
@@ -111,6 +120,7 @@ fn transfer_tolerances(
             )?);
             return Ok(BTreeMap::new());
         }
+        None => return Ok(BTreeMap::new()),
     };
     let mut tolerances = BTreeMap::<(u32, u32), Tolerance<'_>>::new();
     let mut unresolved = Vec::new();
@@ -218,8 +228,8 @@ fn transfer_tolerances(
         ir,
         losses,
     )?;
-    let mut emitted = 0usize;
-    let mut missing_associations = 0usize;
+    let mut emitted = 0_usize;
+    let mut missing_associations = 0_usize;
     let mut text_magnitudes = Vec::new();
     let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
@@ -300,7 +310,9 @@ fn transfer_tolerances(
             .and_then(PmiMagnitude::new)
         {
             if target_faces.is_empty() || references.1.is_some() {
-                missing_associations += 1;
+                missing_associations = missing_associations.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo PMI missing association count overflow")
+                })?;
             }
             let mut frame = frame::Frame::read(tolerance.text, length_scale, model_unit);
             frame.attributes(&tolerance.flags, tolerance.text, length_scale);
@@ -335,7 +347,9 @@ fn transfer_tolerances(
                 target_faces.clone(),
             )?;
             semantics.push(id);
-            emitted += 1;
+            emitted = emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -357,7 +371,10 @@ fn transfer_tolerances(
                 .and_then(PmiMagnitude::new)
             {
                 if target_faces.is_empty() || second_references.1.is_some() {
-                    missing_associations += 1;
+                    missing_associations =
+                        missing_associations.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Creo PMI missing association count overflow")
+                        })?;
                 }
                 let frame = frame::Frame::read(tolerance.secondary, length_scale, model_unit);
                 if semantics.is_empty() {
@@ -389,7 +406,9 @@ fn transfer_tolerances(
                     target_faces.clone(),
                 )?;
                 semantics.push(id);
-                emitted += 1;
+                emitted = emitted
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
                 text_magnitudes.push(pmi_record(&second_key));
             } else {
                 unformed.push(pmi_record(&second_key));
@@ -408,39 +427,60 @@ fn transfer_tolerances(
         if tolerance.invalid_decoration && !semantics.is_empty() {
             unresolved.push(pmi_record(&first_key));
         }
-        if let Some((text, offset)) = tolerance.text_below.filter(|(text, _)| !text.is_empty()) {
-            match std::str::from_utf8(text) {
-                Ok(text) if !semantics.is_empty() => {
-                    let id = PmiId::try_from(format!("creo:annotation:pmi#{first_key}:text-below"))
-                        .map_err(|_| CodecError::malformed("invalid Creo frame-text identity"))?;
-                    ctx.charge_entities(1, "Creo geometric tolerance text")?;
-                    super::native::annotate(
-                        annotations,
-                        &id,
-                        "NeuPrtSld",
-                        cadmpeg_core::decode::u64_from_index(offset),
-                        "geometric tolerance frame text",
-                        Exactness::Derived,
-                    )?;
-                    ir.model.pmi.push(PmiAnnotation {
-                        unstated: None,
-                        id,
-                        name: None,
-                        visible: None,
-                        targets: target_faces.into_iter().map(Into::into).collect(),
-                        definition: PmiDefinition::Presentation(
-                            cadmpeg_ir::pmi::Presentation::new(
-                                Some(text.to_owned()),
-                                None,
-                                semantics,
+        for (field, suffix, role) in [
+            (
+                tolerance.text_left,
+                "text-left",
+                "geometric tolerance left text",
+            ),
+            (
+                tolerance.text_right,
+                "text-right",
+                "geometric tolerance right text",
+            ),
+            (
+                tolerance.text_below,
+                "text-below",
+                "geometric tolerance frame text",
+            ),
+        ] {
+            if let Some((text, offset)) = field.filter(|(text, _)| !text.is_empty()) {
+                match std::str::from_utf8(text) {
+                    Ok(text) if !semantics.is_empty() => {
+                        let id =
+                            PmiId::try_from(format!("creo:annotation:pmi#{first_key}:{suffix}"))
+                                .map_err(|_| {
+                                    CodecError::malformed("invalid Creo frame-text identity")
+                                })?;
+                        ctx.charge_entities(1, role)?;
+                        super::native::annotate(
+                            annotations,
+                            &id,
+                            "NeuPrtSld",
+                            cadmpeg_core::decode::u64_from_index(offset),
+                            role,
+                            Exactness::Derived,
+                        )?;
+                        ir.model.pmi.push(PmiAnnotation {
+                            unstated: None,
+                            id,
+                            name: None,
+                            visible: None,
+                            targets: target_faces.iter().cloned().map(Into::into).collect(),
+                            definition: PmiDefinition::Presentation(
+                                cadmpeg_ir::pmi::Presentation::new(
+                                    Some(text.to_owned()),
+                                    None,
+                                    semantics.clone(),
+                                ),
                             ),
-                        ),
-                        native_ref: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    });
+                            native_ref: None,
+                            native_options: NativeOptions::new(),
+                            source_settings: NativeOptions::new(),
+                        });
+                    }
+                    _ => unformed.push(pmi_record(format_args!("{first_key}:{suffix}"))),
                 }
-                _ => unformed.push(pmi_record(format_args!("{first_key}:text-below"))),
             }
         }
     }
@@ -599,6 +639,20 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
                 tolerance.all_around = Some(value);
             }
         }
+        (b"PTC_GTOL_TEXT_ON_LEFT", Value::Text(value)) => {
+            if let Some((previous, _)) = tolerance.text_left {
+                tolerance.duplicate |= previous != value;
+            } else {
+                tolerance.text_left = Some((value, attribute.offset));
+            }
+        }
+        (b"PTC_GTOL_TEXT_ON_RIGHT", Value::Text(value)) => {
+            if let Some((previous, _)) = tolerance.text_right {
+                tolerance.duplicate |= previous != value;
+            } else {
+                tolerance.text_right = Some((value, attribute.offset));
+            }
+        }
         (b"PTC_GTOL_TEXT_BELOW", Value::Text(value)) => {
             if let Some((previous, _)) = tolerance.text_below {
                 tolerance.duplicate |= previous != value;
@@ -606,7 +660,13 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
                 tolerance.text_below = Some((value, attribute.offset));
             }
         }
-        (b"PTC_GTOL_ALLAROUND_SYMBOL" | b"PTC_GTOL_TEXT_BELOW", _) => {
+        (
+            b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_ON_LEFT"
+            | b"PTC_GTOL_TEXT_ON_RIGHT"
+            | b"PTC_GTOL_TEXT_BELOW",
+            _,
+        ) => {
             tolerance.invalid_decoration = true;
         }
         (b"PTC_GTOL_TYPE", Value::Text(value)) => {
@@ -682,6 +742,8 @@ fn handled_gtol_field(name: &[u8]) -> bool {
             | b"PTC_GTOL_1_TOL_STRING"
             | b"PTC_GTOL_2_TOL_STRING"
             | b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_ON_LEFT"
+            | b"PTC_GTOL_TEXT_ON_RIGHT"
             | b"PTC_GTOL_TEXT_BELOW"
     ) || frame::flag(name)
         || datum_field(name).is_some()

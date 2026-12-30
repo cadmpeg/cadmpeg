@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loss notes derived from coverage counters and undecoded PSB layers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::decode::surfaces::brep::{BrepTransferDiagnostics, FaceAdmissionRejection};
@@ -605,7 +606,10 @@ pub(super) fn push_brep_transfer_note(
     diagnostics
         .vertex_solve
         .carrier_no_geometric_candidate_vertices
-        + diagnostics.vertex_solve.carrier_no_valid_candidate_vertices,
+        .checked_add(diagnostics.vertex_solve.carrier_no_valid_candidate_vertices)
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("carrier no-candidate vertex count overflows")
+        })?,
     diagnostics
         .vertex_solve
         .carrier_ambiguous_candidate_vertices,
@@ -712,15 +716,8 @@ pub(super) fn push_brep_transfer_note(
         .iter()
         .map(|record| record.id.as_str())
         .chain(geometry.curves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.pcurves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.vertices.iter().map(|record| record.id.as_str()))
-        .chain(geometry.edges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.coedges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.loops.iter().map(|record| record.id.as_str()))
-        .chain(geometry.faces.iter().map(|record| record.id.as_str()))
-        .chain(geometry.shells.iter().map(|record| record.id.as_str()))
-        .chain(geometry.regions.iter().map(|record| record.id.as_str()))
         .chain(geometry.bodies.iter().map(|record| record.id.as_str()))
+        .chain(geometry.topology_and_pcurve_ids())
         .collect();
     losses.extend(diagnostics.gated_faces.iter().map(|(face, dropped)| {
         GivenUpRecord::new(
@@ -746,7 +743,7 @@ pub(super) fn push_carrier_transfer_notes(
     scan: &ContainerScan,
     coverage: &cadmpeg_ir::report::decode::Coverage,
     container_only: bool,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     let topology_bound_plane_count =
         coverage_count(coverage, "transferred_topology_bound_plane_surface_count");
     let topology_bound_cylinder_count = coverage_count(
@@ -929,7 +926,12 @@ pub(super) fn push_carrier_transfer_notes(
         .references
         .conics
         .len()
-        .abs_diff(scan.references.ellipses.len());
+        .checked_sub(scan.references.ellipses.len())
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed(
+                "transferred reference ellipse count exceeds source conic count",
+            )
+        })?;
     if !container_only && conics_without_curve != 0 {
         CreoLossCode::ReferenceConicWithoutCurve.push(
             losses,
@@ -1039,6 +1041,7 @@ pub(super) fn push_carrier_transfer_notes(
             ),
         );
     }
+    Ok(())
 }
 
 fn brep_has_gaps(diagnostics: &BrepTransferDiagnostics) -> bool {
@@ -1365,16 +1368,51 @@ mod tests {
             &scan,
             &cadmpeg_ir::report::decode::Coverage::default(),
             false,
-        );
+        )
+        .expect("carrier transfer notes");
         assert!(none.is_empty());
         for (counter, code) in cases {
             let mut losses = Vec::new();
-            super::push_carrier_transfer_notes(&mut losses, &scan, &counted(counter), false);
+            super::push_carrier_transfer_notes(&mut losses, &scan, &counted(counter), false)
+                .expect("carrier transfer notes");
             let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
             assert_eq!(codes, [code.kind()], "counter {counter}");
             let mut container_only = Vec::new();
-            super::push_carrier_transfer_notes(&mut container_only, &scan, &counted(counter), true);
+            super::push_carrier_transfer_notes(&mut container_only, &scan, &counted(counter), true)
+                .expect("carrier transfer notes");
             assert!(container_only.is_empty(), "counter {counter}");
+        }
+    }
+
+    #[test]
+    fn inverted_conic_and_ellipse_counts_are_rejected() {
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector3};
+
+        let mut scan = crate::test_support::empty_container_scan();
+        let ellipse = crate::reference::ReferenceEllipse::try_new(
+            1,
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite center"),
+            UnitVector3::Z_AXIS,
+            UnitVector3::X_AXIS,
+            [
+                PositiveLength::new(2.0).expect("major radius"),
+                PositiveLength::new(1.0).expect("minor radius"),
+            ],
+            0,
+        )
+        .expect("reference ellipse");
+        scan.references.ellipses.push(ellipse);
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        for container_only in [false, true] {
+            let mut losses = Vec::new();
+            let err =
+                super::push_carrier_transfer_notes(&mut losses, &scan, &coverage, container_only)
+                    .expect_err("inverted conic/ellipse counts must fail");
+            assert!(
+                err.to_string().contains("exceeds source conic count"),
+                "{err}"
+            );
         }
     }
 

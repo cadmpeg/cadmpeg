@@ -2,6 +2,8 @@
 //! Splines of the class-`16` and class-`21` records of the A and B families
 //! (`docs/formats/catia.md` §6.3 and §6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -21,6 +23,7 @@ const SPAN_TOLERANCE: f64 = 1.0e-9;
 pub(in crate::families) struct SpaceSpline {
     pub(in crate::families) nurbs: NurbsCurve,
     pub(in crate::families) range: Option<[f64; 2]>,
+    pub(in crate::families) inferred_degree: Option<u32>,
 }
 
 /// Read the spline of a class-`16` payload. `None` states a payload of another
@@ -28,7 +31,7 @@ pub(in crate::families) struct SpaceSpline {
 pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSpline, NurbsError>> {
     let mut view = View::over_retained(payload);
     let width = HeaderWidth::of(view)?;
-    let axis = SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
+    let axis = SplineAxis::read(&mut view, width)?;
     let rational = match width {
         HeaderWidth::Compact => compact_uint(&mut view)?,
         HeaderWidth::U32 => u32::from(view.u16_le()?),
@@ -68,13 +71,18 @@ pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSp
     if !axis.is_clamped() {
         return Some(Err(NurbsError::Structure(format!(
             "end knots that are not repeated {} times",
-            axis.degree + 1
+            axis.degree.checked_add(1)?
         ))));
     }
     let range = axis.lane.limits(ordinals, [lower, upper]);
     Some(
-        NurbsCurve::from_checked_lanes(axis.degree, axis.knots, poles, weights, false)
-            .map(|nurbs| SpaceSpline { nurbs, range }),
+        NurbsCurve::from_checked_lanes(axis.degree, axis.knots, poles, weights, false).map(
+            |nurbs| SpaceSpline {
+                nurbs,
+                range,
+                inferred_degree: axis.inferred_degree,
+            },
+        ),
     )
 }
 
@@ -93,7 +101,7 @@ pub(in crate::families) fn space_spline_from_record(
     };
     let offset = record.byte_offset();
     let label = format_args!("{name} NURBS curve record at byte {offset}");
-    match record.range().and_then(|range| data.get(range)) {
+    let curve = match record.range().and_then(|range| data.get(range)) {
         Some(bytes) => {
             let frame = SourceFrame {
                 kind,
@@ -103,7 +111,11 @@ pub(in crate::families) fn space_spline_from_record(
             give_up_refused(curve, refusal, label, frame)
         }
         None => note_refusal(curve, refusal, label),
+    }?;
+    if curve.inferred_degree.is_some() {
+        refusal.push_nurbs_interiors_inferred(offset, [curve.inferred_degree, None]);
     }
+    Some(curve)
 }
 
 /// A class-`16` record and its spline.
@@ -133,6 +145,37 @@ pub(in crate::families) fn space_splines_from_records(
             })
         })
         .collect()
+}
+
+/// Report refused class-`16` records of `family` that no earlier lookup reported.
+pub(in crate::families) fn report_unreferenced_refusals(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    records: &[ConsolidatedRecord],
+    family: ConsolidatedFamily,
+    refusal: &mut LaneRefusals,
+) {
+    let kind = match family {
+        ConsolidatedFamily::A => "a5-nurbs-curve",
+        ConsolidatedFamily::B => "b2-nurbs-curve",
+    };
+    for record in records {
+        if record.family() != family
+            || record.class() != 0x16
+            || record.range().is_none()
+            || refusal.has_given_up_at(kind, record.byte_offset())
+        {
+            continue;
+        }
+        if matches!(
+            record
+                .payload_bytes(data, sources)
+                .and_then(|payload| space_spline(&payload)),
+            Some(Err(_))
+        ) {
+            space_spline_from_record(data, sources, record, refusal);
+        }
+    }
 }
 
 fn scalars<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
@@ -194,6 +237,7 @@ pub(in crate::families) struct ChartSpline {
     pub(in crate::families) nurbs: PcurveNurbs,
     pub(in crate::families) range: [f64; 2],
     pub(in crate::families) terminal_inferred: bool,
+    pub(in crate::families) inferred_degree: Option<u32>,
 }
 
 impl ChartSpline {
@@ -209,6 +253,7 @@ impl ChartSpline {
                 nurbs,
                 range,
                 terminal_inferred: false,
+                inferred_degree: None,
             });
         }
         let head = ChartSplineHead::read(&mut view)?;
@@ -216,8 +261,7 @@ impl ChartSpline {
             ChartSplineHead::U32 => HeaderWidth::U32,
             ChartSplineHead::Compact { .. } => HeaderWidth::Compact,
         };
-        let axis =
-            SplineAxis::read(&mut view, width).filter(|axis| axis.inferred_degree.is_none())?;
+        let axis = SplineAxis::read(&mut view, width)?;
         let poles = chart_poles(&mut view, axis.pole_count)?;
         let knots = &axis.lane.knots;
         let (leading, spans, last_span, terminal_inferred) = match head {
@@ -236,7 +280,9 @@ impl ChartSpline {
                 let trailing = index_from_u32(counted(TRAILING_SPANS)?.unwrap_or(0));
                 let terminal = counted(TERMINAL_CONTROL)?;
                 let leading = axis.lane.first_active;
-                if leading.checked_add(spans)?.checked_add(trailing)? != knots.len() - 1 {
+                if leading.checked_add(spans)?.checked_add(trailing)?
+                    != knots.len().checked_sub(1_usize)?
+                {
                     return None;
                 }
                 let terminal_inferred = match terminal {
@@ -274,6 +320,7 @@ impl ChartSpline {
             nurbs,
             range,
             terminal_inferred,
+            inferred_degree: axis.inferred_degree,
         })
     }
 }

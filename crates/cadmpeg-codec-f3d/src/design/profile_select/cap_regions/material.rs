@@ -21,6 +21,8 @@
 //! does not decide each such region, the rings pick the ones around which they
 //! run.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -622,7 +624,9 @@ impl Solids {
                     Meets::Beside => {}
                 }
             }
-            if heights.len() % 2 != 0 || heights.iter().any(|height| !height.is_finite()) {
+            if heights.len() & 1_usize != 0_usize
+                || heights.iter().any(|height| !height.is_finite())
+            {
                 return None;
             }
             heights.sort_by(f64::total_cmp);
@@ -638,13 +642,13 @@ fn changed_bodies(
 ) -> Option<FastSet<i64>> {
     let index = CompleteBodyIndex::new(topology);
     let mut bodies = FastSet::default();
-    let mut owned = 0;
+    let mut owned = 0_usize;
     for body in &topology.bodies {
         let faces = index.sole_owner_body_faces(*body)?;
         let count = faces.iter().filter(|face| changed.contains(*face)).count();
-        if count > 0 {
+        if count > 0_usize {
             bodies.insert(*body);
-            owned += count;
+            owned = owned.checked_add(count)?;
         }
     }
     (owned == changed.len()).then_some(bodies)
@@ -835,7 +839,7 @@ impl Change {
                         Reading::Wall(_) => {}
                     }
                 }
-                solids.faces += covers.len();
+                solids.faces = solids.faces.checked_add(covers.len())?;
                 solids.bodies.push(covers);
             }
             Some(solids)
@@ -930,7 +934,7 @@ impl Change {
                 }
             }
         }
-        if ends.len() % 2 != 0 || ends.iter().any(|end| !end.height.is_finite()) {
+        if ends.len() & 1_usize != 0_usize || ends.iter().any(|end| !end.height.is_finite()) {
             return Ok(None);
         }
         ends.sort_by(|a, b| a.height.total_cmp(&b.height));
@@ -1575,7 +1579,10 @@ fn picked(
 ) -> Option<(Vec<Picked>, Vec<usize>)> {
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
-    let points = uses.len().checked_mul(3)?.checked_add(sampled.len())?;
+    let points = uses
+        .len()
+        .checked_mul(3_usize)?
+        .checked_add(sampled.len())?;
     let faces = change.before.faces.checked_add(change.after.faces)?;
     if points.checked_mul(faces)? > MAX_COLUMN_FACES {
         return None;
@@ -1932,11 +1939,14 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
+    let Some(ruled_out) = idle.len().checked_sub(taken) else {
+        return Ok(None);
+    };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
         .ok()
         .map(|profile| ChangedRegions {
             profile,
-            ruled_out: idle.len() - taken,
+            ruled_out,
             taken,
             is_claimed,
             edits: OutlineEdits::default(),

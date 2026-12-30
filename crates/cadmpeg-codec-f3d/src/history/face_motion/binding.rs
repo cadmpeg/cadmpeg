@@ -2,6 +2,8 @@
 //! Selected faces of a `MoveFace` or `OffsetFaces` feature, from the transitions
 //! that move them and from the bounded-face recipes of the group members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::face_resolve::effective_faces;
 use crate::history::body_closures::stable_ref;
 use crate::history::face_boundaries::{
@@ -103,10 +105,15 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Cylinder(after),
         ) => {
             let shift = after.origin.vector_from(before.origin);
+            let expected = direction.get().scale(distance.get());
+            let residual = Vector3::new(
+                shift.x - expected.x,
+                shift.y - expected.y,
+                shift.z - expected.z,
+            );
             same_direction(before.axis, after.axis) == Some(true)
                 && close(after.radius - before.radius)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+                && residual.norm() <= FACE_MOTION_POSITION_TOLERANCE
         }
         (
             FaceMotion::Translate {
@@ -117,10 +124,15 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Cone(after),
         ) => {
             let shift = after.apex.vector_from(before.apex);
+            let expected = direction.get().scale(distance.get());
+            let residual = Vector3::new(
+                shift.x - expected.x,
+                shift.y - expected.y,
+                shift.z - expected.z,
+            );
             same_direction(before.axis, after.axis) == Some(true)
                 && same_half_angle(before, after)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+                && residual.norm() <= FACE_MOTION_POSITION_TOLERANCE
         }
         (FaceMotion::Transform { transform }, Carrier::Cone(before), Carrier::Cone(after)) => {
             let (Some(apex), Some(axis)) = (
@@ -426,16 +438,25 @@ impl GroupFit {
     /// Whether a cone and another face can take the same member. Cones that
     /// number the missing members take them when the other faces are too few to.
     fn is_open(&self) -> bool {
-        let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
-        let others = self.slid.len() + self.resting.len() + self.vanished.len();
-        self.missing().is_some_and(|missing| {
-            missing > 0
-                && self.cones.len() + others > missing
-                && (self.cones.len() != missing || others >= missing)
-                && !self.carried.is_empty()
-                && !self.cones.is_empty()
-                && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
-        })
+        let unchanged = !self.slid.is_empty() || !self.resting.is_empty();
+        let others = self
+            .slid
+            .len()
+            .checked_add(self.resting.len())
+            .and_then(|count| count.checked_add(self.vanished.len()));
+        let Some(missing) = self.missing() else {
+            return false;
+        };
+        let more_than_missing = others
+            .and_then(|others| self.cones.len().checked_add(others))
+            .is_none_or(|total| total > missing);
+        let enough_others = others.is_none_or(|others| others >= missing);
+        missing > 0
+            && more_than_missing
+            && (self.cones.len() != missing || enough_others)
+            && !self.carried.is_empty()
+            && !self.cones.is_empty()
+            && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
     }
 
     fn stated(&self) -> Option<Vec<i64>> {

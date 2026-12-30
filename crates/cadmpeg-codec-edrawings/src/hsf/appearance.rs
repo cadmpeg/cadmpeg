@@ -11,6 +11,8 @@
 //! `transmission` and `Transparency` use `0 = opaque, 1 = transparent`; CADIR
 //! [`Color::a`] stores opacity (`1.0 - transmission`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod materials_xml;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -23,7 +25,7 @@ use cadmpeg_ir::appearance::{
     decompose_uv_linear, Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -237,15 +239,18 @@ impl<'a> AppearanceContext<'a> {
             None => MaterialsXml::default(),
         };
         let index = index_tree(tree, structure);
-        let (active_state_entries, ambiguous_active) = build_active_state_map(structure, matcher);
+        let (active_state_entries, ambiguous_active) = build_active_state_map(structure, matcher)?;
         let body_by_path: BTreeMap<u32, usize> = structure
             .bodies
             .iter()
             .enumerate()
             .map(|(i, b)| (b.path_id, i))
             .collect();
-        let dropped_overrides =
-            structure.texscale_overrides + structure.inactive_config_overrides + ambiguous_active;
+        let dropped_overrides = structure
+            .texscale_overrides
+            .checked_add(structure.inactive_config_overrides)
+            .and_then(|count| count.checked_add(ambiguous_active))
+            .ok_or_else(|| CodecError::malformed("dropped override count overflow"))?;
         Ok(Self {
             xml,
             index,
@@ -265,8 +270,12 @@ impl<'a> AppearanceContext<'a> {
         })
     }
 
-    pub(super) fn record_texture_note(&mut self, reason: &str, count: usize) {
-        self.emitter.record_texture_note(reason, count);
+    pub(super) fn record_texture_note(
+        &mut self,
+        reason: &str,
+        count: usize,
+    ) -> Result<(), CodecError> {
+        self.emitter.record_texture_note(reason, count)
     }
 
     pub(super) fn rollback_assets_since(
@@ -326,7 +335,7 @@ impl<'a> AppearanceContext<'a> {
             .flatten();
         let body_app_rec = body_seg.and_then(|seg| self.index.seg_app.get(&seg));
         if let Some(app) = body_app_rec {
-            record_channel_texture_notes(app, &mut self.emitter);
+            record_channel_texture_notes(app, &mut self.emitter)?;
         }
         let body_path = (!self.xml.entities.is_empty())
             .then(|| structure.paths.format_path(library.path_id, true));
@@ -402,7 +411,7 @@ impl<'a> AppearanceContext<'a> {
             }
             let sub_app = self.index.seg_app.get(&sub.segment);
             if let Some(app) = sub_app {
-                record_channel_texture_notes(app, &mut self.emitter);
+                record_channel_texture_notes(app, &mut self.emitter)?;
             }
             let sub_xml = body_path
                 .as_deref()
@@ -522,7 +531,10 @@ impl<'a> AppearanceContext<'a> {
             if !appearances_differ(group_app, body_app) {
                 continue;
             }
-            let face_id: FaceId = match ir.geometry.faces.get_mut(face_start + offset) {
+            let face_id: FaceId = match face_start
+                .checked_add(offset)
+                .and_then(|idx| ir.geometry.faces.get_mut(idx))
+            {
                 Some(face) => {
                     if group_app.base_color != body_app.base_color {
                         face.color = group_app.base_color;
@@ -577,7 +589,7 @@ impl<'a> AppearanceContext<'a> {
                 .get(node_idx)
                 .and_then(|n| self.index.seg_app.get(&n.seg_id))
             {
-                record_channel_texture_notes(app, &mut self.emitter);
+                record_channel_texture_notes(app, &mut self.emitter)?;
             }
         }
         let occ_by_node: BTreeMap<usize, &EmittedOccurrence> = occurrences
@@ -591,7 +603,7 @@ impl<'a> AppearanceContext<'a> {
             let node_seg = Some(node.seg_id);
             let node_app = self.index.seg_app.get(&node.seg_id);
             if let Some(app) = node_app {
-                record_channel_texture_notes(app, &mut self.emitter);
+                record_channel_texture_notes(app, &mut self.emitter)?;
             }
             let node_xml = (!self.xml.entities.is_empty())
                 .then(|| self.xml.node(&segment_path(self.index.tree, node.seg_id)))
@@ -680,8 +692,13 @@ impl<'a> AppearanceContext<'a> {
             )?;
         }
 
-        self.dropped_overrides +=
+        let non_current_dropped =
             self.emit_non_current_states(ctx, &targets, &occ_by_node, ir, admitted)?;
+        bump_by(
+            &mut self.dropped_overrides,
+            non_current_dropped,
+            "dropped override count overflow",
+        )?;
         if self.dropped_overrides > 0 {
             losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
                 "{} display-state appearance overrides could not be transferred",
@@ -1206,13 +1223,28 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
     }
 }
 
-fn record_channel_texture_notes(app: &SegmentAppearance, emitter: &mut Emitter) {
+fn bump_by(count: &mut usize, delta: usize, what: &'static str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(what))?;
+    Ok(())
+}
+
+fn bump(count: &mut usize, what: &'static str) -> Result<(), CodecError> {
+    bump_by(count, 1, what)
+}
+
+fn record_channel_texture_notes(
+    app: &SegmentAppearance,
+    emitter: &mut Emitter,
+) -> Result<(), CodecError> {
     for &channel in &app.unsupported_channel_textures {
         emitter.record_texture_note(
             &format!("material {channel} channel texture or text values were not transferred"),
             1,
-        );
+        )?;
     }
+    Ok(())
 }
 
 fn material_has_transfer_field(mat: &Material<'_>) -> bool {
@@ -1376,11 +1408,11 @@ fn rgb_u8_to_f64([r, g, b]: [u8; 3]) -> [f64; 3] {
 fn build_active_state_map(
     structure: &Structure,
     matcher: &NodeMatcher<'_>,
-) -> (BTreeMap<usize, DisplayOverride>, usize) {
+) -> Result<(BTreeMap<usize, DisplayOverride>, usize), CodecError> {
     let mut map = BTreeMap::new();
     let mut ambiguous = 0_usize;
     let Some(current_idx) = structure.current_state_idx else {
-        return (map, ambiguous);
+        return Ok((map, ambiguous));
     };
     for component in &structure.components {
         if component.state != current_idx {
@@ -1394,11 +1426,11 @@ fn build_active_state_map(
                 map.entry(node_index)
                     .or_insert((component.colour, component.transmission));
             }
-            NodeMatch::Ambiguous => ambiguous += 1,
+            NodeMatch::Ambiguous => bump(&mut ambiguous, "ambiguous override count overflow")?,
             NodeMatch::None => {}
         }
     }
-    (map, ambiguous)
+    Ok((map, ambiguous))
 }
 
 fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &str) -> StyleMatch {
@@ -1446,30 +1478,34 @@ fn find_image_in_segment<'i, 'a>(
     seg_id: SegmentId,
     img_name: &str,
     emitter: &mut Emitter,
-) -> Option<&'i ParsedImage<'a>> {
-    let found = index.images.in_segment(seg_id, img_name)?;
+) -> Result<Option<&'i ParsedImage<'a>>, CodecError> {
+    let Some(found) = index.images.in_segment(seg_id, img_name) else {
+        return Ok(None);
+    };
     if found.contested {
         emitter.record_texture_note(
             "duplicate embedded images shared a name in one segment; the first was kept",
             1,
-        );
+        )?;
     }
-    Some(&found.value)
+    Ok(Some(&found.value))
 }
 
 fn find_image_global<'i, 'a>(
     index: &'i TreeIndex<'a>,
     img_name: &str,
     emitter: &mut Emitter,
-) -> Option<&'i ParsedImage<'a>> {
-    let found = index.images.in_stream(img_name)?;
+) -> Result<Option<&'i ParsedImage<'a>>, CodecError> {
+    let Some(found) = index.images.in_stream(img_name) else {
+        return Ok(None);
+    };
     if found.contested {
         emitter.record_texture_note(
             "duplicate embedded images shared a name; the first was kept",
             1,
-        );
+        )?;
     }
-    Some(&found.value)
+    Ok(Some(&found.value))
 }
 
 fn find_image_for_texture<'i, 'a>(
@@ -1478,16 +1514,19 @@ fn find_image_for_texture<'i, 'a>(
     fallback_seg: Option<SegmentId>,
     tex_name: &str,
     emitter: &mut Emitter,
-) -> Option<&'i ParsedImage<'a>> {
+) -> Result<Option<&'i ParsedImage<'a>>, CodecError> {
     if let Some(app) = index.seg_app.get(&seg_id) {
         for (name, img) in &app.texture_defs {
             if name == tex_name {
-                return find_image_in_segment(index, seg_id, img, emitter)
-                    .or_else(|| {
-                        fallback_seg
-                            .and_then(|parent| find_image_in_segment(index, parent, img, emitter))
-                    })
-                    .or_else(|| find_image_global(index, img, emitter));
+                if let Some(image) = find_image_in_segment(index, seg_id, img, emitter)? {
+                    return Ok(Some(image));
+                }
+                if let Some(parent) = fallback_seg {
+                    if let Some(image) = find_image_in_segment(index, parent, img, emitter)? {
+                        return Ok(Some(image));
+                    }
+                }
+                return find_image_global(index, img, emitter);
             }
         }
         for style in &app.style_refs {
@@ -1496,9 +1535,17 @@ fn find_image_for_texture<'i, 'a>(
                     if let Some(target_app) = index.seg_app.get(&target) {
                         for (name, img) in &target_app.texture_defs {
                             if name == tex_name {
-                                return find_image_in_segment(index, target, img, emitter)
-                                    .or_else(|| find_image_in_segment(index, seg_id, img, emitter))
-                                    .or_else(|| find_image_global(index, img, emitter));
+                                if let Some(image) =
+                                    find_image_in_segment(index, target, img, emitter)?
+                                {
+                                    return Ok(Some(image));
+                                }
+                                if let Some(image) =
+                                    find_image_in_segment(index, seg_id, img, emitter)?
+                                {
+                                    return Ok(Some(image));
+                                }
+                                return find_image_global(index, img, emitter);
                             }
                         }
                     }
@@ -1507,19 +1554,21 @@ fn find_image_for_texture<'i, 'a>(
                     emitter.record_texture_note(
                         "style references matched more than one segment and were ignored",
                         1,
-                    );
+                    )?;
                 }
                 StyleMatch::None => {}
             }
         }
     }
     if let Some(parent_seg) = fallback_seg {
-        if let Some(image) = find_image_for_texture(index, parent_seg, None, tex_name, emitter) {
-            return Some(image);
+        if let Some(image) = find_image_for_texture(index, parent_seg, None, tex_name, emitter)? {
+            return Ok(Some(image));
         }
     }
-    find_image_in_segment(index, seg_id, tex_name, emitter)
-        .or_else(|| find_image_global(index, tex_name, emitter))
+    if let Some(image) = find_image_in_segment(index, seg_id, tex_name, emitter)? {
+        return Ok(Some(image));
+    }
+    find_image_global(index, tex_name, emitter)
 }
 
 fn resolve_segment_textures(
@@ -1546,9 +1595,9 @@ fn resolve_segment_textures(
     }
     let mut out = Vec::new();
     for tex_name in names {
-        let Some(image) = find_image_for_texture(index, seg_id, fallback_seg, &tex_name, emitter)
+        let Some(image) = find_image_for_texture(index, seg_id, fallback_seg, &tex_name, emitter)?
         else {
-            emitter.record_texture_note("referenced texture images are not embedded", 1);
+            emitter.record_texture_note("referenced texture images are not embedded", 1)?;
             continue;
         };
         let Some(asset_id) = emitter.intern_image_asset(ctx, ir, image, claimed, admitted)? else {
@@ -1558,13 +1607,13 @@ fn resolve_segment_textures(
             app.texture_matrix.as_ref(),
             xml.and_then(|x| x.texture.as_ref()),
             &mut emitter.texture_notes,
-        );
-        let bump = build_bump(xml, &mut emitter.texture_notes);
+        )?;
+        let bump = build_bump(xml, &mut emitter.texture_notes)?;
         if xml.is_some_and(XmlMaterial::has_unmapped_texture_controls) {
             emitter.record_texture_note(
                 "textures use 3D planar projection, stencil, displacement, or mirror metadata without a neutral field",
                 1,
-            );
+            )?;
         }
         out.push(ResolvedTexture {
             asset_id: asset_id.clone(),
@@ -1586,11 +1635,12 @@ fn resolve_segment_textures(
                 emitter.record_texture_note(
                     "materials.xml external texture images are not embedded",
                     1,
-                );
+                )?;
             }
         }
         if xml.is_some_and(|x| x.bump_texture_name.is_some()) {
-            emitter.record_texture_note("materials.xml external bump textures are not embedded", 1);
+            emitter
+                .record_texture_note("materials.xml external bump textures are not embedded", 1)?;
         }
     }
     Ok(out)
@@ -1600,7 +1650,7 @@ fn build_texture_mapping(
     matrix: Option<&[f32; 12]>,
     xml_tex: Option<&materials_xml::XmlTexture>,
     notes: &mut BTreeMap<String, usize>,
-) -> TextureMap2d {
+) -> Result<TextureMap2d, CodecError> {
     let mut mapping = TextureMap2d {
         coordinates: Some(cadmpeg_core::nonblank_const!("uv")),
         ..TextureMap2d::new()
@@ -1614,12 +1664,15 @@ fn build_texture_mapping(
         let ([u_scale, v_scale], rotation, orthogonal) =
             decompose_uv_linear([r0, r1], [r3, r4], MATRIX_EPS);
         if !planar || !orthogonal {
-            *notes
-                .entry(
-                    "non-planar or sheared texture matrices cannot be represented exactly in 2D mapping"
-                        .to_owned(),
-                )
-                .or_insert(0) += 1;
+            bump(
+                notes
+                    .entry(
+                        "non-planar or sheared texture matrices cannot be represented exactly in 2D mapping"
+                            .to_owned(),
+                    )
+                    .or_insert(0),
+                "texture note count overflow",
+            )?;
         }
         mapping.u_scale = FiniteReal::new(u_scale);
         mapping.v_scale = FiniteReal::new(v_scale);
@@ -1628,7 +1681,7 @@ fn build_texture_mapping(
         if rotation.abs() > MATRIX_EPS {
             mapping.rotation = Angle::new(rotation);
         }
-        return mapping;
+        return Ok(mapping);
     }
     if let Some(tex) = xml_tex {
         if let Some([u, v]) = tex.scale {
@@ -1645,22 +1698,32 @@ fn build_texture_mapping(
             }
         }
     }
-    mapping
+    Ok(mapping)
 }
 
-fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) -> Option<BumpMap> {
-    let xml = xml?;
-    xml.bump_texture_name.as_ref()?;
-    *notes
-        .entry("materials.xml bump textures are not embedded".to_owned())
-        .or_insert(0) += 1;
-    Some(BumpMap {
+fn build_bump(
+    xml: Option<&XmlMaterial>,
+    notes: &mut BTreeMap<String, usize>,
+) -> Result<Option<BumpMap>, CodecError> {
+    let Some(xml) = xml else {
+        return Ok(None);
+    };
+    if xml.bump_texture_name.is_none() {
+        return Ok(None);
+    }
+    bump(
+        notes
+            .entry("materials.xml bump textures are not embedded".to_owned())
+            .or_insert(0),
+        "texture note count overflow",
+    )?;
+    Ok(Some(BumpMap {
         normal_map: xml.bump_is_normal_map,
         depth: xml
             .bump_strength
             .and_then(|m| Length::new(m * super::shape::MILLIMETRES_PER_METRE)),
         ..BumpMap::new()
-    })
+    }))
 }
 
 pub(super) fn parse_shell_uvs(
@@ -1700,8 +1763,9 @@ pub(super) fn parse_shell_uvs(
                     return fallback_28;
                 }
                 let w = usize::from(width);
-                let mut bounds = Vec::with_capacity(w * 2);
-                for _ in 0..w * 2 {
+                let bounds_len = w.checked_mul(2)?;
+                let mut bounds = Vec::with_capacity(bounds_len);
+                for _ in 0..bounds_len {
                     bounds.push(f64::from(view.f32_le()?));
                 }
                 let bits = view.u8()?;
@@ -1763,7 +1827,7 @@ fn dequantize_uv(
     let u0 = *bounds.first()?;
     let v0 = *bounds.get(1)?;
     let u1 = *bounds.get(width)?;
-    let v1 = *bounds.get(width + 1)?;
+    let v1 = *bounds.get(width.checked_add(1)?)?;
     let width_u8 = u8::try_from(width).ok()?;
     let mut out = Vec::with_capacity(vertex_count);
     for i in 0..vertex_count {
@@ -1771,8 +1835,8 @@ fn dequantize_uv(
         let cu = read_quantized_code(codes, base, bits, width_u8)?;
         let cv = read_quantized_code(codes, base.checked_add(1)?, bits, width_u8)?;
         out.push([
-            dequantize_code(cu, bits, u0, u1),
-            dequantize_code(cv, bits, v0, v1),
+            dequantize_code(cu, bits, u0, u1)?,
+            dequantize_code(cv, bits, v0, v1)?,
         ]);
     }
     Some(out)
@@ -1831,17 +1895,21 @@ impl AppearanceContext<'_> {
                 continue;
             };
             let Some(root_def) = root_definition else {
-                dropped += entries.len();
+                bump_by(
+                    &mut dropped,
+                    entries.len(),
+                    "dropped override count overflow",
+                )?;
                 continue;
             };
             let mut appearances = Vec::new();
             for entry in entries {
                 let NodeMatch::Unique(node_index) = matcher.resolve(&entry.path) else {
-                    dropped += 1;
+                    bump(&mut dropped, "dropped override count overflow")?;
                     continue;
                 };
                 let Some(path) = occurrence_path(node_index, occ_by_node) else {
-                    dropped += 1;
+                    bump(&mut dropped, "dropped override count overflow")?;
                     continue;
                 };
                 let locked = structure
@@ -1871,7 +1939,7 @@ impl AppearanceContext<'_> {
                 };
                 let transparency = entry.transmission.and_then(Fraction::new);
                 if instance_appearance.is_none() && transparency.is_none() {
-                    dropped += 1;
+                    bump(&mut dropped, "dropped override count overflow")?;
                     continue;
                 }
                 appearances.push(ArrangementAppearance {
@@ -1897,7 +1965,11 @@ impl AppearanceContext<'_> {
                     ADMIT_APPEARANCE,
                 )?;
             } else {
-                dropped += appearances.len();
+                bump_by(
+                    &mut dropped,
+                    appearances.len(),
+                    "dropped override count overflow",
+                )?;
             }
         }
         Ok(dropped)
@@ -1925,10 +1997,15 @@ fn occurrence_path(
 }
 
 impl Emitter {
-    fn record_texture_note(&mut self, reason: &str, count: usize) {
+    fn record_texture_note(&mut self, reason: &str, count: usize) -> Result<(), CodecError> {
         if count > 0 {
-            *self.texture_notes.entry(reason.to_owned()).or_insert(0) += count;
+            bump_by(
+                self.texture_notes.entry(reason.to_owned()).or_insert(0),
+                count,
+                "texture note count overflow",
+            )?;
         }
+        Ok(())
     }
 
     fn resolve_style(
@@ -1966,26 +2043,22 @@ impl Emitter {
         if let Some(id) = self.asset_cache.get(&offset) {
             return Ok(Some(id.clone()));
         }
-        let media_type = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"));
-        let name = latin1(image.name);
         let id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             self.next_asset,
         );
-        let Some(asset) = Asset::embed(
+        let Some((asset, media_type)) = super::images::image_asset(
             ctx,
             RETAIN_APPEARANCE,
             id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media_type.unwrap_or("application/octet-stream")),
-            image.data,
+            &image,
+            Some("application/octet-stream"),
         )?
         else {
-            self.record_texture_note("embedded texture images have an empty payload", 1);
+            self.record_texture_note("embedded texture images have an empty payload", 1)?;
             return Ok(None);
         };
-        self.next_asset += 1;
+        bump(&mut self.next_asset, "appearance asset index overflow")?;
         ir.model.assets.push(asset);
         match media_type {
             Some("image/jpeg") => match image.alpha {
@@ -1994,13 +2067,13 @@ impl Emitter {
                     self.record_texture_note(
                         "JPEG textures carry a separate constant alpha plane",
                         1,
-                    );
+                    )?;
                 }
                 Some(_) => {
                     self.record_texture_note(
                         "JPEG textures carry a separate RLE alpha plane that is not merged",
                         1,
-                    );
+                    )?;
                 }
             },
             Some(_) => {}
@@ -2008,7 +2081,7 @@ impl Emitter {
                 self.record_texture_note(
                     "uncompressed raw texture pixel buffers are stored without image encoding",
                     1,
-                );
+                )?;
             }
         }
         ctx.admit_entities(
@@ -2073,7 +2146,7 @@ impl Emitter {
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "appearance-binding"),
             self.next_binding,
         );
-        self.next_binding += 1;
+        bump(&mut self.next_binding, "appearance binding index overflow")?;
         ir.model.appearance_bindings.push(AppearanceBinding {
             precedence,
             source_entity_id,

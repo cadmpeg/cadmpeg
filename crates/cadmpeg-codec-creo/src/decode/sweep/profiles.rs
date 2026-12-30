@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch profile connectivity, intersection, and containment.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::holes::placement::ExtrusionSpan;
 use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -170,10 +172,13 @@ fn forward_arc_sweep(start: f64, end: f64) -> f64 {
     {
         std::f64::consts::TAU
     } else if raw_span.is_finite() {
-        raw_span.rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(raw_span, std::f64::consts::TAU)
     } else {
-        (end.rem_euclid(std::f64::consts::TAU) - start.rem_euclid(std::f64::consts::TAU))
-            .rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(
+            f64::rem_euclid(end, std::f64::consts::TAU)
+                - f64::rem_euclid(start, std::f64::consts::TAU),
+            std::f64::consts::TAU,
+        )
     }
 }
 
@@ -344,12 +349,23 @@ pub(in super::super) fn extrusion_profile_signed_area(
             _ => entity.piece().segment()?.doubled_area(about),
         };
     }
-    let scale = profile
-        .iter()
-        .flat_map(|entity| entity.start().into_iter().chain(entity.end()))
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (area_twice.abs() > EPS_AREA * scale * scale)
+    let mut scale = 0.0_f64;
+    let extent = |point: [f64; 2]| (point[0] - about.u).abs().max((point[1] - about.v).abs());
+    for entity in profile {
+        scale = scale.max(extent(entity.start())).max(extent(entity.end()));
+        match &entity.geometry {
+            ProfileGeometry::Arc { radius, .. } | ProfileGeometry::Circle { radius, .. } => {
+                scale = scale.max(radius.get());
+            }
+            ProfileGeometry::Nurbs { curve } => {
+                for pole in curve.pole_rows().points() {
+                    scale = scale.max(extent([pole.u, pole.v]));
+                }
+            }
+            ProfileGeometry::Line { .. } => {}
+        }
+    }
+    (scale.is_finite() && scale > 0.0 && area_twice.abs() > EPS_AREA * scale * scale)
         .then_some(0.5 * area_twice)
         .and_then(FiniteReal::new)
 }
@@ -557,7 +573,10 @@ impl ValidatedProfile {
                     .collect::<Vec<_>>();
                 ordered.sort_by(|first, second| first.2.total_cmp(&second.2));
                 for (position, first) in ordered.iter().enumerate() {
-                    for second in ordered.iter().skip(position + 1) {
+                    let Some(next_position) = position.checked_add(1) else {
+                        return Ok(None);
+                    };
+                    for second in ordered.iter().skip(next_position) {
                         if second.2 > first.3 + tolerance {
                             break;
                         }
@@ -576,10 +595,16 @@ impl ValidatedProfile {
                         } else {
                             (second, first)
                         };
+                        let Some(first_next) = first.0.checked_add(1) else {
+                            return Ok(None);
+                        };
+                        let Some(second_next) = second.0.checked_add(1) else {
+                            return Ok(None);
+                        };
                         let contacts = [
-                            (second.0 == first.0 + 1).then_some(first.1[1]),
+                            (second.0 == first_next).then_some(first.1[1]),
                             (first.0 == 0
-                                && second.0 + 1 == segments.len()
+                                && second_next == segments.len()
                                 && polyline.first() == polyline.last())
                             .then_some(first.1[0]),
                         ];
@@ -1009,6 +1034,12 @@ fn append_nurbs_profile_span_with_midpoint(
             value: MAX_DEPTH,
         }));
     }
+    let Some(next_depth) = span.depth.checked_add(1) else {
+        return Ok(Err(ProfileSamplingStop::Capped {
+            bound: "MAX_DEPTH",
+            value: MAX_DEPTH,
+        }));
+    };
     if let Err(stop) = append_nurbs_profile_span_with_midpoint(
         ctx,
         evaluator,
@@ -1019,7 +1050,7 @@ fn append_nurbs_profile_span_with_midpoint(
             start_point: span.start_point,
             end_point: middle_point,
             tolerance: span.tolerance,
-            depth: span.depth + 1,
+            depth: next_depth,
         },
         Some((first_quarter, first_quarter_point)),
         points,
@@ -1036,7 +1067,7 @@ fn append_nurbs_profile_span_with_midpoint(
             start_point: middle_point,
             end_point: span.end_point,
             tolerance: span.tolerance,
-            depth: span.depth + 1,
+            depth: next_depth,
         },
         Some((third_quarter, third_quarter_point)),
         points,
@@ -1528,7 +1559,9 @@ fn profile_set_pieces(
                 profile_polylines.push(None);
                 pieces.push(SourcedPiece::new(source, segment.piece(), tolerance));
             }
-            source += 1;
+            source = source.checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("profile segment count overflow")
+            })?;
         }
         cached_polylines.push(profile_polylines);
     }
@@ -1556,8 +1589,8 @@ fn segment_contacts(
     }
     let profile = &profiles[first_profile];
     [
-        (second_index == first_index + 1).then_some(profile[first_index].end()),
-        (first_index == 0 && second_index + 1 == profile.len())
+        (first_index.checked_add(1) == Some(second_index)).then_some(profile[first_index].end()),
+        (first_index == 0 && second_index.checked_add(1) == Some(profile.len()))
             .then_some(profile[first_index].start()),
     ]
 }
@@ -1575,7 +1608,10 @@ fn profile_set_intersects(
         .collect::<Vec<_>>();
     pieces.sort_by(|first, second| first.bounds.min[0].total_cmp(&second.bounds.min[0]));
     for (position, first) in pieces.iter().enumerate() {
-        for second in &pieces[position + 1..] {
+        let Some(rest) = position.checked_add(1).and_then(|next| pieces.get(next..)) else {
+            return true;
+        };
+        for second in rest {
             if second.bounds.min[0] > first.bounds.max[0] {
                 break;
             }

@@ -30,6 +30,7 @@ pub(crate) mod evaluation_cycles;
 mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
+mod json_walk;
 mod native_links;
 mod physics;
 mod pmi;
@@ -63,7 +64,12 @@ use topology::{check_subdivision_schemes, check_tolerances, check_topology_toler
 /// which punctuation can enclose.
 fn message_names(message: &str, id: &str) -> bool {
     message.match_indices(id).any(|(at, _)| {
-        let (before, after) = (&message[..at], &message[at + id.len()..]);
+        let Some(after_start) = at.checked_add(id.len()) else {
+            return false;
+        };
+        let (Some(before), Some(after)) = (message.get(..at), message.get(after_start..)) else {
+            return false;
+        };
         before
             .chars()
             .rev()
@@ -75,6 +81,40 @@ fn message_names(message: &str, id: &str) -> bool {
                 .all(|next| ")]},;:.'\"`".contains(next))
                 || after.starts_with("'s "))
     })
+}
+
+#[derive(Default)]
+struct OwnerFindings {
+    by_owner: std::collections::HashMap<String, Vec<usize>>,
+    seen: usize,
+}
+
+impl OwnerFindings {
+    fn names(
+        &mut self,
+        findings: &[Finding],
+        owner: &str,
+        target: &str,
+        accept: fn(&Finding) -> bool,
+    ) -> bool {
+        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
+            if !accept(finding) {
+                continue;
+            }
+            if let Some(entity) = &finding.entity {
+                self.by_owner
+                    .entry(entity.clone())
+                    .or_default()
+                    .push(position);
+            }
+        }
+        self.seen = findings.len();
+        self.by_owner.get(owner).is_some_and(|positions| {
+            positions
+                .iter()
+                .any(|&position| message_names(&findings[position].message, target))
+        })
+    }
 }
 
 /// Keys present in both `native_options` and `source_settings` of one record.
@@ -127,6 +167,24 @@ fn record_finding(
             std::fmt::format(message.message),
         )
     });
+}
+
+pub(super) fn record_error(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Error, Some(entity), message);
+}
+
+pub(super) fn record_warning(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Warning, Some(entity), message);
 }
 
 fn record_related_finding(
@@ -288,7 +346,7 @@ type Detached = (
     cadmpeg_core::decode::DecodeTrace,
 );
 
-fn run_detached(
+pub(super) fn run_detached(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
 ) -> Detached {
@@ -374,7 +432,9 @@ fn run_passes_on(
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
         }
-        next += 1;
+        next = next
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("validation pass index overflow"))?;
     }
     if next == passes.len() {
         return Ok(());
@@ -874,20 +934,12 @@ fn validate_with_annotations<'a, 's>(
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
-            let arena = DecodeArena::new();
-            let ann_ctx = checkpoint.resume(&arena);
-            let mut findings = Vec::new();
-            let result = check_annotations(
-                &ann_ctx,
-                ids.native_view(),
-                annotations,
-                &all_ids,
-                &mut findings,
-            );
+            let detached = run_detached(&checkpoint, |ann_ctx, findings| {
+                check_annotations(ann_ctx, ids.native_view(), annotations, &all_ids, findings)
+            });
             *ann_out
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((result, findings, ann_ctx.take_trace()));
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
         };
         let mut report = cadmpeg_core::parallelism::join_pool(1, &ann_task, || model(ctx))?;
         if let Some((Ok(()), mut ann_findings, trace)) = ann_out
@@ -978,6 +1030,9 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     validate_neutral_with_index_for_decode(ctx, ir, &index)
 }
 
@@ -989,6 +1044,9 @@ pub fn validate_neutral_errors_for_decode(
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
     findings.retain(|finding| finding.severity >= Severity::Error);
     Ok(findings)

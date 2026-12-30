@@ -44,6 +44,10 @@ pub(super) enum Operand<I> {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
+    /// Stored or inferred input entities, each with the feature that made it.
+    Input {
+        entities: Vec<(FeatureId, u32)>,
+    },
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
@@ -73,7 +77,11 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. }
+            | Self::Input { .. }
+            | Self::Partial { .. }
+            | Self::Native(_)
+            | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)
@@ -185,6 +193,31 @@ pub(super) struct Hole {
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,
     pub(super) flat_bottom: bool,
+    pub(super) extent: HoleExtent,
+}
+
+/// What a hole states about its depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoleExtent {
+    /// A stored dimension gives the depth, or no depth is known.
+    Stored,
+    /// The depth is measured on the generated geometry.
+    Measured,
+    /// The depth is the assumed length row of the section of the hole.
+    SectionLength,
+    /// The hole goes through all; a measured depth is context only.
+    ThroughAll,
+}
+
+impl Hole {
+    pub(super) fn depth_loss(&self) -> Option<crate::loss::CreoLossCode> {
+        self.depth?;
+        match self.extent {
+            HoleExtent::Stored | HoleExtent::ThroughAll => None,
+            HoleExtent::Measured => Some(crate::loss::CreoLossCode::FeatureHoleDepthComputed),
+            HoleExtent::SectionLength => Some(crate::loss::CreoLossCode::FeatureHoleLengthInferred),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,7 +230,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    pub(super) distance_from_dimension: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,6 +380,7 @@ pub(super) enum Operation {
     Intersect,
     Mirror,
     TreeNode(TreeNode),
+    ClassStep(super::feature_history::class_steps::ClassStep),
     Helix(Helix),
     CurveEquation {
         frame: Option<CoordinateFrame>,
@@ -519,6 +552,7 @@ impl Operation {
             | Self::BoundaryBlend
             | Self::Intersect
             | Self::Mirror
+            | Self::ClassStep(_)
             | Self::TreeNode(_)
             | Self::Native { .. } => {}
         }

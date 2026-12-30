@@ -2,6 +2,7 @@
 //! Transfer-loss vocabulary and attributable loss notes.
 
 use crate::ids::Identity;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::provenance::SourceProvenance;
@@ -633,8 +634,105 @@ impl fmt::Display for LossKind {
 /// wire form leaves them out: its text states them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpIds {
-    Charge { named: Identity, tail: Tail },
-    Needs { record: Identity, needs: Identity },
+    Charge {
+        named: Identity,
+        head: ChargeHead,
+        tail: Tail,
+    },
+    Needs {
+        record: Identity,
+        needs: Identity,
+    },
+}
+
+/// The structured fields that render the head of a [`GiveUpIds::Charge`] loss
+/// message without searching or replacing text.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ChargeHead {
+    Record {
+        stream: Option<String>,
+        offset: u64,
+        length: Option<u64>,
+        error: String,
+    },
+    Part {
+        kind: &'static str,
+        name: Option<String>,
+        stream: String,
+        offset: u64,
+        length: u64,
+        error: String,
+    },
+    Custom {
+        nested: Option<(&'static str, String)>,
+        text: String,
+    },
+}
+
+impl ChargeHead {
+    pub(crate) fn render(&self, named: &Identity) -> String {
+        match self {
+            Self::Record {
+                stream,
+                offset,
+                length,
+                error,
+            } => {
+                let span = stream
+                    .as_deref()
+                    .map(|stream| {
+                        let length = length
+                            .map(|length| format!(" length={length}"))
+                            .unwrap_or_default();
+                        format!(" stream={stream:?} offset={offset}{length}")
+                    })
+                    .unwrap_or_default();
+                format!("record {named}{span} given up: {error}")
+            }
+            Self::Part {
+                kind,
+                name,
+                stream,
+                offset,
+                length,
+                error,
+            } => {
+                let name = name
+                    .as_deref()
+                    .map(|name| format!(" {name:?}"))
+                    .unwrap_or_default();
+                format!(
+                    "part {kind}{name} stream={stream:?} offset={offset} length={length} record={named}: {error}"
+                )
+            }
+            Self::Custom {
+                nested: Some((kind, stream)),
+                text,
+            } => format!("part {kind} stream={stream:?} record={named}: {text}"),
+            Self::Custom { nested: None, text } => text.clone(),
+        }
+    }
+
+    pub(crate) fn set_stream(&mut self, new: String, offset: u64) {
+        match self {
+            Self::Record {
+                stream,
+                offset: head_offset,
+                ..
+            } => {
+                if stream.is_none() {
+                    *head_offset = offset;
+                }
+                *stream = Some(new);
+            }
+            Self::Part { stream, .. }
+            | Self::Custom {
+                nested: Some((_, stream)),
+                ..
+            } => *stream = new,
+            Self::Custom { nested: None, .. } => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -778,6 +876,30 @@ impl LossNote {
 pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
     losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
+}
+
+/// The subjects that the notes of kind `code` are [about](LossNote::about).
+pub fn subjects(losses: &[LossNote], code: &LossKind) -> BTreeSet<String> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == *code)
+        .filter_map(|loss| loss.subject.as_deref().map(str::to_owned))
+        .collect()
+}
+
+/// [Withdraws](withdraw) the notes of kind `code` that are about any of
+/// `subjects`, in one pass.
+pub fn withdraw_all(losses: &mut Vec<LossNote>, code: &LossKind, subjects: &BTreeSet<String>) {
+    if subjects.is_empty() {
+        return;
+    }
+    losses.retain(|loss| {
+        loss.code != *code
+            || loss
+                .subject
+                .as_deref()
+                .is_none_or(|subject| !subjects.contains(subject))
+    });
 }
 
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");

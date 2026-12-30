@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
@@ -25,11 +26,12 @@ pub(super) fn exact_replace_face_operation(
         return Ok(None);
     };
     let copy = |run: &[u8]| -> Result<Vec<u32>, CodecError> {
+        let len = run
+            .len()
+            .checked_div(MARKED_REFERENCE_LEN)
+            .ok_or_else(|| CodecError::malformed("replacement reference width"))?;
         let count = View::over_retained(run)
-            .counted(
-                u64_from_index(run.len() / MARKED_REFERENCE_LEN),
-                MARKED_REFERENCE_LEN,
-            )
+            .counted(u64_from_index(len), MARKED_REFERENCE_LEN)
             .ok_or_else(|| CodecError::malformed("replacement group bounds"))?;
         let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D replacement groups")?;
         for (value, reference) in values

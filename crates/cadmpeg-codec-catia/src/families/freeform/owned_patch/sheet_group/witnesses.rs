@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile conflicting lifts of the same native sheet vertex.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::Point3;

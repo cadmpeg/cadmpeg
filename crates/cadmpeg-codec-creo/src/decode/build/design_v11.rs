@@ -33,6 +33,7 @@ use crate::decode::operation::Operation;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 
+pub(super) mod blends;
 pub(in crate::decode) mod names;
 mod operations;
 mod options;
@@ -89,6 +90,30 @@ pub(super) fn project(
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
     ir.separate_unproduced_bodies();
+    for record in &timeline {
+        if let Operation::ClassStep(step) = &record.operation {
+            let mut codes = step.losses();
+            if !codes.contains(&crate::loss::CreoLossCode::FeatureClassOperandsUnresolved)
+                && ir
+                    .design
+                    .features
+                    .iter()
+                    .any(|feature| feature.id == record.id && feature.unstated.is_some())
+            {
+                codes.push(crate::loss::CreoLossCode::FeatureClassOperandsUnresolved);
+            }
+            for code in codes {
+                let detail = match code {
+                    crate::loss::CreoLossCode::FeatureDivideToolInferred =>
+                        "The only sketch reference is assumed to be the dividing tool",
+                    crate::loss::CreoLossCode::FeatureThreadFacesInferred =>
+                        "The external cylinder and plane are assumed to be the threaded face and start plane",
+                    _ => "Class-only feature operands remain unread",
+                };
+                losses.push(code.note(format!("{detail}: {}", record.id)));
+            }
+        }
+    }
     let unread_directions = ir
         .design
         .features
@@ -140,6 +165,29 @@ pub(super) fn project(
             &unread_extents,
         ),
     );
+    for record in &timeline {
+        if let Operation::Hole(hole) = &record.operation {
+            if matches!(
+                hole.form,
+                crate::decode::operation::HoleForm::Counterbore { diameter: None, .. }
+                    | crate::decode::operation::HoleForm::Counterbore { depth: None, .. }
+            ) || (matches!(
+                hole.form,
+                crate::decode::operation::HoleForm::Counterbore { .. }
+            ) && hole.diameter.is_none())
+            {
+                losses.push(crate::loss::CreoLossCode::FeatureHoleSectionUnresolved.note(format!("No single section states all sizes of this counterbore; the missing sizes stay unread: {}", record.id)));
+            }
+            if let Some(code) = hole.depth_loss() {
+                let source = if code == crate::loss::CreoLossCode::FeatureHoleLengthInferred {
+                    "The hole length is assumed to be the last row of the hole's own section"
+                } else {
+                    "The hole depth is measured on its generated surfaces; no stored depth is read"
+                };
+                losses.push(code.note(format!("{source}: {}", record.id)));
+            }
+        }
+    }
     let mut name_records =
         |code: crate::loss::CreoLossCode, text: &str, holds: fn(&Operation) -> bool| {
             let named = timeline
@@ -163,11 +211,6 @@ pub(super) fn project(
         crate::loss::CreoLossCode::FeatureWallOperandsUnresolved,
         "The material side, and each unresolved profile and thickness operand, of flat walls is unread",
         |operation| matches!(operation, Operation::Wall { .. }),
-    );
-    name_records(
-        crate::loss::CreoLossCode::FeatureChamferDistanceAssumed,
-        "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished",
-        |operation| matches!(operation, Operation::Chamfer(chamfer) if chamfer.distance_from_dimension),
     );
     name_records(
         crate::loss::CreoLossCode::FeatureHoleDirectionAssumed,

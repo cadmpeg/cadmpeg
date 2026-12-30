@@ -96,31 +96,31 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
     push_vectors(
         "i_points",
         &[
-            0x0f, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f,
+            0x18, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x0f, 0x18, 0x18, 0x0f, 0x0f, 0x18,
         ],
     );
     push_vectors(
         "end_u_tangts",
         &[
-            0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f,
+            0x0f, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x0f, 0x18, 0x18,
         ],
     );
     push_vectors(
         "end_v_tangts",
         &[
-            0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f,
+            0x18, 0x0f, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x0f, 0x18,
         ],
     );
-    push_vectors("end_uv_deriv", &[0x0f; 12]);
+    push_vectors("end_uv_deriv", &[0x18; 12]);
     for name in ["u_params", "v_params"] {
         payload.extend_from_slice(&[0xe0, 0x01]);
         payload.extend_from_slice(name.as_bytes());
-        payload.extend_from_slice(b"\0\xf8\x02\x0f\xe4");
+        payload.extend_from_slice(b"\0\xf8\x02\x18\x0f");
     }
     push_fields(
         &mut payload,
-        "e3 08 28 04 01 00 00 e3 03 e4 0f 0f 0f 0f e4 0f e4 0f 0f e4 e4 0f e4 0f 0f e4 0f 0f \
-             e4 0f 0f e4 0f 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f*12 0f e4 0f e4 e3",
+        "e3 08 28 04 01 00 00 e3 03 e4 18 18 18 18 0f 18 0f 18 18 0f 0f 18 0f 18 18 0f 18 18 \
+             0f 18 18 0f 18 18 18 0f 18 18 0f 18 18 0f 18 18 0f 18 18*12 18 0f 18 0f e3",
     );
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 

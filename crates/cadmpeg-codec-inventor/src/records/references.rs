@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tagged metadata reference entries.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::{
     meta_reference_header as header, meta_reference_identifier as identifier,
@@ -9,6 +10,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
+
+const IDENTIFIER_ENTRY_LEN: usize = header::LEN + identifier::LEN;
+const PAIR_ENTRY_LEN: usize = header::LEN + pair::LEN;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Entry {
@@ -42,11 +46,10 @@ impl Entry {
     }
 
     pub(crate) fn encoded_len(&self) -> usize {
-        header::LEN
-            + match self.value {
-                Value::Identifier1(_) | Value::Identifier2(_) => identifier::LEN,
-                Value::Pair3(_) => pair::LEN,
-            }
+        match self.value {
+            Value::Identifier1(_) | Value::Identifier2(_) => IDENTIFIER_ENTRY_LEN,
+            Value::Pair3(_) => PAIR_ENTRY_LEN,
+        }
     }
 }
 
@@ -61,13 +64,13 @@ pub(super) fn validate(payload: View<'_>, count: u32) -> Result<(), CodecError> 
 pub(crate) fn is_fixed_entry_form(payload: View<'_>, count: u32) -> bool {
     usize::try_from(count)
         .ok()
-        .and_then(|count| count.checked_mul(header::LEN + identifier::LEN))
+        .and_then(|count| count.checked_mul(IDENTIFIER_ENTRY_LEN))
         == Some(payload.window().len())
 }
 
 fn validate_tagged(mut payload: View<'_>, count: u32) -> Result<(), CodecError> {
     payload
-        .counted(u64::from(count), header::LEN + pair::LEN)
+        .counted(u64::from(count), PAIR_ENTRY_LEN)
         .ok_or_else(|| CodecError::malformed("RSe metadata reference count exceeds its payload"))?;
     for _ in 0..count {
         Entry::read(&mut payload)?;

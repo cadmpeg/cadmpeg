@@ -9,6 +9,8 @@
 //! inside it as a hole, followed by one face for each unselected loop inside
 //! the material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
@@ -112,20 +114,24 @@ impl SplitCurve {
     }
 }
 
-fn split_encloses(curves: &[SplitCurve], point: Point2) -> bool {
+fn split_encloses<'a>(
+    curves: impl IntoIterator<Item = &'a SplitCurve> + Clone,
+    point: Point2,
+) -> bool {
     if curves
-        .iter()
+        .clone()
+        .into_iter()
         .all(|curve| matches!(curve, SplitCurve::Basic(_)))
     {
         return loop_winding(
             point,
-            curves.iter().filter_map(|curve| match curve {
+            curves.into_iter().filter_map(|curve| match curve {
                 SplitCurve::Basic(basic) => Some(basic.segment()),
                 SplitCurve::Spans(_) => None,
             }),
         ) != 0;
     }
-    let total: f64 = curves.iter().map(|curve| curve.turned(point)).sum();
+    let total: f64 = curves.into_iter().map(|curve| curve.turned(point)).sum();
     total.is_finite() && total.abs() > PI
 }
 
@@ -139,20 +145,15 @@ fn nesting_of<T>(
     encloses: impl Fn(&[T], Point2) -> bool,
 ) -> Option<Nesting> {
     if rings.iter().any(|ring| {
-        let n = ring.len();
-        n >= 2
-            && ((0..n).any(|i| cross(&ring[i], &ring[(i + 1) % n]))
-                || (n >= 4
-                    && (0..n).any(|i| {
-                        ((i + 2)..n).any(|j| !(i == 0 && j == n - 1) && meet(&ring[i], &ring[j]))
-                    })))
-    }) || (0..rings.len()).any(|a| {
-        ((a + 1)..rings.len()).any(|b| {
-            rings[a]
-                .iter()
-                .any(|left| rings[b].iter().any(|right| pair_blocked(left, right)))
-        })
-    }) {
+        ring.len() >= 2
+            && (ring.windows(2).any(|pair| cross(&pair[0], &pair[1]))
+                || ring
+                    .last()
+                    .zip(ring.first())
+                    .is_some_and(|(last, first)| cross(last, first))
+                || has_non_adjacent_meet(ring, &meet))
+    }) || has_blocked_ring_pair(rings, &pair_blocked)
+    {
         return None;
     }
     Nesting::try_new(rings.len(), |outer, inner| {
@@ -175,6 +176,46 @@ fn nesting_of<T>(
     .ok()
 }
 
+fn has_non_adjacent_meet<T>(ring: &[T], meet: &impl Fn(&T, &T) -> bool) -> bool {
+    if ring.len() < 4 {
+        return false;
+    }
+    let mut is_first = true;
+    let mut iter = ring.iter();
+    while let Some(left) = iter.next() {
+        let Some((_, non_adjacent)) = iter.as_slice().split_first() else {
+            break;
+        };
+        let candidates = if is_first {
+            is_first = false;
+            let Some((_, interior)) = non_adjacent.split_last() else {
+                break;
+            };
+            interior
+        } else {
+            non_adjacent
+        };
+        if candidates.iter().any(|right| meet(left, right)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_blocked_ring_pair<T>(rings: &[Vec<T>], pair_blocked: &impl Fn(&T, &T) -> bool) -> bool {
+    let mut iter = rings.iter();
+    while let Some(left_ring) = iter.next() {
+        if iter.as_slice().iter().any(|right_ring| {
+            left_ring
+                .iter()
+                .any(|left| right_ring.iter().any(|right| pair_blocked(left, right)))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn simple_nesting(
     rings: &[Vec<LoopCurve>],
     encloses: impl Fn(&[LoopCurve], Point2) -> bool,
@@ -190,7 +231,157 @@ pub(super) fn simple_nesting(
     )
 }
 
+fn curves_cross(left: &SplitCurve, right: &SplitCurve) -> bool {
+    match (left, right) {
+        (SplitCurve::Basic(l), SplitCurve::Basic(r)) => curves_cross_properly(*l, *r),
+        _ => {
+            let (Some(a), Some(b)) = (left.spans(), right.spans()) else {
+                return true;
+            };
+            let ends_of = |s: &PlanarSpans| {
+                let [f, t] = s.domain();
+                [s.point_at(f), s.point_at(t)]
+            };
+            let (le, re) = (ends_of(&a), ends_of(&b));
+            let mut work = MAX_PAIR_EVALS;
+            a.crossings(None, &b, None, EPS_PROFILE_WIRE_POINT_MM, &mut work)
+                .is_none_or(|pts| pts.into_iter().any(|p| !shared_end(le, re, p)))
+        }
+    }
+}
+
+fn unsplit_region(selected: &[usize], outer: usize, holes: &[usize]) -> Option<LoopRegion> {
+    Some(LoopRegion {
+        outer: u32::try_from(selected[outer]).ok()?,
+        holes: holes
+            .iter()
+            .map(|hole| u32::try_from(selected[*hole]).ok())
+            .collect::<Option<Vec<_>>>()?,
+    })
+}
+
+enum RegionSplit {
+    Unchanged,
+    Refused,
+    Split(Vec<LoopRegion>),
+}
+
+struct SplitContext<'a> {
+    sketch: &'a ReadSketch,
+    used: HashSet<&'a cadmpeg_ir::design::ids::SketchEntityId>,
+    curves: Vec<Vec<SplitCurve>>,
+    selected_loops: HashSet<usize>,
+    incomplete: &'a [Option<LoopCurve>],
+}
+
 impl ProfileIndex<'_> {
+    fn region_faces(
+        &self,
+        context: &SplitContext<'_>,
+        outer_idx: usize,
+        hole_idxs: &[usize],
+    ) -> Option<RegionSplit> {
+        let count = context.curves.len();
+        let outer_ring = &context.curves[outer_idx];
+        let inner_selected = context
+            .selected_loops
+            .iter()
+            .copied()
+            .filter(|ring| {
+                *ring != outer_idx
+                    && !hole_idxs.contains(ring)
+                    && context.curves[*ring]
+                        .iter()
+                        .any(|curve| split_encloses(outer_ring, curve.middle()))
+            })
+            .collect::<Vec<_>>();
+        let free = (0..count)
+            .filter(|loop_| {
+                !context.selected_loops.contains(loop_)
+                    && context.curves[*loop_].iter().any(|curve| {
+                        let point = curve.middle();
+                        split_encloses(outer_ring, point)
+                            && !hole_idxs
+                                .iter()
+                                .any(|hole| split_encloses(&context.curves[*hole], point))
+                            && !inner_selected
+                                .iter()
+                                .any(|ring| split_encloses(&context.curves[*ring], point))
+                    })
+            })
+            .collect::<Vec<_>>();
+        if free.is_empty() {
+            return Some(RegionSplit::Unchanged);
+        }
+        let mut local_indices = vec![outer_idx];
+        local_indices.extend_from_slice(hole_idxs);
+        local_indices.extend_from_slice(&free);
+        let local_set = local_indices.iter().copied().collect::<HashSet<_>>();
+        let meets_other = local_indices.iter().any(|loop_| {
+            (0..count)
+                .filter(|other| !local_set.contains(other))
+                .any(|other| loops_meet(&context.curves[*loop_], &context.curves[other]))
+        });
+        if meets_other {
+            return Some(RegionSplit::Refused);
+        }
+        let affects = |curve: Option<SplitCurve>| {
+            let Some(curve) = curve else {
+                return true;
+            };
+            local_indices
+                .iter()
+                .any(|index| loops_meet(std::slice::from_ref(&curve), &context.curves[*index]))
+                || split_encloses(outer_ring, curve.middle())
+        };
+        let outside = self.by_id.values().any(|entity| {
+            entity.sketch == context.sketch.id
+                && !entity.is_construction()
+                && !entity.is_point()
+                && !self.non_curves.contains(entity.id.as_str())
+                && !context.used.contains(&entity.id)
+                && affects(SplitCurve::of_entity(entity, false))
+        }) || context
+            .incomplete
+            .iter()
+            .copied()
+            .any(|curve| affects(curve.map(SplitCurve::Basic)));
+        if outside {
+            return Some(RegionSplit::Refused);
+        }
+        let local_curves = local_indices
+            .iter()
+            .map(|index| context.curves[*index].iter().collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let Some(local_nesting) = nesting_of(
+            &local_curves,
+            |l, r| split_curves_meet(l, r),
+            |l, r| curves_cross(l, r),
+            |l, r| split_curves_meet(l, r),
+            |c, t| c.sample(t),
+            |c, p| c.touches(p),
+            |ring, p| split_encloses(ring.iter().copied(), p),
+        ) else {
+            return Some(RegionSplit::Refused);
+        };
+        let local_holes = (1..=hole_idxs.len()).collect::<Vec<_>>();
+        let local_free =
+            (1_usize.checked_add(hole_idxs.len())?..local_indices.len()).collect::<Vec<_>>();
+        let local_faces = faces_of(&local_nesting, 0, &local_holes, &local_free)?;
+        let mut mapped = Vec::new();
+        for face in local_faces {
+            let outer =
+                u32::try_from(*local_indices.get(usize::try_from(face.outer).ok()?)?).ok()?;
+            let holes = face
+                .holes
+                .into_iter()
+                .map(|hole| u32::try_from(*local_indices.get(usize::try_from(hole).ok()?)?).ok())
+                .collect::<Option<Vec<_>>>()?;
+            mapped.push(LoopRegion { outer, holes });
+        }
+        Some(RegionSplit::Split(mapped))
+    }
+
     pub(super) fn material_faces(
         &self,
         sketch: &ReadSketch,
@@ -202,7 +393,8 @@ impl ProfileIndex<'_> {
         let count = table.len();
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
         if count > SPLIT_LOOP_LIMIT {
-            self.split_limit_hits.set(self.split_limit_hits.get() + 1);
+            self.split_limit_hits
+                .set(self.split_limit_hits.get().checked_add(1)?);
             return None;
         }
         let curves = table
@@ -217,121 +409,42 @@ impl ProfileIndex<'_> {
                     .collect::<Option<Vec<_>>>()
             })
             .collect::<Option<Vec<_>>>()?;
-        let Some(nesting) = nesting_of(
-            &curves,
-            split_curves_meet,
-            |left, right| match (left, right) {
-                (SplitCurve::Basic(l), SplitCurve::Basic(r)) => curves_cross_properly(*l, *r),
-                _ => {
-                    let (Some(a), Some(b)) = (left.spans(), right.spans()) else {
-                        return true;
-                    };
-                    let ends_of = |s: &PlanarSpans| {
-                        let [f, t] = s.domain();
-                        [s.point_at(f), s.point_at(t)]
-                    };
-                    let (le, re) = (ends_of(&a), ends_of(&b));
-                    let mut work = MAX_PAIR_EVALS;
-                    a.crossings(None, &b, None, EPS_PROFILE_WIRE_POINT_MM, &mut work)
-                        .is_none_or(|pts| pts.into_iter().any(|p| !shared_end(le, re, p)))
-                }
-            },
-            split_curves_meet,
-            SplitCurve::sample,
-            SplitCurve::touches,
-            split_encloses,
-        ) else {
-            let has_covered = (0..count).any(|loop_| {
-                !selected_loops.contains(&loop_)
-                    && nested.iter().any(|(outer, holes)| {
-                        curves[loop_].iter().any(|curve| {
-                            let point = curve.middle();
-                            split_encloses(&curves[selected[*outer]], point)
-                                && !holes
-                                    .iter()
-                                    .any(|hole| split_encloses(&curves[selected[*hole]], point))
-                        })
-                    })
-            });
-            if has_covered {
-                self.split_refused_hits
-                    .set(self.split_refused_hits.get() + 1);
-            }
-            return None;
-        };
-        let mut regions = Vec::new();
-        let mut involved = HashSet::new();
-        let mut split = false;
-        for (outer, holes) in nested {
-            let outer = selected[*outer];
-            let holes = holes.iter().map(|hole| selected[*hole]).collect::<Vec<_>>();
-            let inner = selected
-                .iter()
-                .copied()
-                .filter(|ring| nesting.contains(outer, *ring))
-                .collect::<Vec<_>>();
-            let free = (0..count)
-                .filter(|loop_| {
-                    !selected_loops.contains(loop_)
-                        && nesting.contains(outer, *loop_)
-                        && !inner.iter().any(|ring| nesting.contains(*ring, *loop_))
-                })
-                .collect::<Vec<_>>();
-            split |= !free.is_empty();
-            involved.insert(outer);
-            involved.extend(holes.iter().chain(&free).copied());
-            regions.extend(faces_of(&nesting, outer, &holes, &free)?);
-        }
-        if !split {
-            return None;
-        }
         let used = table
             .iter()
             .flatten()
             .map(|use_| &use_.entity)
             .collect::<HashSet<_>>();
-        let affects = |curve| affects_loops(curve, &curves, &involved, selected, nested);
-        let outside = self.by_id.values().any(|entity| {
-            entity.sketch == sketch.id
-                && !entity.is_construction()
-                && !entity.is_point()
-                && !self.non_curves.contains(entity.id.as_str())
-                && !used.contains(&entity.id)
-                && affects(SplitCurve::of_entity(entity, false))
-        }) || incomplete
-            .iter()
-            .copied()
-            .any(|curve| affects(curve.map(SplitCurve::Basic)));
-        let meets = involved.iter().any(|loop_| {
-            (0..count)
-                .filter(|other| other != loop_)
-                .any(|other| loops_meet(&curves[*loop_], &curves[other]))
-        });
-        if outside || meets {
-            self.split_refused_hits
-                .set(self.split_refused_hits.get() + 1);
-            return None;
+        let context = SplitContext {
+            sketch,
+            used,
+            curves,
+            selected_loops,
+            incomplete,
+        };
+        let mut regions = Vec::new();
+        let mut split = false;
+        let mut refused = false;
+        for (outer, holes) in nested {
+            let outer_idx = selected[*outer];
+            let hole_idxs = holes.iter().map(|hole| selected[*hole]).collect::<Vec<_>>();
+            match self.region_faces(&context, outer_idx, &hole_idxs)? {
+                RegionSplit::Split(faces) => {
+                    split = true;
+                    regions.extend(faces);
+                }
+                RegionSplit::Unchanged => regions.push(unsplit_region(selected, *outer, holes)?),
+                RegionSplit::Refused => {
+                    refused = true;
+                    regions.push(unsplit_region(selected, *outer, holes)?);
+                }
+            }
         }
-        Some(regions)
+        if refused {
+            self.split_refused_hits
+                .set(self.split_refused_hits.get().checked_add(1)?);
+        }
+        split.then_some(regions)
     }
-}
-
-fn affects_loops(
-    curve: Option<SplitCurve>,
-    loops: &[Vec<SplitCurve>],
-    involved: &HashSet<usize>,
-    selected: &[usize],
-    nested: &[(usize, Vec<usize>)],
-) -> bool {
-    let Some(curve) = curve else {
-        return true;
-    };
-    involved
-        .iter()
-        .any(|index| loops_meet(std::slice::from_ref(&curve), &loops[*index]))
-        || nested
-            .iter()
-            .any(|(outer, _)| split_encloses(&loops[selected[*outer]], curve.middle()))
 }
 
 fn faces_of(

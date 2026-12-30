@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolidWorks` Keywords XML feature history.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod bind;
 pub(crate) mod classify;
 pub(crate) mod extrude_direction;
@@ -53,15 +55,15 @@ fn keyed_attributes<'name, 'value>(
 }
 
 fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: Option<&str>) {
-    let message = match duplicate {
-        Some(key) => format!(
+    let note = match duplicate {
+        Some(key) => crate::loss::SldprtLossCode::SourcePropertyKeyDuplicate.note(format!(
             "{record} states the property {key} a second time; the property is not transferred"
-        ),
-        None => {
-            format!("{record} states a property with a blank key; the property is not transferred")
-        }
+        )),
+        None => crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(format!(
+            "{record} states a property with a blank key; the property is not transferred"
+        )),
     };
-    losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
+    losses.push(note);
 }
 
 fn names_history(name: Option<&str>) -> bool {
@@ -127,15 +129,22 @@ impl ApplicationCut {
                 parent.tag_name().name()
             )
         });
-        let mut pending = vec![(child, level + 1)];
+        let Some(next_level) = level.checked_add(1) else {
+            return;
+        };
+        let mut pending = vec![(child, next_level)];
         while let Some((node, at)) = pending.pop() {
-            self.elements += 1;
+            if let Some(elements) = self.elements.checked_add(1) {
+                self.elements = elements;
+            }
             self.deepest = self.deepest.max(at);
-            pending.extend(
-                node.children()
-                    .filter(roxmltree::Node::is_element)
-                    .map(|grandchild| (grandchild, at + 1)),
-            );
+            if let Some(next_at) = at.checked_add(1) {
+                pending.extend(
+                    node.children()
+                        .filter(roxmltree::Node::is_element)
+                        .map(|grandchild| (grandchild, next_at)),
+                );
+            }
         }
     }
 }
@@ -189,22 +198,37 @@ fn report_normalised(losses: &mut Vec<LossNote>, member: &str, document: &roxmlt
     for node in document.descendants() {
         match node.node_type() {
             roxmltree::NodeType::Comment => {
-                comments += usize::from(!is_text_separator(node));
+                if let Some(next) = comments.checked_add(usize::from(!is_text_separator(node))) {
+                    comments = next;
+                }
             }
-            roxmltree::NodeType::PI => instructions += 1,
+            roxmltree::NodeType::PI => {
+                if let Some(next) = instructions.checked_add(1) {
+                    instructions = next;
+                }
+            }
             roxmltree::NodeType::Text => {
                 let text = node.text().unwrap_or_default();
                 let kept = text.trim();
                 let value = !kept.is_empty()
                     || (node.prev_sibling().is_none() && node.next_sibling().is_none());
-                trimmed += usize::from(value && kept.len() != text.len());
+                if let Some(next) =
+                    trimmed.checked_add(usize::from(value && kept.len() != text.len()))
+                {
+                    trimmed = next;
+                }
             }
             roxmltree::NodeType::Element => {
-                namespaced += usize::from(node.tag_name().namespace().is_some())
-                    + node
-                        .attributes()
-                        .filter(|attribute| attribute.namespace().is_some())
-                        .count();
+                let attr_ns = node
+                    .attributes()
+                    .filter(|attribute| attribute.namespace().is_some())
+                    .count();
+                if let Some(next) = usize::from(node.tag_name().namespace().is_some())
+                    .checked_add(attr_ns)
+                    .and_then(|delta| namespaced.checked_add(delta))
+                {
+                    namespaced = next;
+                }
             }
             roxmltree::NodeType::Root => {}
         }
@@ -267,13 +291,12 @@ fn history_element(
                 content.push(HistoryElementContent::Text(value.to_owned()));
             }
         } else if child.is_element() {
-            if level < MAX_APPLICATION_LEVELS {
+            if let Some(next_level) = level
+                .checked_add(1)
+                .filter(|_| level < MAX_APPLICATION_LEVELS)
+            {
                 content.push(HistoryElementContent::Element(history_element(
-                    losses,
-                    record,
-                    child,
-                    level + 1,
-                    cut,
+                    losses, record, child, next_level, cut,
                 )));
             } else {
                 cut.take(node, child, level);
@@ -500,29 +523,6 @@ pub(crate) fn histories(
                         })
                         .collect::<Vec<_>>();
                     let mut dimension_properties = BTreeMap::new();
-                    for dimension in node.children().filter(|child| {
-                        child.is_element() && child.tag_name().name() == "Dimension"
-                    }) {
-                        let Some(name) = dimension.attribute("Name") else {
-                            continue;
-                        };
-                        let properties = keyed_attributes(
-                            losses,
-                            name,
-                            dimension
-                                .attributes()
-                                .filter(|attribute| attribute.name() != "Name")
-                                .map(|attribute| (attribute.name(), attribute.value())),
-                        );
-                        if properties.is_empty() {
-                            continue;
-                        }
-                        if let Some(previous) = dimension_properties.get_mut(name) {
-                            *previous = properties;
-                        } else {
-                            dimension_properties.insert(name.to_owned(), properties);
-                        }
-                    }
                     let mut parameters = BTreeMap::new();
                     for dimension in node.children().filter(|child| {
                         child.is_element() && child.tag_name().name() == "Dimension"
@@ -533,11 +533,23 @@ pub(crate) fn histories(
                         if name.chars().all(char::is_whitespace) {
                             continue;
                         }
+                        if parameters.contains_key(name) {
+                            report_unkeyed_property(losses, &id, Some(name));
+                            continue;
+                        }
+                        let properties = keyed_attributes(
+                            losses,
+                            name,
+                            dimension
+                                .attributes()
+                                .filter(|attribute| attribute.name() != "Name")
+                                .map(|attribute| (attribute.name(), attribute.value())),
+                        );
+                        if !properties.is_empty() {
+                            dimension_properties.insert(name.to_owned(), properties);
+                        }
                         let value = dimension.text().unwrap_or_default().trim();
-                        if let Some(previous) = parameters.get_mut(name) {
-                            value.clone_into(previous);
-                        } else if let Some(name) =
-                            cadmpeg_core::text::NonBlankString::new(name.to_owned())
+                        if let Some(name) = cadmpeg_core::text::NonBlankString::new(name.to_owned())
                         {
                             parameters.insert(name, value.to_owned());
                         }
@@ -600,7 +612,9 @@ pub(crate) fn histories(
                         let id = format!(
                             "sldprt:history:configuration#{source}:{configuration_ordinal}"
                         );
-                        configuration_ordinal += 1;
+                        if let Some(next) = configuration_ordinal.checked_add(1) {
+                            configuration_ordinal = next;
+                        }
                         Some(HistoryContent::Configuration(id))
                     } else if let Some((_, element)) = applications
                         .iter()
@@ -779,6 +793,11 @@ pub(crate) fn enrich_design_classes(
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
+                if by_token.get(feature.kind.as_str()).is_some_and(|existing| {
+                    existing.is_none() || existing.as_deref() == Some(class.as_str())
+                }) {
+                    continue;
+                }
                 insert_consistent(&mut by_token, feature.kind.clone(), class.clone());
             }
         }

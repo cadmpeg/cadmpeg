@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level Inventor structural decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
@@ -131,13 +133,13 @@ fn decode_container<'a>(
     let mut property_sections = Vec::new();
     let mut properties = Vec::new();
     let mut property_set_issues = Vec::new();
-    let mut malformed_property_set_count = 0;
-    let mut assumed_property_code_pages = 0;
+    let mut malformed_property_set_count = 0_usize;
+    let mut assumed_property_code_pages = 0_usize;
     let mut length_unit_code: Option<i64> = None;
     let mut length_unit_conflict = false;
     let mut angle_unit_code: Option<i64> = None;
     let mut angle_unit_conflict = false;
-    let mut dropped_previews = 0usize;
+    let mut dropped_previews = 0_usize;
     for descriptor in &container.property_sets {
         match &descriptor.state {
             PropertySetState::Unread => {
@@ -154,7 +156,10 @@ fn decode_container<'a>(
                     &descriptor.path,
                     detail,
                 );
-                malformed_property_set_count += 1;
+                malformed_property_set_count =
+                    malformed_property_set_count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor malformed property-set count overflows")
+                    })?;
                 property_set_issues.push(issue);
             }
             PropertySetState::Parsed(property_set) => {
@@ -175,7 +180,11 @@ fn decode_container<'a>(
                 });
                 for (section_ordinal, section) in property_set.sections.iter().enumerate() {
                     let Some(section) = section else { continue };
-                    assumed_property_code_pages += usize::from(section.code_page_assumed);
+                    assumed_property_code_pages = assumed_property_code_pages
+                        .checked_add(usize::from(section.code_page_assumed))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor assumed code-page count overflows")
+                        })?;
                     let set_name = property_set_name(section);
                     if document_properties && section.fmtid == MODEL_INFORMATION_FMTID {
                         for property in &section.properties {
@@ -266,12 +275,12 @@ fn decode_container<'a>(
                             .dash(section_ordinal)
                             .dash(property.id);
                         if document_properties {
-                            metadata.consider(
+                            metadata.try_consider(
                                 &section.fmtid,
                                 &key,
                                 property_name.as_deref(),
                                 property,
-                            );
+                            )?;
                         }
                         let native_id = format!("inventor:property:value#{key}");
                         if is_preview(&section.fmtid, property.id, property_name.as_deref()) {
@@ -286,7 +295,12 @@ fn decode_container<'a>(
                                     media_type,
                                 )?);
                             } else {
-                                dropped_previews += 1;
+                                dropped_previews =
+                                    dropped_previews.checked_add(1).ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "Inventor dropped preview count overflows",
+                                        )
+                                    })?;
                             }
                         }
                         properties.push(PropertyRecord {
@@ -1560,13 +1574,14 @@ fn decode_container<'a>(
             .filter_map(|segment| segment.record_table())
             .flat_map(|table| table.records.iter().chain(&table.unread))
             .filter(|record| record.selector_assumed)
-            .fold((0_usize, 0_usize), |(past, unpaged), record| {
+            .try_fold((0_usize, 0_usize), |(past, unpaged), record| {
                 if crate::records::paged_index(record.selector).is_some() {
-                    (past + 1, unpaged)
+                    past.checked_add(1).map(|past| (past, unpaged))
                 } else {
-                    (past, unpaged + 1)
+                    unpaged.checked_add(1).map(|unpaged| (past, unpaged))
                 }
-            });
+            })
+            .ok_or_else(|| CodecError::malformed("Inventor assumed selector count overflows"))?;
         losses.extend(InventorLossCode::RseRecordSelectorAssumed.counted(unpaged, |unpaged| format!(
                 "Read the type of {unpaged} RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."
             )));
@@ -1587,10 +1602,16 @@ fn decode_container<'a>(
                 continue;
             }
             let records = match segment.record_table() {
-                Some(table) => format!(
-                    "{} stored record(s)",
-                    table.records.len() + table.unread.len()
-                ),
+                Some(table) => {
+                    let total = table
+                        .records
+                        .len()
+                        .checked_add(table.unread.len())
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor PmDc record count overflows")
+                        })?;
+                    format!("{total} stored record(s)")
+                }
                 None => "unframed records".to_owned(),
             };
             losses.push(InventorLossCode::RsePmDcVersionUnread.note(format!(
@@ -1823,17 +1844,18 @@ fn decode_container<'a>(
         let (full_shells, native_face_shells) = projected_operations
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
-            .fold((0_usize, 0_usize), |(full, native), operation| {
+            .try_fold((0_usize, 0_usize), |(full, native), operation| {
                 if operation
                     .all_faces()
                     .into_iter()
                     .any(crate::feature::face_selection::has_native_face)
                 {
-                    (full, native + 1)
+                    native.checked_add(1).map(|native| (full, native))
                 } else {
-                    (full + 1, native)
+                    full.checked_add(1).map(|full| (full, native))
                 }
-            });
+            })
+            .ok_or_else(|| CodecError::malformed("Inventor shell count overflows"))?;
         losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(full_shells, |count| format!(
                 "Transferred {count} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
             )));
@@ -1891,10 +1913,10 @@ fn decode_container<'a>(
             unresolved.sketch_rounded_lines,
         ));
         losses.extend(InventorLossCode::AssemblySketchFaceNative.counted(unresolved.assembly_face_sketches, |count| format!(
-                "Retained {} Inventor assembly sketch record(s) with {} sketch entity record(s) and {} sketch constraint record(s) as native records: a face-placement record names each sketch's transform, so the sketch sits on a face of a body, and the join from that face to a transferred occurrence is not established.",
-                count,
-                unresolved.assembly_face_entities,
-                unresolved.assembly_face_constraints
+                "{count} Inventor assembly sketch(es) sit on a face of a component. Each is stated at its own stored frame, which was not checked against the face. The face and its component are not stated: the face-placement record stays native."
+            )));
+        losses.extend(InventorLossCode::AssemblySketchFaceUnresolved.counted(unresolved.assembly_face_unresolved, |count| format!(
+                "{count} Inventor face-placement record(s) name no transform of a sketch record of their segment. Each stays native, and the sketch that it places is not known."
             )));
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
@@ -1919,7 +1941,12 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::spline::point_relation_loss(
             unresolved.native_spline_points,
         ));
-        let kept = property_set_issues.len() - malformed_property_set_count;
+        let kept = property_set_issues
+            .len()
+            .checked_sub(malformed_property_set_count)
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor malformed property-set count exceeds issues")
+            })?;
         losses.extend(
             InventorLossCode::PropertySetStreamMalformed.counted(kept, |kept| {
                 format!("{kept} OLE property-set stream(s) are malformed.")
@@ -2019,7 +2046,11 @@ fn decode_container<'a>(
                 )),
             );
         }
-        let kept = ufrx_issue_count - ufrx_issue_records.len();
+        let kept = ufrx_issue_count
+            .checked_sub(ufrx_issue_records.len())
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor UFRx rejected record count exceeds issues")
+            })?;
         losses.extend(InventorLossCode::UfrxTableMalformed.counted(kept, |kept| {
             format!("Skipped {kept} invalid UFRxDoc native record(s).")
         }));
@@ -2039,7 +2070,12 @@ fn decode_container<'a>(
         let occurrence_table =
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
-            let component_references = external_references.len() + database_references.len();
+            let component_references = external_references
+                .len()
+                .checked_add(database_references.len())
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor component reference count overflows")
+                })?;
             losses.extend(InventorLossCode::AssemblyComponentExternal.counted(
                 component_references,
                 |component_references| {
@@ -2388,10 +2424,16 @@ fn decode_container<'a>(
         ),
         (
             crate::coverage::KERNEL_UNKNOWN_SURFACE_FACES,
-            kernel_stats.unknown_surface_faces()
-                + changed_solid_stats
-                    .as_ref()
-                    .map_or(0, cadmpeg_asm::brep::stats::Stats::unknown_surface_faces),
+            kernel_stats
+                .unknown_surface_faces()
+                .checked_add(
+                    changed_solid_stats
+                        .as_ref()
+                        .map_or(0, cadmpeg_asm::brep::stats::Stats::unknown_surface_faces),
+                )
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor unknown surface face count overflows")
+                })?,
         ),
     ];
     let sheet_metal_coverage = [
@@ -2538,7 +2580,9 @@ fn decode_container<'a>(
     )?;
     coverage.record(
         crate::coverage::KERNEL_UNKNOWN_RECORDS,
-        kernel_unknown_record_count + state_unknown_record_count,
+        kernel_unknown_record_count
+            .checked_add(state_unknown_record_count)
+            .ok_or_else(|| CodecError::malformed("Inventor unknown record count overflows"))?,
     );
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -2722,11 +2766,11 @@ struct UnresolvedDesign {
     sketch_carrier_conflicts: usize,
     sketch_degenerate_lines: usize,
     sketch_rounded_lines: usize,
-    /// Assembly sketches a face-placement record names, with their entities
-    /// and constraints; they stay native (AS-05).
+    /// Assembly sketches a face-placement record names. The face stays native
+    /// (AS-05).
     assembly_face_sketches: usize,
-    assembly_face_entities: usize,
-    assembly_face_constraints: usize,
+    /// Face-placement records that name no transform of a sketch record.
+    assembly_face_unresolved: usize,
     paired_associations: usize,
     native_spline_points: usize,
     stated_sketch_records: std::collections::HashSet<String>,
@@ -2795,8 +2839,9 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
+    let face_placed =
+        crate::sketch::face_placed(&sketches.reads, sketch, &designs.assembly.face_placements);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
@@ -2854,9 +2899,8 @@ fn project_design(
             sketch_carrier_conflicts: sketches.native_carrier_conflicts,
             sketch_degenerate_lines: sketches.native_degenerate_lines,
             sketch_rounded_lines: sketches.native_rounded_lines,
-            assembly_face_sketches: sketches.assembly_face_sketches,
-            assembly_face_entities: sketches.assembly_face_entities,
-            assembly_face_constraints: sketches.assembly_face_constraints,
+            assembly_face_sketches: face_placed.sketches,
+            assembly_face_unresolved: face_placed.unresolved,
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
             stated_sketch_records: std::mem::take(&mut sketches.stated_records),
@@ -2897,8 +2941,11 @@ fn project_root_product(
     entity_count: usize,
     admitted_entities: &mut u64,
 ) -> Result<ProductDefinition, CodecError> {
+    let next_entities = cadmpeg_core::decode::u64_from_index(entity_count)
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Inventor entity count overflows"))?;
     ctx.admit_entities(
-        cadmpeg_core::decode::u64_from_index(entity_count + 1),
+        next_entities,
         admitted_entities,
         "admit Inventor root product",
     )?;
@@ -2938,12 +2985,18 @@ fn project_document_properties(
         )?);
         AttributeTarget::ProductDefinition(root_product_id())
     } else {
-        metadata.unmapped += usize::from(metadata.category.is_some());
+        metadata.unmapped = metadata
+            .unmapped
+            .checked_add(usize::from(metadata.category.is_some()))
+            .ok_or_else(|| CodecError::malformed("Inventor unmapped property count overflows"))?;
         AttributeTarget::Document
     };
     let named = std::mem::take(&mut metadata.named);
+    let total_entities = cadmpeg_core::decode::u64_from_index(ir.entity_count())
+        .checked_add(cadmpeg_core::decode::u64_from_index(named.len()))
+        .ok_or_else(|| CodecError::malformed("Inventor entity count overflows"))?;
     ctx.admit_entities(
-        cadmpeg_core::decode::u64_from_index(ir.entity_count() + named.len()),
+        total_entities,
         admitted_entities,
         "admit Inventor document properties",
     )?;
@@ -3238,8 +3291,11 @@ fn project_preview_asset(
     bytes: &[u8],
     media_type: &str,
 ) -> Result<Asset, CodecError> {
+    let next_admitted = admitted_entities
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("Inventor admitted entity count overflows"))?;
     ctx.admit_entities(
-        *admitted_entities + 1,
+        next_admitted,
         admitted_entities,
         "admit Inventor preview asset entity",
     )?;
@@ -3538,11 +3594,20 @@ fn project_ufrx_state(
                 external_references: references,
                 embedded_references: embedded,
                 occurrences,
-                unread_occurrence_count: document.occurrence_stop.as_ref().and_then(|stop| {
-                    std::num::NonZeroU64::new(cadmpeg_core::decode::u64_from_index(
-                        stop.count - stop.index,
-                    ))
-                }),
+                unread_occurrence_count: document
+                    .occurrence_stop
+                    .as_ref()
+                    .map(|stop| {
+                        stop.count.checked_sub(stop.index).ok_or_else(|| {
+                            CodecError::malformed(
+                                "Inventor UFRx occurrence stop index exceeds count",
+                            )
+                        })
+                    })
+                    .transpose()?
+                    .and_then(|remaining| {
+                        std::num::NonZeroU64::new(cadmpeg_core::decode::u64_from_index(remaining))
+                    }),
                 tail_len: cadmpeg_core::decode::u64_from_index(
                     document.unparsed_tail.window().len(),
                 ),
@@ -3980,6 +4045,7 @@ struct NamedProperty {
 }
 
 impl MetadataProjection {
+    #[cfg(test)]
     fn consider(
         &mut self,
         fmtid: &[u8; 16],
@@ -3987,11 +4053,22 @@ impl MetadataProjection {
         name: Option<&str>,
         property: &Property<'_>,
     ) {
+        self.try_consider(fmtid, key, name, property)
+            .expect("test metadata projection count does not overflow");
+    }
+
+    fn try_consider(
+        &mut self,
+        fmtid: &[u8; 16],
+        key: &IdentityKey,
+        name: Option<&str>,
+        property: &Property<'_>,
+    ) -> Result<(), CodecError> {
         let Some(text) = property.scalar.as_deref().filter(|text| !text.is_empty()) else {
-            return;
+            return Ok(());
         };
         if is_section_parameter(property.id) || is_control_identifier(fmtid, property.id) {
-            return;
+            return Ok(());
         }
         let (slot, conflict) = match (fmtid, property.id) {
             (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 2) => {
@@ -4019,15 +4096,17 @@ impl MetadataProjection {
                 if let Some(target @ None) = extra_slot {
                     *target = Some(text.to_owned());
                 }
-                self.observe_named(key, name, text, property);
-                return;
+                return self.observe_named(key, name, text, property);
             }
         };
         let already_conflicted = (self.conflicts & conflict) != 0;
         if observe_first(slot, already_conflicted, text, str::to_owned) {
             self.conflicts |= conflict;
-            self.unmapped += 1;
+            self.unmapped = self.unmapped.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor unmapped property count overflows")
+            })?;
         }
+        Ok(())
     }
 
     fn observe_named(
@@ -4036,10 +4115,12 @@ impl MetadataProjection {
         name: Option<&str>,
         text: &str,
         property: &Property<'_>,
-    ) {
+    ) -> Result<(), CodecError> {
         let (Some(name), Some(value)) = (name, property.attribute_value()) else {
-            self.unmapped += 1;
-            return;
+            self.unmapped = self.unmapped.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor unmapped property count overflows")
+            })?;
+            return Ok(());
         };
         let kind = std::mem::discriminant(&value);
         if self.stated.insert((name.to_owned(), kind, text.to_owned())) {
@@ -4049,6 +4130,7 @@ impl MetadataProjection {
                 value,
             });
         }
+        Ok(())
     }
 
     fn apply_attributes(&self, attributes: &mut BTreeMap<String, String>) -> Vec<&'static str> {

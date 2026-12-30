@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic dimension records stored in `PMISemanticDataDB`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -640,7 +641,7 @@ pub(crate) fn dimensions(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -672,7 +673,7 @@ pub(crate) fn parse_payload(
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut annotations = Annotations::default();
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, Vec<PmiDimension>>::new();
     let stream = cadmpeg_ir::stream_name!("Contents/PMISemanticDataDB");
     collect_dimensions(
         ctx,
@@ -692,7 +693,7 @@ pub(crate) fn parse_payload(
 
 struct DimensionOutput<'a> {
     records: &'a mut Vec<PmiDimension>,
-    seen: &'a mut HashSet<String>,
+    seen: &'a mut HashMap<String, Vec<PmiDimension>>,
 }
 
 fn collect_dimensions(
@@ -716,11 +717,24 @@ fn collect_dimensions(
     let work = WorkBudget::new(work_limit);
     while let Some((guid, offset)) = candidates.next() {
         let normalized = guid.to_ascii_lowercase();
-        if seen.contains(&normalized) {
-            continue;
-        }
         match extract_dimension(ctx, payload, offset, &normalized, parent, &work) {
-            Ok(Some(record)) => {
+            Ok(Some(mut record)) => {
+                if let Some(existing) = seen.get_mut(&normalized) {
+                    if existing
+                        .iter()
+                        .any(|prior| equivalent_dimensions(prior, &record))
+                    {
+                        continue;
+                    }
+                    record.id = format!("sldprt:pmi:dimension#{normalized}:{offset}");
+                    losses.push(SldprtLossCode::PmiDimensionUnbound.note(format!(
+                        "PMISemanticDataDB map at offset {offset} (guid {normalized}) conflicts \
+                         with an earlier record for the same GUID; both records are kept."
+                    )));
+                    existing.push(record.clone());
+                } else {
+                    seen.insert(normalized, vec![record.clone()]);
+                }
                 crate::annotations::note(
                     annotations,
                     crate::annotations::native_key(&record.id)?,
@@ -752,13 +766,15 @@ fn collect_dimensions(
                 );
             }
             Err(PmiParseError::Capped) => {
-                let skipped = candidates.count() + 1;
+                let skipped = candidates
+                    .count()
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PMI candidate count overflows"))?;
                 losses.push(parse_capped_loss(parent, payload.len(), offset, skipped));
                 return Ok(());
             }
             Err(PmiParseError::Resource(error)) => return Err(error),
         }
-        seen.insert(normalized);
     }
     Ok(())
 }
@@ -925,20 +941,21 @@ fn contains_fixstr_key(window: &[u8], key: &str) -> bool {
     let Ok(key_len) = u8::try_from(key.len()) else {
         return false;
     };
-    let mut encoded = Vec::with_capacity(key.len() + 1);
+    let mut encoded = Vec::with_capacity(32);
     encoded.push(0xa0 | key_len);
     encoded.extend_from_slice(key.as_bytes());
     memchr::memmem::find(window, &encoded).is_some()
 }
 
 fn candidate_maps(payload: &[u8]) -> impl Iterator<Item = (&str, usize)> {
-    let scan = if payload.len() > 36 {
-        &payload[23..payload.len() - 13]
-    } else {
-        &[][..]
-    };
+    let scan = payload
+        .len()
+        .checked_sub(13)
+        .filter(|&end| end > 23)
+        .and_then(|end| payload.get(23..end))
+        .unwrap_or(&[]);
     memchr::memchr_iter(b'-', scan).filter_map(move |rel| {
-        let offset = rel + 36;
+        let offset = rel.checked_add(36)?;
         let marker = *payload.get(offset)?;
         if matches!(
             Marker::from_u8(marker),
@@ -1087,7 +1104,7 @@ fn parse_scalar<'a>(
             Some(SpannedValue {
                 kind: ValueKind::Float(f64::from(f32::from_bits(bits))),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::F64 => {
@@ -1095,51 +1112,51 @@ fn parse_scalar<'a>(
             Some(SpannedValue {
                 kind: ValueKind::Float(f64::from_bits(bits)),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::U8 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u8(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U16 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u16(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U32 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u32(bytes, cursor)?)),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::U64 => {
             let value = take_u64(bytes, cursor)?;
             Some(SpannedValue {
                 kind: i64::try_from(value).map_or(ValueKind::Opaque, ValueKind::Int),
                 start,
-                data_offset: start + 1,
+                data_offset: start.checked_add(1)?,
             })
         }
         Marker::I8 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u8(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I16 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u16(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I32 => Some(SpannedValue {
             kind: ValueKind::Int(i64::from(take_u32(bytes, cursor)?.cast_signed())),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::I64 => Some(SpannedValue {
             kind: ValueKind::Int(take_u64(bytes, cursor)?.cast_signed()),
             start,
-            data_offset: start + 1,
+            data_offset: start.checked_add(1)?,
         }),
         Marker::FixExt1 => {
             let _typeid = take_u8(bytes, cursor)?;
@@ -1202,7 +1219,9 @@ fn parse_map<'a>(
         return Ok(None);
     };
     let mut values = BTreeMap::new();
-    let next_depth = depth + 1;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("PMI MsgPack depth overflows"))?;
     for _ in 0..len {
         let Some(key_value) =
             parse_value(ctx, bytes, cursor, next_depth, parse.with(Shape::Scalar))?
@@ -1249,7 +1268,9 @@ fn parse_array<'a>(
     };
     let items = parse.shape == Shape::Items;
     let mut first = None;
-    let next_depth = depth + 1;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("PMI MsgPack depth overflows"))?;
     for index in 0..len {
         let keep = items && index == 0;
         let shape = if keep { Shape::Item } else { Shape::Skip };
@@ -1308,7 +1329,7 @@ fn skip_bytes(bytes: &[u8], cursor: &mut usize, len: usize) -> Option<()> {
 
 fn take_u8(bytes: &[u8], cursor: &mut usize) -> Option<u8> {
     let value = *bytes.get(*cursor)?;
-    *cursor += 1;
+    *cursor = cursor.checked_add(1)?;
     Some(value)
 }
 

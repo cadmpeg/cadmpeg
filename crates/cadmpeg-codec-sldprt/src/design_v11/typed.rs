@@ -218,6 +218,12 @@ pub(super) fn project<'a>(
         .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
         .and_then(|active| stated.configuration_nodes.get(active))
         .unwrap_or(&stated.nodes);
+    let drawn_by = sketches.records.iter().filter_map(|sketch| {
+        let record = stated.row_relations.sketch_features.get(&sketch.id)?;
+        let feature = timeline.features_by_record.get(record)?;
+        (feature != &sketch.owner).then(|| (sketch.owner.clone(), feature.clone()))
+    });
+    let drawn_by = drawn_by.collect();
     let mut context = swept::Context {
         read,
         compare_keywords: scope.active.is_some(),
@@ -229,6 +235,7 @@ pub(super) fn project<'a>(
         named: RefCell::default(),
         stated_profiles: stated_profiles(active_nodes),
         sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        drawn_by,
         spatial: &sketches.spatial,
         sketch_of: timeline
             .features
@@ -316,6 +323,13 @@ pub(super) fn project<'a>(
         &mut operations,
         &mut rows,
     );
+    let spatial_rows = ops::spatial_rows::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &sketches.spatial,
+        &mut operations,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -400,6 +414,7 @@ pub(super) fn project<'a>(
     }
     let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
     sketches.state_rows(rows);
+    sketches.unnamed_spatial = spatial_rows.apply(&mut sketches.spatial);
     sketches.constraints.extend(sized.added);
     sketches.unstated_dimensions = sized.unstated;
     sketches.unstated_dimensions.extend(unsized_offsets);
@@ -620,10 +635,13 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let spatial_not_applied = sketches.spatial_not_applied.iter();
+    let spatial_not_applied = spatial_not_applied.map(|constraint| constraint.as_str().to_owned());
     let not_applied = sketches
         .not_applied
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(spatial_not_applied)
         .collect::<Vec<_>>();
     let unstated_dimensions = sketches
         .unstated_dimensions
@@ -634,6 +652,12 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .unnamed_references
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
+        .chain(
+            sketches
+                .unnamed_spatial
+                .iter()
+                .map(|row| row.as_str().to_owned()),
+        )
         .collect::<Vec<_>>();
     let past_arcs = sketches
         .past_arcs
@@ -1134,6 +1158,7 @@ mod tests {
     fn a_row_of_no_sketch_is_reported_where_its_sketch_does_not_apply_it() {
         use crate::design_read::relations::{RowRelations, UnownedRow};
         let row = |place: u32, applied| UnownedRow {
+            stated: None,
             id: format!("sldprt:model:sketch-constraint#relation-row:1:{place}"),
             feature: None,
             applied,
