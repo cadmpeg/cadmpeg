@@ -748,8 +748,13 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             SurfaceGeometry::Procedural { .. } => None,
         });
     for (point, unit) in axes {
-        let point = point.get();
-        let direction = *unit.as_raw();
+        let Some((canon_origin, canon_unit)) =
+            parallel::canonical_axis_line(point.get(), unit, EPS_REVOLVE_ANGLE_RAD)
+        else {
+            continue;
+        };
+        let point = canon_origin.get();
+        let direction = *canon_unit.as_raw();
         let Some(distance) = LinearForm::toward_normal_in_plane(
             &frame,
             point,
@@ -762,7 +767,7 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         let line = (Vector3::new(point.x, point.y, point.z), direction);
         if found.as_ref().is_some_and(|axis| {
             parallel::lines(
-                (point, unit),
+                (point, canon_unit),
                 (axis.origin.get(), axis.direction),
                 EPS_REVOLVE_ANGLE_RAD,
             )
@@ -781,8 +786,8 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             return None;
         }
         found = Some(AxisValue {
-            origin: FinitePoint3::new(point)?,
-            direction: unit,
+            origin: canon_origin,
+            direction: canon_unit,
         });
     }
     found

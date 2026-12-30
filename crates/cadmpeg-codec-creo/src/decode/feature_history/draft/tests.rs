@@ -407,3 +407,31 @@ fn hole_extent_choices_stay_with_their_owner_and_require_agreement() {
     scan.features.rows.push(row(7, 0xc4));
     assert_eq!(extent(&scan, 7), HoleExtent::Stored);
 }
+
+#[test]
+fn preceding_features_establish_body_treats_native_and_stored_as_unknown() {
+    use super::super::super::feature_record::FeatureRecord;
+    use super::preceding_features_establish_body;
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    let record = |id, operation| {
+        FeatureRecord::new(
+            FeatureId::mint(format!("creo:design:feature#{id}")).expect("feature id"),
+            operation,
+        )
+    };
+    assert!(!preceding_features_establish_body(&[record(
+        1,
+        Operation::DatumPlane(None)
+    )]));
+    assert!(preceding_features_establish_body(&[record(
+        2,
+        Operation::Native {
+            kind: "unknown".to_owned()
+        }
+    )]));
+    assert!(preceding_features_establish_body(&[record(
+        3,
+        Operation::StoredGeometry
+    )]));
+}

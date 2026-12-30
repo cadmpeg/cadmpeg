@@ -14,11 +14,14 @@ mod freedom;
 mod loss;
 mod mass;
 mod mates;
+pub mod model_file;
 mod parts;
+pub mod robot;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -76,6 +79,15 @@ impl std::fmt::Display for MechanismError {
 
 impl std::error::Error for MechanismError {}
 
+impl From<MechanismError> for CodecError {
+    fn from(error: MechanismError) -> Self {
+        match error {
+            MechanismError::Measure(MeasureError::Codec(error)) => error,
+            error => Self::malformed(error),
+        }
+    }
+}
+
 /// Adds the physical records that a simulation of `ir` needs, and reports what
 /// they assume. `density` is that of a body that states none.
 ///
@@ -97,12 +109,25 @@ pub fn complete(
             repeated.collect::<Vec<_>>().join(", ")
         )));
     }
-    if !assembly.meshed.is_empty() {
-        let meshed = assembly.meshed.iter().map(ProductDefinitionId::as_str);
+    let colliders = ir.model.colliders.iter();
+    let mut colliding: BTreeSet<&str> = colliders
+        .map(|collider| name(&collider.target.entity))
+        .collect();
+    let placed = ir.model.occurrences.iter();
+    let placed = placed.filter(|placed| colliding.contains(placed.id.as_str()));
+    let placed: Vec<_> = placed.map(|placed| placed.prototype.as_str()).collect();
+    colliding.extend(placed);
+    let bare: Vec<&str> = assembly
+        .meshed
+        .iter()
+        .map(ProductDefinitionId::as_str)
+        .filter(|definition| !colliding.contains(definition))
+        .collect();
+    if !bare.is_empty() {
         losses.push(MechanismLossCode::MeshWithoutBody.note(format!(
             "the meshes of {} definition(s) are no bodies and take no collider: {}",
-            assembly.meshed.len(),
-            meshed.collect::<Vec<_>>().join(", ")
+            bare.len(),
+            bare.join(", ")
         )));
     }
     let mates::Solved {
@@ -375,33 +400,7 @@ fn add_joints(
             bent.extend(pair.filter_map(|part| part.chain.last().cloned()));
             continue;
         };
-        let connector = |part: Option<&Part>, frame| {
-            let path = part.map(|part| part.chain.iter().cloned().collect());
-            JointConnector::on_component(path, Anchor::Current, frame)
-        };
-        let joint = Joint {
-            alignment: Some(Alignment::Aligned),
-            ..Joint::new(
-                [
-                    connector(first, frame),
-                    connector(Some(second), Transform::identity()),
-                ],
-                JointKind::Motion {
-                    motion: JointMotion::Rigid,
-                    axes: None,
-                    offset: JointOffset::new(),
-                    limits: Vec::new(),
-                    drives: Vec::new(),
-                },
-            )
-        };
-        joints.push(Feature {
-            suppressed: Some(Dimension::Literal(false)),
-            ..Feature::new(
-                joint_id(pair),
-                FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
-            )
-        });
+        joints.push(rigid_joint(first, second, frame));
     }
     add_scope_group(ir, joints);
     if !bent.is_empty() {
@@ -411,6 +410,68 @@ fn add_joints(
             bent.join(", ")
         )));
     }
+}
+
+/// A rigid joint that holds `second` at `frame` in `first`, or in the document.
+fn rigid_joint(first: Option<&Part>, second: &Part, frame: Transform) -> Feature {
+    let connector = |part: Option<&Part>, frame| {
+        let path = part.map(|part| part.chain.iter().cloned().collect());
+        JointConnector::on_component(path, Anchor::Current, frame)
+    };
+    let joint = Joint {
+        alignment: Some(Alignment::Aligned),
+        ..Joint::new(
+            [
+                connector(first, frame),
+                connector(Some(second), Transform::identity()),
+            ],
+            JointKind::Motion {
+                motion: JointMotion::Rigid,
+                axes: None,
+                offset: JointOffset::new(),
+                limits: Vec::new(),
+                drives: Vec::new(),
+            },
+        )
+    };
+    Feature {
+        suppressed: Some(Dimension::Literal(false)),
+        ..Feature::new(
+            joint_id([first, Some(second)]),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+        )
+    }
+}
+
+/// The parts of `assembly` that stay in place: the source holds them there, or
+/// forces do not move them.
+fn still(ir: &CadIr, assembly: &Assembly) -> BTreeSet<usize> {
+    let bodies = ir.model.rigid_bodies.iter();
+    let unmoved = bodies.filter(|body| body.kinematic || !body.enabled);
+    let unmoved: BTreeSet<_> = unmoved.map(|body| name(&body.target.entity)).collect();
+    let parts = assembly.parts.iter().enumerate();
+    let unmoved = parts.filter(|(_, part)| {
+        let target = part.target.as_ref();
+        target.is_some_and(|target| unmoved.contains(name(target)))
+    });
+    let mut still = assembly.grounded.clone();
+    still.extend(unmoved.map(|(index, _)| index));
+    still
+}
+
+/// Holds each part that forces do not move to the world, so that the joints
+/// on it start there.
+fn hold_still(ir: &mut CadIr, assembly: &Assembly, still: &BTreeSet<usize>) {
+    let stated: BTreeSet<_> = ir.design.features.iter().map(|held| &held.id).collect();
+    let joints = still.iter().filter_map(|&index| {
+        let part = &assembly.parts[index];
+        let component = matches!(part.target, Some(PhysicsTarget::Occurrence { .. }));
+        let frame = between(None, part).filter(|_| component)?;
+        let joint = rigid_joint(None, part, frame);
+        (!stated.contains(&joint.id)).then_some(joint)
+    });
+    let joints = joints.collect();
+    add_scope_group(ir, joints);
 }
 
 /// The parts by the components that move with them.
@@ -473,7 +534,7 @@ fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let apart = apart(ir, &trees);
     if !apart.is_empty() {
         losses.push(MechanismLossCode::JointOutsideTree.note(format!(
-            "{} joint(s) state a motion of their first component alone, which no tree of joints holds: {}",
+            "{} joint(s) state a motion of their first component alone, which no articulation takes: {}",
             apart.len(),
             apart.join(", ")
         )));

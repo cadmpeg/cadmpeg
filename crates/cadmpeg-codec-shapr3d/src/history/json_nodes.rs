@@ -205,39 +205,39 @@ impl LitReader<'_> {
 /// RFC 4648 base64 decoder that ignores ASCII line-wrapping whitespace.
 pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if !bytes.len().is_multiple_of(4) {
-        return Err("base64 length is not a multiple of 4".to_owned());
+    if bytes.is_empty() {
+        return Ok(Vec::new());
     }
+    let mut check = cadmpeg_ir::part21::lex::Base64Check::default();
+    for &byte in &bytes {
+        check.push(byte).map_err(|error| match error {
+            cadmpeg_ir::part21::lex::Base64Error::InvalidPadding => {
+                "invalid base64 padding".to_owned()
+            }
+            _ => format!("invalid base64 byte 0x{byte:02x}"),
+        })?;
+    }
+    check
+        .finish()
+        .map_err(|_| "base64 length is not a multiple of 4".to_owned())?;
     let cap = (bytes.len() / 4)
         .checked_mul(3)
         .ok_or_else(|| "base64 output length overflow".to_owned())?;
     let mut out = Vec::with_capacity(cap);
-    let mut chunks = bytes.chunks_exact(4).peekable();
-    while let Some(chunk) = chunks.next() {
-        let is_last = chunks.peek().is_none();
+    for chunk in bytes.chunks_exact(4) {
         let [a_byte, b_byte, c_byte, d_byte] = *chunk else {
             return Err("base64 length is not a multiple of 4".to_owned());
         };
         let s0 = b64_val(a_byte)?;
         let s1 = b64_val(b_byte)?;
-        if c_byte == b'=' {
-            if d_byte != b'=' || !is_last {
-                return Err("invalid base64 padding".to_owned());
-            }
-            out.push((s0 << 2) | (s1 >> 4));
-        } else if d_byte == b'=' {
-            if !is_last {
-                return Err("invalid base64 padding".to_owned());
-            }
+        out.push((s0 << 2) | (s1 >> 4));
+        if c_byte != b'=' {
             let s2 = b64_val(c_byte)?;
-            out.push((s0 << 2) | (s1 >> 4));
             out.push((s1 << 4) | (s2 >> 2));
-        } else {
-            let s2 = b64_val(c_byte)?;
-            let s3 = b64_val(d_byte)?;
-            out.push((s0 << 2) | (s1 >> 4));
-            out.push((s1 << 4) | (s2 >> 2));
-            out.push((s2 << 6) | s3);
+            if d_byte != b'=' {
+                let s3 = b64_val(d_byte)?;
+                out.push((s2 << 6) | s3);
+            }
         }
     }
     Ok(out)

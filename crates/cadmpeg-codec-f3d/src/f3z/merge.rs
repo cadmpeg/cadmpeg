@@ -2073,14 +2073,15 @@ pub(super) fn rescope_losses(
     losses: &mut [LossNote],
     stream_map: impl Fn(&str) -> Option<String>,
     message_map: impl Fn(&str) -> Option<String>,
-    give_up_map: impl Fn(&str) -> String,
+    id_map: impl Fn(&str) -> String,
 ) -> Result<(), CodecError> {
     for loss in losses {
         cadmpeg_ir::unknown::part::rescope_stream(loss, &stream_map)?;
         if let Some(message) = message_map(&loss.message) {
             loss.message = message;
         }
-        cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(give_up_map(id)))?;
+        cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(id_map(id)))?;
+        loss.map_subjects(&id_map);
     }
     Ok(())
 }

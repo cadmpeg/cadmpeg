@@ -148,7 +148,7 @@ pub(crate) fn operands<'a>(
         .part_operation()
         .filter(|_| {
             operation.identity.type_id.as_str()
-                == type_id_string(crate::feature::PART_OPERATION_TYPE)
+                == type_id_string(crate::pmdc::class_offsets::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
     let op = match BodyBoolean::from_code(code) {
@@ -193,7 +193,9 @@ pub(crate) fn operands<'a>(
     }
     if slots[7].index() != 0 {
         let p = property(slots[7]).ok_or(NativeReason::Dimension)?;
-        if p.identity.type_id.as_str() != type_id_string(crate::feature::FEATURE_DIMENSIONS_TYPE) {
+        if p.identity.type_id.as_str()
+            != type_id_string(crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE)
+        {
             return Err(NativeReason::Dimension);
         }
         let PmDcFeaturePropertyKind::References {
@@ -216,7 +218,9 @@ pub(crate) fn operands<'a>(
         }
     }
     let boundary = property(slots[0]).ok_or(NativeReason::SectionSelection)?;
-    if boundary.identity.type_id.as_str() != type_id_string(crate::feature::BOUNDARY_PATCH_TYPE) {
+    if boundary.identity.type_id.as_str()
+        != type_id_string(crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE)
+    {
         return Err(NativeReason::SectionSelection);
     }
     let items = boundary
@@ -234,7 +238,7 @@ pub(crate) fn operands<'a>(
 
 fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     if ![
-        crate::feature::PROFILE_SELECTION_TYPE,
+        crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE,
         crate::feature::PLATE_PROFILE_SELECTION_TYPE,
     ]
     .into_iter()

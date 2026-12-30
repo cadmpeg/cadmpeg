@@ -245,7 +245,8 @@ fn withdraw_takes_back_the_notes_of_one_kind_and_one_subject() {
     withdraw(&mut losses, &LossTaxonomy::GeometryNotTransferred.into(), 1);
     assert_eq!(losses.len(), 3);
     assert_eq!(losses[0], missing(12));
-    assert!(json::to_value(&losses[0]).unwrap().get("subject").is_none());
+    let written = json::to_value(&losses[0]).unwrap();
+    assert!(written.get("subjects").is_none());
 }
 
 #[test]
@@ -282,4 +283,27 @@ fn withdraw_all_takes_back_what_withdraw_takes_back_for_each_subject() {
     let mut left = losses.clone();
     withdraw_all(&mut left, &code, &named(&["1", "3"]));
     assert_eq!(left, [&losses[1], &losses[4], &losses[5]].map(Clone::clone));
+}
+
+#[test]
+fn a_note_about_two_things_is_withdrawn_for_either() {
+    let code: LossKind = LossTaxonomy::GeometryNotTransferred.into();
+    let losses = vec![LossNote::new(code.clone(), "a curve is missing")
+        .about(1)
+        .about(2)];
+    assert!(losses[0].is_about(1) && losses[0].is_about(2) && !losses[0].is_about(12));
+    for settled in [1, 2] {
+        let mut left = losses.clone();
+        withdraw(&mut left, &code, settled);
+        assert_eq!(left, []);
+    }
+}
+
+#[test]
+fn the_wire_form_of_a_note_leaves_out_its_tally() {
+    let mut note = LossNote::new(LossTaxonomy::GeometryNotTransferred, "3 curves are missing");
+    let written = json::to_value(&note).unwrap();
+    note = note.with_tally(3);
+    assert_eq!(note.tally(), Some(3));
+    assert_eq!(json::to_value(&note).unwrap(), written);
 }

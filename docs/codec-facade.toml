@@ -375,6 +375,18 @@ fuzz_reason = "the codec target calls CkdCodec directly"
 
 
 [[crate]]
+id = "mjcf"
+names = ["MjcfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls MjcfCodec directly"
+
+[[crate]]
+id = "urdf"
+names = ["UrdfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls UrdfCodec directly"
+
+[[crate]]
 id = "kompas"
 names = ["KompasCodec"]
 fuzz = "absent"

@@ -14,7 +14,8 @@ use crate::feature::{
     FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
     FEATURE_TYPE, ORIGIN_FOLDER_TYPE, USER_COORDINATE_SYSTEM_TYPE,
 };
-use crate::label::{ClassId, PmDcFeatureLabel, FEATURE_LABEL_TYPE};
+use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
 use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
 const EXTRUSION: ClassId = crate::feature::EXTRUSION_CLASS_ID;

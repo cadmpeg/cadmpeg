@@ -2967,7 +2967,7 @@ pub(crate) fn curve_tag(
     annotation: &dyn super::identity::XtAnnotationProfile,
     geometry: &SolvedCurveGeometry,
 ) -> &'static str {
-    match geometry {
+    match geometry.unplaced() {
         SolvedCurveGeometry::Line(_) => annotation.label(XtAnnotationSite::Line),
         SolvedCurveGeometry::Circle(_) => annotation.label(XtAnnotationSite::Circle),
         SolvedCurveGeometry::Ellipse(_) => annotation.label(XtAnnotationSite::Ellipse),
@@ -2977,8 +2977,9 @@ pub(crate) fn curve_tag(
         SolvedCurveGeometry::Nurbs(_) => annotation.label(XtAnnotationSite::NurbsCurve),
         SolvedCurveGeometry::Composite { .. } => annotation.label(XtAnnotationSite::CompositeCurve),
         SolvedCurveGeometry::Polyline(_) => annotation.label(XtAnnotationSite::Polyline),
-        SolvedCurveGeometry::Transformed(placed) => curve_tag(annotation, placed.basis()),
-        SolvedCurveGeometry::Unknown { .. } => annotation.label(XtAnnotationSite::UnknownCurve),
+        SolvedCurveGeometry::Transformed(_) | SolvedCurveGeometry::Unknown { .. } => {
+            annotation.label(XtAnnotationSite::UnknownCurve)
+        }
     }
 }
 

@@ -48,7 +48,7 @@ fn docstruct_json_refuses_recursion_limit() {
         let ctx = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], arena, &policy)
             .unwrap()
             .0;
-        let error = super::docstruct(&ctx, scan).unwrap_err();
+        let error = super::document_type(&ctx, scan).unwrap_err();
         assert!(
             matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.operation == "parse F3D properties JSON")

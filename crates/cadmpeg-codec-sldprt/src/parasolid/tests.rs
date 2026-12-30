@@ -658,3 +658,40 @@ fn multi_frame_chained_wrapped_stream_is_deterministic_serial_vs_parallel() {
     assert_eq!(par_unread, serial_unread);
     assert_eq!(par_usage, serial_usage);
 }
+
+#[test]
+fn a_truncated_single_wrapped_stream_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
+    let member = zlib_member(&stream);
+    let mut payload = wrapped_frame(&stream, &member);
+    payload.truncate(payload.len() - 4);
+
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
+}
+
+#[test]
+fn single_wrapped_stream_with_truncated_header_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut payload = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    payload.extend_from_slice(&[0x04, 0x00, 0x00]);
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
+}
+
+#[test]
+fn chained_wrapped_stream_past_payload_end_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut payload = 100_u32.to_le_bytes().to_vec();
+    payload.extend_from_slice(&crate::parasolid::WRAPPED_PAYLOAD_MAGIC);
+    payload.extend_from_slice(&[0x01; 16]);
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
+}

@@ -33,10 +33,9 @@ impl Assets {
         Self {
             material: ctx.values.guid("physical-material"),
             appearance: ctx.values.guid("appearance"),
-            package: format!(
-                "ProteinAsset.{}.protein",
-                ctx.values.lower_guid("protein-package")
-            ),
+            package: ctx
+                .values
+                .guid_basename("ProteinAsset", "protein-package", "protein"),
         }
     }
 }
@@ -213,7 +212,7 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
     let zero = [0.0; 3];
     ctx.templated(
         out,
-        25,
+        super::sketches::ORIGIN_POINT,
         &layout::base_feature_origin_point::TEMPLATE,
         &layout::base_feature_origin_point::UNSTATED,
         &[
@@ -237,7 +236,7 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
         ("Y", [0.0, 1.0, 0.0]),
         ("Z", [0.0, 0.0, 1.0]),
     ];
-    for (index, (name, direction)) in (26..).zip(&axes) {
+    for (index, (name, direction)) in (super::sketches::ORIGIN_AXES..).zip(&axes) {
         ctx.templated(
             out,
             index,
@@ -264,7 +263,9 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
             ],
         )?;
     }
-    for (index, plane) in (29..).zip([OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz]) {
+    for (index, plane) in
+        (super::sketches::ORIGIN_PLANES..).zip([OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz])
+    {
         let [origin, u, v] = plane.entity_frame();
         ctx.templated(
             out,

@@ -12,9 +12,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::base_feature::{
-    timestamp_table, Dependency, COMPONENT_EDGE, DURATION, EDGE, EPOCH, SKETCH_EDGE,
-};
+use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::frames::DesignRecords;
 use super::super::revolve::RevolvePlan;
 use super::super::sketch::CurveGeometry;
@@ -22,8 +20,8 @@ use super::super::types;
 use super::owned::Owned;
 use super::sketches::{item_companion, matrix, point_identity, NULL_GUID};
 use super::swept::{
-    allocator, GroupRecords, Place, ResultRecords, ScopeRecords, SelectionRecords, StartRecords,
-    Swept, AXIS_ROLE, PROFILE_ROLE,
+    allocate_stamped, allocator, profile_has_arc, GroupRecords, Place, ResultRecords, ScopeRecords,
+    SelectionRecords, StartRecords, Swept, SweptTopology, AXIS_ROLE, PROFILE_ROLE,
 };
 use super::Context;
 use crate::writer::generate::presentation::TypeRow;
@@ -76,18 +74,17 @@ impl RevolveRecords {
         let records = {
             let mut take = allocator(&mut next, rows);
             let scope = take(types::REVOLVE_SCOPE)?;
-            let profile_group = group(&mut take)?;
-            let [selection, selection_stamps, selection_companion, regions] = [
-                take(types::PROFILE_SELECTION)?,
-                take(types::RECORD_TIMESTAMPS)?,
-                take(types::ITEM_TAIL_COMPANION)?,
-                take(types::PROFILE_REGIONS)?,
-            ];
-            let axis_group = group(&mut take)?;
+            let profile_group = allocate_stamped(&mut take, types::OPERAND_GROUP)?;
+            let (selection, selection_stamps, selection_companion) =
+                allocate_stamped(&mut take, types::PROFILE_SELECTION)?;
+            let regions = take(types::PROFILE_REGIONS)?;
+            let axis_group = allocate_stamped(&mut take, types::OPERAND_GROUP)?;
+            let (axis_record, axis_stamps, axis_companion) =
+                allocate_stamped(&mut take, types::DIRECT_SELECTION)?;
             let axis = AxisRecords {
-                record: take(types::DIRECT_SELECTION)?,
-                stamps: take(types::RECORD_TIMESTAMPS)?,
-                companion: take(types::ITEM_TAIL_COMPANION)?,
+                record: axis_record,
+                stamps: axis_stamps,
+                companion: axis_companion,
                 identity: take(types::AXIS_CURVE_IDENTITY)?,
             };
             let angle = [
@@ -95,16 +92,13 @@ impl RevolveRecords {
                 take(types::PARAMETER)?,
                 take(types::RECORD_TIMESTAMPS)?,
             ];
-            let [start, start_stamps, start_companion] = [
-                take(types::REVOLVE_START)?,
-                take(types::RECORD_TIMESTAMPS)?,
-                take(types::ITEM_TAIL_COMPANION)?,
-            ];
-            let [scope_stamps, scope_companion, tracked] = [
+            let (start, start_stamps, start_companion) =
+                allocate_stamped(&mut take, types::REVOLVE_START)?;
+            let (scope_stamps, scope_companion, tracked) = (
                 take(types::RECORD_TIMESTAMPS)?,
                 take(types::ITEM_TAIL_COMPANION)?,
                 take(types::TRACKED_RESULTS)?,
-            ];
+            );
             let results = ResultRecords::allocate(&mut take, plan.entries().count())?;
             let [profile_wrapper, axis_wrapper, start_identity, selection_identity] = [
                 take(types::PLACEMENT_TRACKING_FLAG)?,
@@ -176,77 +170,18 @@ impl RevolveRecords {
         ordered
     }
 
-    pub(super) fn owners(&self) -> Vec<u32> {
-        let mut owners = self.ordered().to_vec();
-        owners.push(self.scope.record);
-        owners
+    pub(super) fn topology(&self) -> SweptTopology {
+        SweptTopology {
+            scope: self.scope.record,
+            start: self.start.record,
+            selections: vec![
+                (self.profile_group.record, self.selection.record),
+                (self.axis_group.record, self.axis.record),
+            ],
+            param_owners: vec![self.angle[0]],
+            param_ids: vec![self.angle[1]],
+        }
     }
-
-    /// The members the `B65B5682` record lists for the `Revolve`: each
-    /// selection before its group, the angle owner, the start record and the
-    /// scope.
-    pub(super) fn context_members(&self) -> Vec<u32> {
-        vec![
-            self.selection.record,
-            self.profile_group.record,
-            self.axis.record,
-            self.axis_group.record,
-            self.angle[0],
-            self.start.record,
-            self.scope.record,
-        ]
-    }
-
-    pub(super) fn parameters(&self) -> Vec<u32> {
-        vec![self.angle[1]]
-    }
-
-    pub(super) fn dependencies(
-        &self,
-        component: u32,
-        profile: u32,
-    ) -> (Vec<Dependency>, Vec<Dependency>) {
-        let (scope, profile_group, selection, axis_group, axis, angle, start) = (
-            self.scope.record,
-            self.profile_group.record,
-            self.selection.record,
-            self.axis_group.record,
-            self.axis.record,
-            self.angle[0],
-            self.start.record,
-        );
-        let inputs = vec![
-            (scope, vec![(component, COMPONENT_EDGE), (start, EDGE)]),
-            (profile_group, vec![(selection, EDGE)]),
-            (selection, vec![(profile, SKETCH_EDGE)]),
-            (axis_group, vec![(axis, EDGE)]),
-            (axis, vec![(profile, SKETCH_EDGE)]),
-            (
-                start,
-                vec![(profile_group, EDGE), (axis_group, EDGE), (angle, EDGE)],
-            ),
-        ];
-        let dependents = vec![
-            (profile, vec![(selection, SKETCH_EDGE), (axis, SKETCH_EDGE)]),
-            (profile_group, vec![(start, EDGE)]),
-            (axis_group, vec![(start, EDGE)]),
-            (start, vec![(scope, EDGE)]),
-            (selection, vec![(profile_group, EDGE)]),
-            (axis, vec![(axis_group, EDGE)]),
-            (angle, vec![(start, EDGE)]),
-        ];
-        (inputs, dependents)
-    }
-}
-
-fn group(
-    take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
-) -> Result<(u32, u32, u32), CodecError> {
-    Ok((
-        take(types::OPERAND_GROUP)?,
-        take(types::RECORD_TIMESTAMPS)?,
-        take(types::ITEM_TAIL_COMPANION)?,
-    ))
 }
 
 pub(super) fn write(
@@ -531,14 +466,7 @@ pub(super) fn losses(
     if plan.open_curve {
         entries.push(super::swept::open_curve_entry(records.selection.regions));
     }
-    let arcs = plan.profile.iter().any(|profile_loop| {
-        profile_loop.entries.iter().any(|entry| {
-            ctx.sketches
-                .get(plan.sketch)
-                .and_then(|sketch| sketch.curves.get(entry.curve))
-                .is_some_and(|curve| matches!(curve.geometry, CurveGeometry::Arc { .. }))
-        })
-    });
+    let arcs = profile_has_arc(ctx, plan.sketch, &plan.profile);
     if arcs || plan.profile.len() > 1 {
         entries.push(format!(
             "record {} and the side tokens of its loops with arcs or holes (the walk of a loop of lines and the hole order of an Extrude, f3d-open-items.md DR-883 and DR-1040)",
