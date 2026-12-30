@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, scope_history, History, Kind, Part, Tail};
+use super::{before, unique_or_scope_history, History, Kind, Part, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
@@ -356,8 +356,7 @@ fn place(
             "the scope tail that stores state {state} flags it as rolled back or as holding no current result"
         ));
     }
-    let storing = (0..histories.len()).filter(|at| histories[*at].states.contains_key(&state));
-    let history = scope_history(histories, &owned.tail, storing).ok_or_else(|| {
+    let history = unique_or_scope_history(histories, &owned.tail, state).map_err(|_| {
         format!("the history that stores state {state} of a scope that it owns is not known")
     })?;
     let states = &histories[history].states;

@@ -456,9 +456,7 @@ impl<'a> F3zSession<'a> {
         {
             return *bytes;
         }
-        size_bytes
-            .and_then(|size| size.checked_mul(8))
-            .unwrap_or(fallback)
+        archive::estimate_working_bytes(size_bytes, fallback)
     }
 
     fn reachable_members(&self) -> Vec<(&str, u64)> {

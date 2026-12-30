@@ -7,18 +7,29 @@
 //! exactly the named edge set is the selected face.
 
 use super::body_closures::stable_ref;
-use super::face_boundaries::face_boundary_edges;
 use super::topology_cache::TopologyQueryCache;
 use crate::design::face_resolve::effective_faces;
+use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::BTreeSet;
+
+fn complete_face_edges(boundaries: &FaceBoundaries<'_>, slot: i64) -> Option<Vec<i64>> {
+    let mut edges = Vec::new();
+    boundaries.visit_complete_edges(slot, |edge| {
+        edges.push(edge);
+        Some(())
+    })?;
+    edges.sort_unstable();
+    edges.dedup();
+    Some(edges)
+}
 
 pub(super) fn unique_edge_bounded_face<'a>(
     operand: &DesignFaceOperand,
     fallback: &[i64],
     topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
+    _topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
@@ -42,9 +53,9 @@ pub(super) fn unique_edge_bounded_face<'a>(
         return None;
     }
     let named = named.into_iter().collect::<Vec<_>>();
+    let boundaries = FaceBoundaries::new(topology);
     for slot in fallback {
-        let face = cadmpeg_f3d_native::ids::brep_face_id(*slot);
-        let edges = face_boundary_edges(std::slice::from_ref(&face), topology, topology_queries);
+        let edges = complete_face_edges(&boundaries, *slot)?;
         if edges.is_empty() || edges.iter().any(|edge| named.contains(edge)) {
             return None;
         }
@@ -56,7 +67,9 @@ pub(super) fn unique_edge_bounded_face<'a>(
     let mut selected = None;
     for face in &referenced {
         let slot = stable_ref(face.as_str())?;
-        let edges = face_boundary_edges(std::slice::from_ref(face), topology, topology_queries);
+        let Some(edges) = complete_face_edges(&boundaries, slot) else {
+            continue;
+        };
         if edges != named {
             continue;
         }

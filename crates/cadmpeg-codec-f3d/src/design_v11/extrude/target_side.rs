@@ -214,6 +214,25 @@ impl<'a, 'b> Heights<'a, 'b> {
         self.inclined_between([first, second], targets)
     }
 
+    fn inclined_plane(
+        &self,
+        group: Option<&Group>,
+        side: usize,
+        frame: &cadmpeg_ir::design::construction::FrameValue,
+    ) -> Option<(LinearForm, f64)> {
+        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let offset = cadmpeg_ir::scalar::Length::new(self.offset(side)?)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?
+        .get();
+        Some((height, moved))
+    }
+
     fn inclined_between(
         &self,
         groups: [Option<&Group>; 2],
@@ -227,13 +246,9 @@ impl<'a, 'b> Heights<'a, 'b> {
                     slope: [0.0; 2],
                 }));
             }
-            let (at, facing) = limit_plane(self.present(groups[side])?, self.source)?;
-            let along = facing.dot(self.normal);
-            let height =
-                LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
-            let offset = self.offset(side)?;
-            Some([0.0, offset].map(|offset| LinearForm {
-                constant: height.constant + offset / along - self.start,
+            let (height, moved) = self.inclined_plane(groups[side], side, frame)?;
+            Some([0.0, moved].map(|moved| LinearForm {
+                constant: height.constant + moved - self.start,
                 slope: height.slope,
             }))
         };
@@ -285,14 +300,11 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
-        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
-        let along = facing.dot(self.normal);
         let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
-        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let (height, moved) = self.inclined_plane(group, side, frame)?;
         let [low, high] = height.range_over(curves)?;
-        let offset = self.offset(side)?;
-        Some([0.0, offset].map(|offset| {
-            let moved = offset / along - self.start;
+        Some([0.0, moved].map(|moved| {
+            let moved = moved - self.start;
             let side = Side::of([low + moved, high + moved], EPS_TRAVEL_MM);
             side.positive().map(|above| !above)
         }))

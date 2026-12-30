@@ -217,6 +217,10 @@ fn identity_fields(arena: &str) -> Option<&'static [FieldRule]> {
     }
 }
 
+pub(crate) fn has_identity_fields(arena: &str) -> bool {
+    identity_fields(arena).is_some_and(|rules| !rules.is_empty())
+}
+
 pub(crate) fn rescope_record(
     ctx: &DecodeContext<'_>,
     record: &NativeRecord,

@@ -633,6 +633,26 @@ pub(crate) fn design_for<'a>(
         .find(|design| design.target_file_name == reference.relative_path)
 }
 
+pub(crate) fn merge_identity_value(
+    stored: &mut Option<cadmpeg_core::text::NonBlankString>,
+    incoming: Option<cadmpeg_core::text::NonBlankString>,
+) -> Result<
+    (),
+    (
+        cadmpeg_core::text::NonBlankString,
+        cadmpeg_core::text::NonBlankString,
+    ),
+> {
+    match (stored.as_ref(), incoming) {
+        (Some(previous), Some(value)) if previous != &value => Err((previous.clone(), value)),
+        (None, value) => {
+            *stored = value;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn document_identity(design: &XrefDesign) -> ExternalDocument {
     ExternalDocument {
         document_id: cadmpeg_core::text::NonBlankString::new(design.lineage_urn.clone()),
@@ -2855,17 +2875,24 @@ fn take_nonzero_legacy_reference<'a>(
     Some(target)
 }
 
-fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
+fn component_path_header(
+    body: &[u8],
+    count_range: std::ops::RangeInclusive<usize>,
+) -> Option<(&str, usize, usize)> {
     let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    let (name, mut at) = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?;
     if body.get(at) != Some(&1) {
         return None;
     }
-    let count = usize::try_from(View::u32_le_at(body, at.checked_add(1)?)?).ok()?;
-    if !(2..=4096).contains(&count) {
-        return None;
-    }
-    at = at.checked_add(5)?;
+    at = at.checked_add(1)?;
+    let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
+    count_range
+        .contains(&count)
+        .then_some((name, count, at.checked_add(4)?))
+}
+
+fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
+    let (_, count, mut at) = component_path_header(body, 2..=4096)?;
     let mut members = Vec::with_capacity(count);
     let mut has_legacy = false;
     for _ in 0..count {
@@ -3687,21 +3714,10 @@ struct LegacyOccurrencePrefix {
 }
 
 fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<LegacyOccurrencePrefix> {
-    let (_class_tag, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = after_tag.checked_add(8)?;
-    let (name, after_name) = lp_ascii_strict(body, at, 0..=256)?;
+    let (name, _, mut at) = component_path_header(body, 1..=1)?;
     if insert && !name.is_empty() {
         return None;
     }
-    at = after_name;
-    if body.get(at) != Some(&1) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    if View::u32_le_at(body, at)? != 1 {
-        return None;
-    }
-    at = at.checked_add(4)?;
     let first_target = take_legacy_occurrence_reference(body, &mut at)?;
     if insert && !first_target.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) {
         return None;
@@ -3846,18 +3862,7 @@ fn occurrence_path_elements(body: &[u8]) -> Option<OccurrenceTargetPath> {
 type PathMembers = Vec<(Reference<String, String>, u32)>;
 
 fn occurrence_path_members(body: &[u8]) -> Option<(PathMembers, usize)> {
-    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = after_tag.checked_add(8)?;
-    at = lp_ascii_strict(body, at, 0..=256)?.1;
-    if body.get(at) != Some(&1) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    let count = View::u32_le_at(body, at).and_then(|count| usize::try_from(count).ok())?;
-    if count == 0 || count > 4096 {
-        return None;
-    }
-    at = at.checked_add(4)?;
+    let (_, count, mut at) = component_path_header(body, 1..=4096)?;
     let mut members = Vec::new();
     for _ in 0..count {
         let element = take_owned_reference(body, &mut at)?;

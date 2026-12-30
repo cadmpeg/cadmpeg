@@ -140,8 +140,8 @@ fn merge_identity_field(
     if conflicts.contains(&key) {
         return;
     }
-    match (stored.as_ref(), incoming) {
-        (Some(previous), Some(value)) if previous != &value => {
+    match crate::xref::merge_identity_value(stored, incoming) {
+        Err((previous, value)) => {
             let name = message_name(path, paths.iter().copied());
             losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
                 "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
@@ -149,9 +149,14 @@ fn merge_identity_field(
             *stored = None;
             conflicts.insert(key);
         }
-        (None, value) => *stored = value,
-        _ => {}
+        Ok(()) => {}
     }
+}
+
+pub(super) fn estimate_working_bytes(stored_size: Option<u64>, fallback: u64) -> u64 {
+    stored_size
+        .and_then(|size| size.checked_mul(8))
+        .unwrap_or(fallback)
 }
 
 pub(super) struct ArchiveSession {
@@ -497,13 +502,7 @@ pub(super) fn classify_members<'a>(
                 max_inflight_weight: Some(CLASSIFY_INFLIGHT_WEIGHT),
             },
             &member_paths,
-            |&path| {
-                stored_sizes
-                    .get(path)
-                    .copied()
-                    .and_then(|size| size.checked_mul(8))
-                    .unwrap_or(1 << 20)
-            },
+            |&path| estimate_working_bytes(stored_sizes.get(path).copied(), 1 << 20),
             |local, &member_path| {
                 let (opened, result) = classify_one(local, member_path);
                 if local.resource_refusal().is_some()

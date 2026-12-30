@@ -1211,22 +1211,8 @@ fn resolve_body_slot_in_state(
     if creator_bound.is_some_and(|bound| bound != history.id.as_str()) {
         return None;
     }
-    let mut matches = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == creator_state);
-    let state = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    let &[slot] = state
-        .transition
-        .as_ref()?
-        .topology
-        .bodies
-        .inserted
-        .as_slice()
-    else {
+    let inserted = super::body_producers::inserted_bodies(history, creator_state, None)?;
+    let &[slot] = inserted.as_slice() else {
         return None;
     };
     topology.bodies.contains(&slot).then_some(slot)
@@ -2324,16 +2310,13 @@ mod tests {
         token: &str,
         design_ref: i64,
     ) -> AsmHistoricalPersistentSubentityTag {
-        AsmHistoricalPersistentSubentityTag {
+        crate::test_support::history::entity_name_tag(
             entity_kind,
             entity_ref,
-            selector: 1,
-            ordinal: 0,
-            token: token.into(),
-            token_integer: token.parse().unwrap_or(0),
-            discriminator: 0,
-            design_references: vec![design_ref].into(),
-        }
+            token,
+            token.parse().unwrap_or(0),
+            &[design_ref],
+        )
     }
 
     fn recipe_ref(token: &str, design_ref: i64, selector_offset: u64) -> DesignRecipeReference {

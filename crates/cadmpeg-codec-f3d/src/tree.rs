@@ -69,16 +69,15 @@ pub(crate) fn state_root_definition(
             .find(|definition| definition.id == root_id)
             .ok_or_else(|| CodecError::malformed("F3D root definition was not stated"))?;
         if let (Some(identity), Storage::File { document, .. }) = (document, &mut root.storage) {
-            if let (Some(kept), Some(other)) = (&document.document_id, &identity.document_id) {
-                if kept != other {
-                    losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
-                        "file root lineage {:?} (manifest terminal) disagrees with design ordinal 0 lineage {:?}; the manifest terminal supplies the root lineage",
-                        kept.as_str(),
-                        other.as_str()
-                    )));
-                }
+            if let Err((kept, other)) =
+                crate::xref::merge_identity_value(&mut document.document_id, identity.document_id)
+            {
+                losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
+                    "file root lineage {:?} (manifest terminal) disagrees with design ordinal 0 lineage {:?}; the manifest terminal supplies the root lineage",
+                    kept.as_str(),
+                    other.as_str()
+                )));
             }
-            document.document_id = document.document_id.take().or(identity.document_id);
             document.version = document.version.take().or(identity.version);
         }
     }

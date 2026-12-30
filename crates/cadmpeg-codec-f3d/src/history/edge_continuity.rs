@@ -37,107 +37,100 @@ pub(super) fn support_boundary_edge_continuities<'a>(
         return Ok(continuities);
     }
     let face_of_loop = sole_owners(&topology.face_loops);
+    let mut loops_by_edge: FastMap<i64, Option<(i64, Option<i64>)>> = FastMap::default();
+    for coedge in &topology.coedge_topology {
+        loops_by_edge
+            .entry(coedge.edge)
+            .and_modify(|entry| {
+                *entry = match *entry {
+                    Some((first, None)) => Some((first, Some(coedge.owner_loop))),
+                    _ => None,
+                };
+            })
+            .or_insert(Some((coedge.owner_loop, None)));
+    }
+    let mut edge_samples: FastMap<i64, Option<Point3>> = FastMap::default();
+    for sample in &topology.edge_samples {
+        edge_samples
+            .entry(sample.edge)
+            .and_modify(|slot| {
+                if *slot != Some(sample.interior) {
+                    *slot = None;
+                }
+            })
+            .or_insert(Some(sample.interior));
+    }
+    let mut face_samples: FastMap<i64, Option<&HistoricalFaceSurface>> = FastMap::default();
+    for sample in &topology.face_samples {
+        face_samples
+            .entry(sample.face)
+            .and_modify(|slot| {
+                if *slot != Some(&sample.surface) {
+                    *slot = None;
+                }
+            })
+            .or_insert(Some(&sample.surface));
+    }
+    let face_normal = |face: i64, point: Point3| -> Result<Option<Vector3>, ResourceLimit> {
+        let Some(surface) = face_samples.get(&face).copied().flatten() else {
+            return Ok(None);
+        };
+        if matches!(surface, HistoricalFaceSurface::Nurbs(_)) {
+            return Ok(None);
+        }
+        let geometry = surface.to_solved();
+        let Some(parameters) =
+            cadmpeg_ir::eval::analytic_surface_parameters_solved(&geometry, point)
+        else {
+            return Ok(None);
+        };
+        let parameters = parameters.get();
+        let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials(
+            EvaluationAdmission::Standard,
+            &geometry,
+            parameters.u,
+            parameters.v,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let partials = partials.into_raw();
+        Ok(partials.du.cross(partials.dv).unit())
+    };
     for edge in edges {
-        match edge_is_tangent(edge, &face_of_loop, topology)? {
+        let tangent = (|| -> Result<Option<bool>, ResourceLimit> {
+            let Some((first_loop, Some(second_loop))) = loops_by_edge.get(&edge).copied().flatten()
+            else {
+                return Ok(None);
+            };
+            let face = |loop_| face_of_loop.get(&loop_).copied().flatten();
+            let (Some(first_face), Some(second_face)) = (face(first_loop), face(second_loop))
+            else {
+                return Ok(None);
+            };
+            if first_face == second_face {
+                return Ok(None);
+            }
+            let Some(point) = edge_samples.get(&edge).copied().flatten() else {
+                return Ok(None);
+            };
+            let (Some(first), Some(second)) = (
+                face_normal(first_face, point)?,
+                face_normal(second_face, point)?,
+            ) else {
+                return Ok(None);
+            };
+            Ok(Some(
+                first.cross(second).norm() <= EPS_HISTORY_EDGE_TANGENT_NORMAL_SINE,
+            ))
+        })()?;
+        match tangent {
             Some(true) => continuities.tangent.push(edge),
             Some(false) => {}
             None => continuities.undetermined.push(edge),
         }
     }
     Ok(continuities)
-}
-
-fn edge_is_tangent(
-    edge: i64,
-    face_of_loop: &FastMap<i64, Option<i64>>,
-    topology: &AsmHistoricalTopology,
-) -> Result<Option<bool>, ResourceLimit> {
-    let Some(normals) = adjacent_face_normals(edge, face_of_loop, topology)? else {
-        return Ok(None);
-    };
-    let [first, second] = normals;
-    Ok(Some(
-        first.cross(second).norm() <= EPS_HISTORY_EDGE_TANGENT_NORMAL_SINE,
-    ))
-}
-
-fn adjacent_face_normals(
-    edge: i64,
-    face_of_loop: &FastMap<i64, Option<i64>>,
-    topology: &AsmHistoricalTopology,
-) -> Result<Option<[Vector3; 2]>, ResourceLimit> {
-    let mut loops = topology
-        .coedge_topology
-        .iter()
-        .filter(|coedge| coedge.edge == edge)
-        .map(|coedge| coedge.owner_loop);
-    let (Some(first_loop), Some(second_loop), None) = (loops.next(), loops.next(), loops.next())
-    else {
-        return Ok(None);
-    };
-    let face = |loop_| face_of_loop.get(&loop_).copied().flatten();
-    let (Some(first_face), Some(second_face)) = (face(first_loop), face(second_loop)) else {
-        return Ok(None);
-    };
-    if first_face == second_face {
-        return Ok(None);
-    }
-    let Some(point) = unique(
-        topology
-            .edge_samples
-            .iter()
-            .filter(|sample| sample.edge == edge)
-            .map(|sample| sample.interior),
-    ) else {
-        return Ok(None);
-    };
-    let (Some(first), Some(second)) = (
-        face_normal(topology, first_face, point)?,
-        face_normal(topology, second_face, point)?,
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some([first, second]))
-}
-
-fn face_normal(
-    topology: &AsmHistoricalTopology,
-    face: i64,
-    point: Point3,
-) -> Result<Option<Vector3>, ResourceLimit> {
-    let Some(surface) = unique(
-        topology
-            .face_samples
-            .iter()
-            .filter(|sample| sample.face == face)
-            .map(|sample| &sample.surface),
-    ) else {
-        return Ok(None);
-    };
-    if matches!(surface, HistoricalFaceSurface::Nurbs(_)) {
-        return Ok(None);
-    }
-    let geometry = surface.to_solved();
-    let Some(parameters) = cadmpeg_ir::eval::analytic_surface_parameters_solved(&geometry, point)
-    else {
-        return Ok(None);
-    };
-    let parameters = parameters.get();
-    let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials(
-        EvaluationAdmission::Standard,
-        &geometry,
-        parameters.u,
-        parameters.v,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let partials = partials.into_raw();
-    Ok(partials.du.cross(partials.dv).unit())
-}
-
-fn unique<T: PartialEq>(values: impl Iterator<Item = T>) -> Option<T> {
-    cadmpeg_core::agreement::unanimous(values)
 }
 
 #[cfg(test)]
