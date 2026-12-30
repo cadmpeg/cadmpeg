@@ -669,6 +669,11 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
     source.variables.as_mut().expect("variables").rows[0].value = ScalarLane::Undefined;
     assert_eq!(
         super::section_equation_scalar_equality_values(&source).get(&unknown),
+        Some(&Err(()))
+    );
+    source.variables.as_mut().expect("variables").rows[6].value = ScalarLane::Undefined;
+    assert_eq!(
+        super::section_equation_scalar_equality_values(&source).get(&unknown),
         Some(&Ok(Some(13.25)))
     );
 }
@@ -676,15 +681,9 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
 #[test]
 fn undefined_row_beside_value_is_ambiguous_in_all_three_scalar_readers() {
     let mut source = definition(
-        &equation_body(&[(1, 5, &[0, 1, 2])]),
-        vec![
-            row(6, 42, Some(13.25)),
-            row(6, 42, None),
-            row(5, 0, Some(0.0)),
-        ],
+        &equation_body(&[(1, 2, &[0, 2])]),
+        vec![row(3, 42, Some(13.25)), row(3, 42, None), row(3, 43, None)],
     );
-    source.variables.as_mut().expect("variables").rows[0].variable_type = VariableType::Radius;
-    source.variables.as_mut().expect("variables").rows[1].variable_type = VariableType::Radius;
     let radius_key = (VariableType::Radius, 42);
     let seeds = section_equation_scalar_seed_values(&source);
     assert_eq!(seeds.get(&radius_key), Some(&None));
