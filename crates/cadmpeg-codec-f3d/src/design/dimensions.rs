@@ -3762,7 +3762,7 @@ pub(crate) fn project_spatial_dimension_constraints(
         &[],
         &planar_ids_of_spatial_sketches(placements, spatial_sketches),
         linear_tolerance,
-        found_by_size,
+        &mut BTreeSet::new(),
     );
     let source_driving = source_constraints
         .iter()

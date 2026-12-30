@@ -614,7 +614,10 @@ fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
         "{constraints:#?}"
     );
     assert_eq!(
-        losses.iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
         [F3dLossCode::DimensionOperandsFoundBySize.kind()]
     );
 }
