@@ -275,8 +275,20 @@ pub(super) fn displayed_shape_topology<'s>(
     shapes: &ShapeIndex<'s>,
     indexed_name: &str,
 ) -> Result<Vec<Vec<&'s str>>, CodecError> {
-    let Some(payload) = displayed_shape_payload(object_id, shapes)? else {
+    let groups = displayed_shape_groups(object_id, shapes, indexed_name)?;
+    if groups.keys().copied().ne(1..=groups.len()) {
         return Ok(Vec::new());
+    }
+    Ok(groups.into_values().collect())
+}
+
+pub(super) fn displayed_shape_groups<'s>(
+    object_id: &str,
+    shapes: &ShapeIndex<'s>,
+    indexed_name: &str,
+) -> Result<BTreeMap<usize, Vec<&'s str>>, CodecError> {
+    let Some(payload) = displayed_shape_payload(object_id, shapes)? else {
+        return Ok(BTreeMap::new());
     };
     let mut indexed = BTreeMap::<usize, Vec<&str>>::new();
     for occurrence in shapes
@@ -285,15 +297,15 @@ pub(super) fn displayed_shape_topology<'s>(
         .into_iter()
         .flatten()
     {
+        if occurrence.source_index == 0 {
+            return Ok(BTreeMap::new());
+        }
         indexed
             .entry(occurrence.source_index)
             .or_default()
             .push(&occurrence.topology_id);
     }
-    if indexed.keys().copied().ne(1..=indexed.len()) {
-        return Ok(Vec::new());
-    }
-    Ok(indexed.into_values().collect())
+    Ok(indexed)
 }
 
 #[cfg(test)]

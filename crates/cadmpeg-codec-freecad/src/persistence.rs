@@ -702,8 +702,8 @@ fn parse_properties(
                         group: group.to_owned(),
                         documentation: node.attribute("doc").map(str::to_owned),
                         attributes: node.attribute("attr").and_then(|value| value.parse().ok()),
-                        read_only: bool_attr(node.attribute("ro")),
-                        hidden: bool_attr(node.attribute("hide")),
+                        read_only: node.attribute("ro").and_then(crate::native::parse_bool),
+                        hidden: node.attribute("hide").and_then(crate::native::parse_bool),
                     }),
                 }
             },
@@ -974,10 +974,6 @@ fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a st
             node.tag_name().name()
         ))
     })
-}
-
-fn bool_attr(value: Option<&str>) -> Option<bool> {
-    value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
 }
 
 #[cfg(test)]

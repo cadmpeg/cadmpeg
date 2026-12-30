@@ -1427,6 +1427,27 @@ fn append_operation_parameters(
             if known.contains(&property.name) {
                 continue;
             }
+            if is_bag {
+                let Some((value, fallback_text)) =
+                    component_parameters::dynamic_component(property)
+                else {
+                    continue;
+                };
+                let (engine, expression) = match expression_binding(properties, &property.name) {
+                    Some((engine, expression)) => (Some(engine), expression),
+                    None => (None, fallback_text),
+                };
+                known.insert(property.name.clone());
+                reads.push(stored_property_parameter(
+                    object,
+                    Some(owner.clone()),
+                    property,
+                    value,
+                    expression,
+                    engine,
+                )?);
+                continue;
+            }
             let Some(value) = scalar_value(ctx, property)? else {
                 continue;
             };
@@ -1567,28 +1588,9 @@ fn append_varset_parameters(
                 Some((engine, expression)) => (Some(engine), expression),
                 None => (None, fallback_text),
             };
-            let mut retained = BTreeMap::new();
-            if let Some(native_ref) = engine {
-                retained.insert(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    native_ref,
-                );
-            }
-            reads.push(StoredParameter {
-                id: parameter_id(object, ParameterPlace::Property(&property.name))?,
-                owner: None,
-                position: u32::try_from(property.order).map_err(|_| {
-                    CodecError::malformed(format_args!(
-                        "FreeCAD ordinal {} exceeds u32",
-                        property.order
-                    ))
-                })?,
-                name: property.name.clone(),
-                expression,
-                value: Some(value),
-                properties: retained,
-                native_ref: Some(property.id.clone()),
-            });
+            reads.push(stored_property_parameter(
+                object, None, property, value, expression, engine,
+            )?);
         }
     }
     Ok(())
@@ -1596,6 +1598,38 @@ fn append_varset_parameters(
 
 pub(crate) fn has_real_angle(kind: &str) -> bool {
     matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
+}
+
+fn stored_property_parameter(
+    object: &ObjectRecord,
+    owner: Option<FeatureId>,
+    property: &PropertyRecord,
+    value: StoredValue,
+    expression: String,
+    engine: Option<String>,
+) -> Result<StoredParameter, CodecError> {
+    let mut retained = BTreeMap::new();
+    if let Some(native_ref) = engine {
+        retained.insert(
+            cadmpeg_core::nonblank_literal!("expression_native_ref"),
+            native_ref,
+        );
+    }
+    Ok(StoredParameter {
+        id: parameter_id(object, ParameterPlace::Property(&property.name))?,
+        owner,
+        position: u32::try_from(property.order).map_err(|_| {
+            CodecError::malformed(format_args!(
+                "FreeCAD ordinal {} exceeds u32",
+                property.order
+            ))
+        })?,
+        name: property.name.clone(),
+        expression,
+        value: Some(value),
+        properties: retained,
+        native_ref: Some(property.id.clone()),
+    })
 }
 
 fn property_parameter(
@@ -1608,32 +1642,21 @@ fn property_parameter(
 ) -> Result<StoredParameter, CodecError> {
     let is_angle = property.type_name.contains("Angle")
         || (property.name == "Angle" && has_real_angle(&object.type_name));
-    let mut retained = BTreeMap::new();
-    if let Some(native_ref) = engine {
-        retained.insert(
-            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-            native_ref,
-        );
-    }
-    Ok(StoredParameter {
-        id: parameter_id(object, ParameterPlace::Property(&property.name))?,
-        owner: Some(owner),
-        position: u32::try_from(property.order).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "FreeCAD ordinal {} exceeds u32",
-                property.order
-            ))
-        })?,
-        name: property.name.clone(),
+    let stored = if is_angle {
+        cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
+    } else {
+        Some(StoredValue::Length(Length::from_assigned_real(value)))
+    };
+    let mut parameter = stored_property_parameter(
+        object,
+        Some(owner),
+        property,
+        StoredValue::Real(value),
         expression,
-        value: if is_angle {
-            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
-        } else {
-            Some(StoredValue::Length(Length::from_assigned_real(value)))
-        },
-        properties: retained,
-        native_ref: Some(property.id.clone()),
-    })
+        engine,
+    )?;
+    parameter.value = stored;
+    Ok(parameter)
 }
 
 struct SketchTransfer {
@@ -4066,10 +4089,11 @@ fn side_entry_list<const N: usize>(
         if property.side_entries() != [file] {
             return None;
         }
-        let data = entries.get(file).copied()?;
-        crate::real_list::read(View::over_retained(data))
-            .ok()
-            .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
+        crate::real_list::read_property_list(property, |entry| {
+            entries.get(entry).copied().map(View::over_retained)
+        })
+        .ok()
+        .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
     };
     Ok(direct_root(ctx, property, root_tag, read)?.flatten())
 }

@@ -292,40 +292,75 @@ impl<'a> Wanted<'a> {
                 .then(|| feature_id(need.object))
                 .transpose()?;
             let name = path.join(".");
-            let id = parameter_id(need.object, ParameterPlace::Property(&name))?;
-            if !existing.insert(id.clone()) {
-                continue;
-            }
-            if let Some(ref owner_id) = owner {
-                if !existing_owned.insert((owner_id.clone(), name.clone())) {
-                    continue;
-                }
-            }
-            let position = u32::try_from(component.source.order)
-                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-            let mut properties = BTreeMap::new();
-            if let Some((engine, _)) = need.binding {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    engine.to_owned(),
-                );
-            }
-            out.push(StoredParameter {
-                id,
+            push_bound_parameter(
+                out,
+                (existing, existing_owned),
+                need.object,
                 owner,
-                position,
-                name,
-                expression: match need.binding {
-                    Some((_, expression)) => expression.to_owned(),
-                    None => component.text,
-                },
-                value: Some(component.value),
-                properties,
-                native_ref: Some(component.source.id.clone()),
-            });
+                &name,
+                component,
+                need.binding,
+            )?;
         }
         Ok(())
     }
+}
+
+pub(in crate::design) fn push_bound_parameter(
+    out: &mut Vec<StoredParameter>,
+    (existing, existing_owned): (&mut HashSet<ParameterId>, &mut HashSet<(FeatureId, String)>),
+    object: &ObjectRecord,
+    owner: Option<FeatureId>,
+    name: &str,
+    component: Component<'_>,
+    binding: Option<(&str, &str)>,
+) -> Result<(), CodecError> {
+    let id = parameter_id(object, ParameterPlace::Property(name))?;
+    if !existing.insert(id.clone()) {
+        return Ok(());
+    }
+    if let Some(ref owner_id) = owner {
+        if !existing_owned.insert((owner_id.clone(), name.to_owned())) {
+            return Ok(());
+        }
+    }
+    let position = u32::try_from(component.source.order)
+        .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
+    let mut properties = BTreeMap::new();
+    if let Some((engine, _)) = binding {
+        properties.insert(
+            cadmpeg_core::nonblank_literal!("expression_native_ref"),
+            engine.to_owned(),
+        );
+    }
+    out.push(StoredParameter {
+        id,
+        owner,
+        position,
+        name: name.to_owned(),
+        expression: match binding {
+            Some((_, expression)) => expression.to_owned(),
+            None => component.text,
+        },
+        value: Some(component.value),
+        properties,
+        native_ref: Some(component.source.id.clone()),
+    });
+    Ok(())
+}
+
+pub(in crate::design) fn seed_existing<'a>(
+    reads: impl IntoIterator<Item = &'a StoredParameter>,
+) -> (HashSet<ParameterId>, HashSet<(FeatureId, String)>) {
+    let mut existing = HashSet::new();
+    let mut existing_owned = HashSet::new();
+    for parameter in reads {
+        existing.insert(parameter.id.clone());
+        if let Some(owner) = parameter.owner.as_ref() {
+            existing_owned.insert((owner.clone(), parameter.name.clone()));
+        }
+    }
+    (existing, existing_owned)
 }
 
 pub(super) fn append<'a>(
@@ -349,14 +384,7 @@ pub(super) fn append<'a>(
         crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
     };
-    let mut existing = HashSet::new();
-    let mut existing_owned = HashSet::new();
-    for parameter in reads.iter() {
-        existing.insert(parameter.id.clone());
-        if let Some(owner) = parameter.owner.as_ref() {
-            existing_owned.insert((owner.clone(), parameter.name.clone()));
-        }
-    }
+    let (mut existing, mut existing_owned) = seed_existing(reads.iter());
     let mut wanted = Wanted::default();
     let is_target = |object: &ObjectRecord| is_feature(object) || is_draft_array(object);
     wanted.collect(

@@ -2258,60 +2258,50 @@ fn parse_placement_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<FiniteFrame>, CodecError> {
-    let Some(view) = side_bytes(
+    read_real_list::<7>(
         property,
         "App::PropertyPlacementList",
         "PlacementList",
         entries,
     )?
-    else {
-        return Ok(Vec::new());
-    };
-    real_list::read::<7>(view)
-        .map_err(|fault| CodecError::malformed(format_args!("PlacementList {fault}")))?
-        .iter()
-        .map(|values| {
-            placement_components(values.as_raw()).ok_or_else(|| {
-                CodecError::Malformed("PlacementList contains an invalid placement value".into())
-            })
+    .iter()
+    .map(|values| {
+        placement_components(values.as_raw()).ok_or_else(|| {
+            CodecError::Malformed("PlacementList contains an invalid placement value".into())
         })
-        .collect()
+    })
+    .collect()
 }
 
 pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<3>>, CodecError> {
-    let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
-        return Ok(Vec::new());
-    };
-    real_list::read(view)
-        .map_err(|fault| CodecError::malformed(format_args!("{} {fault}", property.name)))
+    read_real_list(property, "App::PropertyVectorList", "VectorList", entries)
 }
 
-fn side_bytes<'a>(
+fn read_real_list<const N: usize>(
     property: &PropertyRecord,
     expected_type: &str,
     name: &str,
-    entries: &BTreeMap<String, View<'a>>,
-) -> Result<Option<View<'a>>, CodecError> {
+    entries: &BTreeMap<String, View<'_>>,
+) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<N>>, CodecError> {
     require_root(property, expected_type, name, name)?;
-    if property.side_entries().len() > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has multiple {name} side entries",
-            property.id
-        )));
-    }
-    let Some(entry) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(view) = entries.get(entry).copied() else {
-        return Err(CodecError::malformed(format_args!(
-            "{property_id} references missing {entry}",
-            property_id = property.id
-        )));
-    };
-    Ok(Some(view))
+    real_list::read_property_list(property, |entry| entries.get(entry).copied()).map_err(|fault| {
+        match fault {
+            real_list::EntryReadFault::Multiple => CodecError::malformed(format_args!(
+                "product property {} has multiple {name} side entries",
+                property.id
+            )),
+            real_list::EntryReadFault::Missing => CodecError::malformed(format_args!(
+                "{} references missing side entry",
+                property.id
+            )),
+            real_list::EntryReadFault::Payload(fault) => {
+                CodecError::malformed(format_args!("{name} {fault}"))
+            }
+        }
+    })
 }
 
 fn single_link<'a>(

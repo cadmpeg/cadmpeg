@@ -2,7 +2,7 @@
 //! The lists of a view provider that hold one entry for each face, edge, or
 //! vertex of the displayed shape.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -11,7 +11,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
 
 use super::plan::AppearancePlan;
-use super::shape_index::{displayed_shape_topology, GuiLookups, IdIndex, TopologyIndex};
+use super::shape_index::{displayed_shape_groups, GuiLookups, IdIndex, TopologyIndex};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Subelement {
@@ -58,7 +58,7 @@ pub(super) enum Spread {
 pub(super) struct Subelements<'l, 's, 'i> {
     kind: Subelement,
     index: &'l IdIndex<'i>,
-    groups: Vec<Vec<&'s str>>,
+    groups: BTreeMap<usize, Vec<&'s str>>,
     pub(super) unbound: usize,
     holds_payload: bool,
 }
@@ -72,14 +72,14 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         Ok(Self {
             kind,
             index: kind.index(&lookups.topology),
-            groups: displayed_shape_topology(object_id, &lookups.shapes, kind.name())?,
+            groups: displayed_shape_groups(object_id, &lookups.shapes, kind.name())?,
             unbound: lookups.unbound_count(object_id, kind.name()),
             holds_payload: lookups.shapes.holds_payload(object_id)?,
         })
     }
 
     pub(super) fn spread(&self, count: usize) -> Spread {
-        let mapped = self.groups.len().max(self.unbound);
+        let mapped = self.len().max(self.unbound);
         if count == 1 {
             Spread::Whole
         } else if mapped == 0 && (count == 0 || !self.holds_payload) {
@@ -92,16 +92,15 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
     }
 
     pub(super) fn at(&self, spread: Spread, index: usize) -> impl Iterator<Item = &'s str> + '_ {
-        let groups = match spread {
-            Spread::Whole => &self.groups[..],
-            Spread::Each => self.groups.get(index..=index).unwrap_or_default(),
-            Spread::NoShape | Spread::Mismatch { .. } => &[],
-        };
-        groups.iter().flatten().copied()
+        let whole = matches!(spread, Spread::Whole).then_some(self.groups.values());
+        let each = matches!(spread, Spread::Each)
+            .then(|| index.checked_add(1).and_then(|key| self.groups.get(&key)))
+            .flatten();
+        whole.into_iter().flatten().chain(each).flatten().copied()
     }
 
     pub(super) fn len(&self) -> usize {
-        self.groups.len()
+        self.groups.keys().next_back().copied().unwrap_or(0)
     }
 
     pub(super) fn bind(

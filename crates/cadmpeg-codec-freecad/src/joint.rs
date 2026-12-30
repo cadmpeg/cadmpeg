@@ -137,9 +137,12 @@ fn grounded_object(property: &PropertyRecord) -> Result<Option<LinkTarget>, Code
 
 fn family(property: &PropertyRecord) -> Result<PairedJointFamily, CodecError> {
     let selected = Enumeration::of(property);
-    let family = selected.and_then(|selected| match selected.label() {
-        Some(label) => Some(label.to_owned()),
-        None => selected.index.map(|index| index.to_string()),
+    let family = selected.and_then(|selected| {
+        if selected.has_own_entries() {
+            selected.label().map(str::to_owned)
+        } else {
+            selected.index.map(|index| index.to_string())
+        }
     });
     let family = family.ok_or_else(|| {
         CodecError::malformed(format_args!(
