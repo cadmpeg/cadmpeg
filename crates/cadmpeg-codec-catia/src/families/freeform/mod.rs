@@ -5010,7 +5010,7 @@ mod tests {
     }
 
     #[test]
-    fn consolidated_surface_curve_reuses_one_matching_unresolved_edge() {
+    fn consolidated_surface_curve_reuses_one_matching_unresolved_edge_and_keeps_both_faces() {
         let mut ir = CadIr::empty();
         let points = [
             Point3::new(1.0, 4.0, 3.0),
