@@ -2605,6 +2605,24 @@ impl ClosingOccurrenceChain<'_> {
             .collect()
     }
 
+    pub(crate) fn to_design_closing_chain(
+        &self,
+    ) -> Option<cadmpeg_f3d_native::records::component_path::DesignComponentPathClosingChain> {
+        use cadmpeg_f3d_native::records::component_path::DesignComponentPathClosingChain as Chain;
+        if self.is_empty() {
+            return None;
+        }
+        if !self.numbers.is_empty() {
+            return Some(Chain::Numbers {
+                numbers: self.numbers.clone(),
+            });
+        }
+        Some(match self.local_records() {
+            Some(records) => Chain::Records { records },
+            None => Chain::Unresolved,
+        })
+    }
+
     fn names_contained(&self, placement: u64, target: u64, role: &str) -> bool {
         if self.count != 2 {
             return false;

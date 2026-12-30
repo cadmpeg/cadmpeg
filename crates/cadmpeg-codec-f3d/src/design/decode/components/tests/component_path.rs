@@ -115,6 +115,7 @@ fn a_retained_path_is_checked_against_its_record() {
             },
         ],
         transform: Some(ComponentPathTransform::try_from(translation(0.5)).unwrap()),
+        closing_chain: None,
         frame_bytes: bytes.into(),
     };
     assert!(crate::xref::component_path_matches(&path));

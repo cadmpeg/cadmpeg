@@ -393,6 +393,8 @@ fn component_paths(
                 .map(ComponentPathTransform::try_from)
                 .transpose()
                 .ok()?;
+            let closing_chain = crate::xref::component_path_closing_chain(&carrier.frame_bytes)
+                .and_then(|chain| chain.to_design_closing_chain());
             Some(DesignComponentPath {
                 id: format!(
                     "{scope}:design-component-path#{}",
@@ -425,6 +427,7 @@ fn component_paths(
                     })
                     .collect(),
                 transform,
+                closing_chain,
                 frame_bytes: carrier.frame_bytes.into(),
             })
         })
