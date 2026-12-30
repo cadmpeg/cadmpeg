@@ -40,6 +40,7 @@ mod anchors;
 mod byte_classes;
 mod claims;
 mod composites;
+pub(crate) mod configuration_control;
 mod csg;
 pub(crate) mod dependencies;
 pub(crate) mod design_recipe;
@@ -389,6 +390,7 @@ fn decode_exchange_mode(
         mut locally_refined_records,
         manufacturing_out,
         design_recipes_out,
+        config_control_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
         (
             Vec::new(),
@@ -396,6 +398,7 @@ fn decode_exchange_mode(
             None,
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
         )
     } else {
@@ -592,6 +595,13 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut recipes.losses);
         session.typed_records.append(recipes.claims);
+        let mut config_control = configuration_control::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut config_control.losses);
+        session.typed_records.append(config_control.claims);
         if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -671,6 +681,7 @@ fn decode_exchange_mode(
             geometry.value.locally_refined,
             Some((mfg.histories, mfg.task_graphs)),
             recipes.recipes,
+            config_control.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -894,6 +905,14 @@ fn decode_exchange_mode(
         }
         if !design_recipes_out.is_empty() {
             design_recipe::store_native(&mut session.ir, token, &design_recipes_out, session.ctx)?;
+        }
+        if !config_control_out.is_empty() {
+            configuration_control::store_native(
+                &mut session.ir,
+                token,
+                &config_control_out,
+                session.ctx,
+            )?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,

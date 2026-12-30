@@ -523,6 +523,12 @@ impl StepSchema {
         )
     }
 
+    /// Whether the schema supports `APPLIED_*_ASSIGNMENT`,
+    /// `SERIAL_NUMBERED_EFFECTIVITY`, and `CONFIGURATION_DESIGN` links.
+    pub(crate) const fn supports_applied_configuration_assignments(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
