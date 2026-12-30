@@ -1837,13 +1837,15 @@ fn bound_step(
     }
 }
 
+type ItemStep = (usize, i64, Option<i64>, u64);
+
 fn item_steps<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
     stream: &str,
     item: u64,
-) -> Option<Vec<(usize, i64, Option<i64>, u64)>> {
+) -> Option<Vec<ItemStep>> {
     let own = bound_step(tails, histories, stream, item)?;
     Some(
         tails
@@ -1859,12 +1861,7 @@ fn item_steps<S: std::hash::BuildHasher>(
     )
 }
 
-fn pick_holder(
-    steps: &[(usize, i64, Option<i64>, u64)],
-    history: usize,
-    state: i64,
-    item: u64,
-) -> u64 {
+fn pick_holder(steps: &[ItemStep], history: usize, state: i64, item: u64) -> u64 {
     let same = || {
         steps
             .iter()

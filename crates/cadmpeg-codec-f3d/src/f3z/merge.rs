@@ -260,8 +260,7 @@ impl MergeSession<'_, '_> {
             parent_fidelity,
             table,
             placements,
-            &mut member_roots,
-            &mut index,
+            (&mut member_roots, &mut index),
         )?;
         let unresolved = std::mem::take(&mut self.unresolved);
         parent_report.losses.extend(
@@ -345,11 +344,13 @@ impl MergeSession<'_, '_> {
         parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
         table: &XrefTable,
         placements: Vec<MemberPlacement<'_>>,
-        member_roots: &mut std::collections::BTreeMap<
-            cadmpeg_ir::ids::OccurrenceId,
-            cadmpeg_ir::ids::OccurrenceId,
-        >,
-        index: &mut PlacementIndex,
+        (member_roots, index): (
+            &mut std::collections::BTreeMap<
+                cadmpeg_ir::ids::OccurrenceId,
+                cadmpeg_ir::ids::OccurrenceId,
+            >,
+            &mut PlacementIndex,
+        ),
     ) -> Result<usize, CodecError> {
         let placed = placements
             .iter()
@@ -486,8 +487,7 @@ impl MergeSession<'_, '_> {
                 parent_fidelity,
                 &member.table,
                 child_placements,
-                member_roots,
-                index,
+                (member_roots, index),
             )?;
             self.stack.pop();
             self.component_path_tables

@@ -140,16 +140,13 @@ fn merge_identity_field(
     if conflicts.contains(&key) {
         return;
     }
-    match crate::xref::merge_identity_value(stored, incoming) {
-        Err((previous, value)) => {
-            let name = message_name(path, paths.iter().copied());
-            losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
-                "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
-            )));
-            *stored = None;
-            conflicts.insert(key);
-        }
-        Ok(()) => {}
+    if let Err((previous, value)) = crate::xref::merge_identity_value(stored, incoming) {
+        let name = message_name(path, paths.iter().copied());
+        losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+            "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
+        )));
+        *stored = None;
+        conflicts.insert(key);
     }
 }
 
