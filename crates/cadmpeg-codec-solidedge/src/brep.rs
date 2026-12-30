@@ -631,13 +631,18 @@ fn read_loop(
     nodes: &Nodes<'_>,
     edges: &mut EdgeReads,
     loop_index: u32,
-) -> Result<LoopShape, Unread> {
+) -> Result<(LoopShape, bool), Unread> {
     let loop_ = *nodes
         .get(&loop_index)
         .ok_or(unresolved("unresolved loop"))?;
     let first = ptr(loop_, "halfedge").ok_or(broken("loop has no fin"))?;
     forward_fin_ring(nodes, edges, loop_index, first)
-        .or_else(|failure| backward_fin_ring(nodes, edges, loop_index, first).ok_or(failure))
+        .map(|shape| (shape, false))
+        .or_else(|failure| {
+            backward_fin_ring(nodes, edges, loop_index, first)
+                .map(|shape| (shape, true))
+                .ok_or(failure)
+        })
 }
 
 fn validate_fin_partner(nodes: &Nodes<'_>, fin: Node<'_>, current: u32, edge: u32) -> bool {
@@ -645,7 +650,7 @@ fn validate_fin_partner(nodes: &Nodes<'_>, fin: Node<'_>, current: u32, edge: u3
         return true;
     };
     let Some(other) = nodes.get(&other_index).copied() else {
-        return true;
+        return false;
     };
     ptr(other, "other") == Some(current) && ptr(other, "edge") == Some(edge)
 }
@@ -750,8 +755,12 @@ fn backward_fin_ring(
         }
         seen.insert(current);
         let fin = *nodes.get(&current)?;
-        if ptr(fin, "loop") != Some(loop_index) {
+        if ptr(fin, "loop") != Some(loop_index) || ptr(fin, "forward").is_none() {
             return None;
+        }
+        let vertex = ptr(fin, "vertex");
+        if let Some(v) = vertex {
+            vertex_position(nodes, v)?;
         }
         let edge = ptr(fin, "edge")?;
         edges
@@ -766,7 +775,7 @@ fn backward_fin_ring(
         walked.push(RingFin {
             fin: current,
             edge,
-            vertex: ptr(fin, "vertex"),
+            vertex,
         });
         current = ptr(fin, "backward")?;
     }
@@ -1140,7 +1149,17 @@ pub(crate) fn project(
         let mut unreadable = None;
         for loop_index in loop_nodes {
             match read_loop(nodes, &mut edge_reads, loop_index) {
-                Ok(shape) => loops.push((loop_index, shape)),
+                Ok((shape, recovered_backward)) => {
+                    if recovered_backward {
+                        losses.push(SolidEdgeLossCode::TopologyFinLinkUnpairedAssumed.note(
+                            format!(
+                                "{}: loop forward links are broken; ring recovered from backward links",
+                                loop_id(stream, loop_index)
+                            ),
+                        ));
+                    }
+                    loops.push((loop_index, shape));
+                }
                 Err(unread) => {
                     complete = false;
                     losses.push(origin.given_up(
@@ -3532,7 +3551,7 @@ mod tests {
     #[test]
     fn read_loop_recovers_backward_ring_and_rejects_mismatched_loop() {
         use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
-        let make = |broken_forward: bool, bad_loop: bool| {
+        let make = |forward10: u16, bad_loop: bool, other10: u16, vertex10: u16| {
             let mut b = XtNodes::new();
             b.line(20, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
                 .line(21, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
@@ -3546,10 +3565,10 @@ mod tests {
                 .fin(
                     10,
                     if bad_loop { 99 } else { 5 },
-                    if broken_forward { 1 } else { 11 },
+                    forward10,
                     11,
-                    33,
-                    1,
+                    vertex10,
+                    other10,
                     14,
                     true,
                 )
@@ -3560,21 +3579,34 @@ mod tests {
             let mut edges = super::EdgeReads::new();
             super::read_loop(&nodes, &mut edges, 5)
         };
-        let recovered = match make(true, false) {
+        let (recovered, from_backward) = match make(99, false, 1, 33) {
             Ok(recovered) => recovered,
             Err(unread) => panic!("backward ring recovers broken forward: {}", unread.reason),
         };
+        assert!(from_backward, "expected backward-ring recovery flag");
         let super::LoopShape::Ring(ring) = recovered else {
             panic!("expected ring");
         };
         assert_eq!(ring.iter().map(|f| f.fin).collect::<Vec<_>>(), vec![10, 11]);
-        let Err(err) = make(false, true) else {
+        let Err(err) = make(11, true, 1, 33) else {
             panic!("expected mismatched FIN.loop to be rejected");
         };
         assert!(
             err.reason.contains("loop"),
             "unexpected rejection reason: {}",
             err.reason
+        );
+        let Err(dangling) = make(11, false, 99, 33) else {
+            panic!("expected dangling fin.other to be rejected");
+        };
+        assert!(
+            dangling.reason.contains("radial partner"),
+            "unexpected dangling partner reason: {}",
+            dangling.reason
+        );
+        assert!(
+            make(99, false, 1, 99).is_err(),
+            "expected unresolved vertex in backward_fin_ring to be rejected"
         );
     }
 

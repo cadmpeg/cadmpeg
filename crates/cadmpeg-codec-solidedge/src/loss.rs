@@ -251,6 +251,7 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceUnresolved,
     CurveUnresolved,
     TopologyFaceBoundaryUnstated,
+    TopologyFinLinkUnpairedAssumed,
     ChainTruncated,
     VertexUnresolved,
     CurveConstructionDropped,
@@ -1133,6 +1134,10 @@ impl SolidEdgeLossCode {
             Self::TopologyFaceBoundaryUnstated => (
                 "topology.face-boundary-unstated",
                 LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::TopologyFinLinkUnpairedAssumed => (
+                "topology.fin-link-unpaired-assumed",
+                LossTaxonomy::TopologyGaugeSubstituted,
             ),
             Self::ChainTruncated => (
                 "topology.chain-truncated",

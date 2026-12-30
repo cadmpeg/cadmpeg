@@ -122,22 +122,41 @@ pub(super) fn try_decode_geometry(
     )?);
     report.losses.extend(host.take_selection_losses());
     report.losses.extend(host.take_attach_losses());
-    let external_docs = decoded
+    let external_ids: std::collections::BTreeSet<_> = decoded
         .ir
         .model
         .product_definitions
         .iter()
         .filter(|def| matches!(def.storage, cadmpeg_ir::products::Storage::External(_)))
-        .count();
-    if external_docs > 0 || scan.container.names_another_part() == Some(true) {
-        let occ_count = decoded.ir.model.occurrences.len();
+        .map(|def| &def.id)
+        .collect();
+    let external_docs = external_ids.len();
+    let names_other = scan.container.names_another_part() == Some(true);
+    if external_docs > 0 {
+        let occ_count = decoded
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occ| external_ids.contains(&occ.prototype))
+            .count();
+        let extref_note = if names_other {
+            " (EXTREFSTREAM names external part(s))"
+        } else {
+            ""
+        };
         report.losses.push(
             crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened
                 .note(format!(
-                    "{occ_count} occurrence(s) reference {external_docs} external document(s) \
-                     (EXTREFSTREAM names external part(s)) that are not opened"
+                    "{occ_count} occurrence(s) reference {external_docs} external document(s)\
+                     {extref_note} that are not opened"
                 ))
                 .with_count(cadmpeg_core::decode::u64_from_index(occ_count)),
+        );
+    } else if names_other {
+        report.losses.push(
+            crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened
+                .note("EXTREFSTREAM names external part(s) that are not opened"),
         );
     }
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);

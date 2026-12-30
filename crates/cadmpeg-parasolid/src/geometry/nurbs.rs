@@ -149,6 +149,48 @@ pub fn b_curve_of(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<BC
     .ok()
 }
 
+/// Raw descriptor fields read once from a `NURBS_SURF` primary node.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SurfaceNodeFields {
+    pub(crate) u_degree: u16,
+    pub(crate) v_degree: u16,
+    pub(crate) u_count: usize,
+    pub(crate) v_count: usize,
+    pub(crate) u_periodic: bool,
+    pub(crate) v_periodic: bool,
+    pub(crate) u_distinct: usize,
+    pub(crate) v_distinct: usize,
+    pub(crate) u_mult: u32,
+    pub(crate) v_mult: u32,
+    pub(crate) u_knots: u32,
+    pub(crate) v_knots: u32,
+    pub(crate) vertices: u32,
+    pub(crate) vertex_dim: u16,
+    pub(crate) rational: bool,
+}
+
+/// Read the shared fields of a `NURBS_SURF` node.
+pub(crate) fn read_surface_fields(node: Node<'_>) -> Option<SurfaceNodeFields> {
+    let count = |name: &str| usize::try_from(node.integer(name)?).ok();
+    Some(SurfaceNodeFields {
+        u_degree: node.short("u_degree")?,
+        v_degree: node.short("v_degree")?,
+        u_count: count("n_u_vertices")?,
+        v_count: count("n_v_vertices")?,
+        u_periodic: node.logical("u_periodic")?,
+        v_periodic: node.logical("v_periodic")?,
+        u_distinct: count("n_u_knots")?,
+        v_distinct: count("n_v_knots")?,
+        u_mult: node.pointer("u_knot_mult")?,
+        v_mult: node.pointer("v_knot_mult")?,
+        u_knots: node.pointer("u_knots")?,
+        v_knots: node.pointer("v_knots")?,
+        vertices: node.pointer("bspline_vertices")?,
+        vertex_dim: node.short("vertex_dim")?,
+        rational: node.logical("rational")?,
+    })
+}
+
 /// The neutral geometry of a `B_SURFACE` node whose descriptor, control
 /// values, multiplicities, and knots are in `nodes`.
 #[must_use]
@@ -157,38 +199,32 @@ pub fn b_surface_of(
     surface: Node<'_>,
     normal_reversed: bool,
 ) -> Option<NurbsSurface> {
-    let referenced = |node: Node<'_>, field: &str| nodes.get(&node.pointer(field)?).copied();
     if surface.kind() != B_SURFACE {
         return None;
     }
-    let data = referenced(surface, "nurbs")?;
-    let vertices = referenced(data, "bspline_vertices")?.reals("vertices")?;
-    let u_mult = referenced(data, "u_knot_mult")?.shorts("mult")?;
-    let v_mult = referenced(data, "v_knot_mult")?.shorts("mult")?;
-    let u_knots = referenced(data, "u_knots")?.reals("knots")?;
-    let v_knots = referenced(data, "v_knots")?.reals("knots")?;
+    let data = nodes.get(&surface.pointer("nurbs")?).copied()?;
+    let desc = read_surface_fields(data)?;
+    let vertices = nodes.get(&desc.vertices)?.reals("vertices")?;
+    let u_mult = nodes.get(&desc.u_mult)?.shorts("mult")?;
+    let v_mult = nodes.get(&desc.v_mult)?.shorts("mult")?;
+    let u_knots = nodes.get(&desc.u_knots)?.reals("knots")?;
+    let v_knots = nodes.get(&desc.v_knots)?.reals("knots")?;
     b_surface(
         &SurfaceFields {
-            degrees: [
-                u32::from(data.short("u_degree")?),
-                u32::from(data.short("v_degree")?),
-            ],
-            vertex_counts: [
-                usize::try_from(data.integer("n_u_vertices")?).ok()?,
-                usize::try_from(data.integer("n_v_vertices")?).ok()?,
-            ],
-            vertex_dim: usize::from(data.short("vertex_dim")?),
-            rational: data.logical("rational")?,
-            periodic: [data.logical("u_periodic")?, data.logical("v_periodic")?],
+            degrees: [u32::from(desc.u_degree), u32::from(desc.v_degree)],
+            vertex_counts: [desc.u_count, desc.v_count],
+            vertex_dim: usize::from(desc.vertex_dim),
+            rational: desc.rational,
+            periodic: [desc.u_periodic, desc.v_periodic],
             vertices: &vertices,
             knots: [
                 Knots {
-                    count: usize::try_from(data.integer("n_u_knots")?).ok()?,
+                    count: desc.u_distinct,
                     multiplicities: &u_mult,
                     values: &u_knots,
                 },
                 Knots {
-                    count: usize::try_from(data.integer("n_v_knots")?).ok()?,
+                    count: desc.v_distinct,
                     multiplicities: &v_mult,
                     values: &v_knots,
                 },

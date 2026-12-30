@@ -512,8 +512,7 @@
               "namespace": "nx"
             }
           },
-          "count": 0,
-          "message": "0 occurrence(s) reference 0 external document(s) (EXTREFSTREAM names external part(s)) that are not opened",
+          "message": "EXTREFSTREAM names external part(s) that are not opened",
           "severity": "warning"
         }
       ],

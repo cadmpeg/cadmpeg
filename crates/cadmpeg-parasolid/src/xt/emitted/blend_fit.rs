@@ -1583,9 +1583,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     wedge.feet[1].as_ref()?.foot(wedge.members[1], current)?,
                 ],
             };
-            let ways = [na.dot(a.vector_from(point)), nb.dot(b.vector_from(point))];
+            let ways = [
+                na.dot(a.vector_from(current)),
+                nb.dot(b.vector_from(current)),
+            ];
             let way = NormalPair::new([na, nb]).least_step(ways, MIN_EDGE_TRANSVERSALITY)?;
-            let next = point.translated(way, 1.0);
+            let next = current.translated(way, 1.0);
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 return None;
             }
@@ -4524,6 +4527,60 @@ mod tests {
             max_err <= super::SPINE_CACHE_LIMIT_MM,
             "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
             super::SPINE_CACHE_LIMIT_MM
+        );
+    }
+
+    #[test]
+    fn edge_point_advances_current_across_steps() {
+        use cadmpeg_ir::geometry::analytic::CylinderSurface;
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+        let cyl_a = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(-5.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ));
+        let cyl_b = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(5.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ));
+        let members = [&cyl_a, &cyl_b];
+        let feet = [
+            super::super::evaluate::HoistedFoot::new(&cyl_a),
+            super::super::evaluate::HoistedFoot::new(&cyl_b),
+        ];
+        let wedge = super::Wedge {
+            members,
+            feet,
+            outside: [1.0, 1.0],
+        };
+        let start = Point3::new(0.0, 12.0, 0.0);
+        let init = [
+            wedge.feet[0]
+                .as_ref()
+                .unwrap()
+                .foot(members[0], start)
+                .unwrap(),
+            wedge.feet[1]
+                .as_ref()
+                .unwrap()
+                .foot(members[1], start)
+                .unwrap(),
+        ];
+        let found = super::BlendGeometry::edge_point(&wedge, start, init)
+            .expect("edge_point must converge across multiple steps");
+        let expected_y = (100.0_f64 - 25.0).sqrt();
+        assert!(
+            found.x.abs() < 1.0e-7 && (found.y - expected_y).abs() < 1.0e-7,
+            "expected (0, {expected_y}, 0), got {found:?}"
         );
     }
 }

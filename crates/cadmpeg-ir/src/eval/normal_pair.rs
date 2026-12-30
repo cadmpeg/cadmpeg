@@ -92,17 +92,15 @@ impl NormalPair {
     }
 }
 
-/// Result of [`alternate_projection`]: converged point, final feet on both
-/// surfaces, and the caller data returned at those feet.
-pub type AlternateProjection<D> = (Point3, [Point3; 2], [D; 2]);
-
 /// Moves `start` onto two surfaces by alternating foot projection with secant
 /// extrapolation along the sequence of projected points.
 ///
 /// `foot(side, point)` returns the closest point on surface `side` paired with
 /// caller data `D` (such as a unit normal). Stops when successive projections
-/// are within `tolerance(second)` or after `iterations` steps. When `reach` is
-/// `Some(max)`, rejects points farther than `max` from `start`.
+/// are within `tolerance(second)` or after `iterations` steps, returning the
+/// final feet `[(first, d0), (second, d1)]` (so `second` is the converged
+/// point on surface 1). When `reach` is `Some(max)`, rejects points farther
+/// than `max` from `start`.
 ///
 /// # Errors
 ///
@@ -113,7 +111,7 @@ pub fn alternate_projection<D: Copy, E>(
     reach: Option<f64>,
     tolerance: impl Fn(Point3) -> f64,
     mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, D)>, E>,
-) -> Result<Option<AlternateProjection<D>>, E> {
+) -> Result<Option<[(Point3, D); 2]>, E> {
     let mut current = start;
     let mut previous: Option<(Point3, f64)> = None;
     for _ in 0..iterations {
@@ -127,7 +125,7 @@ pub fn alternate_projection<D: Copy, E>(
         if gap <= tolerance(second) {
             return Ok(reach
                 .is_none_or(|max| second.distance(start) <= max)
-                .then_some((second, [first, second], [d0, d1])));
+                .then_some([(first, d0), (second, d1)]));
         }
         if reach.is_some_and(|max| second.distance(start) > max) {
             return Ok(None);

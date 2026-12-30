@@ -755,7 +755,7 @@ fn alternate_tangent_project(
     refiner: &Refiner<'_, '_>,
     start: Point3,
 ) -> Option<(Point3, Option<Vector3>)> {
-    let found = cadmpeg_ir::eval::normal_pair::alternate_projection(
+    let [(first, n0), (point, n1)] = cadmpeg_ir::eval::normal_pair::alternate_projection(
         start,
         MAX_ALTERNATING_STEPS,
         None,
@@ -763,14 +763,14 @@ fn alternate_tangent_project(
         |side, point| Ok::<_, ()>(support_foot(refiner, side, refiner.supports[side], point)),
     )
     .ok()??;
-    let (point, feet, normals) = found;
-    if feet
-        .iter()
-        .any(|foot| foot.distance(point) > REFINED_CHORD_TOLERANCE_MM)
-    {
+    if first.distance(point) > REFINED_CHORD_TOLERANCE_MM {
         return None;
     }
-    Some((point, NormalPair::new(normals).tangent()))
+    let pair = NormalPair::new([n0, n1]);
+    let tangent = (pair.cross().dot(pair.cross()) >= MIN_TRANSVERSALITY)
+        .then(|| pair.tangent())
+        .flatten();
+    Some((point, tangent))
 }
 
 fn project_with_initial_feet(

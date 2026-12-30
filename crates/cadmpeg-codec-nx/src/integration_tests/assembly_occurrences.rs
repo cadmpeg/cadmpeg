@@ -769,8 +769,9 @@ fn inline_parasolid_assembly_reports_external_components_not_opened() {
         })
         .expect("expected assembly.external-components-not-opened loss");
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    assert_eq!(loss.count, None);
     assert!(
-        loss.message.contains("not opened"),
+        !loss.message.contains("0 occurrence") && loss.message.contains("EXTREFSTREAM"),
         "unexpected message: {}",
         loss.message
     );

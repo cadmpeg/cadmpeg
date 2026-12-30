@@ -66,19 +66,37 @@ impl CadIr {
         folders: Vec<Folder>,
         rollback: Option<Rollback>,
     ) {
+        let members = features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect();
+        self.design.features.extend(features);
+        self.add_scope_timeline_members(definition, id, None, members, folders, rollback);
+    }
+
+    /// Adds pre-built timeline `members` as an ordered timeline container `id`
+    /// at the root of the design scope of `definition` if not already listed.
+    pub fn add_scope_timeline_members(
+        &mut self,
+        definition: &ProductDefinitionId,
+        id: ContainerId,
+        name: Option<String>,
+        members: Vec<Member>,
+        folders: Vec<Folder>,
+        rollback: Option<Rollback>,
+    ) {
         self.design.containers.push(Container::Ordered {
             id: id.clone(),
-            name: None,
+            name,
             kind: OrderedKind::Timeline,
-            members: features
-                .iter()
-                .map(|feature| Member::Feature(feature.id.clone()))
-                .collect(),
+            members,
             folders,
             rollback,
             placement: None,
         });
-        self.design.features.extend(features);
-        self.scope_entry(definition).roots.push(id);
+        let scope = self.scope_entry(definition);
+        if !scope.roots.contains(&id) {
+            scope.roots.push(id);
+        }
     }
 }

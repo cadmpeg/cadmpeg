@@ -10,7 +10,6 @@ use cadmpeg_core::text::{CodecId, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, Neutral, Node, UnaryOp as IrUnaryOp,
@@ -26,7 +25,6 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::{ProductDefinitionId, TessellationId};
@@ -189,22 +187,20 @@ pub(crate) fn decode(
             has_design || !lowerer.ir.model.tessellations.is_empty() || external_count > 0;
 
         if has_design {
-            let mut scope = DesignScope::new(root_def.clone());
             if !lowerer.members.is_empty() {
                 let container_id = ContainerId::mint("openscad:design:container#root")
                     .map_err(|err| CodecError::Malformed(format!("invalid container id: {err}")))?;
-                lowerer.ir.design.containers.push(Container::Ordered {
-                    id: container_id.clone(),
-                    name: Some("OpenSCAD".to_owned()),
-                    kind: OrderedKind::Timeline,
-                    members: lowerer.members,
-                    folders: Vec::new(),
-                    rollback: None,
-                    placement: None,
-                });
-                scope.roots.push(container_id);
+                lowerer.ir.add_scope_timeline_members(
+                    &root_def,
+                    container_id,
+                    Some("OpenSCAD".to_owned()),
+                    lowerer.members,
+                    Vec::new(),
+                    None,
+                );
+            } else {
+                lowerer.ir.scope_entry(&root_def);
             }
-            lowerer.ir.design.scopes.push(scope);
         }
 
         if has_model {

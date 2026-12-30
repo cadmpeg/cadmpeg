@@ -421,3 +421,40 @@ fn elliptic_cone_foot_at_apex_height_matches_ir_nearest_point() {
         "{normal:?} vs {expected_normal:?}"
     );
 }
+
+#[test]
+fn hoisted_elliptic_cone_keeps_latched_nappe_past_apex() {
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, Nappe};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    // Apex at z = -10.0 (radius 10.0, half_angle = pi/4, ratio = 1.5 -> hits fallback Cone arm).
+    let cone = SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            1.5,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .unwrap(),
+    );
+    let hoisted = super::HoistedFoot::new_solved(&cone).expect("hoisted elliptic cone");
+    let first = Point3::new(10.0, 0.0, 0.0);
+    assert_eq!(cone.nappe_at(first), Some(Nappe::Positive));
+    let (foot0, _) = hoisted.foot_solved(&cone, first).expect("first foot");
+    assert_eq!(cone.nappe_at(foot0), Some(Nappe::Positive));
+    // Point past the apex on the negative side: unpinned nearest_point flips to Negative.
+    let past_apex = Point3::new(0.5, 0.0, -14.0);
+    let (unpinned, _) = cone
+        .nearest_point(past_apex)
+        .map(|p| (p.get(), ()))
+        .unwrap();
+    assert_eq!(cone.nappe_at(unpinned), Some(Nappe::Negative));
+    let (foot1, _) = hoisted.foot_solved(&cone, past_apex).expect("second foot");
+    assert_eq!(
+        cone.nappe_at(foot1),
+        Some(Nappe::Positive),
+        "fallback Cone arm must keep the latched Positive nappe: got {foot1:?}"
+    );
+}
