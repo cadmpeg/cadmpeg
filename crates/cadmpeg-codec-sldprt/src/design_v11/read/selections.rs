@@ -506,6 +506,7 @@ impl Read<'_> {
     ) -> Option<(&records::Feature, Vec<&str>)> {
         let (lane, _) = self.object_span(record)?;
         let sketch = self.record_of_source(contour.sketch)?;
+        let sketch = self.repeated(sketch).unwrap_or(sketch);
         Some((sketch, self.chain_curves(lane, &contour.curves, sketch)?))
     }
 
