@@ -14,15 +14,13 @@ use cadmpeg_ir::report::Severity;
 
 use super::record_finding;
 
-struct Arenas<'ir, 'idx> {
-    ids: &'idx ModelIndex<'ir>,
+struct Arenas<'ir> {
     joints: BorrowedIdentities<'ir, ()>,
 }
 
-impl<'ir, 'idx> Arenas<'ir, 'idx> {
-    fn new(ids: &'idx ModelIndex<'ir>) -> Self {
+impl<'ir> Arenas<'ir> {
+    fn new(ids: &ModelIndex<'ir>) -> Self {
         Self {
-            ids,
             joints: BorrowedIdentities::build(|add| {
                 for feature in &ids.ir().design.features {
                     if matches!(
