@@ -40,8 +40,8 @@ use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
-    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, layer_display_name,
+    slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
@@ -485,18 +485,19 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 }
             });
         }
+        let Some(vis) = found else {
+            return Ok(());
+        };
         let entry = self.layers.entry(name.to_owned()).or_default();
-        if let Some(vis) = found {
-            match entry.visible {
-                None => entry.visible = Some(vis),
-                Some(existing) if existing != vis => {
-                    bump(
-                        &mut self.layer_visibility_conflicts,
-                        "layer visibility conflict count overflow",
-                    )?;
-                }
-                Some(_) => {}
+        match entry.visible {
+            None => entry.visible = Some(vis),
+            Some(existing) if existing != vis => {
+                bump(
+                    &mut self.layer_visibility_conflicts,
+                    "layer visibility conflict count overflow",
+                )?;
             }
+            Some(_) => {}
         }
         Ok(())
     }
@@ -589,8 +590,15 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let prev_links_len = out.links.len();
         let prev_texts_len = out.texts.len();
         if segment.name.starts_with(PREFIX_LAYER) {
-            style.layer = Some(segment.name.clone());
-            self.record_layer_visibility(&segment.name, seg_id)?;
+            let (layer_name, layer_assumed) = layer_display_name(self.tree, seg_id);
+            if layer_assumed {
+                bump(
+                    &mut self.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
+            }
+            self.record_layer_visibility(&layer_name, seg_id)?;
+            style.layer = Some(layer_name);
         }
         if segment.name == SEG_HOLE_MARKERS {
             style.in_hole_markers = true;

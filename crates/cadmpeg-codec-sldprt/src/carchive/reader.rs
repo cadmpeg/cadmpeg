@@ -5,6 +5,8 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use crate::word::{
@@ -137,7 +139,8 @@ pub(crate) enum V {
 /// four-byte flag word (`layout::linear_pattern_reverse_flags`).
 pub(crate) fn pattern_reverse_flags(word: [u8; 4]) -> Option<[bool; 2]> {
     use crate::layout::linear_pattern_reverse_flags as flags;
-    if word[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+    const ZERO_END: usize = flags::ZERO + flags::ZERO_VALUE.len();
+    if word[flags::ZERO..ZERO_END] != flags::ZERO_VALUE {
         return None;
     }
     let flag = |offset: usize| match word[offset] {
@@ -486,9 +489,9 @@ impl GlyphOutline {
                 first.get_or_insert(start);
                 previous = points.last().copied();
                 point = end;
-                segment += 1;
+                segment = segment.checked_add(1_usize)?;
             }
-            closed += usize::from(connected && first == previous);
+            closed = closed.checked_add(usize::from(connected && first == previous))?;
         }
         (segment == self.segment_kinds.len()
             && segment == self.segment_point_counts.len()
@@ -2297,14 +2300,11 @@ impl<'b> Reader<'b> {
 
     fn take<const N: usize>(&mut self) -> Res<[u8; N]> {
         self.check_depth_stop()?;
-        let bytes = self
-            .p
-            .checked_add(N)
-            .and_then(|end| self.b.get(self.p..end))
-            .ok_or(Stop::End(self.p))?;
+        let end = self.p.checked_add(N).ok_or(Stop::End(self.p))?;
+        let bytes = self.b.get(self.p..end).ok_or(Stop::End(self.p))?;
         let mut out = [0; N];
         out.copy_from_slice(bytes);
-        self.p += N;
+        self.p = end;
         Ok(out)
     }
 
@@ -2318,7 +2318,7 @@ impl<'b> Reader<'b> {
     ) -> Res<T> {
         self.check_depth_stop()?;
         let value = read(self.b, self.p).ok_or(Stop::End(self.p))?;
-        self.p += N;
+        self.p = self.p.checked_add(N).ok_or(Stop::End(self.p))?;
         Ok(value)
     }
 
@@ -2339,7 +2339,11 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn skip(&mut self, n: usize) {
-        self.p = self.p.checked_add(n).unwrap_or(self.b.len());
+        if let Some(next) = self.p.checked_add(n) {
+            self.p = next;
+        } else {
+            self.p = self.b.len();
+        }
     }
 
     pub(crate) fn jump(&mut self, to: usize) -> Res<()> {
@@ -2355,16 +2359,20 @@ impl<'b> Reader<'b> {
     }
 
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
+        const TWO_TAGS: usize = 2 * TAG_LEN;
         self.check_depth_stop()?;
         let bytes = self.b;
         let mut at = from;
-        while at + TAG_LEN <= to {
+        while at.checked_add(TAG_LEN).is_some_and(|end| end <= to) {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                let declaration = declaration_at(bytes, at)
-                    .filter(|found| found.is_distinct() && found.body() <= to);
+                let declaration = declaration_at(bytes, at).filter(|found| {
+                    found.is_distinct() && found.body().is_some_and(|end| end <= to)
+                });
                 if let Some(declaration) = declaration {
-                    let end = declaration.body();
+                    let end = declaration
+                        .body()
+                        .ok_or_else(|| bad("class declaration overflow"))?;
                     let class: Arc<str> = declaration.name.into();
                     self.ctx
                         .retain_bytes(
@@ -2379,29 +2387,35 @@ impl<'b> Reader<'b> {
                     at = end;
                     continue;
                 }
-            } else if word == LONG_TAG_WORD && at + LONG_TAG_LEN <= to {
-                let index = View::u32_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+            } else if word == LONG_TAG_WORD
+                && at.checked_add(LONG_TAG_LEN).is_some_and(|end| end <= to)
+            {
+                let index_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
+                let index = View::u32_le_at(bytes, index_at).ok_or(Stop::End(at))?;
                 if index & LONG_CLASS_TAG_BIT == 0 {
                     if (1..self.counter).contains(&index) {
-                        at += LONG_TAG_LEN;
+                        at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
                         continue;
                     }
                 } else if let Some(class) = self.known.get(&(index & !LONG_CLASS_TAG_BIT)).cloned()
                 {
                     self.count_skipped_object(class, at)?;
-                    at += LONG_TAG_LEN;
+                    at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
                     continue;
                 }
-            } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
+            } else if word & CLASS_TAG_BIT != 0
+                && at.checked_add(TWO_TAGS).is_some_and(|end| end <= to)
+            {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
-                let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+                let next_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
+                let next = View::u16_le_at(bytes, next_at).ok_or(Stop::End(at))?;
                 if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
                     self.count_skipped_object(class, at)?;
-                    at += TAG_LEN;
+                    at = next_at;
                     continue;
                 }
             }
-            at += 1;
+            at = at.checked_add(1_usize).ok_or(Stop::End(at))?;
         }
         Ok(())
     }
@@ -2417,15 +2431,22 @@ impl<'b> Reader<'b> {
     /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
     /// object's tag.
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
+        const TWO_TAGS: usize = 2 * TAG_LEN;
+        let Some(after_tag) = at.checked_add(TAG_LEN) else {
+            return false;
+        };
+        let Some(after_tag_byte) = after_tag.checked_add(1_usize) else {
+            return false;
+        };
         let counted = u32::from(next) < self.counter;
         if in_stored_values(self.b, at) {
             return false;
         }
-        match word_at(self.b, at + TAG_LEN) {
-            Word::Small | Word::Data if ends_stored_value(self.b, at + TAG_LEN + 1) => false,
+        match word_at(self.b, after_tag) {
+            Word::Small | Word::Data if ends_stored_value(self.b, after_tag_byte) => false,
             Word::End => false,
             Word::Declaration => {
-                declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
+                declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
             }
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
@@ -2438,8 +2459,9 @@ impl<'b> Reader<'b> {
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
                         && super::rules::refs::is_id_rep_class(class)
-                        && self
-                            .tagged_class_at(at + 2 * TAG_LEN)
+                        && at
+                            .checked_add(TWO_TAGS)
+                            .and_then(|pos| self.tagged_class_at(pos))
                             .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))
             }
         }
@@ -2452,7 +2474,10 @@ impl<'b> Reader<'b> {
     }
 
     fn note_declared_opening(&mut self, index: u32, body: usize) {
-        let Some(bytes) = self.b.get(body..body + OPENING_BYTES) else {
+        let Some(bytes) = body
+            .checked_add(OPENING_BYTES)
+            .and_then(|end| self.b.get(body..end))
+        else {
             return;
         };
         let mut opening = [0_u8; OPENING_BYTES];
@@ -2470,7 +2495,9 @@ impl<'b> Reader<'b> {
         if self.passed_indices == PassedIndices::Unread {
             return None;
         }
-        let bytes = self.b.get(at + TAG_LEN..at + TAG_LEN + OPENING_BYTES)?;
+        let opening_start = at.checked_add(TAG_LEN)?;
+        let opening_end = opening_start.checked_add(OPENING_BYTES)?;
+        let bytes = self.b.get(opening_start..opening_end)?;
         let mut opening = [0_u8; OPENING_BYTES];
         opening.copy_from_slice(bytes);
         let mut found = None;
@@ -2487,15 +2514,15 @@ impl<'b> Reader<'b> {
             found = Some(below);
         }
         let below = found?;
+        let shift = index.checked_sub(below)?;
         let class = self.known.get(&below).cloned()?;
         if !self.shift_passed(below, index) {
             return None;
         }
         self.layout_assumptions.push(format!(
             "the class tag at +{at} names the class that its declaration placed at map index \
-             {below}, so the walk passed {} object(s) whose bytes no rule of the enclosing classes \
+             {below}, so the walk passed {shift} object(s) whose bytes no rule of the enclosing classes \
              counts",
-            index - below
         ));
         Some(class)
     }
@@ -2507,7 +2534,17 @@ impl<'b> Reader<'b> {
         let Some(counter) = self.counter.checked_add(shift) else {
             return false;
         };
-        let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
+        let raise = |kept: u32| {
+            if kept >= below {
+                if let Some(next) = kept.checked_add(shift) {
+                    next
+                } else {
+                    kept
+                }
+            } else {
+                kept
+            }
+        };
         self.known.rekey(raise);
         self.objs.rekey(raise);
         self.positions.rekey(raise);
@@ -2577,7 +2614,7 @@ impl<'b> Reader<'b> {
                 self.p
             )));
         }
-        self.p += len;
+        self.p = self.p.checked_add(len).ok_or(Stop::End(self.p))?;
         Ok(())
     }
 
@@ -2625,7 +2662,7 @@ impl<'b> Reader<'b> {
         if w == 0 {
             return Ok(Ptr::Null);
         }
-        let at = self.p - 2;
+        let at = self.p.checked_sub(2_usize).ok_or(Stop::End(self.p))?;
         if w == 0xffff && self.at_stream_trailer(at) {
             // The eight bytes that end the stream are no object: the pointer is null and the stream is read.
             // Their owner is open item EV-24, so the reading is reported as an assumption.
@@ -2681,9 +2718,9 @@ impl<'b> Reader<'b> {
             let index = u32::from(w & !CLASS_TAG_BIT);
             match self.known.get(&index).cloned() {
                 Some(class) => class,
-                None => self.passed_class(index, at).ok_or_else(|| {
-                    bad(format!("unknown class index {} at {}", index, self.p - 2))
-                })?,
+                None => self
+                    .passed_class(index, at)
+                    .ok_or_else(|| bad(format!("unknown class index {index} at {at}")))?,
             }
         } else {
             let index = u32::from(w);
@@ -2803,7 +2840,10 @@ impl<'b> Reader<'b> {
         let value = rule(self);
         self.open.pop();
         drop(guard);
-        self.depth -= 1;
+        self.depth = self
+            .depth
+            .checked_sub(1_usize)
+            .ok_or_else(|| bad("archive object depth underflows"))?;
         self.check_depth_stop()?;
         let value = value?;
         if PROFILE_FAMILY.contains(&&*class)
@@ -3252,7 +3292,7 @@ impl<'b> Reader<'b> {
         let chains = self
             .sketch_chains
             .iter()
-            .filter(|chain| taken(chain.end - 1));
+            .filter(|chain| chain.end.checked_sub(1_usize).is_some_and(&taken));
         let selection = WalkedSelection {
             name: name.to_owned(),
             regions: regions.collect(),
@@ -3378,8 +3418,13 @@ impl<'b> Reader<'b> {
             return;
         };
         self.member_next = None;
-        let after = values + LINE_VALUES + 1;
-        let word = |index: usize| self.pu32(after + index * size_of::<u32>()).ok();
+        let Some(after) = values.checked_add(const { LINE_VALUES + 1 }) else {
+            return;
+        };
+        let word = |index: usize| {
+            let offset = index.checked_mul(size_of::<u32>())?;
+            self.pu32(after.checked_add(offset)?).ok()
+        };
         let words = || Some([word(0)?, word(1)?, word(2)?]);
         let words = words();
         match self.member_parts.last_mut() {
@@ -3402,7 +3447,8 @@ impl<'b> Reader<'b> {
         self.member_next = None;
         let values = self.held_point_at(self.p);
         let value = |index: usize| {
-            let value = self.pf64(values? + index * size_of::<f64>()).ok()?;
+            let offset = index.checked_mul(size_of::<f64>())?;
+            let value = self.pf64(values?.checked_add(offset)?).ok()?;
             value.is_finite().then_some(value)
         };
         let point = || Some(([value(0)?, value(1)?, value(2)?], value(3)?, None));
@@ -3410,7 +3456,8 @@ impl<'b> Reader<'b> {
         if let Some((_, MemberPart::Trim(trim))) = self.member_parts.last_mut() {
             *trim = point;
             // The f64 and a u32 stand before the reference to the line.
-            self.member_next = values.map(|values| values + 4 * size_of::<f64>() + 4);
+            self.member_next =
+                values.and_then(|values| values.checked_add(const { 4 * size_of::<f64>() + 4 }));
         }
     }
 
@@ -3418,18 +3465,26 @@ impl<'b> Reader<'b> {
     fn held_point_at(&self, from: usize) -> Option<usize> {
         use crate::layout::{held_point, held_point_old};
 
-        let reach = from + HELD_LINE_REACH;
-        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        let reach = from.checked_add(HELD_LINE_REACH)?;
+        let zeros = |run: usize, start: usize, end: usize| {
+            run.checked_add(start)
+                .zip(end.checked_sub(start))
+                .is_some_and(|(at, len)| self.zeros(at, len))
+        };
         if let Some(run) = self.find(&held_point::RUN_VALUE, from, reach) {
             let holds = zeros(run, held_point::ZERO, held_point::VERSION)
                 && zeros(run, held_point::ZEROS, held_point::MINUS_ONE)
-                && self.eq(run + held_point::MINUS_ONE, &held_point::MINUS_ONE_VALUE);
-            return holds.then_some(run + held_point::POINT);
+                && run
+                    .checked_add(held_point::MINUS_ONE)
+                    .is_some_and(|at| self.eq(at, &held_point::MINUS_ONE_VALUE));
+            return holds.then(|| run.checked_add(held_point::POINT)).flatten();
         }
         let run = self.find(&held_point_old::RUN_VALUE, from, reach)?;
         let holds = zeros(run, held_point_old::ZERO, held_point_old::VERSION)
             && zeros(run, held_point_old::ZEROS, held_point_old::POINT);
-        holds.then_some(run + held_point_old::POINT)
+        holds
+            .then(|| run.checked_add(held_point_old::POINT))
+            .flatten()
     }
 
     fn held_line(&self, from: usize) -> Option<AxisTail> {
@@ -3440,19 +3495,26 @@ impl<'b> Reader<'b> {
     fn held_values(&self, from: usize) -> Option<usize> {
         use crate::layout::{held_line, held_line_old, held_line_short};
 
-        let reach = from + HELD_LINE_REACH;
-        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        let reach = from.checked_add(HELD_LINE_REACH)?;
+        let zeros = |run: usize, start: usize, end: usize| {
+            run.checked_add(start)
+                .zip(end.checked_sub(start))
+                .is_some_and(|(at, len)| self.zeros(at, len))
+        };
         let line = if let Some(run) = self.find(&HANDLE_RUN, from, reach) {
             if !zeros(run, held_line::ZERO, held_line::VERSION) {
                 return None;
             }
             if zeros(run, held_line_short::ZEROS, held_line_short::LINE) {
-                run + held_line_short::LINE
+                run.checked_add(held_line_short::LINE)?
             } else if zeros(run, held_line::ZEROS, held_line::MINUS_ONE)
-                && self.eq(run + held_line::MINUS_ONE, &held_line::MINUS_ONE_VALUE)
+                && self.eq(
+                    run.checked_add(held_line::MINUS_ONE)?,
+                    &held_line::MINUS_ONE_VALUE,
+                )
                 && zeros(run, held_line::TAIL_ZEROS, held_line::LINE)
             {
-                run + held_line::LINE
+                run.checked_add(held_line::LINE)?
             } else {
                 return None;
             }
@@ -3463,7 +3525,7 @@ impl<'b> Reader<'b> {
             {
                 return None;
             }
-            run + held_line_old::LINE
+            run.checked_add(held_line_old::LINE)?
         };
         self.check_depth_stop().ok()?;
         Some(line)
@@ -3803,7 +3865,10 @@ impl<'b> Reader<'b> {
         let contours = &self.region_contours;
         if let Ok(held) = contours.binary_search_by_key(&target_at, |contour| contour.at) {
             let curves = contours[held].curves.clone();
-            let at = self.p - size_of::<u16>();
+            let at = self
+                .p
+                .checked_sub(size_of::<u16>())
+                .ok_or(Stop::End(self.p))?;
             self.region_contours.push(WalkedContour { at, curves });
         }
         if let Some(end) = self.references.get(&target_at).copied() {
@@ -3816,12 +3881,18 @@ impl<'b> Reader<'b> {
     }
 
     fn repeat_reference(&mut self, span: std::ops::Range<usize>) -> Res<()> {
-        let pointer = self.p - size_of::<u16>();
+        let pointer = self
+            .p
+            .checked_sub(size_of::<u16>())
+            .ok_or(Stop::End(self.p))?;
         let [first, last] =
             [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
+        let count = last
+            .checked_sub(first)
+            .ok_or_else(|| bad("reference span underflows"))?;
         self.ctx
             .charge_entities(
-                cadmpeg_core::decode::u64_from_index(last - first),
+                cadmpeg_core::decode::u64_from_index(count),
                 "repeat SLDPRT CArchive reference",
             )
             .map_err(stopped)?;
@@ -3880,10 +3951,9 @@ impl<'b> Reader<'b> {
 
     fn at_stream_trailer(&self, at: usize) -> bool {
         at.checked_add(stream_end_trailer::LEN) == Some(self.b.len())
-            && self.eq(
-                at + stream_end_trailer::MARKER,
-                &stream_end_trailer::MARKER_VALUE,
-            )
+            && at
+                .checked_add(stream_end_trailer::MARKER)
+                .is_some_and(|marker_at| self.eq(marker_at, &stream_end_trailer::MARKER_VALUE))
     }
 
     pub(crate) fn eq(&self, at: usize, bytes: &[u8]) -> bool {
@@ -3918,7 +3988,7 @@ impl<'b> Reader<'b> {
 
     /// Where a string stands behind at most `most` zero bytes at `at`.
     pub(crate) fn string_after_zeros(&self, at: usize, most: usize) -> Option<usize> {
-        let string = at + self.zero_run(at, most);
+        let string = at.checked_add(self.zero_run(at, most))?;
         self.eq(string, &STRING_MARKER).then_some(string)
     }
 
@@ -3983,9 +4053,12 @@ impl<'b> Reader<'b> {
     pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
         if self.eq(at, &[0xff; 2]) {
             return declaration_at(self.b, at)
-                .map(|found| found.body())
+                .and_then(|found| found.body())
                 .ok_or_else(|| {
-                    if at + DECLARATION_HEAD > self.b.len() {
+                    if at
+                        .checked_add(DECLARATION_HEAD)
+                        .is_none_or(|end| end > self.b.len())
+                    {
                         Stop::End(at)
                     } else {
                         bad(format!("class declaration at +{at}"))
@@ -4013,17 +4086,17 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn find(&self, pattern: &[u8], start: usize, end: usize) -> Option<usize> {
         let end = end.min(self.b.len());
-        if start > end || pattern.len() > end - start {
-            return if pattern.is_empty() && start <= end {
-                Some(start)
-            } else {
-                None
-            };
+        let available = end.checked_sub(start)?;
+        if pattern.len() > available {
+            return None;
+        }
+        if pattern.is_empty() {
+            return Some(start);
         }
         self.b[start..end]
-            .windows(pattern.len().max(1))
-            .position(|window| pattern.is_empty() || window == pattern)
-            .map(|index| start + index)
+            .windows(pattern.len())
+            .position(|window| window == pattern)
+            .and_then(|index| start.checked_add(index))
     }
 
     pub(crate) fn len(&self) -> usize {

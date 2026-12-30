@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether the stored geometry of a sketch has a relation between its own entities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchRelation, SketchSpace, SpatialCurve,
 };
@@ -176,8 +178,11 @@ fn apart(a: Vector, b: Vector) -> f64 {
 }
 
 impl Net {
-    fn degree(&self) -> usize {
-        self.knots.len() - self.poles.len() - 1
+    fn degree(&self) -> Option<usize> {
+        self.poles
+            .len()
+            .checked_add(1_usize)
+            .and_then(|n| self.knots.len().checked_sub(n))
     }
 
     fn at(&self, parameter: f64) -> Option<Vector> {
@@ -187,7 +192,7 @@ impl Net {
 
     /// The derivative of the spline. That of steps is zero.
     fn derivative(&self) -> Option<Self> {
-        let degree = self.degree();
+        let degree = self.degree()?;
         if degree == 0 {
             let poles = vec![[0.0; 3]; self.poles.len()];
             return Some(Self {
@@ -196,18 +201,26 @@ impl Net {
             });
         }
         let factor = f64::from(u32::try_from(degree).ok()?);
-        let legs = self.poles.windows(2).enumerate().map(|(index, leg)| {
-            let span = self.knots[index + degree + 1] - self.knots[index + 1];
-            let leg = combine(leg[1], -1.0, leg[0]);
-            if span > 0.0 {
-                leg.map(|value| value * factor / span)
-            } else {
-                [0.0; 3]
-            }
-        });
+        let legs = self
+            .poles
+            .windows(2)
+            .enumerate()
+            .map(|(index, leg)| {
+                let i1 = index.checked_add(1_usize)?;
+                let i2 = i1.checked_add(degree)?;
+                let span = *self.knots.get(i2)? - *self.knots.get(i1)?;
+                let leg = combine(leg[1], -1.0, leg[0]);
+                Some(if span > 0.0 {
+                    leg.map(|value| value * factor / span)
+                } else {
+                    [0.0; 3]
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let end = self.knots.len().checked_sub(1_usize)?;
         Some(Self {
-            poles: legs.collect(),
-            knots: self.knots[1..self.knots.len() - 1].to_vec(),
+            poles: legs,
+            knots: self.knots.get(1_usize..end)?.to_vec(),
         })
     }
 }
@@ -242,7 +255,10 @@ impl Track {
 
     /// The polynomial spline of `knots` and `poles` over its domain.
     pub(super) fn spline(knots: Vec<f64>, poles: Vec<Vector>) -> Option<Self> {
-        let degree = knots.len().checked_sub(poles.len() + 1)?;
+        let degree = poles
+            .len()
+            .checked_add(1_usize)
+            .and_then(|n| knots.len().checked_sub(n))?;
         let ends = [*knots.get(degree)?, *knots.get(poles.len())?];
         let place = Net { knots, poles };
         let first = place.derivative()?;
@@ -496,7 +512,7 @@ impl Track {
             Form::Ellipse { axes, .. } => {
                 let [x, y] = axes.map(|axis| dot(axis, direction));
                 let peak = y.atan2(x);
-                let held = |angle: &f64| (angle - ends[0]).rem_euclid(TAU) <= ends[1] - ends[0];
+                let held = |angle: &f64| f64::rem_euclid(angle - ends[0], TAU) <= ends[1] - ends[0];
                 [peak, peak + PI].into_iter().filter(held).collect()
             }
             Form::Spline(_) => extrema(along, ends)?,
@@ -549,7 +565,7 @@ impl Track {
         let far = dot(across(combine(*through, -1.0, *center)), normal);
         let away = dot(legs[1], normal).atan2(dot(legs[0], normal));
         let place = if far < 0.0 { away + PI } else { away };
-        let past = (place - from + WIDEST_TANGENT_SINE).rem_euclid(TAU);
+        let past = f64::rem_euclid(place - from + WIDEST_TANGENT_SINE, TAU);
         past <= to - from + 2.0 * WIDEST_TANGENT_SINE
     }
 
@@ -600,21 +616,24 @@ impl Track {
 /// The parameters inside `ends` at which `value` can have a minimum or a maximum. A turn between
 /// an end and the sample beside it shows in no three samples, so those cells give both.
 fn extrema(value: impl Fn(f64) -> Option<f64>, [low, high]: [f64; 2]) -> Option<Vec<f64>> {
+    const PREV_SAMPLE: u32 = SAMPLES - 1;
     let parameter = |step: u32| low + (high - low) * f64::from(step) / f64::from(SAMPLES);
     let values = (0..=SAMPLES).map(|step| value(parameter(step)));
     let values = values.collect::<Option<Vec<_>>>()?;
     let mut turns = Vec::new();
-    for cell in [[0, 1], [SAMPLES - 1, SAMPLES]] {
+    for cell in [[0, 1], [PREV_SAMPLE, SAMPLES]] {
         for peak in [false, true] {
             turns.push(narrow(&value, cell.map(parameter), peak)?);
         }
     }
-    for (step, sides) in (1..).zip(values.windows(3)) {
+    for (step, sides) in (1_u32..).zip(values.windows(3)) {
         if (sides[1] - sides[0]) * (sides[2] - sides[1]) > 0.0 {
             continue;
         }
         let peak = sides[1] >= sides[0];
-        let cell = [step - 1, step + 1].map(parameter);
+        let prev = step.checked_sub(1_u32)?;
+        let next = step.checked_add(1_u32)?;
+        let cell = [prev, next].map(parameter);
         turns.push(narrow(&value, cell, peak)?);
     }
     Some(turns)

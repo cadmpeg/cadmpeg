@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-lane enrichment and design-state projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) fn read(histories: &[FeatureHistory]) -> Result<Vec<Configuration>, CodecError> {
     histories
         .iter()
@@ -244,7 +246,7 @@ fn project_configuration_design_states_within(
     let mut result = ConfigurationProjection::default();
     for (position, &(configuration_index, lane_index)) in assignments.iter().enumerate() {
         if !history_units.is_some_and(|units| work.charge_by(units)) {
-            result.unprojected = assignments.len() - position;
+            result.unprojected = assignments[position..].len();
             break;
         }
         let scoped_lanes = &lanes[lane_index..=lane_index];
@@ -877,20 +879,17 @@ pub(crate) fn unresolved_configuration_lanes(
             .filter(|lane| configuration_state_lane(lane))
             .filter_map(|lane| lane.configuration.as_deref()),
     );
-    let mut count = 0;
-    for (lane_index, lane) in lanes
+    lanes
         .iter()
         .enumerate()
         .filter(|(_, lane)| configuration_state_lane(lane))
-    {
-        if lane.configuration.as_deref().is_some_and(|slot| {
-            !single_lanes.contains(slot)
-                || !assigned_lanes
-                    .iter()
-                    .any(|(_, assigned)| *assigned == lane_index)
-        }) {
-            count += 1;
-        }
-    }
-    count
+        .filter(|(lane_index, lane)| {
+            lane.configuration.as_deref().is_some_and(|slot| {
+                !single_lanes.contains(slot)
+                    || !assigned_lanes
+                        .iter()
+                        .any(|(_, assigned)| *assigned == *lane_index)
+            })
+        })
+        .count()
 }

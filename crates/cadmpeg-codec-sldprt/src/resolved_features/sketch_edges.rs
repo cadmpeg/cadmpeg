@@ -1,5 +1,7 @@
 //! Sketch entity projection from B-rep edges.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
@@ -232,7 +234,7 @@ fn ccw_edge_range(
     } else {
         (end, start)
     };
-    let turn = |high: f64| (high - low).rem_euclid(TAU);
+    let turn = |high: f64| f64::rem_euclid(high - low, TAU);
     let high = match sweep {
         Some(sweep) => {
             let nearest = nearest_turn(high, low + sweep.abs(), TAU);
@@ -306,14 +308,16 @@ pub(super) fn project_edge(
                 pole
             }
         };
-        let mut index = 0;
+        let mut index = 0_usize;
         let projected = PcurveNurbs::project(nurbs, |pole| {
             let pole = match index {
                 0 => snapped(first, first_target),
                 index if index == last_index => snapped(last, last_target),
                 _ => project(pole),
             };
-            index += 1;
+            if let Some(next) = index.checked_add(1_usize) {
+                index = next;
+            }
             pole
         });
         return match projected {
