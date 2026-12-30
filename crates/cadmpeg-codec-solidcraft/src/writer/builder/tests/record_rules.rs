@@ -949,8 +949,8 @@ fn a_mirror_referencing_a_flipped_offset_datum_plane_writes_a_construction_plane
     };
     let datum_feature = cadmpeg_ir::design::feature::Feature::new(
         plane_id.clone(),
-        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Datum(Datum::new(
-            DatumElement::Plane(offset_plane),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Datum(Box::new(
+            Datum::new(DatumElement::Plane(offset_plane)),
         ))),
     );
     let mirror_plane = Construction::new(
