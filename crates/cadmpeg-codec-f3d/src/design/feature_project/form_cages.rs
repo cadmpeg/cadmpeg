@@ -5,6 +5,7 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
+use crate::design::registrations::{DATA_MODEL_BASE_TYPE, RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
@@ -2068,7 +2069,7 @@ impl FormFacts {
                             Some((target, inline)) => {
                                 let valid = types.reference_matches(
                                     target,
-                                    Some("C46D3EEB-40E1-43FA-83DC-9CB204335417"),
+                                    Some(TRACKED_RECORD_TYPE),
                                     inline,
                                 );
                                 if !valid {
@@ -3312,7 +3313,6 @@ const FORM_BODY_TYPE_VERSIONS: [u32; 3] = [9, 10, 11];
 const FORM_SERIALIZER_TYPE_GUID: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571";
 const FORM_SURFACE_TYPE_GUID: &str = "22709494-9149-4A70-A829-7D748A7B5DB1";
 const FORM_SELECTION_GROUP_TYPE_GUID: &str = "E079B079-016A-43C2-ACC7-9627B32A8960";
-const FORM_RESULT_OWNER_TYPE_GUID: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const FORM_RESULT_OWNER_TYPE_VERSIONS: [u32; 2] = [1, 2];
 const FORM_BODY_REFERENCE_COUNT: usize = 4;
 
@@ -3359,7 +3359,7 @@ impl FormRecordTypes {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
                     && design_type.module
                         == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && design_type.has_base("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
+                    && design_type.has_base(DATA_MODEL_BASE_TYPE)
                 {
                     for entity in entities {
                         match u32::try_from(entity) {
@@ -3377,7 +3377,7 @@ impl FormRecordTypes {
                         _ => types.unsupported_serializers = true,
                     }
                 }
-            } else if guid.eq_ignore_ascii_case(FORM_RESULT_OWNER_TYPE_GUID) {
+            } else if guid.eq_ignore_ascii_case(RESULT_OWNER_TYPE) {
                 if FORM_RESULT_OWNER_TYPE_VERSIONS.contains(&version) {
                     types.result_owners.extend(entities);
                 } else {

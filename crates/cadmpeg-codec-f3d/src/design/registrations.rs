@@ -3,6 +3,14 @@
 
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
+/// The base type of every data model object, as the writer spells it. Readers
+/// compare type GUIDs without regard to case.
+pub(crate) const DATA_MODEL_BASE_TYPE: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
+/// The type of a record that owns a result.
+pub(crate) const RESULT_OWNER_TYPE: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
+/// The type of a record that a tracking reference names.
+pub(crate) const TRACKED_RECORD_TYPE: &str = "C46D3EEB-40E1-43FA-83DC-9CB204335417";
+
 #[derive(Clone, Copy)]
 pub(crate) struct Registration {
     pub(crate) guid: &'static str,
@@ -19,7 +27,7 @@ impl Registration {
 
 pub(crate) const TRACKED_RESULTS_TABLE: Registration = Registration {
     guid: "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
-    base: "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+    base: DATA_MODEL_BASE_TYPE,
     version: 2,
     module: "Fusion",
 };

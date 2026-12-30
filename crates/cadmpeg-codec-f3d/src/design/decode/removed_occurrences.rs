@@ -2,6 +2,7 @@
 //! Component occurrences that a Remove takes out of the product.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -16,7 +17,7 @@ use cadmpeg_ir::{SourceProvenance, StreamName};
 
 use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath};
 use super::new_component::{
-    supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
+    supported, DATA_MODEL_BASE_TYPE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
 use super::scopes::derived_instance::settled_step;
 use super::scopes::parameter_scope::family::PASTE_TYPE;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::design::registrations::RESULT_OWNER_TYPE;
 
 const BODY_TYPE: &str = "FA1F0081-C9A1-4E14-8F25-D12DD868ED90";
 const SERIALIZER_TYPE: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571";

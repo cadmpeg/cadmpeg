@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
@@ -82,19 +83,19 @@ const EMPTY_ROWS: [TypeRow; 11] = [
     ),
     row(
         "E47053DB-8AF6-4521-81D6-523964C0C97A",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE),
         0,
         "DataModel",
     ),
     row(
-        "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE,
         Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
         1,
         "DataModel",
     ),
     row(
         "63D6AD42-466A-40B7-9CCD-EB21BC500EF6",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE),
         0,
         "CommonData",
     ),
@@ -106,7 +107,7 @@ const EMPTY_ROWS: [TypeRow; 11] = [
     ),
     row(
         "834C9DEF-4C39-4587-A08D-A5BD1267B7B4",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE),
         2,
         "DataModel",
     ),

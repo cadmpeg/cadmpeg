@@ -8,12 +8,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::super::{Culprit, RecordFailure};
 use super::component::{Assets, MATERIAL, MATERIAL_LIBRARY};
-use super::fixed::DATA_MODEL_OBJECT;
 use super::{
     count, BodyIndices, Context, RosterBody, AGGREGATE, ALTERNATE_OWNERS, ASSET_MANAGER,
     ASSET_SETTINGS, BODIES_ROOT, BODY_MAP, CONTEXT, DESIGN_COMPANION, DESIGN_OWNER,
@@ -264,7 +264,7 @@ fn node(
     body: u32,
     scope: u32,
 ) -> Result<(), CodecError> {
-    let object = ctx.class(DATA_MODEL_OBJECT)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE)?;
     out.record(&ctx.class_of(record)?, record)
         .zeros(10)
         .lp_utf16(guid)?

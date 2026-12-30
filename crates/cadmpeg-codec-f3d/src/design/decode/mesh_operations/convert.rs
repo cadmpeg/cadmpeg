@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -78,7 +79,7 @@ impl MeshOperationRecords<'_> {
                 index,
                 "conversion output wrapper",
                 "D26351F0-5940-4D23-AA20-2C35475A6D9E",
-                "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+                DATA_MODEL_BASE_TYPE,
                 "Fusion",
                 Some(2),
             )?

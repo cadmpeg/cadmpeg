@@ -5,6 +5,7 @@
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -1155,7 +1156,7 @@ impl<'a> MeshOperationRecords<'a> {
             ),
             SourceRecord::Body => (
                 mesh::MESH_BODY_TYPE_GUID,
-                mesh::MESH_BODY_BASE_TYPE_GUID,
+                DATA_MODEL_BASE_TYPE,
                 mesh::PARAMESH_MODULE,
                 None,
             ),

@@ -2,6 +2,7 @@
 //! The occurrence step of a new-component group.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
 use cadmpeg_core::error::readable;
@@ -26,7 +27,7 @@ use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN};
 use super::scopes::{occurrence_step, OccurrenceStep};
 
 pub(crate) const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-pub(super) const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
+pub(super) const DATA_MODEL_BASE_TYPE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 pub(super) const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 
 pub(super) fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
@@ -202,7 +203,7 @@ pub(crate) fn decode(
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| supported(row, GROUP_TYPE, GROUP_BASE, 2))
+            .filter(|(_, row)| supported(row, GROUP_TYPE, DATA_MODEL_BASE_TYPE, 2))
             .collect::<Vec<_>>();
         let steps = meta
             .types

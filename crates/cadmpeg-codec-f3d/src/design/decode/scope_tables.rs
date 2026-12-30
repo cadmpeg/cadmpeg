@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
+use crate::design::registrations::RESULT_OWNER_TYPE;
 use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use std::collections::{BTreeMap, HashMap};
 
@@ -25,7 +26,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const PERSISTENT_ID_TABLE_TYPE: &str = "5D89B935-3F04-4CAB-81F5-E7B309E7E13F";
 const LINKED_SCOPE_TABLE_TYPE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
-const RESULT_OWNER_TYPE: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const TIMELINE_CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub(super) const RESULT_COMPANION_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 /// The base type of the records that a scope owns. Its version 2 adds one
