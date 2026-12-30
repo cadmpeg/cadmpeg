@@ -93,7 +93,7 @@ impl RedrawnPcurves {
         let mut redrawn: HashMap<_, _> = self
             .curves
             .into_iter()
-            .map(|pcurve| (pcurve.id, pcurve))
+            .map(|pcurve| (pcurve.id.clone(), pcurve))
             .collect();
         for pcurve in &mut ir.geometry.pcurves {
             if let Some(updated) = redrawn.remove(&pcurve.id) {
@@ -515,30 +515,30 @@ pub fn redrawn_pcurves(
                 })
                 .map(|[start, end]| [start.min(end), start.max(end)]);
             let target_id = if group_index == 0 {
-                pcurve.id.clone()
+                Some(pcurve.id.clone())
             } else {
-                let mut suffix = group_index;
-                loop {
-                    let candidate = format!("{}.chart{suffix}", pcurve.id);
+                let mut suffix = Some(group_index);
+                let mut minted = None;
+                while let Some(n) = suffix {
+                    let candidate = format!("{}.chart{n}", pcurve.id);
                     if !taken_ids.contains(&candidate) {
                         if let Ok(id) = PcurveId::mint(candidate.clone()) {
                             taken_ids.insert(candidate);
-                            break id;
+                            minted = Some(id);
+                            break;
                         }
                     }
-                    let Some(next) = suffix.checked_add(1) else {
-                        return Err(cadmpeg_core::decode::ResourceLimit {
-                            scope: cadmpeg_core::decode::LimitScope::Session,
-                            dimension: cadmpeg_core::decode::ResourceDimension::Entities,
-                            reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-                            limit: 0,
-                            used: 0,
-                            additional: 1,
-                            operation: "mint chart-specific pcurve id",
-                        });
-                    };
-                    suffix = next;
+                    suffix = n.checked_add(1);
                 }
+                minted
+            };
+            let Some(target_id) = target_id else {
+                for (owner, index) in &group.sites {
+                    redrawn
+                        .removed_uses
+                        .push((owner.clone(), *index, pcurve.id.clone()));
+                }
+                continue;
             };
             match group.chart.redraw(admission, &pcurve.geometry, range)? {
                 Some(geometry) => {
