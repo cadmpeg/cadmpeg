@@ -76,8 +76,8 @@ fn staged_unknown_cache_moves_source_facts_and_extends_only_new_slots() {
     ctx.finish_session().unwrap();
 }
 
-fn unknown_surface_draft(surface_id: &str, unknown_id: &str) -> ModelDraft {
-    let mut draft = ModelDraft::new();
+fn unknown_surface_draft(surface_id: &str, unknown_id: &str) -> crate::draft::ModelDraft {
+    let mut draft = crate::draft::ModelDraft::new();
     draft
         .insert(cadmpeg_ir::geometry::Surface::new(
             surface_id.try_into().unwrap(),
