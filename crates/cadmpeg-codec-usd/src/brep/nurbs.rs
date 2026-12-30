@@ -289,7 +289,7 @@ fn de_boor_fixed<const N: usize>(
         t,
         N,
         work.as_flattened_mut(),
-        weights.map(|ww| ww.as_mut_slice()),
+        weights.map(<[f64; 4]>::as_mut_slice),
     );
 }
 

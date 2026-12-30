@@ -172,7 +172,7 @@ fn scan_asset_end(text: &str, start: usize) -> Result<(usize, usize), &'static s
 /// Reads the `(type_name, name)` of a trimmed prim header line using the
 /// grammar's specifier and string rules.
 pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
-    let end = line.find(|character: char| matches!(character, ' ' | '\t'))?;
+    let end = line.find([' ', '\t'])?;
     let (keyword, rest) = line.split_at(end);
     SPECIFIERS.iter().find(|(word, _)| *word == keyword)?;
     let rest = rest.trim_start_matches([' ', '\t']);

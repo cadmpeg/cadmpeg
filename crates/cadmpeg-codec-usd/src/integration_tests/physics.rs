@@ -1832,7 +1832,7 @@ def PhysxPhysicsRackAndPinionJoint "R"
     rel physics:body1 = </C>
     rel physics:hinge = </H>
     rel physics:prismatic = </P>
-    double physics:ratio = 1e307
+    double physics:ratio = 1e308
 }
 "#;
     let decoded = decode(rack);
