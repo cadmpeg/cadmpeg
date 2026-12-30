@@ -348,6 +348,9 @@ fn the_origin_and_an_axis_are_two_members_of_a_group() {
         fn class(&self, _: &SketchEntityId) -> Option<EntityClass> {
             None
         }
+        fn bounded(&self, _: &SketchEntityId) -> Option<bool> {
+            None
+        }
     }
     let [origin, axis] = ["origin", "axis"].map(entity);
     let typed = |members: [&SketchEntityId; 2]| {
