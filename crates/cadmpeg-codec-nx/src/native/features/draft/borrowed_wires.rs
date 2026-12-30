@@ -12,7 +12,6 @@ use super::{
     FeatureDraftConstructionIndices, FeatureDraftConstructionTerminalLane,
 };
 use crate::om::compact::RawCompactIndex;
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -20,36 +19,40 @@ impl Serialize for FeatureDraftConstructionIndexLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        macro_rules! indices {
-            ($frame:expr) => {{
-                wire.serialize_entry("declared_count", &usize::from($frame.declared_count()))?;
-                wire.serialize_entry(
-                    "indices",
-                    &IterWire($frame.indices().map(|index| index.atom.value())),
-                )?;
-                wire.serialize_entry(
-                    "raw_indices",
-                    &IterWire($frame.indices().map(|index| RawCompactIndex(index.atom))),
-                )?;
-            }};
-        }
         match &self.indices {
             FeatureDraftConstructionIndices::Unresolved(frame) => {
-                indices!(frame);
-                wire.serialize_entry(
-                    "source_offsets",
-                    &IterWire(frame.indices().map(|index| index.offset)),
+                wire.serialize_entry("declared_count", &usize::from(frame.declared_count()))?;
+                serialize_located_tokens(
+                    &mut wire,
+                    ("indices", "raw_indices", None, Some("source_offsets")),
+                    frame.indices().map(|index| {
+                        (
+                            index.atom.value(),
+                            RawCompactIndex(index.atom),
+                            None,
+                            index.offset,
+                        )
+                    }),
                 )?;
             }
             FeatureDraftConstructionIndices::Resolved(frame) => {
-                indices!(frame);
-                wire.serialize_entry(
-                    "data_blocks",
-                    &IterWire(frame.indices().map(|index| index.target.as_str())),
-                )?;
-                wire.serialize_entry(
-                    "source_offsets",
-                    &IterWire(frame.indices().map(|index| index.offset)),
+                wire.serialize_entry("declared_count", &usize::from(frame.declared_count()))?;
+                serialize_located_tokens(
+                    &mut wire,
+                    (
+                        "indices",
+                        "raw_indices",
+                        Some("data_blocks"),
+                        Some("source_offsets"),
+                    ),
+                    frame.indices().map(|index| {
+                        (
+                            index.atom.value(),
+                            RawCompactIndex(index.atom),
+                            Some(index.target.as_str()),
+                            index.offset,
+                        )
+                    }),
                 )?;
             }
         }
@@ -136,7 +139,7 @@ impl Serialize for FeatureDraftConstructionTerminalLane {
             self.lane.indices().iter().map(|token| {
                 (
                     token.atom.value(),
-                    token.atom.raw().as_slice(),
+                    NativeBytes::from(token.atom.raw().as_slice()),
                     None,
                     token.offset,
                 )

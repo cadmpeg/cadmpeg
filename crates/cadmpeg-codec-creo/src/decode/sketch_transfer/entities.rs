@@ -614,13 +614,14 @@ pub(super) fn transfer_section_entities(
         let geometry = match saved_spline_sketch_geometry(ctx, spline)? {
             Ok(geometry) => geometry,
             Err(reason) => {
-                let message = format!(
-                    "Feature {} states a saved section spline at offset {} that forms no \
-                     sketch geometry: {reason}",
-                    definition.identity.id(),
-                    spline.offset
+                super::super::sweep::surfaces::push_saved_spline_loss(
+                    losses,
+                    spline,
+                    format_args!(
+                        "forms no sketch geometry for feature {}: {reason}",
+                        definition.identity.id()
+                    ),
                 );
-                losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
                 continue;
             }
         };

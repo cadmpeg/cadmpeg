@@ -17,8 +17,6 @@ use std::collections::BTreeSet;
 use crate::container::Container;
 
 use super::borrowed_wires::Binary64LaneWire;
-use super::payload_content::blocks_share_one_store;
-use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
 use super::FeatureConstructionPayload;
 use super::FeatureOperationLabel;
@@ -44,12 +42,11 @@ use std::num::NonZeroU8;
 mod borrowed_wires;
 
 use super::collect_operation_lanes;
+use super::collect_resolved_feature_references;
 use super::construction_payload_scalar_lanes;
 use super::construction_printable_strings;
-use super::format_feature_history_id;
 use super::offset_data_block_bytes;
 
-use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
 
 /// Ordered construction reference carried by a bounded pattern payload.
@@ -523,11 +520,12 @@ fn selectors_from_wire(
         .zip(raw)
         .zip(offsets)
         .map(|((value, raw), offset)| {
-            Ok(crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                    .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+            crate::om::compact::LocatedCompactIndex::from_wire(
+                value,
+                &raw,
                 offset,
-            })
+                "selectors/raw_selectors",
+            )
         })
         .collect()
 }
@@ -772,11 +770,12 @@ impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputL
             .zip(wire.selector_source_offsets)
             .map(|(((value, raw), ordinal), offset)| {
                 Ok((
-                    crate::om::compact::LocatedCompactIndex {
-                        atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                            .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+                    crate::om::compact::LocatedCompactIndex::from_wire(
+                        value,
+                        &raw,
                         offset,
-                    },
+                        "selectors/raw_selectors",
+                    )?,
                     ordinal,
                 ))
             })
@@ -922,47 +921,35 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(PatternReferences::read(record).and_then(|decoded| {
-            let layout = decoded.layout();
-            decoded
-                .into_references()
-                .into_iter()
-                .map(|reference| {
-                    let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
-                    Some(((reference.token, layout), base.checked_add(offset)?))
-                })
-                .collect()
-        }))
-    })?;
-    references
-        .into_iter()
-        .map(|reference| {
-            let (token, layout) = reference.token;
-            let ordinal = u32::try_from(reference.ordinal).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
-            })?;
-            Ok(FeaturePatternReference {
-                id: format_feature_history_id(
-                    "pattern-reference",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    Some(reference.ordinal),
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    None,
-                ),
+    collect_resolved_feature_references(
+        container,
+        "pattern-reference",
+        "NX pattern reference ordinal exceeds u32",
+        |record, base| {
+            Ok(PatternReferences::read(record).and_then(|decoded| {
+                let layout = decoded.layout();
+                decoded
+                    .into_references()
+                    .into_iter()
+                    .map(|reference| {
+                        let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
+                        Some(((reference.token, layout), base.checked_add(offset)?))
+                    })
+                    .collect()
+            }))
+        },
+        |id, operation_label, ordinal, (token, layout), data_block, source_offset| {
+            FeaturePatternReference {
+                id,
+                operation_label,
                 layout,
                 ordinal,
                 token,
-                data_block: reference.data_block,
-                source_offset: reference.source_offset,
-            })
-        })
-        .collect()
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_pattern_counted_reference_lanes(
@@ -997,12 +984,11 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         .iter()
         .map(|label| (label.id.as_str(), label.value.as_str()))
         .collect::<BTreeMap<_, _>>();
-    let operations = references
-        .iter()
-        .map(|reference| reference.operation_label.as_str())
-        .collect::<BTreeSet<_>>();
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut output = Vec::new();
-    for operation_label in operations {
+    for (operation_label, mut graph) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
@@ -1011,35 +997,23 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        let Some(graph) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
-            continue;
-        };
-        if !matches!(graph.len(), 9 | 10)
+        graph.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal)
+            || !matches!(graph.len(), 9 | 10)
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
         {
             continue;
         }
-        let Some(data_blocks) = graph
-            .iter()
-            .map(|reference| reference.data_block.clone())
-            .collect::<Option<Vec<_>>>()
+        let Some((operation_key, content)) = super::single_store_payload_content(
+            operation_label,
+            graph
+                .iter()
+                .map(|reference| reference.data_block.as_deref()),
+            &blocks,
+        )?
         else {
-            continue;
-        };
-        if !blocks_share_one_store(&data_blocks) {
-            continue;
-        }
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-        let Some((_, operation_key)) = operation_label.rsplit_once('#') else {
             continue;
         };
         let id = format!("nx:feature-history:pattern-construction-payload#{operation_key}");

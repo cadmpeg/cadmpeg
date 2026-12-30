@@ -777,7 +777,7 @@ impl ExactProfiles {
         let body = |entity: &Option<WalkedEntity>| {
             matches!(
                 entity,
-                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_))
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) | WalkedEntity::BodyIds(_))
             )
         };
         let run = entities
@@ -785,7 +785,9 @@ impl ExactProfiles {
             .map(|(_, entity)| entity)
             .skip_while(|entity| !body(entity))
             .take_while(|entity| body(entity));
-        for entity in run {
+        // A component with no face reference and no identifier names no body.
+        let absent = Some(WalkedEntity::BodyIds(Vec::new()));
+        for entity in run.filter(|entity| **entity != absent) {
             let entity = entity.as_ref().filter(|entity| entity.is_body())?;
             if !bodies.contains(&entity) {
                 bodies.push(entity);

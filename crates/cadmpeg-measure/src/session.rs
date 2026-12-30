@@ -298,10 +298,29 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         work: Work,
     ) -> Result<MeasureReport, MeasureError> {
         let rows = self.resolve_rows(selection)?;
+        let carriers = self.procedural_carriers(&rows, selection)?;
+        let sampled = self.sample_procedural(ctx, carriers)?;
+        if sampled.is_empty() {
+            return self.measure_rows(ctx, selection, rows, reads, work);
+        }
+        let owners = self.owners.with_samples(&sampled);
+        let prepared = MeasureSession {
+            input: self.input,
+            options: self.options.clone(),
+            owners,
+        };
+        prepared.measure_rows(ctx, selection, rows, reads, work)
+    }
+
+    pub(super) fn sample_procedural(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surfaces: BTreeSet<&'ir str>,
+    ) -> Result<std::collections::BTreeMap<String, CheckedFit>, ResourceLimit> {
         let mut sampled = std::collections::BTreeMap::new();
         let mut approximator =
             cadmpeg_ir::eval::approximation::Approximator::new(self.input.ir, ctx);
-        for id in self.procedural_carriers(&rows, selection)? {
+        for id in surfaces {
             let Some(surface) = self.owners.surface(id) else {
                 continue;
             };
@@ -321,18 +340,9 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             sampled.insert(id.to_owned(), fit);
         }
         if let Some(limit) = approximator.resource_limit() {
-            return Err(limit.into());
+            return Err(limit);
         }
-        if sampled.is_empty() {
-            return self.measure_rows(ctx, selection, rows, reads, work);
-        }
-        let owners = self.owners.with_samples(&sampled);
-        let prepared = MeasureSession {
-            input: self.input,
-            options: self.options.clone(),
-            owners,
-        };
-        prepared.measure_rows(ctx, selection, rows, reads, work)
+        Ok(sampled)
     }
 
     fn procedural_carriers(
@@ -343,19 +353,34 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         if matches!(&rows.instances, Some(Err(_))) {
             return Ok(BTreeSet::new());
         }
-        let mut surface_ids: BTreeSet<&str> = rows
-            .needed_faces
+        self.procedural_surfaces(
+            &rows.needed_faces,
+            &rows.needed_edges,
+            selection
+                .surfaces
+                .iter()
+                .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        )
+        .map_err(Into::into)
+    }
+
+    pub(super) fn procedural_surfaces<'s>(
+        &self,
+        needed_faces: &BTreeSet<&'ir str>,
+        needed_edges: &BTreeSet<&'ir str>,
+        extra_surfaces: impl IntoIterator<Item = &'s str>,
+    ) -> Result<BTreeSet<&'ir str>, ResourceLimit> {
+        let mut surface_ids: BTreeSet<&'ir str> = needed_faces
             .iter()
             .filter_map(|id| self.owners.face(id))
             .map(|face| face.surface.as_str())
             .collect();
         surface_ids.extend(
-            selection
-                .surfaces
-                .iter()
-                .map(cadmpeg_ir::ids::SurfaceId::as_str),
+            extra_surfaces
+                .into_iter()
+                .filter_map(|id| self.owners.surface(id).map(|surface| surface.id.as_str())),
         );
-        for id in &rows.needed_edges {
+        for id in needed_edges {
             let Some(edge) = self.owners.edge(id) else {
                 continue;
             };

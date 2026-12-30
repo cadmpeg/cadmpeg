@@ -54,7 +54,10 @@ fn nurbs_local_sum(
     u_values: &[f64],
     v_values: &[f64],
 ) -> Option<Homogeneous> {
-    let first = [u_span - u_degree, v_span - v_degree];
+    let first = [
+        *basis::active_pole_range(u_span, u_degree).start(),
+        *basis::active_pole_range(v_span, v_degree).start(),
+    ];
     if let Some(sum) =
         Homogeneous::grid_sum(scratch, surface.pole_grid(), first, [u_values, v_values])
     {

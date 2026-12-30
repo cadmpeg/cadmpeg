@@ -496,6 +496,13 @@ pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             *at = at.checked_add(token.raw().len())?;
             Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
         }
+        0x91..=0x9f => {
+            let b1 = *bytes.get(at.checked_add(1)?)?;
+            let b2 = *bytes.get(at.checked_add(2)?)?;
+            *at = at.checked_add(3)?;
+            let value = (usize::from(b0 & 0x0f) << 16) | (usize::from(b1) << 8) | usize::from(b2);
+            Some(ModelRef::Index(value))
+        }
         _ => None,
     }
 }
@@ -1707,16 +1714,26 @@ fn read_chain_rows(
     Some(())
 }
 
+/// Resolves a unique match across candidate object tables for `oid`.
+pub(crate) fn resolve_unique_oid<Tab, Out>(
+    tables: &[Tab],
+    oid: u32,
+    index: impl Fn(&Tab, u32) -> Option<usize>,
+    mut decode: impl FnMut(&Tab, usize) -> Option<Out>,
+) -> Option<Out> {
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let idx = index(table, oid)?;
+        decode(table, idx)
+    }))
+}
+
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
 pub(crate) fn resolve_unique_model<T>(
     tables: &[ModelObjectTable<'_>],
     oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    super::unique_candidate(tables.iter().filter_map(|table| {
-        let index = table.index_by_oid(oid)?;
-        decode(table, index)
-    }))
+    resolve_unique_oid(tables, oid, ModelObjectTable::index_by_oid, decode)
 }
 
 #[cfg(test)]

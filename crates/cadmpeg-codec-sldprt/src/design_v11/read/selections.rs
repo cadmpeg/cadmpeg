@@ -469,6 +469,20 @@ impl Read<'_> {
         exact.groups_in(&lane.id, &span)
     }
 
+    /// The one feature whose object lists the body `id` among those that it leaves, in the lane
+    /// that holds the object of `record`.
+    pub(in crate::design_v11) fn body_maker(
+        &self,
+        record: &records::Feature,
+        id: u32,
+    ) -> Option<&records::Feature> {
+        let (lane, _) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let name = exact.maker_of(&lane.id, id)?;
+        let records = self.histories.iter().flat_map(|history| &history.features);
+        crate::sole::sole(records.filter(|record| record.name == name))
+    }
+
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
         let exact = self.objects.witnessed.exact_profiles;
         let Some(number) = record.source_value() else {

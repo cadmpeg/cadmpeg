@@ -39,7 +39,7 @@ impl ProfileSets {
 /// Parse a `CLSID_JProfileSet` object into its ordered unique `CLSID_JProfile`
 /// member identifiers. `None` when the header, lists, or trailer do not match
 /// §5.1, when an entry is repeated, or when an entry does not name a profile.
-pub(super) fn parse(
+pub(crate) fn parse(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
