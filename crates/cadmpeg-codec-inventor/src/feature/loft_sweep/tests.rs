@@ -175,19 +175,31 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
             family: PmDcFeatureReferenceFamily::LoftSections, items,
         } if items.references().iter().map(|reference| (reference.index(), reference.qualified())).collect::<Vec<_>>()
             == [(3, true), (2, false)]));
+        let entry_bytes = 2 * 4;
         for length in 0..bytes.len() {
             parse(&bytes[..length], |ctx, source| {
                 let err = parser
                     .parse(ctx, source, version)
                     .expect_err("truncated section list must fail");
-                assert!(
-                    matches!(
-                        err,
-                        cadmpeg_core::CodecError::Truncated { location, .. }
-                            if location.offset <= cadmpeg_core::decode::u64_from_index(length)
-                    ),
-                    "expected CodecError::Truncated for length {length}, got {err:?}"
-                );
+                if length < bytes.len() - entry_bytes {
+                    assert!(
+                        matches!(
+                            err,
+                            cadmpeg_core::CodecError::Truncated { location, .. }
+                                if location.offset <= cadmpeg_core::decode::u64_from_index(length)
+                        ),
+                        "expected CodecError::Truncated for length {length}, got {err:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(
+                            err,
+                            cadmpeg_core::CodecError::Malformed(ref detail)
+                                if detail.contains("count exceeds remaining payload")
+                        ),
+                        "expected count-overflow CodecError::Malformed for length {length}, got {err:?}"
+                    );
+                }
             });
         }
         let mut trailing = bytes;
