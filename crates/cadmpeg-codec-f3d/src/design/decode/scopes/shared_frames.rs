@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
-    empty_prologue_end, local_reference_len, marked_references, take_reference,
+    empty_prologue_end, local_reference_len, marked_references, take_reference, Reference,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
+use std::num::NonZeroU32;
 
 pub(in crate::design::decode) fn exact_indexed_header_at(
     bytes: &[u8],
@@ -192,6 +193,29 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
         return None;
     }
     View::u32_le_at(bytes, at + 1)
+}
+
+/// The target of a reference, or `None` for a null reference.
+pub(super) type LocalReference = Option<NonZeroU32>;
+
+/// A null or local reference whose inline type `types` admits.
+pub(super) fn registered_reference(
+    view: &mut View<'_>,
+    types: &StreamTypes<'_>,
+) -> Option<LocalReference> {
+    let mut length = 0;
+    let target = match take_reference(view.unread(), &mut length)? {
+        Reference::Null => None,
+        reference => {
+            let (target, inline) = reference.into_local()?;
+            if !types.admits_inline(target, inline) {
+                return None;
+            }
+            Some(NonZeroU32::new(u32::try_from(target).ok()?)?)
+        }
+    };
+    view.take(length)?;
+    Some(target)
 }
 
 pub(super) const UNSET_LEN: usize = 4;
