@@ -1648,11 +1648,13 @@ impl<'a> StandardSharedConsolidated<'a> {
 
     fn ensure_owners(&self, data: &[u8]) {
         if self.owners.borrow().is_none() {
-            let owners = crate::families::consolidated::owner_closure::OwnerClosureIndex::new(
-                data,
-                self.consolidated_records,
-                &self.journal,
-            );
+            let owners =
+                crate::families::consolidated::owner_closure::OwnerClosureIndex::with_sources(
+                    data,
+                    self.sources,
+                    self.consolidated_records,
+                    &self.journal,
+                );
             *self.owners.borrow_mut() = Some(owners);
         }
     }
@@ -3199,6 +3201,7 @@ fn try_decode_standard_population<'a>(
             &mut annotations,
             &crate::families::freeform::owner_pcurves::OwnerPcurvesSource {
                 data: &scan.data,
+                sources,
                 records: consolidated_records,
                 journal: shared_journal,
                 owners: shared_owners,
