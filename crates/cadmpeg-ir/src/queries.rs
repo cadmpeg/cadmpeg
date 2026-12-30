@@ -30,6 +30,8 @@ pub(crate) mod effective;
 pub mod entities;
 pub mod formulas;
 pub mod history;
+pub mod joint_sides;
+pub mod joint_trees;
 pub mod listed;
 pub mod outputs;
 pub mod placed;
