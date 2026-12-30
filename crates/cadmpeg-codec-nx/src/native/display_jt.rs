@@ -3988,6 +3988,7 @@ fn display_jt_path_properties(
         ("emission", path.emission),
     ] {
         let components = rgba.map(|value| value.map(|v| f64::from(v.get())));
+        // discarded-value: channel names are non-blank constants and UnitBinary32 values are finite; absent slots are inhibited.
         let _ =
             cadmpeg_ir::appearance::Appearance::set_channel(&mut properties, channel, &components);
     }

@@ -915,6 +915,7 @@ fn insert_rgb_props(
     let Some([r, g, b]) = rgb else {
         return;
     };
+    // discarded-value: non-finite components are skipped and this helper has no loss channel.
     let _ =
         cadmpeg_ir::appearance::Appearance::set_channel(map, prefix, &[Some(r), Some(g), Some(b)]);
 }

@@ -155,7 +155,7 @@ fn rendering<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> Stored
     let mut properties = BTreeMap::new();
     for name in RENDERING_COLORS {
         if let Some(Color { r, g, b, .. }) = color(name) {
-            let _ = cadmpeg_ir::appearance::Appearance::set_channel(
+            unread |= !cadmpeg_ir::appearance::Appearance::set_channel(
                 &mut properties,
                 name,
                 &[Some(r.get()), Some(g.get()), Some(b.get())],
