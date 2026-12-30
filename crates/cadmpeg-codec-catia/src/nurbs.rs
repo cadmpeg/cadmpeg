@@ -875,12 +875,10 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_solver(&mut self, record: impl std::fmt::Display, detail: &str) {
-        self.push_note(
-            crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid,
-            format!(
-                "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
-            ),
-        );
+        let note = crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
+            "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
+        ));
+        self.push_once(note);
     }
 
     pub(crate) fn push_offset_supports_unbound(&mut self, source_offsets: &[usize]) {

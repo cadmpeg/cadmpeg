@@ -51,13 +51,19 @@ fn nurbs_lies_on_analytic(
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
                 let offset = p.vector_from(line.origin().get());
                 let along = offset.dot(*line.direction().as_raw());
-                let perp = offset - line.direction().as_raw().scale(along);
-                perp.norm() <= POINT_TOLERANCE
+                let perp = cadmpeg_ir::math::array::sub(
+                    offset.into(),
+                    line.direction().as_raw().scale(along).into(),
+                );
+                cadmpeg_ir::math::array::norm(perp) <= POINT_TOLERANCE
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
                 let offset = p.vector_from(circle.center().get());
                 let axial = offset.dot(*circle.frame().axis().as_raw());
-                let radial = (offset - circle.frame().axis().as_raw().scale(axial)).norm();
+                let radial = cadmpeg_ir::math::array::norm(cadmpeg_ir::math::array::sub(
+                    offset.into(),
+                    circle.frame().axis().as_raw().scale(axial).into(),
+                ));
                 axial.abs() <= POINT_TOLERANCE
                     && (radial - circle.radius().get()).abs() <= POINT_TOLERANCE
             }

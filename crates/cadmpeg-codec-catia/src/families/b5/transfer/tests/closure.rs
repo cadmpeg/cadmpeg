@@ -608,9 +608,22 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
         class_21_suffix_scalar: None,
         lifted_endpoints: None,
     };
-    let theta = 1.0_f64;
+    let vertical = |id: u32, surface: u32, u: f64| B5Pcurve {
+        object_id: id,
+        surface,
+        degree: 1,
+        distinct_knots: finite_lane(&[0.0, 1.0]),
+        multiplicities: vec![2, 2],
+        control_points: vec![finite_vector([u, 1.0]), finite_vector([u, 0.0])],
+        weights: None,
+        parameter_range: None,
+        parameterization: B5PcurveParameterization::Native,
+        class_21_suffix_scalar: None,
+        lifted_endpoints: None,
+    };
+    let theta = std::f64::consts::TAU;
     let p0 = [1.0, 0.0, 0.0];
-    let p1 = [theta.cos(), theta.sin(), 1.0];
+    let p1 = [1.0, 0.0, 1.0];
     let graph = B5Graph {
         complete: true,
         faces: vec![
@@ -633,7 +646,7 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                 2,
                 B5Loop {
                     object_id: 2,
-                    members: test_loop_members(&[20], &[30]),
+                    members: test_loop_members(&[20, 22], &[30, 31]),
                     metadata: test_loop_metadata(),
                     surface: 10,
                 },
@@ -642,7 +655,7 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                 4,
                 B5Loop {
                     object_id: 4,
-                    members: test_loop_members(&[21], &[30]),
+                    members: test_loop_members(&[21, 23], &[30, 31]),
                     metadata: test_loop_metadata(),
                     surface: 11,
                 },
@@ -659,6 +672,8 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                     theta - std::f64::consts::FRAC_PI_2,
                 ),
             ),
+            (22, vertical(22, 10, 0.0)),
+            (23, vertical(23, 11, -std::f64::consts::FRAC_PI_2)),
         ]),
         opaque_pcurves: BTreeMap::new(),
         implicit_pcurves: BTreeMap::new(),
@@ -689,6 +704,16 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                             parameter: finite(0.0),
                             control: 0,
                         },
+                        B5IncidenceLane {
+                            curve: 22,
+                            parameter: finite(1.0),
+                            control: 0,
+                        },
+                        B5IncidenceLane {
+                            curve: 23,
+                            parameter: finite(1.0),
+                            control: 0,
+                        },
                     ],
                 },
             ),
@@ -705,6 +730,16 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                         B5IncidenceLane {
                             curve: 21,
                             parameter: finite(1.0),
+                            control: 0,
+                        },
+                        B5IncidenceLane {
+                            curve: 22,
+                            parameter: finite(0.0),
+                            control: 0,
+                        },
+                        B5IncidenceLane {
+                            curve: 23,
+                            parameter: finite(0.0),
                             control: 0,
                         },
                     ],
@@ -724,11 +759,14 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
                     point: point(p1),
                 },
             ],
-            BTreeMap::from([(30, [B5VertexRef::Logical(0), B5VertexRef::Logical(1)])]),
+            BTreeMap::from([
+                (30, [B5VertexRef::Logical(0), B5VertexRef::Logical(1)]),
+                (31, [B5VertexRef::Logical(1), B5VertexRef::Logical(0)]),
+            ]),
         )
         .expect("vertices"),
         edges: BTreeMap::new(),
-        edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
+        edge_parameter_incidences: BTreeMap::from([(30, [40, 41]), (31, [41, 40])]),
         vertex_residuals: BTreeMap::new(),
         vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),

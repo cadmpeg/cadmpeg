@@ -74,6 +74,7 @@ impl CurveWrapper {
 
 impl SecondParameter {
     fn parse(form: u8, scalars: &[u8]) -> Option<Self> {
+        const WRAPPER_MAP_REL_TOL: f64 = 1.0e-9;
         let [lower, upper, tolerance, second_lower, second_upper] =
             read_f64_array::<5>(scalars, 0)?.map(FiniteReal::get);
         let (scale, offset) = match (form, scalars.len()) {
@@ -88,7 +89,6 @@ impl SecondParameter {
             scale: NonZeroReal::new(scale)?,
             offset: FiniteReal::new(offset)?,
         };
-        const WRAPPER_MAP_REL_TOL: f64 = 1.0e-9;
         let tolerance = tolerance.abs();
         let agrees = |mapped: f64, end: f64| {
             mapped.is_finite()
