@@ -11,7 +11,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::{
-    members_of_whole_curves, points_of_named_piece,
+    members_of_whole_curves, named_piece,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
@@ -29,6 +29,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -106,19 +107,19 @@ fn lies_on_a_curve<'a>(
     })
 }
 
-/// The middle of the piece that `entry` names in the ring `ring` of the further
-/// regions, with the position of the hole ring of the first region that it joins
-/// to the rest of its ring. The ring lists the outline of a part and a hole in
-/// it as one exterior ring then, and it lists the piece between them once.
+/// The piece that `entry` names in the ring `ring` of the further regions, with
+/// the position of the hole ring of the first region that it joins to the rest
+/// of its ring. The ring lists the outline of a part and a hole in it as one
+/// exterior ring then, and it lists the piece between them once.
 fn bridge_to_a_hole(
     region: &StoredRegion,
     (ring, entry): (usize, &Entry),
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Option<(usize, Point2)> {
+) -> Option<(usize, PlanarSegment)> {
     let stored = region.further.iter().flatten().nth(ring)?;
     let curves = rings(std::slice::from_ref(stored), |entry| held.entity(entry))?.pop()?;
-    let (ends, middle) = points_of_named_piece(
+    let piece = named_piece(
         &curves,
         &held.entity(entry)?,
         resolution.entities,
@@ -143,7 +144,7 @@ fn bridge_to_a_hole(
             });
             lies_on_a_curve(point, rest, held, resolution)
         };
-        let [from, to] = ends;
+        let (from, to) = piece.ends();
         names.is_subset(&listed)
             && ((on_hole(from) && on_rest(to)) || (on_hole(to) && on_rest(from)))
     };
@@ -156,23 +157,23 @@ fn bridge_to_a_hole(
     let (Some((hole, _)), None) = (holes.next(), holes.next()) else {
         return None;
     };
-    Some((hole, middle))
+    Some((hole, piece))
 }
 
-/// The curves that join a hole to the outline of its part alone, each by the
-/// middle of its piece, and the other ones of `one_sided`. Two curves of one
-/// ring to the same hole can divide the area between them, so neither counts.
+/// The pieces that join a hole to the outline of its part alone, and the curves
+/// of `one_sided` without such a piece. Two curves of one ring to the same hole
+/// can divide the area between them, so neither counts.
 fn apart_from_bridges<'a>(
     region: &StoredRegion,
     one_sided: Vec<(usize, &'a Entry)>,
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> (Vec<Point2>, Vec<(usize, &'a Entry)>) {
+) -> (Vec<PlanarSegment>, Vec<(usize, &'a Entry)>) {
     let found = one_sided
         .iter()
         .map(|(ring, entry)| {
-            let (hole, middle) = bridge_to_a_hole(region, (*ring, entry), held, resolution)?;
-            Some(((*ring, hole), middle))
+            let (hole, piece) = bridge_to_a_hole(region, (*ring, entry), held, resolution)?;
+            Some(((*ring, hole), piece))
         })
         .collect::<Vec<_>>();
     let mut bridges = Vec::new();
@@ -183,7 +184,7 @@ fn apart_from_bridges<'a>(
             same.count() == 1
         });
         match sole {
-            Some((_, middle)) => bridges.push(middle),
+            Some((_, piece)) => bridges.push(piece),
             None => others.push(one),
         }
     }
@@ -847,10 +848,14 @@ pub(super) fn from_outlines(
             if !lie_inside(&one_sided, &outline, &held, resolution)? {
                 return Ok(None);
             }
-            for middle in bridges {
-                let is_inside =
-                    transition_check::is_inside(middle, &outline, held.sketch, resolution)?;
-                if is_inside != Some(true) {
+            for bridge in &bridges {
+                let joins = transition_check::joins_boundary_inside(
+                    bridge,
+                    &outline,
+                    held.sketch,
+                    resolution,
+                )?;
+                if joins != Some(true) {
                     return Ok(None);
                 }
             }

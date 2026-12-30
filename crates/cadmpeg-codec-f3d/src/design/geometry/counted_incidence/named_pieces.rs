@@ -7,7 +7,7 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
+    collinear_line_segments, curve_part, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -677,17 +677,16 @@ fn named_pieces(
     })
 }
 
-/// The two ends and the middle of the piece that the one entry of `curve` in
-/// `ring` names. `None` when the ring has several entries of the curve, when a
-/// curve is not read, or when the curves do not cut `curve` into the pieces that
-/// the entry counts.
-pub(in crate::design) fn points_of_named_piece(
+/// The piece that the one entry of `curve` in `ring` names. `None` when the
+/// ring has several entries of the curve, when a curve is not read, or when the
+/// curves do not cut `curve` into the pieces that the entry counts.
+pub(in crate::design) fn named_piece(
     ring: &[(SketchEntityUse, [u32; 2])],
     curve: &SketchEntityId,
     entities: &[SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
-) -> Option<([Point2; 2], Point2)> {
+) -> Option<PlanarSegment> {
     if !ring
         .len()
         .checked_mul(ring.len())
@@ -704,15 +703,10 @@ pub(in crate::design) fn points_of_named_piece(
         .iter()
         .zip(&named)
         .filter(|(_, entry)| entry.is_some());
-    let (Some((&[low, high], _)), None) = (listed.next(), listed.next()) else {
+    let (Some((&range, _)), None) = (listed.next(), listed.next()) else {
         return None;
     };
-    let geometry = curves[index].0.geometry.curve()?;
-    let point = |parameter| line_or_arc_point(geometry, parameter);
-    Some((
-        [point(low)?, point(high)?],
-        point(f64::midpoint(low, high))?,
-    ))
+    curve_part(&curves[index].0.geometry, range)
 }
 
 /// Whether two orders of the cuts divide a curve of the ring at different

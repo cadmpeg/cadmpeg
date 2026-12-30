@@ -1037,7 +1037,9 @@ fn a_line_from_a_hole_across_another_hole_keeps_the_native_profile() {
             panic!("no regions: {:?}", beside.losses);
         };
         assert_eq!(regions.len(), 1);
-        bind_line_beside_holes(form, line, &pieces, Some((4.5, 1.5))).assert_native();
+        for across in [(4.5, 1.5), (4.5, 2.5), (4.5, 0.5), (5.0, 2.5)] {
+            bind_line_beside_holes(form, line, &pieces, Some(across)).assert_native();
+        }
     }
 }
 
