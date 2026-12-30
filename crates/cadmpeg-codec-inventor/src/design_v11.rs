@@ -8,7 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+#[cfg(test)]
+use cadmpeg_ir::design::evaluation::Evaluation;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -188,6 +190,7 @@ fn members_before_rollback<'a>(
         .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
+#[cfg(test)]
 pub(crate) fn validate_states(
     ir: &CadIr,
     limits: &cadmpeg_core::decode::ResourceLimits,
