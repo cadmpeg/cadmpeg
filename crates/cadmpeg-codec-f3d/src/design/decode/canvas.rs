@@ -67,7 +67,7 @@ fn admit_canvas_image(
     ambiguous: &mut crate::loss::named_records::NamedRecords,
 ) -> Option<DesignCanvasImage> {
     match parsed {
-        CanvasImageParse::One(image) => Some(image),
+        CanvasImageParse::One(image) => Some(*image),
         CanvasImageParse::Absent => None,
         CanvasImageParse::Ambiguous => {
             ambiguous.push(scope_id);
@@ -108,7 +108,7 @@ pub(crate) fn project_canvas_images(
 
 enum CanvasImageParse {
     Absent,
-    One(DesignCanvasImage),
+    One(Box<DesignCanvasImage>),
     Ambiguous,
 }
 
@@ -122,7 +122,7 @@ fn parse_canvas_image_checked(
         .into_iter()
         .filter_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout));
     match (matches.next(), matches.next()) {
-        (Some(image), None) => CanvasImageParse::One(image),
+        (Some(image), None) => CanvasImageParse::One(Box::new(image)),
         (None, _) => CanvasImageParse::Absent,
         (Some(_), Some(_)) => CanvasImageParse::Ambiguous,
     }
@@ -136,7 +136,7 @@ fn parse_canvas_image(
     scope: &DesignParameterScope,
 ) -> Option<DesignCanvasImage> {
     match parse_canvas_image_checked(bytes, offsets, stream, scope) {
-        CanvasImageParse::One(image) => Some(image),
+        CanvasImageParse::One(image) => Some(*image),
         CanvasImageParse::Absent | CanvasImageParse::Ambiguous => None,
     }
 }
