@@ -839,24 +839,17 @@ impl Reader<'_, '_> {
 
     fn holds_set_name(&mut self, set: u64, presentation: Option<&str>) -> bool {
         let exchange = self.source.exchange;
-        let name = exchange
-            .records()
-            .get(set)
-            .and_then(|record| match record.simple_name() {
-                Some(_) => record.parameter(0),
-                None => named_parameter(record, "REPRESENTATION_ITEM", 0),
-            });
-        let name = name.and_then(|value| {
-            decode_text(
+        let name = exchange.records().get(set).and_then(|record| {
+            super::super::decode_metadata_name(
                 exchange,
-                value,
-                self.losses,
+                record,
                 set,
+                &[],
                 "presented geometry name",
-                StepLossCode::MetadataStringInvalid,
+                self.losses,
             )
         });
-        match name.filter(|name| !name.is_empty() && presentation != Some(name.as_str())) {
+        match name.filter(|name| presentation != Some(name.as_str())) {
             Some(name) => {
                 self.charge(set, &format!("is named {name:?}, which no member holds"));
                 false
@@ -1032,8 +1025,7 @@ impl Reader<'_, '_> {
             let named = record
                 .parameter(0)
                 .is_none_or(|name| !matches!(name, Value::String(text) if text.is_empty()));
-            let items = representation::item_values(record)
-                .or_else(|| record.parameter(1).and_then(ValueExt::list));
+            let items = representation::item_values(record);
             let read = items.unwrap_or_default().iter().all(|item| {
                 item.reference().is_some_and(|item| {
                     self.typed.contains(&item)
@@ -1136,19 +1128,14 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
         let Some(transform) = transform else {
             continue;
         };
-        let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
-            .or_else(|| record.parameter(0).filter(|_| simple))
-            .and_then(|value| {
-                decode_text(
-                    source.exchange,
-                    value,
-                    losses,
-                    id,
-                    "annotation plane name",
-                    StepLossCode::MetadataStringInvalid,
-                )
-            })
-            .filter(|name| !name.is_empty());
+        let name = super::super::decode_metadata_name(
+            source.exchange,
+            record,
+            id,
+            &[],
+            "annotation plane name",
+            losses,
+        );
         for element in elements.and_then(ValueExt::list).unwrap_or_default() {
             if let Some(element) = element.reference() {
                 let rows = planes.entry(element).or_default();
@@ -1249,27 +1236,22 @@ fn is_placeholder(record: &RawRecord) -> bool {
 }
 
 fn is_terminator(record: &RawRecord) -> bool {
-    let mut partials = record.partials.iter();
-    partials.any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "TERMINATOR_SYMBOL" | "LEADER_TERMINATOR" | "DIMENSION_CURVE_TERMINATOR"
-        )
-    })
+    record.has_any_partial(&[
+        "TERMINATOR_SYMBOL",
+        "LEADER_TERMINATOR",
+        "DIMENSION_CURVE_TERMINATOR",
+    ])
 }
 
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
-    let by_curves = record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "ANNOTATION_CURVE_OCCURRENCE"
-                | "ANNOTATION_FILL_AREA_OCCURRENCE"
-                | "TESSELLATED_ANNOTATION_OCCURRENCE"
-                | "LEADER_CURVE"
-                | "DIMENSION_CURVE"
-                | "PROJECTION_CURVE"
-        )
-    }) || matches!(
+    let by_curves = record.has_any_partial(&[
+        "ANNOTATION_CURVE_OCCURRENCE",
+        "ANNOTATION_FILL_AREA_OCCURRENCE",
+        "TESSELLATED_ANNOTATION_OCCURRENCE",
+        "LEADER_CURVE",
+        "DIMENSION_CURVE",
+        "PROJECTION_CURVE",
+    ]) || matches!(
         record.simple_name(),
         Some("ANNOTATION_OCCURRENCE" | "DRAUGHTING_ANNOTATION_OCCURRENCE")
     );

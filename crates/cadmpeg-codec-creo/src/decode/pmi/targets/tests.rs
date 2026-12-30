@@ -43,6 +43,46 @@ fn slot_targets_need_agreement_across_sections() {
     assert_eq!(by_slot.get(&418), None);
 }
 
+#[test]
+fn stacked_frames_resolve_forward_chains_but_not_cycles_or_ambiguous_slots() {
+    use super::ToleranceTarget;
+    let owners = BTreeMap::from([
+        (10, Some((1, 219))),
+        (11, Some((2, 219))),
+        (12, Some((3, 219))),
+        (13, None),
+        (14, Some((5, 219))),
+        (15, Some((6, 219))),
+    ]);
+    let stacked = BTreeMap::from([
+        ((1, 219), 11),
+        ((2, 219), 12),
+        ((4, 219), 13),
+        ((5, 219), 15),
+        ((6, 219), 14),
+        ((7, 219), 99),
+    ]);
+    let mut targets = BTreeMap::from([((3, 219), ToleranceTarget::Surface(face("8")))]);
+    super::resolve_stacked(&owners, &stacked, &mut targets);
+    for owner in [(1, 219), (2, 219), (3, 219)] {
+        assert_eq!(
+            targets.get(&owner).map(ToleranceTarget::faces),
+            Some(vec![face("8")])
+        );
+    }
+    assert!(matches!(
+        targets.get(&(1, 219)),
+        Some(ToleranceTarget::Stacked { slot: 11, .. })
+    ));
+    assert!(matches!(
+        targets.get(&(3, 219)),
+        Some(ToleranceTarget::Surface(_))
+    ));
+    for owner in [(4, 219), (5, 219), (6, 219), (7, 219)] {
+        assert!(!targets.contains_key(&owner));
+    }
+}
+
 fn edge_ir(edges: &[(u32, &[u32])]) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId};
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Loop, LoopBoundary, LoopRing, Sense};
