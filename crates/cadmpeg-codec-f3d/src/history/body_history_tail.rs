@@ -641,7 +641,7 @@ fn collect_with_work(
                         &unique_histories,
                         (history_index, group_jobs),
                         (&pool, limit, workers),
-                        Some((&mut impossible, true)),
+                        Some((&mut impossible, solo_groups.is_empty())),
                     ) else {
                         ok = false;
                         if impossible {
