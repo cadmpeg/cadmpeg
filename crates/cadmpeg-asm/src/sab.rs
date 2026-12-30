@@ -2478,10 +2478,6 @@ fn frame_records<G: FrameGate>(
         limit,
         boundary,
         unread_reason,
-        requires_end_record: header
-            .metadata
-            .save_format_version
-            .is_none_or(|version| version >= crate::kernel_header::FIRST_TERMINATOR_SAVE_FORMAT),
     })
 }
 
