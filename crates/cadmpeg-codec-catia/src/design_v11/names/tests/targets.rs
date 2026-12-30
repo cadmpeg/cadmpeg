@@ -214,3 +214,135 @@ fn a_face_label_of_a_plane_selects_the_plane_feature() {
     assert_eq!(select("GSMPlane"), [plane]);
     assert_eq!(select("GSMPoint"), []);
 }
+
+#[test]
+fn rect_pattern_three_part_key_copies_owned_hole_wire_face() {
+    const HOLE: u8 = 70;
+    const OTHER_HOLE: u8 = 71;
+    const WIRE_CHILD: u8 = 72;
+    const OTHER_WIRE: u8 = 77;
+    const LINE_DIR: u8 = 73;
+    const PAT: u8 = 74;
+    const PAT_AMBIG: u8 = 75;
+    const PAT_PAD: u8 = 76;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(LINE_DIR, "GSMLine"),
+        NamedEntity::new(HOLE, "Hole"),
+        NamedEntity::new(OTHER_HOLE, "Hole"),
+        NamedEntity::new(WIRE_CHILD, "Skt2DWire").owned_by(HOLE),
+        NamedEntity::new(OTHER_WIRE, "Skt2DWire").owned_by(OTHER_HOLE),
+        NamedEntity::new(PAT, "RectPattern")
+            .one("Item", HOLE)
+            .one("Line1", LINE_DIR),
+        NamedEntity::new(PAT_AMBIG, "RectPattern")
+            .list("ListSpec", &[HOLE, OTHER_HOLE])
+            .one("Line1", LINE_DIR),
+        NamedEntity::new(PAT_PAD, "RectPattern")
+            .one("Item", PAD)
+            .one("Line1", LINE_DIR),
+    ]);
+    let stream = named_part(
+        &[
+            PAD, HOLE, OTHER_HOLE, PAT, PAT_AMBIG, PAT_PAD, DRAFT, FILLET, PATTERN,
+        ],
+        records,
+    );
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let mut st = stated();
+    for entity in [HOLE, OTHER_HOLE, PAT, PAT_AMBIG, PAT_PAD] {
+        st.features.insert(u32::from(entity), id(entity));
+    }
+    let hole = id(HOLE);
+    let pat = id(PAT);
+    let wire_cell = Rc::new(Cell::Element(None));
+    let key_0 = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "key:0").expect("key:0");
+    let expected = TopoName::Instance {
+        feature: pat,
+        instance: InstanceIndex(vec![1]),
+        of: Box::new(generated(
+            NameKind::Face,
+            &hole,
+            Some(GenerationRole::Other(key_0)),
+            None,
+        )),
+    };
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        // Positive: "0-1-0" with unique Hole seed owning the Skt2DWire child.
+        let cell = names
+            .cell(
+                u32::from(PAT),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .expect("three-part hole wire pattern copy resolves");
+        let Cell::Entity(entity) = cell.as_ref() else {
+            panic!("expected entity");
+        };
+        assert!(!entity.assumed);
+        assert!(!entity.partial);
+        assert_eq!(entity.nodes, 2);
+        assert_eq!(entity.depth, 2);
+        assert_eq!(entity.name, expected);
+
+        // Negative: zero step "0-0-0" is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT),
+                "0-0-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: ambiguous seeds are rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT_AMBIG),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: non-Hole seed is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT_PAD),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(WIRE_CHILD))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+        // Negative: Skt2DWire owned by a different Hole is rejected.
+        assert!(names
+            .cell(
+                u32::from(PAT),
+                "0-1-0",
+                &[&wire_cell],
+                &[Some(u32::from(OTHER_WIRE))],
+                NameKind::Face,
+                &mut 100,
+            )
+            .is_none());
+    });
+}

@@ -9513,18 +9513,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "document.section-undecoded",
-            "kind": "record_not_typed",
-            "namespace": "solidcraft"
-          }
-        },
-        "message": "document sections retained without decoding: reserved_body_names",
-        "severity": "info"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.selection-unread",
             "kind": "feature_history_retained",
             "namespace": "solidcraft"
@@ -10011,10 +9999,7 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": [
-          "model",
-          "design"
-        ]
+        "untyped": []
       },
       "solidcraft:native:source-image#0": {
         "bytes": {
@@ -10026,9 +10011,6 @@
         "untyped": []
       }
     },
-    "unrepresented": [
-      "model",
-      "design"
-    ]
+    "unrepresented": []
   }
 }

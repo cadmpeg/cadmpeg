@@ -457,10 +457,11 @@ fn a_flange_or_hem_whose_clauses_bind_two_edges_takes_none_of_them() {
     }
 }
 
-const PATHS: [DesignFeatureKind; 3] = [
+const PATHS: [DesignFeatureKind; 4] = [
     DesignFeatureKind::Sweep,
     DesignFeatureKind::Pipe,
     DesignFeatureKind::Loft,
+    DesignFeatureKind::PathPattern,
 ];
 
 fn read_path(

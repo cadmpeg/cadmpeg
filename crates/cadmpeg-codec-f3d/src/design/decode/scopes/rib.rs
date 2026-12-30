@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The prefix of a `Rib` or `Web` scope (f3d.md §3.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
@@ -86,9 +88,11 @@ pub(super) fn decode(
     let reference = |at: usize| {
         marked_record_reference(bytes, at)
             .filter(|record| scope.names_record(*record))
-            .map(|record| Located {
-                value: record,
-                offset: u64_from_index(at + 1),
+            .and_then(|record| {
+                Some(Located {
+                    value: record,
+                    offset: u64_from_index(at.checked_add(1_usize)?),
+                })
             })
     };
 
@@ -137,10 +141,10 @@ pub(super) fn decode(
         control(wall::CONTROL_2)?,
         control(wall::CONTROL_4)?,
     ];
-    cursor += wall::LEN;
+    cursor = cursor.checked_add(wall::LEN)?;
 
     let depth_owner = if *bytes.get(cursor)? == NULL_REFERENCE {
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
         None
     } else {
         let depth = reference(cursor)?;

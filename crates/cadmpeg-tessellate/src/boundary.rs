@@ -62,10 +62,14 @@ pub(crate) type Sampled = Result<Arc<EdgeSamples>, Refusal>;
 
 #[derive(Debug, Default)]
 pub(crate) struct EdgeCache {
-    edges: HashMap<String, Sampled>,
+    edges: HashMap<String, Sampled, cadmpeg_ir::identity_hash::FastBuildHasher>,
 }
 
 impl EdgeCache {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
     pub(crate) fn overlaps(&self, other: &Self) -> bool {
         other.edges.keys().any(|key| self.edges.contains_key(key))
     }

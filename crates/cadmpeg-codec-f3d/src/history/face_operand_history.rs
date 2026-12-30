@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand history candidates and transitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::brep_source::historical_brep_source;
@@ -1102,7 +1104,10 @@ where
         Some((states.history, states.previous, scope, states.state))
     };
     let workers = cadmpeg_core::parallelism();
-    let chunk = (operands.len() / workers).clamp(16, 128);
+    let chunk = operands
+        .len()
+        .checked_div(workers)
+        .map_or(16, |size| size.clamp(16, 128));
     let resolved_jobs = Schedule::at_once(workers)
         .when(operands.len() >= 64)
         .map_chunks(operands, chunk, resolve_job);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact-integer fields of `srf_array` row headers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from as find;
 
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
@@ -85,23 +87,36 @@ pub(crate) fn named_row_identifier(
 }
 
 fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
-    FRAME_END_LABELS
-        .iter()
-        .filter_map(|label| {
-            let window_end = payload.len().min(from + span + label.len());
-            find(payload.get(from..window_end)?, label, 0).map(|at| from + at)
-        })
-        .min()
-        .unwrap_or(payload.len())
+    let mut limit = payload.len();
+    for label in FRAME_END_LABELS {
+        let window_end = match from
+            .checked_add(span)
+            .and_then(|end| end.checked_add(label.len()))
+        {
+            Some(end) => payload.len().min(end),
+            None => payload.len(),
+        };
+        if let Some(found) = payload
+            .get(from..window_end)
+            .and_then(|window| find(window, label, 0))
+            .and_then(|at| from.checked_add(at))
+        {
+            limit = limit.min(found);
+        }
+    }
+    limit
 }
 
 pub(super) fn frame_label_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     for label in FRAME_END_LABELS {
-        let mut search = 0;
+        let mut search = 0_usize;
         while let Some(at) = find(payload, label, search) {
             offsets.push(at);
-            search = at + label.len();
+            let Some(next) = at.checked_add(label.len()) else {
+                break;
+            };
+            search = next;
         }
     }
     offsets.sort_unstable();
@@ -123,11 +138,12 @@ pub(super) fn row_prefix(
     limit: usize,
     reading: RowReading,
 ) -> Option<RowPrefix> {
-    field_readings(payload, type_offset + 1, limit, reading).find_map(|(feature_id, pos)| {
+    let start = type_offset.checked_add(1_usize)?;
+    field_readings(payload, start, limit, reading).find_map(|(feature_id, pos)| {
         let orientation = *payload.get(pos)?;
         matches!(orientation, 0x01 | 0xf6).then_some(())?;
-        let boundary_type = BoundaryType::from_byte(*payload.get(pos + 1)?)?;
-        let (next_surface, end) = row_field(payload, pos + 2, limit, reading)?;
+        let boundary_type = BoundaryType::from_byte(*payload.get(pos.checked_add(1_usize)?)?)?;
+        let (next_surface, end) = row_field(payload, pos.checked_add(2_usize)?, limit, reading)?;
         Some(RowPrefix {
             feature_id,
             reversed: orientation == 0xf6,

@@ -23860,3 +23860,101 @@ value = [0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 offset = 100
 size = 86
 note = "Undecoded bytes between the translation and the closing bytes."
+
+[[record]]
+name = "held_point"
+kind = "byte"
+section = "Structural members"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+size = 60
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[12]"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+
+[[record.field]]
+name = "minus_one"
+offset = 32
+type = "bytes[4]"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "point"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "A reference that holds a point writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the point"
+
+[[record]]
+name = "held_point_old"
+kind = "byte"
+section = "Structural members"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+size = 48
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record.field]]
+name = "zeros"
+offset = 16
+type = "bytes[8]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record.field]]
+name = "point"
+offset = 24
+type = "f64[3]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"

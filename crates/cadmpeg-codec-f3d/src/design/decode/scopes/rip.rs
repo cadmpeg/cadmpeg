@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation frame of a `Rip` scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::point_data::exact_point_data_construction;
 use super::shared_frames::{bind_typed_scope, zeros};
@@ -52,7 +54,8 @@ pub(super) fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
 /// frame before its reference count.
 pub(super) fn closes(mut view: View<'_>) -> Option<bool> {
     word(&mut view, UUID_UNITS)?;
-    view.skip(2 * usize::try_from(UUID_UNITS).ok()?)?;
+    let uuid_bytes = usize::try_from(UUID_UNITS).ok()?.checked_mul(2_usize)?;
+    view.skip(uuid_bytes)?;
     zeros(&mut view, CLOSING_ZERO_BYTES)?;
     Some(view.is_empty())
 }

@@ -868,4 +868,27 @@ mod shared_records {
             assert_eq!(start.x, x);
         }
     }
+
+    #[test]
+    fn picked_body_reads_standard_and_extended_headers() {
+        let make = |extended: bool, kind: u8, key: u32, face_count: u32| {
+            let mut bytes = [0_u8; 44];
+            let flags: u32 = if extended { 0x8002_0001 } else { 0x0002_0001 };
+            bytes[8..12].copy_from_slice(&flags.to_le_bytes());
+            let shift = if extended { 4 } else { 0 };
+            bytes[topology_proxy::MARKER + shift] = topology_proxy::MARKER_VALUE;
+            bytes[topology_proxy::ENTITY_KIND + shift] = kind;
+            bytes[topology_proxy::BODY_KEY + shift..topology_proxy::BODY_KEY + shift + 4]
+                .copy_from_slice(&key.to_le_bytes());
+            bytes[topology_proxy::FACE_NAME_COUNT + shift
+                ..topology_proxy::FACE_NAME_COUNT + shift + 4]
+                .copy_from_slice(&face_count.to_le_bytes());
+            bytes
+        };
+        assert_eq!(picked_body(&make(false, ENTITY_BODY, 0x85, 0)), Some(0x85));
+        assert_eq!(picked_body(&make(true, ENTITY_BODY, 0x69, 0)), Some(0x69));
+        assert_eq!(picked_body(&make(true, 1, 0x69, 0)), None);
+        assert_eq!(picked_body(&make(true, ENTITY_BODY, 0x69, 1)), None);
+        assert_eq!(picked_body(&make(false, ENTITY_BODY, 0x69, 1)), None);
+    }
 }

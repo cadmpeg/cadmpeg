@@ -5,6 +5,8 @@
 //! Each is a function of the written document, so two writes of one
 //! document are equal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;

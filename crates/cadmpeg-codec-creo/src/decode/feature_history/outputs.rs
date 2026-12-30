@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output bodies, sweep kind, and native parameter maps.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::dependencies::agreed_feature_record_ids;
 use super::draft::feature_is_sheet_extrusion;

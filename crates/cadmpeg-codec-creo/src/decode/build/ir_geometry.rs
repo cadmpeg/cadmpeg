@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scanned analytic, sketch, and B-rep transfer plus coverage counters.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -149,14 +150,15 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?
-        + transfer_tabulated_cylinder_dum_array_prototypes(
-            ctx,
-            scan,
-            ir,
-            annotations,
-            transfer_losses,
-            source_carriers,
-        )?;
+    .checked_add(transfer_tabulated_cylinder_dum_array_prototypes(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?)
+    .ok_or_else(|| CodecError::malformed("tabulated cylinder surface count overflows"))?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
@@ -289,8 +291,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let mut topology_bound_plane_count = 0;
-    let mut topology_bound_cylinder_count = 0;
+    let mut topology_bound_plane_count = 0_usize;
+    let mut topology_bound_cylinder_count = 0_usize;
     for _ in 0..MAX_TOPOLOGY_CARRIER_ROUNDS {
         let (round_planes, cached_solve) = transfer_topology_bound_planes(
             ctx,
@@ -327,10 +329,19 @@ pub(super) fn transfer_and_record_scanned_geometry(
             &carrier_state,
             source_carriers,
         )?;
-        let new_curves = ir.geometry.curves.len() - curves_before;
+        let new_curves = ir
+            .geometry
+            .curves
+            .len()
+            .checked_sub(curves_before)
+            .ok_or_else(|| CodecError::malformed("curve count shrank during carrier round"))?;
         derived_intersection_curves.extend(round_intersections);
-        topology_bound_plane_count += round_planes;
-        topology_bound_cylinder_count += round_cylinders;
+        topology_bound_plane_count = topology_bound_plane_count
+            .checked_add(round_planes)
+            .ok_or_else(|| CodecError::malformed("topology-bound plane count overflows"))?;
+        topology_bound_cylinder_count = topology_bound_cylinder_count
+            .checked_add(round_cylinders)
+            .ok_or_else(|| CodecError::malformed("topology-bound cylinder count overflows"))?;
         if (round_planes == 0 && round_cylinders == 0) || new_curves == 0 {
             break;
         }
@@ -987,7 +998,7 @@ fn transfer_periodic_twin_surfaces(
     for row in &scan.surfaces.rows {
         first_row_offsets.entry(row.id).or_insert(row.offset);
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for (twin, partner) in periodic_twin_partners(scan) {
         let Some(&partner_offset) = first_row_offsets.get(&partner) else {
             continue;
@@ -1034,7 +1045,9 @@ fn transfer_periodic_twin_surfaces(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"
             )),
         );
-        transferred += 1;
+        transferred = transferred
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("periodic twin surface count overflows"))?;
     }
     Ok(transferred)
 }

@@ -1238,6 +1238,14 @@ of a sketch curve. In the tags below, `vv` is the variant byte of §7.6:
   412 naming a `CLSID_JMCoordinateSystem` whose 13-`f64` world transform (at
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x06 0xvv 0xC0 0x02` at offset 16
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x40`, a `CLSID_JProfileSet` identifier immediately after the
+  five-byte tag, equal `CLSID_JProfile` identifiers in duplicated
+  `0x10 0x80000000` typed slots near the end of the proxy, and a unique
+  embedded 2D point marker (with no embedded line, circle or arc marker). It
+  projects as `Operand::Model` with a point witness in the sketch plane when
+  geometrically confirmed.
 - A proxy carrying the five-byte tag `0xC8 0x04 0xvv 0x48 0x00` at offset 16
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x20` and equal source object identifiers either at offsets 368
@@ -2004,6 +2012,35 @@ and charges `feature.body-box-assumed` (DR-5494). The native points
 millimetres. The box is read independently of the face list. An unread box
 leaves these native points absent and keeps a readable closure.
 
+### 6.8 Multibody Boolean
+
+Let `p` be the offset after the counted function name
+`JMMultibodyBooleanFunction`, including its zero byte (§4.2). Each list header
+has the three `u32` words `(0x80000010, count, 0x80000000)`.
+
+| Offset from `p` | Content |
+| ---: | --- |
+| 60 | Target list header (`count = 1`) |
+| 72 | `u32` target `CLSID_JMTopologyProxy` whole-body pick (§7.6) |
+| 92 | Tool list header (`count = 2 * n`, `n >= 1`) |
+| 104 + 40·`k` | `u32` tool `k` `CLSID_JMTopologyProxy` whole-body pick (§7.6) |
+| 124 + 40·`k` | `u32` tool `k` `Double Value Object` flag |
+
+Three `0x10 0x80000000` typed single slots follow the tool list at
+`b = p + 104 + 40 * n`, `b + 28` and `b + 56`, each naming a
+`Double Value Object`:
+
+- `b` stores the Boolean operation code: `130` for subtraction (`Cut`), `131`
+  for union (`Join`) and `132` for intersection (`Intersect`).
+- `b + 28` and `b + 56` hold unread real flags retained as native options
+  `solidedge:boolean_option_1` and `solidedge:boolean_option_2`.
+
+The per-tool flag scalar is retained as `solidedge:boolean_tool_flag` when
+uniform across all tools, or as `solidedge:boolean_tool_flag_<k>` otherwise.
+Tool disposition (`tools_after`) remains unstated. Target and tool picks keep
+their body identifiers as native picks anchored at `Input` (§12.1), because
+intermediate bodies may be consumed before the saved final state.
+
 ## 7. Holes, rounds, chamfers and thin walls
 
 ### 7.1 Dimension values
@@ -2087,10 +2124,8 @@ meet these conditions.
 Side `3` drills to both sides of the profile plane. For a finite hole with
 a plain head, the stored depth applies to each side. The decoder places each
 start point one depth along the profile normal, sets the direction against
-the normal and states twice the depth. These resolved positions sever their
-sketch-point links and charge `feature.hole-positions-resolved`. The native
-ordered selection `solidedge:hole-profile` retains the source profile
-reference. Each hole with side `3` retains the native text option `solidedge:hole-side` as `both`.
+the normal and states twice the depth. Each hole with side `3` retains the
+native text option `solidedge:hole-side` as `both`.
 For kind `14` or `16`, or a hole with a counterbore or countersink, the decoder
 keeps the stored extent against the normal, marks the members unstated and
 charges `feature.hole-side-assumed`. The headed side-3 reading remains an
@@ -2099,8 +2134,7 @@ assumption (DR-5493).
 A hole of kind `15` uses `ReferencePlaneObject` limits (§8.2). A plain hole
 runs from the first plane to the second. The first plane supplies its start
 positions and the second supplies `Limit::ToPlane`. A start away from the
-profile plane uses resolved points with `feature.hole-positions-resolved`
-and retains its source selection in `solidedge:hole-profile`.
+profile plane uses the position constructions below.
 The order of the planes sets the direction; the side and retained finite
 depth do not set it. A counterbore or countersink starts on the profile plane,
 has its head there and runs to the second plane. Its first plane does not
@@ -2115,6 +2149,19 @@ Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
 frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
 cut in the solid, in metres.
+
+For a start away from the profile plane, each position construction keeps its
+sketch point in stored order with a `Whole` `Projection` input. A second input
+states `Whole` `Offset` from the sketch's XY plane with the signed start
+distance. The distance is positive along the profile normal. For a finite
+plain hole with side `3`, the start distance and the length of twice the depth
+both stay literal when the depth slot names a parameter, because a dimension
+cannot state twice a parameter. The resolved point
+keeps its model coordinates. These symbolic picks use the input anchor and
+state no resolved pick without stored input-state geometry. If any position
+has no unique stated sketch point, the hole keeps resolved position values,
+charges `feature.hole-positions-resolved`, and retains the source profile in
+the native ordered selection `solidedge:hole-profile`.
 
 A `CLSID_JMHolePropData` object stores:
 
@@ -2357,7 +2404,10 @@ A proxy starts with these fields:
 | 21 | `u32` body identifier (§12.1) for entity kind `15` |
 | 30 | `u32` count of named faces, `0` for entity kind `15` |
 
-A proxy of entity kind `15` holds no geometry record. The `u32` count of
+A proxy of entity kind `15` holds no geometry record. When bit `0x80000000` is
+set in the offset-8 flags word, the `0xC8` header, entity kind, body
+identifier and face-name count shift forward by four bytes (to offsets 20, 21,
+25 and 34). The `u32` count of
 geometry records is 9 bytes before the first geometry class identifier.
 
 A proxy of entity kind `8` selects several whole bodies and holds no geometry
@@ -3028,9 +3078,10 @@ anchor point, and secondary curve slots. When any check fails, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
-When present, this list equals the earlier list in stored order. For an empty,
-malformed, or different list, the decoder assumes the earlier list and charges
-`feature.pattern-seeds-assumed`. The decoder takes
+When present, this list holds the same distinct seeds as the earlier list,
+though its stored order can differ; the earlier group-entry list matches the
+result-group order. For an empty, malformed, or different seed set, the decoder
+assumes the earlier list and charges `feature.pattern-seeds-assumed`. The decoder takes
 suppression from the pattern-2d occurrence table. When that table does not read,
 it uses the group entries when both run counts agree. A different distribution
 of the same total count keeps the layout and reports

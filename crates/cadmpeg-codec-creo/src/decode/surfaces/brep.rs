@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native B-rep transfer and FC05 cap-pair cylinders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
 use std::collections::{BTreeMap, BTreeSet};
@@ -370,11 +372,16 @@ impl BrepTransferDiagnostics {
             coverage::BREP_VERTEX_CARRIER_VALID_INTERSECTION_CANDIDATE_COUNT,
             self.vertex_solve.carrier_valid_candidates,
         );
-        coverage.record(
-            coverage::BREP_VERTEX_CARRIER_ZERO_CANDIDATE_COUNT,
-            self.vertex_solve.carrier_no_geometric_candidate_vertices
-                + self.vertex_solve.carrier_no_valid_candidate_vertices,
-        );
+        if let Some(zero_candidates) = self
+            .vertex_solve
+            .carrier_no_geometric_candidate_vertices
+            .checked_add(self.vertex_solve.carrier_no_valid_candidate_vertices)
+        {
+            coverage.record(
+                coverage::BREP_VERTEX_CARRIER_ZERO_CANDIDATE_COUNT,
+                zero_candidates,
+            );
+        }
         if self.vertex_solve.carrier_no_geometric_candidate_vertices != 0 {
             coverage.record(
                 coverage::BREP_VERTEX_CARRIER_NO_GEOMETRIC_CANDIDATE_COUNT,
@@ -1986,13 +1993,15 @@ fn ordered_two_edge_circle_loops<'a>(
             return None;
         }
     }
-    if circle_loops.iter().enumerate().any(|(index, first)| {
-        circle_loops
+    for (index, first) in circle_loops.iter().enumerate() {
+        let next_index = index.checked_add(1)?;
+        if circle_loops
             .iter()
-            .skip(index + 1)
+            .skip(next_index)
             .any(|second| scalar_values_agree(first.radius, second.radius))
-    }) {
-        return None;
+        {
+            return None;
+        }
     }
     let mut order = Vec::new();
     for index in 0..loops.len() {
@@ -2367,10 +2376,12 @@ fn ordered_chart_polygon_hole_loops<'a>(
     let circles_are_disjoint = |indices: &[usize]| {
         indices.iter().enumerate().all(|(position, first)| {
             let (center, radius) = circles[*first];
-            indices.iter().skip(position + 1).all(|second| {
-                let (other_center, other_radius) = circles[*second];
-                (center[0] - other_center[0]).hypot(center[1] - other_center[1])
-                    > radius + other_radius + tolerance
+            position.checked_add(1).is_some_and(|next| {
+                indices.iter().skip(next).all(|second| {
+                    let (other_center, other_radius) = circles[*second];
+                    (center[0] - other_center[0]).hypot(center[1] - other_center[1])
+                        > radius + other_radius + tolerance
+                })
             })
         })
     };
@@ -2468,7 +2479,15 @@ fn bounded_planar_circle_loop_parameters(
         };
         let reference = carrier.frame().reference().as_raw();
         let second = carrier.frame().axis().as_raw().cross(*reference);
-        let radial = |angle: f64| reference.scale(angle.cos()) + second.scale(angle.sin());
+        let radial = |angle: f64| {
+            let cos = angle.cos();
+            let sin = angle.sin();
+            Vector3::new(
+                reference.x * cos + second.x * sin,
+                reference.y * cos + second.y * sin,
+                reference.z * cos + second.z * sin,
+            )
+        };
         let [Some(first), Some(last)] = [start, end].map(|angle| {
             let point = carrier
                 .center()
@@ -2503,7 +2522,8 @@ fn projected_circle_loop_polygon(
             .get(&(edge.curve_id, boundary.face_id))
         {
             let start = polygon[index];
-            let end = polygon[(index + 1) % polygon.len()];
+            let next = index.checked_add(1)?;
+            let end = polygon[if next == polygon.len() { 0 } else { next }];
             candidates
                 .iter()
                 .any(|(endpoints, _)| {
@@ -2636,7 +2656,13 @@ fn proved_chord_arc_loop(
     let reference = circle.frame().reference().as_raw();
     let transverse = axis.cross(*reference);
     let project_angle = |angle: f64| -> Option<[f64; 2]> {
-        let radial = reference.scale(angle.cos()) + transverse.scale(angle.sin());
+        let cos = angle.cos();
+        let sin = angle.sin();
+        let radial = Vector3::new(
+            reference.x * cos + transverse.x * sin,
+            reference.y * cos + transverse.y * sin,
+            reference.z * cos + transverse.z * sin,
+        );
         let point = center.translated(radial, radius);
         let uv = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
         Some([uv.u, uv.v])
@@ -2686,7 +2712,7 @@ fn proved_chord_arc_loop(
         })
         .collect::<Option<Vec<_>>>()?;
     let line_point = world_uv[line_index][0];
-    let mut inscribed = Vec::with_capacity(circle_points.len() + 1);
+    let mut inscribed = Vec::with_capacity(circle_points.len().checked_add(1)?);
     if circle_index == 0 {
         inscribed.extend(circle_points);
         inscribed.push(line_point);
@@ -2698,13 +2724,19 @@ fn proved_chord_arc_loop(
         .map(|index| {
             let step = span / f64::from(CHORD_ARC_SAMPLE_COUNT);
             let middle = start_angle + (f64::from(index) + 0.5) * step;
-            let radial = reference.scale(middle.cos()) + transverse.scale(middle.sin());
+            let cos = middle.cos();
+            let sin = middle.sin();
+            let radial = Vector3::new(
+                reference.x * cos + transverse.x * sin,
+                reference.y * cos + transverse.y * sin,
+                reference.z * cos + transverse.z * sin,
+            );
             let point = center.translated(radial, radius / (step / 2.0).cos());
             let uv = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
             Some([uv.u, uv.v])
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut circumscribed = Vec::with_capacity(tangent_points.len() + 2);
+    let mut circumscribed = Vec::with_capacity(tangent_points.len().checked_add(2)?);
     circumscribed.push(arc_start);
     circumscribed.extend(tangent_points);
     circumscribed.push(arc_end);
@@ -2797,10 +2829,10 @@ fn stored_parameter_loop_polygon(
             .flatten()
             .flatten()
             .any(|value| !value.is_finite())
-        || segments.iter().enumerate().any(|(index, segment)| {
-            let next = segments[(index + 1) % segments.len()];
-            !parameter_points_agree(segment[1], next[0])
-        })
+        || segments
+            .iter()
+            .zip(segments.iter().cycle().skip(1))
+            .any(|(segment, next)| !parameter_points_agree(segment[1], next[0]))
     {
         return Ok(None);
     }
@@ -2912,10 +2944,12 @@ fn disjoint_native_parameter_regions<'a>(
         .collect();
     let all_apart = |turns: &[[f64; 2]]| {
         boxes.iter().enumerate().all(|(index, first)| {
-            boxes
-                .iter()
-                .skip(index + 1)
-                .all(|second| regions::boxes_apart(first, second, turns))
+            index.checked_add(1).is_some_and(|next| {
+                boxes
+                    .iter()
+                    .skip(next)
+                    .all(|second| regions::boxes_apart(first, second, turns))
+            })
         })
     };
     let [u_turns, v_turns] =
@@ -3350,11 +3384,18 @@ fn component_ids(
     shell_count: usize,
 ) -> Result<(BodyId, RegionId, Vec<ShellId>), cadmpeg_core::CodecError> {
     use crate::identity::{compose_checked, VISIBGEOM_BODY, VISIBGEOM_REGION, VISIBGEOM_SHELL};
-    let number = index + 1;
+    let number = index
+        .checked_add(1)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("Creo component index overflows"))?;
     let shells = (0..shell_count)
         .map(|shell| match shell {
             0 => compose_checked(&VISIBGEOM_SHELL, number),
-            _ => compose_checked(&VISIBGEOM_SHELL, format_args!("{number}:{}", shell + 1)),
+            _ => {
+                let shell_number = shell.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo shell index overflows")
+                })?;
+                compose_checked(&VISIBGEOM_SHELL, format_args!("{number}:{shell_number}"))
+            }
         })
         .collect::<Result<_, _>>()?;
     Ok((
@@ -4715,7 +4756,10 @@ pub(in super::super) fn transfer_native_brep(
         });
     }
     let material_body_count = body_components.len();
-    diagnostics.admitted_face_count += quilts.face_ids().count();
+    diagnostics.admitted_face_count = diagnostics
+        .admitted_face_count
+        .checked_add(quilts.face_ids().count())
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("Creo admitted face count overflows"))?;
     let quilts = quilts.topology(&joined_topology_rows)?;
     for quilt in &quilts.bodies {
         neutral_edge_curves.extend(&quilt.wire_curves);
@@ -5071,7 +5115,12 @@ pub(in super::super) fn transfer_native_brep(
         for (shell, shell_id) in shell_specs.iter().zip(composed_shell_ids) {
             annotations.exactness(&shell_id, Exactness::Derived);
             if shell.is_empty() {
-                diagnostics.empty_component_count += 1;
+                diagnostics.empty_component_count = diagnostics
+                    .empty_component_count
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Creo empty component count overflows")
+                    })?;
                 continue;
             }
             let BrepShellReferences { edge_ids } =
@@ -5153,13 +5202,11 @@ pub(in super::super) fn transfer_native_brep(
                         object: format_args!("{face_source_namespace}:{face_id}"),
                     },
                 )?;
-                surface_positions.admit(&ir.geometry.surfaces, ir.geometry.surfaces.len() - 1);
-                exact_surfaces.admit(
-                    ir.geometry.surfaces[ir.geometry.surfaces.len() - 1]
-                        .id
-                        .as_str(),
-                    ir.geometry.surfaces.len() - 1,
-                );
+                let last_surface = ir.geometry.surfaces.len().checked_sub(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("admitted surface missing from IR")
+                })?;
+                surface_positions.admit(&ir.geometry.surfaces, last_surface);
+                exact_surfaces.admit(ir.geometry.surfaces[last_surface].id.as_str(), last_surface);
             }
             let stored_sense = match face_orientations
                 .get(face_id)

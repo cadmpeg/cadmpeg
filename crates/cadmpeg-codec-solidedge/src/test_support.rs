@@ -16,6 +16,7 @@ use cadmpeg_test_support::design::bare_feature;
 use crate::SolidEdgeCodec;
 
 pub(crate) mod body_records;
+pub(crate) mod hole_positions;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;

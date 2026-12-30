@@ -227,10 +227,11 @@ pub(crate) fn decode<'a>(
     package: &Package<'a>,
     document: View<'_>,
     object: Option<&Map<String, Value>>,
+    migrated_looks: &BTreeSet<String>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
 ) -> Result<Outcome<'a>, CodecError> {
-    let mut looks = crate::look::Looks::new(object);
+    let mut looks = crate::look::Looks::new(object).with_migrated_looks(migrated_looks);
     let mut outcome = Outcome::default();
     let (selected, total_states, steps) = match select(ctx, package, document) {
         Ok(Selection::Bodies {
@@ -1250,7 +1251,16 @@ mod tests {
             BTreeMap::new(),
         ));
         let mut annotations = Annotations::default();
-        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
         let bodies_count = outcome.bodies;
         let losses = outcome.losses;
         ctx.finish_session().unwrap();
@@ -1369,7 +1379,16 @@ mod tests {
             BTreeMap::new(),
         ));
         let mut annotations = Annotations::default();
-        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
         ctx.finish_session().unwrap();
         assert_eq!(outcome.bodies, 0);
         assert!(
@@ -1427,7 +1446,16 @@ mod tests {
             BTreeMap::new(),
         ));
         let mut annotations = Annotations::default();
-        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
         ctx.finish_session().unwrap();
         assert_eq!(outcome.bodies, 1);
         assert!(
@@ -1475,7 +1503,16 @@ mod tests {
             BTreeMap::new(),
         ));
         let mut annotations = Annotations::default();
-        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
         ctx.finish_session().unwrap();
         assert_eq!(outcome.bodies, 0);
         assert!(

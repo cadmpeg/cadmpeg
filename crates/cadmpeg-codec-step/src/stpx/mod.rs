@@ -38,7 +38,7 @@ use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 mod pmi;
 mod schema;
 mod write;
-mod xml;
+pub(crate) mod xml;
 
 pub(crate) use write::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
 

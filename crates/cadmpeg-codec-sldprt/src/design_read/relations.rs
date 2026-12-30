@@ -516,6 +516,11 @@ pub(crate) struct RowRelations {
     pub(crate) dimensions: Vec<RowDimension>,
     /// The relation instances whose dimension the sketch does not apply, by id.
     pub(crate) unapplied: HashSet<String>,
+    /// The rows that the stream of another configuration repeats, by id.
+    pub(crate) repeated_rows: HashSet<String>,
+    /// The relation instances of the dimensions that the stream of another configuration repeats,
+    /// by id, each with the sketch whose drawn object states the dimension.
+    pub(crate) repeated_dimensions: HashMap<String, SketchId>,
     /// The marker records that head an `sgSlot_c` object, which states no relation, by id.
     pub(crate) slot_records: HashSet<String>,
     /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
@@ -591,12 +596,24 @@ pub(crate) struct SpatialRow {
 }
 
 impl RowRelations {
+    /// Whether `constraint` repeats a row or a dimension that the drawn object of its sketch
+    /// states.
+    pub(crate) fn repeats(&self, constraint: &SketchConstraint) -> bool {
+        if self.repeated_rows.contains(constraint.id.as_str()) {
+            return true;
+        }
+        let native = constraint.native_ref.as_ref();
+        native.and_then(|native| self.repeated_dimensions.get(native)) == Some(&constraint.sketch)
+    }
+
     pub(crate) fn extend(&mut self, read: Self) {
         self.rows.extend(read.rows);
         for (slot, entity) in read.slots {
             self.slots.entry(slot).or_insert(entity);
         }
         self.unapplied.extend(read.unapplied);
+        self.repeated_rows.extend(read.repeated_rows);
+        self.repeated_dimensions.extend(read.repeated_dimensions);
         self.slot_records.extend(read.slot_records);
         for dimension in read.dimensions {
             let known = |known: &RowDimension| known.id == dimension.id;
