@@ -193,8 +193,7 @@ fn attach_extrusion(
     ir: &mut CadIr,
     procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     ctx: &DecodeContext<'_>,
-    surface_id: &SurfaceId,
-    procedural_id: ProceduralSurfaceId,
+    (surface_id, procedural_id): (&SurfaceId, ProceduralSurfaceId),
     directrix: CurveId,
     (source_interval, bounds_interval): ([f64; 2], [f64; 2]),
     (direction, target): (FiniteVector3, FinitePoint3),
@@ -1907,8 +1906,7 @@ pub(super) fn project(
                 ir,
                 &mut procedural_admission,
                 ctx,
-                &surface_id,
-                procedural_id,
+                (&surface_id, procedural_id),
                 procedural_directrix,
                 (source_interval, carrier_interval),
                 (direction, target),
@@ -1980,7 +1978,6 @@ pub(super) fn project(
             );
             continue;
         };
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let construction = NurbsSurface::extruded(&placed_directrix, direction.get(), [0.0, 1.0]);
         let surface = match construction {
             Ok(nurbs) => nurbs,
@@ -2019,8 +2016,10 @@ pub(super) fn project(
             ir,
             &mut procedural_admission,
             ctx,
-            &surface_id,
-            crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
+            (
+                &surface_id,
+                crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
+            ),
             procedural_directrix,
             (source_interval, directrix_bounds),
             (direction, target),
@@ -2258,7 +2257,6 @@ pub(super) fn project(
             );
             continue;
         }
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let mut construction = NurbsSurface::revolved(
             &generatrix,
             axis_origin,

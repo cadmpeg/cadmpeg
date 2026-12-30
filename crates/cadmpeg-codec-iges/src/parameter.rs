@@ -987,7 +987,9 @@ impl TokenCursor<'_> {
         let start = self.pos;
         let end = start.checked_add(len);
         if end.is_none_or(|end| end > self.limit) {
-            on_short(len, self.limit.checked_sub(start).unwrap_or(0));
+            if let Some(present) = self.limit.checked_sub(start) {
+                on_short(len, present);
+            }
             return None;
         }
         let end = end?;
