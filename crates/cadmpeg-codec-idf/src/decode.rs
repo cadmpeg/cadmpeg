@@ -84,6 +84,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             cadmpeg_core::nonblank_const!("idf.lowered_occurrence_count"),
             ir.model.occurrences.len().to_string(),
         );
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("idf.lowered_body_count"),
+            ir.geometry.bodies.len().to_string(),
+        );
     }
 
     ir.source = Some(SourceMeta::classified(

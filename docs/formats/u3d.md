@@ -83,15 +83,17 @@ When `meta_data_size > 0`, the Meta Data section starts with `pair_count: u32` f
 | `0xFFFFFF31` | CLOD Mesh Declaration | Mesh max counts, shading descriptions, CLOD resolution bounds, quantization parameters, and skeleton bone count. |
 | `0xFFFFFF36` | Point Set Declaration | Point cloud counts, optional normal counts, shading descriptions, and inverse quantization metadata. |
 | `0xFFFFFF37` | Line Set Declaration | Line set counts, optional normal counts, shading descriptions, and inverse quantization metadata. |
-| `0xFFFFFF3B` | CLOD Base Mesh Continuation | Base positions, normals, colors, texture coordinates, face corner indices, and per-face `shading_id`s (raw `u32` in No Compression mode; ECMA-363 §9.10 adaptive arithmetic-coded otherwise). |
-| `0xFFFFFF3C` | CLOD Progressive Mesh Continuation | Vertex-split progressive mesh refinement blocks (split position index, dequantized position delta, normal additions, new faces, and updated face corners). |
+| `0xFFFFFF3B` | CLOD Base Mesh Continuation | Base positions, normals, diffuse colors, texture coordinates (UV channel 0), face corner indices, and per-face `shading_id`s (raw `u32` in No Compression mode; ECMA-363 §9.10 adaptive arithmetic-coded otherwise). |
+| `0xFFFFFF3C` | CLOD Progressive Mesh Continuation | Vertex-split progressive mesh refinement blocks (split position index, dequantized position delta, normal additions, new faces, updated face corners, and UV channel 0 diffs). |
 | `0xFFFFFF3E` | Point Set Continuation | Point set geometry continuation block (uncompressed or arithmetic-coded predicted positions/normals/shading IDs), lowered to CADIR `PointCloud`. |
 | `0xFFFFFF3F` | Line Set Continuation | Line set geometry continuation block (uncompressed or arithmetic-coded predicted endpoints/segments), lowered to CADIR wire `Body` (`Edge` + `LineCurve`). |
 | `0xFFFFFF41`–`0xFFFFFF44`, `0xFFFFFF46` | Modifier Blocks | 2D Glyph, Subdivision, Animation, Bone Weight, and CLOD modifiers (reported as unsupported modifiers). |
 | `0xFFFFFF45` | Shading Modifier | Per-`shading_id` shader list mapping attached to a modifier chain for binding materials to whole meshes or per-face `TessellationTriangleGroup` partitions. |
-| `0xFFFFFF51`–`0xFFFFFF52`, `0xFFFFFF55`–`0xFFFFFF56`, `0xFFFFFF5C` | Resource Blocks | Light, View, Texture Declaration, Motion, and Texture Continuation resources. |
-| `0xFFFFFF53` | Lit Texture Shader | Shader attributes, alpha test/blend settings, shader channels, material reference, and optional texture layer references (unbound texture pixel layers emit a loss). |
+| `0xFFFFFF51`–`0xFFFFFF52`, `0xFFFFFF56` | Light, View, Motion Resources | Light, View, and Motion resource blocks. |
+| `0xFFFFFF53` | Lit Texture Shader | Shader attributes, alpha test/blend settings, shader channels, material reference, and texture layer references lowered onto CADIR `Appearance::textures` when backed by embedded PNG/JPEG assets. |
 | `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. |
+| `0xFFFFFF55` | Texture Declaration | ECMA-363 §9.8.5 texture metadata (name, dimensions, image type, continuation descriptors with compression code `1`=24-bit JPEG, `2`=PNG, `3`=8-bit JPEG, `4`=TIFF, channel masks, byte count, and external URL flag). |
+| `0xFFFFFF5C` | Texture Continuation | ECMA-363 §9.8.6 embedded image payload bytes validated by magic signature and stored as CADIR `Asset` records (external URLs, TIFF, missing continuations, and corrupt signatures emit `u3d/shading.resources-pending`). |
 
 ### 3.1 Node transform convention
 
