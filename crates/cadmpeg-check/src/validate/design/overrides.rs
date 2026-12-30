@@ -14,6 +14,8 @@
 //! Two literal reals are equal within the document's linear and angular
 //! tolerances.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -187,7 +189,9 @@ impl Reader {
             }
             return;
         }
-        let end = self.text.len() - 1;
+        let Some(end) = self.text.len().checked_sub(1_usize) else {
+            return;
+        };
         match byte {
             b'"' => {
                 self.in_string = true;
@@ -223,7 +227,11 @@ impl Reader {
                 }
             }
             b',' => match self.containers.last_mut() {
-                Some(Container::Array { index }) => *index += 1,
+                Some(Container::Array { index }) => {
+                    if let Some(next) = index.checked_add(1_usize) {
+                        *index = next;
+                    }
+                }
                 Some(Container::Object {
                     tags,
                     expects_key,
@@ -267,7 +275,9 @@ impl Reader {
             Role::Entered
         };
         if !matches!(role, Role::Entered) {
-            self.unentered += 1;
+            if let Some(next) = self.unentered.checked_add(1_usize) {
+                self.unentered = next;
+            }
         }
         self.structs.push(role);
     }
@@ -275,12 +285,18 @@ impl Reader {
     fn end(&mut self) {
         match self.structs.pop() {
             Some(Role::Dimension { place, from }) => {
-                self.unentered -= 1;
+                if let Some(next) = self.unentered.checked_sub(1_usize) {
+                    self.unentered = next;
+                }
                 if let Some(found) = dimension(&self.text[from..]) {
                     self.found.insert(place, found);
                 }
             }
-            Some(Role::Unentered) => self.unentered -= 1,
+            Some(Role::Unentered) => {
+                if let Some(next) = self.unentered.checked_sub(1_usize) {
+                    self.unentered = next;
+                }
+            }
             Some(Role::Entered) | None => {}
         }
     }

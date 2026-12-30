@@ -9,6 +9,8 @@
 //! An edge with no vertex admits its curve record's whole domain where the
 //! record is closed.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::boundary::EdgeGeometry;
 use crate::value::BoundaryBox;
 use crate::value::BoxValue;
@@ -419,7 +421,7 @@ fn interval(
     let t_start = parameter(start, seed)?;
     let t_end = parameter(end, domain.map_or(t_start, |[_, upper]| upper))?;
     if let Some(period) = chart.period() {
-        let span = (t_end - t_start).rem_euclid(period);
+        let span = f64::rem_euclid(t_end - t_start, period);
         if span == 0.0 {
             return Err(unresolved(
                 "the vertices of an open edge invert to one parameter",

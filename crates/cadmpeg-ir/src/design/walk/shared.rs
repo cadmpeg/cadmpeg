@@ -54,6 +54,7 @@ walk_fields! {
         Perpendicular,
         Tangent { contact: _ },
         Native(_),
+        ConcentricLocked,
     }
     enum Limit<Q> where Q: Bound {
         ToGeometry { offset, extend, far, target },

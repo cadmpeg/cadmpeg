@@ -129,10 +129,10 @@ fn an_arc_record_of_a_spatial_sketch_names_a_point_on_its_axis() {
     }
 }
 
-/// A point record with the mask `06 00` writes three coordinates.
+/// A point record with the mask `02 00` or `06 00` writes three coordinates.
 #[test]
-fn a_point_with_one_mask_bit_clear_is_a_listed_point() {
-    for mask in [0x06, 0x0a] {
+fn a_point_with_mask_bits_clear_is_a_listed_point() {
+    for mask in [0x02, 0x06, 0x0a] {
         assert_eq!(arcs(POINTS, mask, 1).0.len(), 1);
     }
 }

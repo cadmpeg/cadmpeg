@@ -885,6 +885,8 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
     }
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let associations = unique_surface_prototype_associations(scan)?;
+    let parameters =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut transferred = 0_usize;
     for row in &scan.surfaces.rows {
         if schema_classes.get(row.feature_id)
@@ -892,12 +894,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
         {
             continue;
         }
-        let mut records = scan
-            .surfaces
-            .parameters
-            .iter()
-            .filter(|record| record.surface_id == row.id);
-        let (Some(record), None) = (records.next(), records.next()) else {
+        let Some(record) = parameters.get(row.id) else {
             continue;
         };
         if envelope(&record.body).is_none() {
@@ -1024,8 +1021,11 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
         && (a.x * b.x + a.y * b.y + a.z * b.z - 1.).abs() <= EPS_SAMPLE_POINT
 }
 
-fn owner_is_protrusion(scan: &ContainerScan, curve_id: u32) -> bool {
-    let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+fn owner_is_protrusion(
+    scan: &ContainerScan,
+    classes: &crate::decode::sketch_transfer::recipe::FeatureSchemaClasses<'_>,
+    curve_id: u32,
+) -> bool {
     let Some(row) = scan.curves.topology_row(curve_id) else {
         return false;
     };
@@ -1035,14 +1035,13 @@ fn owner_is_protrusion(scan: &ContainerScan, curve_id: u32) -> bool {
 fn paired_points(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
-    surfaces: &[Surface],
+    surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
     if record.samples.len() < 2 {
         return Ok(None);
     }
-    let index = ModelSurfaceIndex::new(surfaces);
-    let [Some(first), Some(second)] = record.faces.map(|face| index.unique(face)) else {
+    let [Some(first), Some(second)] = record.faces.map(|face| surfaces.unique(face)) else {
         return Ok(None);
     };
     let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
@@ -1054,7 +1053,7 @@ fn paired_points(
 fn admit_angular_chart_pair(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
-    surfaces: &[Surface],
+    surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
     unresolved_planes: &BTreeSet<u32>,
     losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
@@ -1107,7 +1106,7 @@ fn angular_endpoints_agree_with_topology(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     record: &TwoChartPcurveSamples,
-    surfaces: &[Surface],
+    surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<bool, CodecError> {
     let Some(row) = scan.curves.topology_row(record.curve_id) else {
@@ -1125,21 +1124,13 @@ fn angular_endpoints_agree_with_topology(
     ) else {
         return Ok(false);
     };
-    let vertices =
-        crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
-    let Some(vertices) = vertices.get(&record.curve_id) else {
+    let Some(end_faces) = scan.topology.curve_end_faces().of(record.curve_id) else {
         return Ok(false);
     };
-    let incident =
-        crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
-    let index = ModelSurfaceIndex::new(surfaces);
-    let carriers = vertices.map(|vertex| {
-        incident
-            .get(&vertex)
-            .into_iter()
-            .flatten()
+    let carriers = end_faces.map(|faces| {
+        faces
             .filter_map(|face| {
-                let surface = index.unique(*face)?;
+                let surface = surfaces.unique(face)?;
                 crate::decode::analytic::carriers::surface_carrier(
                     source_carriers.surface_geometry(surface),
                 )
@@ -1153,17 +1144,17 @@ pub(in crate::decode) fn admit_angular_constraints(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     record: &TwoChartPcurveSamples,
-    surfaces: &[Surface],
+    surfaces: &ModelSurfaceIndex<'_>,
+    unresolved_planes: &BTreeSet<u32>,
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> Result<bool, CodecError> {
-    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     if !admit_angular_chart_pair(
         ctx,
         record,
         surfaces,
         source_carriers,
-        &unresolved,
+        unresolved_planes,
         losses.as_deref_mut(),
     )? {
         return Ok(false);
@@ -1353,16 +1344,15 @@ fn chart_circle(
 fn sampled_carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
-    surfaces: &[Surface],
+    surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<Option<CurveGeometry>, CodecError> {
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
         return Ok(None);
     };
-    let index = ModelSurfaceIndex::new(surfaces);
     let mut selected = None;
     for (path, face) in record.faces.into_iter().enumerate() {
-        let Some(surface) = index.unique(face) else {
+        let Some(surface) = surfaces.unique(face) else {
             return Ok(None);
         };
         let Some(candidate) = chart_circle(record, path, source_carriers.surface_geometry(surface))
@@ -1373,7 +1363,7 @@ fn sampled_carrier(
             continue;
         };
         if !record.faces.into_iter().all(|face| {
-            index.unique(face).is_some_and(|surface| {
+            surfaces.unique(face).is_some_and(|surface| {
                 circle_on_surface(circle, source_carriers.surface_geometry(surface))
             })
         }) {
@@ -1413,7 +1403,10 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
-    let mut transferred = 0_usize;
+    let surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+    let unresolved_planes = unresolved_plane_chart_ids(scan, source_carriers);
+    let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let mut circles = Vec::new();
     for record in &scan.curves.two_chart_pcurves {
         if !scan
             .curves
@@ -1423,11 +1416,12 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
                 ctx,
                 scan,
                 record,
-                &ir.geometry.surfaces,
+                &surfaces,
+                &unresolved_planes,
                 source_carriers,
                 None,
             )?
-            || !owner_is_protrusion(scan, record.curve_id)
+            || !owner_is_protrusion(scan, &classes, record.curve_id)
         {
             continue;
         }
@@ -1442,10 +1436,9 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         if source_carriers.holds_curve(&id) {
             continue;
         }
-        let index = ModelSurfaceIndex::new(&ir.geometry.surfaces);
         let mut circular = false;
         for (path, face) in record.faces.into_iter().enumerate() {
-            if let Some(surface) = index.unique(face) {
+            if let Some(surface) = surfaces.unique(face) {
                 circular |=
                     chart_circle(record, path, source_carriers.surface_geometry(surface)).is_some();
             }
@@ -1453,11 +1446,14 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         if !circular {
             continue;
         }
-        let Some(geometry) = sampled_carrier(ctx, record, &ir.geometry.surfaces, source_carriers)?
-        else {
+        let Some(geometry) = sampled_carrier(ctx, record, &surfaces, source_carriers)? else {
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has no unique circular sweep construction from its complete paired charts",record.curve_id,record.offset)));
             continue;
         };
+        circles.push((record, id, geometry));
+    }
+    let mut transferred = 0_usize;
+    for (record, id, geometry) in circles {
         transferred = transferred
             .checked_add(usize::from(source_carriers.admit_row_curve(
                 ctx,
@@ -1506,15 +1502,29 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
         .curves
         .angular_two_chart_curve_ids
         .contains(&record.curve_id)
-        || !owner_is_protrusion(scan, record.curve_id)
         || !matches!(
             geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
         )
+        || !owner_is_protrusion(
+            scan,
+            &crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan),
+            record.curve_id,
+        )
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    if !admit_angular_constraints(ctx, scan, record, surfaces, source_carriers, None)? {
+    let surfaces = &ModelSurfaceIndex::new(surfaces);
+    let unresolved_planes = unresolved_plane_chart_ids(scan, source_carriers);
+    if !admit_angular_constraints(
+        ctx,
+        scan,
+        record,
+        surfaces,
+        &unresolved_planes,
+        source_carriers,
+        None,
+    )? {
         return Ok(SampledCircleRange::Unrelated);
     }
     if sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none() {
@@ -1624,11 +1634,11 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
         if !bounded_owner
             || record.faces.iter().any(|face| unresolved.contains(face))
-            || sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none()
+            || sampled_carrier(ctx, record, &index, source_carriers)?.is_none()
         {
             return Ok(None);
         }
-        let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
+        let Some(points) = paired_points(ctx, record, &index, source_carriers)? else {
             return Ok(None);
         };
         Ok(orient_sampled_circle(geometry, &points, endpoints))

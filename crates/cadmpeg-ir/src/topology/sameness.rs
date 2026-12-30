@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether two splines are one curve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{Point2, Point3};
@@ -141,11 +143,9 @@ fn poles_agree<S: Spline>(
     same_point: impl Fn(S::Pole, S::Pole) -> bool,
 ) -> Option<()> {
     let count = first.pole_count();
-    let partner = |index| {
-        second.pole(match sense {
-            Sense::Forward => index,
-            Sense::Reversed => count - 1 - index,
-        })
+    let partner = |index: usize| match sense {
+        Sense::Forward => second.pole(index),
+        Sense::Reversed => second.pole(count.checked_sub(1)?.checked_sub(index)?),
     };
     let (_, first_unit) = first.pole(0)?;
     let (_, second_unit) = partner(0)?;
@@ -163,21 +163,21 @@ fn poles_agree<S: Spline>(
     })
 }
 
-fn split_nonzero_f64(value: f64) -> (f64, i32) {
+fn split_nonzero_f64(value: f64) -> Option<(f64, i32)> {
     let mut bits = value.to_bits();
-    let exp_of = |b: u64| i32::try_from((b >> 52) & 0x7ff).unwrap_or(0);
-    let mut exp = exp_of(bits);
+    let exp_of = |b: u64| i32::try_from((b >> 52) & 0x7ff).ok();
+    let mut exp = exp_of(bits)?;
     let extra = if exp == 0 {
         bits = (value * 18_014_398_509_481_984.0).to_bits(); // 2^54
-        exp = exp_of(bits);
-        -54
+        exp = exp_of(bits)?;
+        -54_i32
     } else {
-        0
+        0_i32
     };
-    (
+    Some((
         f64::from_bits((bits & 0x800f_ffff_ffff_ffff) | (1023 << 52)),
-        exp - 1023 + extra,
-    )
+        exp.checked_sub(1023)?.checked_add(extra)?,
+    ))
 }
 
 fn weight_ratios_close(
@@ -187,15 +187,17 @@ fn weight_ratios_close(
     second_unit: f64,
     tolerance: f64,
 ) -> bool {
-    let ((m1, e1), (mu1, eu1)) = (
+    let (Some((m1, e1)), Some((mu1, eu1)), Some((m2, e2)), Some((mu2, eu2))) = (
         split_nonzero_f64(first_weight),
         split_nonzero_f64(first_unit),
-    );
-    let ((m2, e2), (mu2, eu2)) = (
         split_nonzero_f64(second_weight),
         split_nonzero_f64(second_unit),
-    );
-    let (re1, re2) = (e1 - eu1, e2 - eu2);
+    ) else {
+        return false;
+    };
+    let (Some(re1), Some(re2)) = (e1.checked_sub(eu1), e2.checked_sub(eu2)) else {
+        return false;
+    };
     let max_exp = re1.max(re2);
     let scale = |m: f64, shift: i32| {
         if shift < -1074 {
@@ -204,10 +206,10 @@ fn weight_ratios_close(
             m * 2.0_f64.powi(shift)
         }
     };
-    let (a, b) = (
-        scale(m1 / mu1, re1 - max_exp),
-        scale(m2 / mu2, re2 - max_exp),
-    );
+    let (Some(s1), Some(s2)) = (re1.checked_sub(max_exp), re2.checked_sub(max_exp)) else {
+        return false;
+    };
+    let (a, b) = (scale(m1 / mu1, s1), scale(m2 / mu2, s2));
     (a - b).abs() <= tolerance * a.abs().max(b.abs())
 }
 
