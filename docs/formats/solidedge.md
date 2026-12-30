@@ -1603,11 +1603,34 @@ the feature unresolved with `feature.extent-unread`. The decoder requires
 exactly one end operand. For two planes, it compares intersection heights along
 the profile normal over the sketch curves that read. A spline counts with its
 poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+This comparison is complete for a closed profile only: the difference of the
+two heights is linear, so its values in the region lie between its values on
+the boundary.
 The side does not order two planes: with side `2` the end plane can be the
 lower one, and the side can be empty. When the planes cross inside the
 profile or among the poles of a spline, or no curve establishes the order, the
 decoder assumes that the span runs from the stored start plane to the stored
 end plane and charges `feature.limit-order-assumed`.
+
+The region of an open profile reaches past the sketch curves. It is the stated
+side of the chain and of the extensions of its two ends, and the body limits
+it. The file states no bound of the body before the feature. Parallel planes
+keep one order in the whole region. Planes that are not parallel cross on one
+line of the profile plane, and their order is opposite in the half-plane past
+that line. The order of the curves is certain for the region when all these
+conditions are true for each open chain:
+
+- The two ends of the chain are lines. A line extends along itself. The
+  extension of an arc, an elliptical arc or a spline is not settled (DR-4247).
+- The extended chain does not meet itself.
+- Neither extension enters the half-plane.
+- The half-plane is not on the side of the chain that the feature uses. A side
+  that does not read, or that charges
+  `feature.open-profile-side-assumed`, counts as both sides.
+
+When a condition is false, the decoder keeps the order of the curves as an
+assumption and charges `feature.limit-order-assumed`.
+
 A plane perpendicular to the profile plane, or limits that coincide over the
 profile, leave the feature unresolved with `feature.extent-unread`.
 
