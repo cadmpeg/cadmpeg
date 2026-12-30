@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Closed discriminators for fixed scalar pairs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 const THREE_MEMBER_DISCRIMINATOR: [u8; 15] = [
     0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
 ];
@@ -73,7 +75,10 @@ impl PairForm for SketchPairForm {
         self.discriminator()
     }
     fn second_delta(self) -> u64 {
-        8 + cadmpeg_core::decode::u64_from_index(self.separator_width())
+        match self {
+            SketchPairForm::Legacy | SketchPairForm::ThreeMember => 9,
+            SketchPairForm::Short | SketchPairForm::Extended => 8,
+        }
     }
 }
 impl PairForm for DatumPairForm {
@@ -101,6 +106,7 @@ impl PairForm for MixedPairForm {
 pub(crate) struct PairPosition<F> {
     form: F,
     offset: u64,
+    value_offsets: [u64; 2],
 }
 
 #[derive(serde::Deserialize)]
@@ -140,10 +146,14 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
-        offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(form.prefix().len()))?
-            .checked_add(form.second_delta())?;
-        Some(Self { form, offset })
+        let first =
+            offset.checked_add(cadmpeg_core::decode::u64_from_index(form.prefix().len()))?;
+        let second = first.checked_add(form.second_delta())?;
+        Some(Self {
+            form,
+            offset,
+            value_offsets: [first, second],
+        })
     }
     pub(crate) fn from_wire(
         discriminator: &[u8],
@@ -172,7 +182,6 @@ impl<F: PairForm> PairPosition<F> {
         self.offset
     }
     pub(crate) fn value_offsets(self) -> [u64; 2] {
-        let first = self.offset + cadmpeg_core::decode::u64_from_index(self.form.prefix().len());
-        [first, first + self.form.second_delta()]
+        self.value_offsets
     }
 }

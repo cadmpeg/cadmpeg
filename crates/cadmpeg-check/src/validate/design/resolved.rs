@@ -3,6 +3,8 @@
 //! owners, members, instance bodies, poses, and closure runs against the
 //! resolved state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -89,7 +91,7 @@ pub(super) fn check_resolved_states<'a>(
     let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
     let mut by_record = vec![Vec::new(); evaluations.len()];
     let mut ruled = vec![Vec::new(); evaluations.len()];
-    let mut committed_bottoms = 0;
+    let mut committed_bottoms = 0_usize;
     if bottoms.len() >= 2 && resolved_workers > 1 {
         let weights: Vec<usize> = bottoms
             .iter()
@@ -99,9 +101,13 @@ pub(super) fn check_resolved_states<'a>(
         #[cfg(test)]
         let cap =
             cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-        let wave_size = resolved_workers.checked_mul(4).unwrap_or(resolved_workers);
+        let wave_size = resolved_workers
+            .checked_mul(4_usize)
+            .map_or(resolved_workers, |size| size);
         for wave_start in (0..bottoms.len()).step_by(wave_size) {
-            let wave_end = (wave_start + wave_size).min(bottoms.len());
+            let wave_end = wave_start
+                .checked_add(wave_size)
+                .map_or(bottoms.len(), |end| end.min(bottoms.len()));
             let wave: Vec<usize> = (wave_start..wave_end).collect();
             if wave.len() < 2 {
                 break;
@@ -113,9 +119,7 @@ pub(super) fn check_resolved_states<'a>(
                     if bottoms.len() >= resolved_workers || (large_graph && bottoms.len() >= 4) {
                         1
                     } else {
-                        (resolved_workers * weight)
-                            .div_ceil(total)
-                            .clamp(1, resolved_workers)
+                        scaled_workers(resolved_workers, weight, total, resolved_workers)
                     };
                 let mut state = resolver.bottom(true, *below).ok()?;
                 if state.is_none() {
@@ -147,7 +151,9 @@ pub(super) fn check_resolved_states<'a>(
                 )
             });
             let wave_refused = checked.len() < wave.len();
-            committed_bottoms += checked.len();
+            if let Some(next) = committed_bottoms.checked_add(checked.len()) {
+                committed_bottoms = next;
+            }
             for (at, found) in checked.into_iter().flatten() {
                 by_record[at] = found;
             }
@@ -165,21 +171,29 @@ pub(super) fn check_resolved_states<'a>(
         let Some(state) = resolver.bottom(true, *below)? else {
             continue;
         };
-        let mut committed = 0;
+        let mut committed = 0_usize;
         if bottoms.len() == 1 && resolved_workers > 1 && roots.len() > 1 {
             let changed = roots
                 .iter()
                 .filter_map(|&at| evaluations[at].content.as_ref())
-                .map(|content| {
-                    content.delta.records.vertices.len() + content.delta.records.edges.len()
+                .filter_map(|content| {
+                    content
+                        .delta
+                        .records
+                        .vertices
+                        .len()
+                        .checked_add(content.delta.records.edges.len())
                 })
                 .sum::<usize>();
             let copies = match below {
                 Bottom::Empty => resolved_workers,
-                Bottom::Current(..) => changed / state.len().max(evaluations.len()),
+                Bottom::Current(..) => changed
+                    .checked_div(state.len().max(evaluations.len()))
+                    .map_or(0_usize, |v| v),
             };
             let width = copies.min(resolved_workers).min(roots.len()).max(1);
-            let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
+            let chunk_size = ceil_div(roots.len(), width).max(1);
+            let batches: Vec<_> = roots.chunks(chunk_size).collect();
             let weighted = batches
                 .iter()
                 .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
@@ -193,10 +207,10 @@ pub(super) fn check_resolved_states<'a>(
             let cap = cadmpeg_ir::test_support::evaluation_work::EVALUATION_CAP
                 .with(std::cell::Cell::get);
             let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
-                let per_batch_cap = (resolved_workers / width).max(1);
-                let rule_workers = (resolved_workers * weight)
-                    .div_ceil(total)
-                    .clamp(1, per_batch_cap);
+                let per_batch_cap = resolved_workers
+                    .checked_div(width)
+                    .map_or(1_usize, |v| v.max(1_usize));
+                let rule_workers = scaled_workers(resolved_workers, weight, total, per_batch_cap);
                 run_forked_walk(
                     fork_ctx,
                     ids.native_view(),
@@ -224,7 +238,9 @@ pub(super) fn check_resolved_states<'a>(
                 for (at, found) in results {
                     by_record[at] = found;
                 }
-                committed += batch.len();
+                if let Some(next) = committed.checked_add(batch.len()) {
+                    committed = next;
+                }
             }
             if committed == roots.len() {
                 continue;
@@ -377,13 +393,49 @@ fn apply_and_check<'a>(
     checks.check(rule_slot, state, &applied, id, caches)
 }
 
+fn ceil_div(num: usize, den: usize) -> usize {
+    if num == 0 || den == 0 {
+        return 0;
+    }
+    num.checked_sub(1_usize)
+        .and_then(|n| n.checked_div(den))
+        .and_then(|q| q.checked_add(1_usize))
+        .map_or(num, |q| q)
+}
+
+fn scaled_workers(workers: usize, weight: usize, total: usize, cap: usize) -> usize {
+    let cap = cap.max(1_usize);
+    if total == 0 || weight == 0 {
+        return 1_usize;
+    }
+    let Some(scaled) = workers.checked_mul(weight) else {
+        return cap;
+    };
+    ceil_div(scaled, total).clamp(1_usize, cap)
+}
+
 fn below_roots(evaluations: &[Evaluation], children: &[Vec<usize>], roots: &[usize]) -> usize {
     let mut stack = roots.to_vec();
-    let mut weight = 0;
+    let mut weight = 0_usize;
     while let Some(at) = stack.pop() {
-        weight += 1 + evaluations[at].content.as_ref().map_or(0, |content| {
-            content.delta.records.vertices.len() + content.delta.records.edges.len()
-        });
+        let delta_weight = evaluations[at]
+            .content
+            .as_ref()
+            .and_then(|content| {
+                content
+                    .delta
+                    .records
+                    .vertices
+                    .len()
+                    .checked_add(content.delta.records.edges.len())
+            })
+            .map_or(0_usize, |v| v);
+        if let Some(next) = weight
+            .checked_add(1_usize)
+            .and_then(|w| w.checked_add(delta_weight))
+        {
+            weight = next;
+        }
         stack.extend(&children[at]);
     }
     weight
@@ -614,19 +666,24 @@ pub(in crate::validate) fn check_process_states<'a>(
                     return Ok(());
                 };
                 let id = process.id.as_str();
+                let Some(rel) = at.checked_sub(offset) else {
+                    return Err(CodecError::malformed(
+                        "evaluation index precedes process state offset",
+                    ));
+                };
                 apply_and_check(
                     index,
                     state,
                     delta,
                     (
-                        at - offset,
+                        rel,
                         id,
                         scope(process),
                         process.status == EvaluationStatus::Current,
                     ),
                     (&unproduced, moved),
                     checks,
-                    &mut found[at - offset],
+                    &mut found[rel],
                 )
             },
         )?;

@@ -5,6 +5,7 @@
 //! loops: finite `f64` scalars, points, and vectors, returned as the IR's
 //! finite types; 24-bit and compact integer decoders; persistent and
 //! allocation reference tokens; and fixed-size finite `f64` array reads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -43,7 +44,8 @@ pub(crate) fn f64_vector(bytes: &[u8], at: usize) -> Option<FiniteVector3> {
 pub(crate) fn components_without_zeros(view: &mut View<'_>, omitted: u8) -> Option<[f64; 3]> {
     let mut values = [0.0; 3];
     for (axis, value) in values.iter_mut().enumerate() {
-        if omitted >> axis & 1 == 0 {
+        let shift = u32::try_from(axis).ok()?;
+        if omitted.checked_shr(shift)? & 1 == 0 {
             *value = view.f64_le()?;
         }
     }
@@ -71,15 +73,16 @@ pub(crate) fn compact_uint(view: &mut View<'_>) -> Option<u32> {
     let mut next = *view;
     let lead = next.u8()?;
     let value = if lead % 4 == 1 {
-        u32::from((lead - 1) / 4)
+        u32::from(lead.checked_sub(1)? / 4)
     } else if lead != 0 && lead % 4 == 0 {
         let width = usize::from(lead / 4);
         if width > 4 {
             return None;
         }
-        let mut value = 0u32;
+        let mut value = 0_u32;
         for shift in 0..width {
-            value |= u32::from(next.u8()?) << (8 * shift);
+            let bits = u32::try_from(shift.checked_mul(8)?).ok()?;
+            value |= u32::from(next.u8()?).checked_shl(bits)?;
         }
         value
     } else {
@@ -91,8 +94,8 @@ pub(crate) fn compact_uint(view: &mut View<'_>) -> Option<u32> {
 
 pub(crate) fn persistent_ref(bytes: &[u8], at: &mut usize) -> Option<u32> {
     if bytes.get(*at) == Some(&0x0a) {
-        let value = u32::from(View::u16_le_at(bytes, *at + 1)?);
-        *at += 3;
+        let value = u32::from(View::u16_le_at(bytes, at.checked_add(1)?)?);
+        *at = at.checked_add(3)?;
         Some(value)
     } else {
         compact_int(bytes, at)
@@ -128,23 +131,23 @@ pub(crate) struct AllocationReference {
 pub(crate) fn allocation_reference(bytes: &[u8], at: &mut usize) -> Option<AllocationReference> {
     match *bytes.get(*at)? {
         0x06 => {
-            let value = u32::from(*bytes.get(*at + 1)?);
-            *at += 2;
+            let value = u32::from(*bytes.get(at.checked_add(1)?)?);
+            *at = at.checked_add(2)?;
             Some(AllocationReference {
                 value,
                 encoding: AllocationReferenceEncoding::TaggedU8,
             })
         }
         0x0a => {
-            let value = u32::from(View::u16_le_at(bytes, *at + 1)?);
-            *at += 3;
+            let value = u32::from(View::u16_le_at(bytes, at.checked_add(1)?)?);
+            *at = at.checked_add(3)?;
             Some(AllocationReference {
                 value,
                 encoding: AllocationReferenceEncoding::TaggedU16,
             })
         }
         byte if byte != 0 && matches!(byte % 4, 2 | 3) => {
-            *at += 1;
+            *at = at.checked_add(1)?;
             Some(AllocationReference {
                 value: u32::from(byte >> 2),
                 encoding: if byte % 4 == 3 {

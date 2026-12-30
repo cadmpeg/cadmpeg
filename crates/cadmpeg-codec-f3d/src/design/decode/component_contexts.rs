@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Join the context GUID of the body-selection records of a component to the
 //! BREP streams of its bodies.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -69,6 +70,9 @@ pub(crate) fn attach_body_contexts(
         let blobs = component_blobs(bytes, &meta, &containers)?;
         for (component, start, end, uuid, at) in definitions {
             let extent = u64_from_index(start)..u64_from_index(end);
+            let uuid_offset = u64_from_index(start.checked_add(at).ok_or_else(|| {
+                CodecError::malformed("F3D component body-context UUID offset overflow")
+            })?);
             for space in spaces.iter_mut().filter(|space| {
                 extent.contains(&space.byte_offset)
                     && cadmpeg_f3d_native::ids::native_stream(&space.id) == Some(stream.as_str())
@@ -76,7 +80,7 @@ pub(crate) fn attach_body_contexts(
                 space.body_context = Some(DesignComponentBodyContext {
                     definition_record_index: component,
                     uuid: uuid.clone(),
-                    uuid_offset: u64_from_index(start + at),
+                    uuid_offset,
                     blob_names: blobs
                         .get(&component)
                         .into_iter()

@@ -6,6 +6,7 @@
 //! every later charge fails and `finish_session` returns the refusal, unless
 //! the refusal is Part-scoped and the part runner that owns it gives the part
 //! up (`DecodeContext::run_part`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -320,10 +321,7 @@ impl DecodeBudget {
             amount,
         )
         .map_or(limit, |probe| limit.min(probe));
-        if limit
-            .checked_sub(before)
-            .is_none_or(|remaining| amount > remaining)
-        {
+        let Some(next) = before.checked_add(amount).filter(|&next| next <= limit) else {
             return Err(self.refuse_limit(
                 dimension,
                 ResourceFailure::BudgetExceeded,
@@ -332,9 +330,9 @@ impl DecodeBudget {
                 amount,
                 operation,
             ));
-        }
+        };
         self.draw(dimension, amount)?;
-        used.set(before + amount);
+        used.set(next);
         #[cfg(feature = "test-support")]
         super::test_support::record_charge(dimension, operation, amount);
         Ok(())
@@ -441,48 +439,43 @@ impl DecodeBudget {
         }
         let retained = self.retained.get();
         let entity_count = self.entities.get();
-        let refusal = [
-            (
-                ResourceDimension::RetainedBytes,
-                retained,
-                bytes,
-                self.retained_allowance(),
-            ),
-            (
-                ResourceDimension::Entities,
-                entity_count,
-                entities,
-                self.policy.limits.max_entities,
-            ),
-        ]
-        .into_iter()
-        .find_map(|(dimension, used, additional, limit)| {
-            limit
-                .checked_sub(used)
-                .is_none_or(|remaining| additional > remaining)
-                .then_some(ResourceLimit {
-                    scope: LimitScope::Part,
-                    dimension,
-                    reason: ResourceFailure::BudgetExceeded,
-                    limit,
-                    used,
-                    additional,
-                    operation,
-                })
-        });
+        let retained_limit = self.retained_allowance();
+        let entities_limit = self.policy.limits.max_entities;
+        let next = match (
+            retained.checked_add(bytes),
+            entity_count.checked_add(entities),
+        ) {
+            (Some(r), Some(e)) if r <= retained_limit && e <= entities_limit => Ok((r, e)),
+            (r, _) if r.is_none_or(|total| total > retained_limit) => Err(ResourceLimit {
+                scope: LimitScope::Part,
+                dimension: ResourceDimension::RetainedBytes,
+                reason: ResourceFailure::BudgetExceeded,
+                limit: retained_limit,
+                used: retained,
+                additional: bytes,
+                operation,
+            }),
+            _ => Err(ResourceLimit {
+                scope: LimitScope::Part,
+                dimension: ResourceDimension::Entities,
+                reason: ResourceFailure::BudgetExceeded,
+                limit: entities_limit,
+                used: entity_count,
+                additional: entities,
+                operation,
+            }),
+        };
         self.record(super::transaction::Event::OptionalOutput {
             bytes,
             entities,
             operation,
-            refusal,
+            refusal: next.err(),
         });
-        if let Some(limit) = refusal {
-            return Err(limit);
-        }
+        let (next_retained, next_entities) = next?;
         self.draw(ResourceDimension::RetainedBytes, bytes)?;
         self.draw(ResourceDimension::Entities, entities)?;
-        self.retained.set(retained + bytes);
-        self.entities.set(entity_count + entities);
+        self.retained.set(next_retained);
+        self.entities.set(next_entities);
         Ok(())
     }
 
@@ -573,16 +566,20 @@ impl SharedPool {
             reserved.set(left);
             return true;
         }
-        let need = amount - held;
+        let need = amount.abs_diff(held);
         let mut current = self.remaining.load(Ordering::Relaxed);
         loop {
             let Some(spare) = current.checked_sub(need) else {
                 return false;
             };
-            let reserve = (spare / (2 * workers)).min(chunk);
+            let reserve = workers
+                .checked_mul(2)
+                .and_then(|divisor| spare.checked_div(divisor))
+                .unwrap_or(0)
+                .min(chunk);
             match self.remaining.compare_exchange_weak(
                 current,
-                spare - reserve,
+                spare.abs_diff(reserve),
                 Ordering::Relaxed,
                 Ordering::Relaxed,
             ) {
@@ -781,11 +778,11 @@ impl WorkBudget {
         if self.account.pool.is_none() {
             match &self.account.parent {
                 None => {
-                    if work > remaining {
+                    let Some(left) = remaining.checked_sub(work) else {
                         self.exhaust();
                         return false;
-                    }
-                    self.account.remaining.set(Some(remaining - work));
+                    };
+                    self.account.remaining.set(Some(left));
                     return true;
                 }
                 Some(parent) if parent.parent.is_none() && parent.pool.is_none() => {
@@ -793,12 +790,14 @@ impl WorkBudget {
                         self.exhaust();
                         return false;
                     };
-                    if work > remaining || work > parent_rem {
+                    let (Some(left), Some(parent_left)) =
+                        (remaining.checked_sub(work), parent_rem.checked_sub(work))
+                    else {
                         self.exhaust();
                         return false;
-                    }
-                    self.account.remaining.set(Some(remaining - work));
-                    parent.remaining.set(Some(parent_rem - work));
+                    };
+                    self.account.remaining.set(Some(left));
+                    parent.remaining.set(Some(parent_left));
                     return true;
                 }
                 _ => {}
@@ -821,15 +820,22 @@ impl WorkBudget {
                 .find_map(|account| account.pool.as_ref())
                 .is_none_or(|pool| pool.draw(work))
         };
-        if work > remaining || !self.ancestors().all(affordable) || !drawn() {
+        let Some(left) = remaining.checked_sub(work) else {
+            self.exhaust();
+            return false;
+        };
+        if !self.ancestors().all(affordable) || !drawn() {
             self.exhaust();
             return false;
         }
-        self.account.remaining.set(Some(remaining - work));
+        self.account.remaining.set(Some(left));
         for account in self.ancestors() {
-            account
-                .remaining
-                .set(account.remaining.get().map(|remaining| remaining - work));
+            account.remaining.set(
+                account
+                    .remaining
+                    .get()
+                    .and_then(|rem| rem.checked_sub(work)),
+            );
         }
         true
     }
@@ -878,18 +884,23 @@ impl WorkBudget {
     /// Returns work charged to this counter and the remainder forfeited by
     /// exhaustion.
     pub fn consumed(&self) -> usize {
-        self.limit - self.account.remaining.get().unwrap_or(0)
+        self.limit
+            .abs_diff(self.account.remaining.get().unwrap_or(0))
     }
 
     /// Enters one recursive frame, refusing past [`WorkBudget::RECURSION_DEPTH`].
     /// The refusal exhausts the counter; it does not touch a decode session.
     pub fn recursion_guard(&self) -> Result<WorkBudgetRecursionGuard<'_>, BudgetExhausted> {
-        let depth = self.recursion_depth.get();
-        if depth >= Self::RECURSION_DEPTH {
+        let Some(next) = self
+            .recursion_depth
+            .get()
+            .checked_add(1)
+            .filter(|&next| next <= Self::RECURSION_DEPTH)
+        else {
             self.exhaust();
             return Err(BudgetExhausted);
-        }
-        self.recursion_depth.set(depth + 1);
+        };
+        self.recursion_depth.set(next);
         Ok(WorkBudgetRecursionGuard { budget: self })
     }
 
@@ -1191,5 +1202,17 @@ mod tests {
                     && limit.used == 2
                     && limit.additional == 0
         ));
+    }
+
+    #[test]
+    fn shared_pool_draw_handles_extreme_worker_counts_without_overflow() {
+        let pool = super::SharedPool::new(100);
+        let reserved = std::cell::Cell::new(0);
+        assert!(pool.draw(&reserved, 10, u64::MAX, 64));
+        assert_eq!(reserved.get(), 0);
+        assert_eq!(pool.remaining(), 90);
+        assert!(pool.draw(&reserved, 10, 0, 64));
+        assert_eq!(reserved.get(), 0);
+        assert_eq!(pool.remaining(), 80);
     }
 }

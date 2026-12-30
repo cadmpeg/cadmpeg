@@ -4,6 +4,8 @@
 //! at a time. A group that fails is halved, and its first half is settled
 //! before the second is tried. A body that fails alone is not written.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
@@ -49,7 +51,7 @@ pub(super) fn encode_without_unwritable_bodies<T>(
     let mut entries = Vec::new();
     let mut encoded = None;
     let owned = subset(ir, &bodies)?;
-    if record_count(&owned) < record_count(ir) {
+    if record_count(&owned)? < record_count(ir)? {
         match encode(&owned) {
             Ok(partitions) => {
                 entries.push(format!("geometry no body owns ({error})"));
@@ -82,7 +84,11 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                 entries.push(entry(ir, body, &error.to_string()));
                 continue;
             }
-            let second = group.split_off(group.len().div_ceil(2));
+            let mid = group
+                .len()
+                .checked_add(1)
+                .map_or(group.len() / 2, |n| n / 2);
+            let second = group.split_off(mid);
             open.extend([(second, None), (group, None)]);
         }
     }
@@ -146,13 +152,17 @@ fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
     }
 }
 
-fn record_count(ir: &CadIr) -> usize {
-    let mut count = 0;
+fn record_count(ir: &CadIr) -> Result<usize, CodecError> {
+    let mut count = 0_usize;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
-            $(count += ir.geometry.$field.len();)*
+            $(
+                count = count.checked_add(ir.geometry.$field.len()).ok_or_else(|| {
+                    CodecError::Malformed("topology record count overflow".into())
+                })?;
+            )*
         };
     }
     cadmpeg_ir::topology_arenas!(add);
-    count
+    Ok(count)
 }

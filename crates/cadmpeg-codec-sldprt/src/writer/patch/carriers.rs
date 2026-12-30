@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited parameter or feature.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
@@ -589,8 +591,13 @@ fn feature_input_renames(
             .iter()
             .filter(|class| class.name == *input_class)
         {
-            let name_offset =
-                class.offset + 6 + cadmpeg_core::decode::u64_from_index(class.name.len());
+            let name_offset = class
+                .offset
+                .checked_add(6)
+                .and_then(|at| {
+                    at.checked_add(cadmpeg_core::decode::u64_from_index(class.name.len()))
+                })
+                .ok_or_else(|| CodecError::Malformed("SLDPRT class name offset overflow".into()))?;
             if let Some((name_index, _)) = lane
                 .names
                 .iter()

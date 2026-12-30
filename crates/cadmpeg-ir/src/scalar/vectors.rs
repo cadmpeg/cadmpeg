@@ -199,6 +199,22 @@ vector_wire!(
 const EPS_UNIT_FRAME: f64 = 1.0e-9;
 const EPS_SUM_SQUARES_UNIT: f64 = 1.0e-9;
 
+fn largest_component(value: Vector3) -> f64 {
+    value.x.abs().max(value.y.abs()).max(value.z.abs())
+}
+
+fn square_sum_norm(value: Vector3) -> f64 {
+    (value.x * value.x + value.y * value.y + value.z * value.z).sqrt()
+}
+
+fn divided_by(value: Vector3, length: f64) -> Vector3 {
+    Vector3::new(value.x / length, value.y / length, value.z / length)
+}
+
+fn divided_by_norm(value: Vector3) -> Vector3 {
+    divided_by(value, value.norm())
+}
+
 /// A direction admitted by the square-sum length calculation used by a source.
 /// Its length differs from one by at most `EPS_SUM_SQUARES_UNIT` under that
 /// calculation. A hypot length can round across this admission boundary.
@@ -211,7 +227,7 @@ impl SumSquaresUnitVector3 {
         if !value.is_finite() {
             return None;
         }
-        let norm = (value.x * value.x + value.y * value.y + value.z * value.z).sqrt();
+        let norm = square_sum_norm(value);
         ((norm - 1.0).abs() <= EPS_SUM_SQUARES_UNIT).then_some(Self(value))
     }
 
@@ -227,13 +243,7 @@ impl SumSquaresUnitVector3 {
     /// rounding, below the unit admission tolerance.
     #[must_use]
     pub fn normalized(self) -> UnitVector3 {
-        let value = self.0;
-        let length = (value.x * value.x + value.y * value.y + value.z * value.z).sqrt();
-        UnitVector3(Vector3::new(
-            value.x / length,
-            value.y / length,
-            value.z / length,
-        ))
+        UnitVector3(divided_by(self.0, square_sum_norm(self.0)))
     }
 }
 
@@ -342,11 +352,7 @@ impl UnitVector3 {
     /// [`Self::normalized_with_length`].
     #[must_use]
     pub fn normalized_with_admitted_length(value: Vector3, length: PositiveReal) -> Option<Self> {
-        Self::new(Vector3::new(
-            value.x / length.get(),
-            value.y / length.get(),
-            value.z / length.get(),
-        ))
+        Self::new(divided_by(value, length.get()))
     }
     /// Normalize by multiplying each component by the reciprocal of the
     /// Euclidean length. The length must be finite and nonzero, and the
@@ -364,15 +370,11 @@ impl UnitVector3 {
     /// short, so the quotient is admitted only when it is a unit vector.
     #[must_use]
     pub fn normalized_by_square_sum_division(value: Vector3) -> Option<Self> {
-        let length = (value.x * value.x + value.y * value.y + value.z * value.z).sqrt();
+        let length = square_sum_norm(value);
         if !length.is_finite() || length <= 0.0 {
             return None;
         }
-        Self::new(Vector3::new(
-            value.x / length,
-            value.y / length,
-            value.z / length,
-        ))
+        Self::new(divided_by(value, length))
     }
 
     /// The unit direction of `value`: each component divided by the largest
@@ -389,24 +391,23 @@ impl UnitVector3 {
         if !value.is_finite() {
             return None;
         }
-        let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
+        let largest = largest_component(value);
         (largest != 0.0).then(|| Self(divided_by_largest_component(value, largest)))
     }
     /// Apply the largest-component chart again to an admitted unit direction.
     /// This preserves the chart's component-division order without another admission.
     #[must_use]
     pub fn recharted_by_largest_component(self) -> Self {
-        let value = self.0;
-        let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-        Self(divided_by_largest_component(value, largest))
+        Self(divided_by_largest_component(
+            self.0,
+            largest_component(self.0),
+        ))
     }
     /// Apply the largest-component chart with reciprocal multiplication to an
     /// admitted unit direction. The chart keeps the unit admission.
     #[must_use]
     pub fn recharted_by_reciprocal(self) -> Self {
-        let value = self.0;
-        let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-        let scaled = Vector3::new(value.x / largest, value.y / largest, value.z / largest);
+        let scaled = divided_by(self.0, largest_component(self.0));
         Self(scaled.scale(1.0 / scaled.norm()))
     }
     /// Normalize a finite nonzero displacement with the binade chart used by
@@ -433,14 +434,12 @@ impl UnitVector3 {
             .filter_map(|value| value.map(|value| value.exponent))
             .max()?;
         let orientation = if reversed { -1.0 } else { 1.0 };
-        let scaled = values
-            .map(|value| value.map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)));
-        let length = scaled.iter().map(|value| value * value).sum::<f64>().sqrt();
-        Some(Self(Vector3::new(
-            scaled[0] / length,
-            scaled[1] / length,
-            scaled[2] / length,
-        )))
+        let scaled = Vector3::new(
+            values[0].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+            values[1].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+            values[2].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+        );
+        Some(Self(divided_by(scaled, square_sum_norm(scaled))))
     }
     /// Borrow the direction.
     pub const fn as_raw(&self) -> &Vector3 {
@@ -456,57 +455,18 @@ impl UnitVector3 {
     /// uses this value.
     #[must_use]
     pub fn to_unit_length(self) -> Self {
-        let length = self.0.norm();
-        Self(Vector3::new(
-            self.0.x / length,
-            self.0.y / length,
-            self.0.z / length,
-        ))
+        Self(divided_by_norm(self.0))
     }
     /// The direction divided by its length with the arithmetic of
     /// [`Vector3::unit_nonzero`], for a reader whose output bits follow that
     /// arithmetic.
     ///
-    /// `unit_nonzero` multiplies each component by the power of two that
-    /// puts the largest magnitude in `[0.5, 1)` and divides the result by
-    /// the `hypot` length of the three results. A component whose result is
-    /// below the normal range is divided from its original value instead:
-    /// the quotient of the two significands is rounded once, then the power
-    /// of two is applied with one more rounding.
-    ///
-    /// The admission holds the length within `1e-9` of one, so the largest
-    /// magnitude is in `[0.5, 2)` and the power of two is one below one and
-    /// one half from one. The multiplied components are finite, the length
-    /// is in `[0.5, √3)`, and every quotient is finite: no step refuses.
-    /// Multiplying a small component by `2^64` is exact and keeps it and its
-    /// quotient by the length normal, so that quotient rounds the same
-    /// significand quotient. One multiplication by the remaining power of
-    /// two then gives the same final rounding. The quotients have unit
-    /// length to rounding, which keeps the admission.
+    /// The admission holds the length within `1e-9` of one, so the direction
+    /// is finite and nonzero, and [`FiniteVector3::unit_nonzero`] cannot
+    /// refuse.
     #[must_use]
     pub fn to_unit_length_charted(self) -> Self {
-        let value = self.0;
-        let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-        let exponent = i32::from(largest >= 1.0);
-        let chart_scale = 2.0_f64.powi(-exponent);
-        let chart = Vector3::new(
-            value.x * chart_scale,
-            value.y * chart_scale,
-            value.z * chart_scale,
-        );
-        let length = chart.norm();
-        let component = |original: f64, charted: f64| {
-            if original != 0.0 && charted.abs() < f64::MIN_POSITIVE {
-                original * 2.0_f64.powi(64) / length * 2.0_f64.powi(-64 - exponent)
-            } else {
-                charted / length
-            }
-        };
-        Self(Vector3::new(
-            component(value.x, chart.x),
-            component(value.y, chart.y),
-            component(value.z, chart.z),
-        ))
+        Self(FiniteVector3(self.0).unit_nonzero().unwrap_or(self.0))
     }
     /// Reverse the direction.
     #[must_use]
@@ -525,11 +485,7 @@ impl UnitVector3 {
 }
 
 fn divided_by_largest_component(value: Vector3, largest: f64) -> Vector3 {
-    let scaled = [value.x / largest, value.y / largest, value.z / largest];
-    let length = scaled[0]
-        .portable_hypot(scaled[1])
-        .portable_hypot(scaled[2]);
-    Vector3::new(scaled[0] / length, scaled[1] / length, scaled[2] / length)
+    divided_by_norm(divided_by(value, largest))
 }
 
 impl TryFrom<Vector3> for UnitVector3 {
@@ -603,10 +559,9 @@ impl DirectionAboveEpsilon {
         let value = self.get();
         let length = self.norm();
         let unit = if length.is_infinite() {
-            let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-            divided_by_largest_component(value, largest)
+            divided_by_largest_component(value, largest_component(value))
         } else {
-            Vector3::new(value.x / length, value.y / length, value.z / length)
+            divided_by(value, length)
         };
         UnitVector3(unit)
     }
@@ -780,19 +735,13 @@ impl OrthonormalFrame3 {
         reference: UnitVector3,
         binormal: UnitVector3,
     ) -> Option<Self> {
-        let (first, second) = (reference.0, binormal.0);
-        let cross = [
-            first.y * second.z - first.z * second.y,
-            first.z * second.x - first.x * second.z,
-            first.x * second.y - first.y * second.x,
-        ];
-        ((first.x * second.x + first.y * second.y + first.z * second.z).abs()
-            <= EPS_RIGHT_HANDED_FRAME
-            && cross
-                .iter()
-                .zip([axis.0.x, axis.0.y, axis.0.z])
-                .all(|(cross, axis)| (cross - axis).abs() <= EPS_RIGHT_HANDED_FRAME))
-        .then_some(Self { axis, reference })
+        Self::right_handed_deviation(axis, reference, binormal)
+            .filter(|deviation| {
+                deviation
+                    .iter()
+                    .all(|component| component.abs() <= EPS_RIGHT_HANDED_FRAME)
+            })
+            .map(|_| Self { axis, reference })
     }
     /// Admit the frame of `axis` and `reference` when the three directions
     /// form a right-handed orthonormal frame to a euclidean distance of
@@ -843,22 +792,32 @@ impl OrthonormalFrame3 {
             EPS_RIGHT_HANDED_FRAME_1E12_DISTANCE_SQUARED,
         )
     }
+    fn right_handed_deviation(
+        axis: UnitVector3,
+        reference: UnitVector3,
+        binormal: UnitVector3,
+    ) -> Option<[f64; 3]> {
+        let (first, second) = (reference.0, binormal.0);
+        let dot = first.x * second.x + first.y * second.y + first.z * second.z;
+        (dot.abs() <= EPS_RIGHT_HANDED_FRAME).then(|| {
+            let cross = first.cross(second);
+            [cross.x - axis.0.x, cross.y - axis.0.y, cross.z - axis.0.z]
+        })
+    }
     fn right_handed_within(
         axis: UnitVector3,
         reference: UnitVector3,
         binormal: UnitVector3,
         distance_squared: f64,
     ) -> Option<Self> {
-        let (first, second) = (reference.0, binormal.0);
-        let cross = first.cross(second);
-        let deviation = [cross.x - axis.0.x, cross.y - axis.0.y, cross.z - axis.0.z];
-        ((first.x * second.x + first.y * second.y + first.z * second.z).abs()
-            <= EPS_RIGHT_HANDED_FRAME
-            && deviation[0] * deviation[0]
-                + deviation[1] * deviation[1]
-                + deviation[2] * deviation[2]
-                <= distance_squared)
-            .then_some(Self { axis, reference })
+        Self::right_handed_deviation(axis, reference, binormal)
+            .filter(|deviation| {
+                deviation[0] * deviation[0]
+                    + deviation[1] * deviation[1]
+                    + deviation[2] * deviation[2]
+                    <= distance_squared
+            })
+            .map(|_| Self { axis, reference })
     }
     /// Admit the frame whose second direction is `reference` and whose first
     /// direction is the cross product `reference × transverse` divided by its
@@ -874,19 +833,7 @@ impl OrthonormalFrame3 {
     /// perpendicular to `reference` within about `1e-15`, inside the `1e-9`
     /// frame tolerance of [`Self::from_units`].
     pub fn completing(reference: UnitVector3, transverse: UnitVector3) -> Option<Self> {
-        if reference.0.dot(transverse.0).abs() > EPS_RIGHT_HANDED_FRAME {
-            return None;
-        }
-        let cross = reference.0.cross(transverse.0);
-        let length = cross.norm();
-        Some(Self {
-            axis: UnitVector3(Vector3::new(
-                cross.x / length,
-                cross.y / length,
-                cross.z / length,
-            )),
-            reference,
-        })
+        Self::completing_with(reference, transverse, divided_by_norm)
     }
     /// Admit the frame whose second direction is `reference` and whose first
     /// direction is the unit direction of the cross product
@@ -905,16 +852,21 @@ impl OrthonormalFrame3 {
         reference: UnitVector3,
         transverse: UnitVector3,
     ) -> Option<Self> {
+        Self::completing_with(reference, transverse, |cross| {
+            divided_by_largest_component(cross, largest_component(cross))
+        })
+    }
+    fn completing_with(
+        reference: UnitVector3,
+        transverse: UnitVector3,
+        normalize: impl FnOnce(Vector3) -> Vector3,
+    ) -> Option<Self> {
         let (first, second) = (reference.0, transverse.0);
         ((first.x * second.x + first.y * second.y + first.z * second.z).abs()
             <= EPS_RIGHT_HANDED_FRAME)
-            .then(|| {
-                let cross = first.cross(second);
-                let largest = cross.x.abs().max(cross.y.abs()).max(cross.z.abs());
-                Self {
-                    axis: UnitVector3(divided_by_largest_component(cross, largest)),
-                    reference,
-                }
+            .then(|| Self {
+                axis: UnitVector3(normalize(first.cross(second))),
+                reference,
             })
     }
     /// Admit the frame whose second direction is `reference` and whose first
@@ -943,13 +895,7 @@ impl OrthonormalFrame3 {
     /// [`UnitVector3::new`].
     #[must_use]
     pub fn binormal(&self) -> UnitVector3 {
-        let cross = self.axis.0.cross(self.reference.0);
-        let length = cross.norm();
-        UnitVector3(Vector3::new(
-            cross.x / length,
-            cross.y / length,
-            cross.z / length,
-        ))
+        UnitVector3(divided_by_norm(self.axis.0.cross(self.reference.0)))
     }
     /// Turn the frame a quarter turn about its axis: the binormal becomes the
     /// second direction.
@@ -1146,7 +1092,7 @@ macro_rules! checked_feature_geometry {
                 ($valid).then_some(Self($value))
             }
 
-            $(checked_feature_geometry!(@getter $getter, $raw);)*
+            $(checked_feature_geometry!(@getter $getter, $raw, $value, $valid);)*
         }
 
         impl PartialEq<$raw> for $name {
@@ -1176,13 +1122,27 @@ macro_rules! checked_feature_geometry {
             fn from(value: $name) -> Self { value.0 }
         }
     };
-    (@getter get, $raw:ident) => {
+    (@getter get, $raw:ident, $value:ident, $valid:expr) => {
         /// Return the geometric value.
         pub const fn get(self) -> $raw { self.0 }
     };
-    (@getter as_raw, $raw:ident) => {
+    (@getter as_raw, $raw:ident, $value:ident, $valid:expr) => {
         /// Borrow the geometric value.
         pub const fn as_raw(&self) -> &$raw { &self.0 }
+    };
+    (@getter array, $raw:ident, $value:ident, $valid:expr) => {
+        pub(crate) fn array<const N: usize>(values: [$raw; N]) -> Option<[Self; N]> {
+            values
+                .iter()
+                .all(|&$value| $valid)
+                .then(|| values.map(Self))
+        }
+
+        /// The raw values of the array, for a reader that writes or edits them.
+        #[must_use]
+        pub fn raw_array<const N: usize>(values: [Self; N]) -> [$raw; N] {
+            values.map(Self::get)
+        }
     };
 }
 
@@ -1192,7 +1152,7 @@ checked_feature_geometry!(
     /// A model-space point with finite coordinates.
     FinitePoint3, Point3, value,
     value.is_finite(),
-    "FinitePoint3 coordinates must be finite", get, as_raw
+    "FinitePoint3 coordinates must be finite", get, as_raw, array
 );
 
 impl FinitePoint3 {
@@ -1206,11 +1166,7 @@ impl FinitePoint3 {
     /// The point with three finite coordinates. Every coordinate is finite, so the point is admitted without a check.
     #[must_use]
     pub const fn from_coordinates(x: FiniteReal, y: FiniteReal, z: FiniteReal) -> Self {
-        Self(Point3 {
-            x: x.get(),
-            y: y.get(),
-            z: z.get(),
-        })
+        FiniteVector3::from_components(x, y, z).as_point()
     }
 
     /// Reflect through the model origin. Negation keeps every coordinate finite, so the result stays admitted.
@@ -1229,19 +1185,6 @@ impl FinitePoint3 {
             self.0.y * scale,
             self.0.z * scale,
         ))
-    }
-
-    pub(crate) fn array<const N: usize>(values: [Point3; N]) -> Option<[Self; N]> {
-        values
-            .iter()
-            .all(Point3::is_finite)
-            .then(|| values.map(Self))
-    }
-
-    /// The raw points of the array, for a reader that writes or edits them.
-    #[must_use]
-    pub fn raw_array<const N: usize>(values: [Self; N]) -> [Point3; N] {
-        values.map(Self::get)
     }
 
     /// Return the coordinates as finite reals. The point admits only finite
@@ -1269,7 +1212,7 @@ checked_feature_geometry!(
     /// A displacement with finite components, including zero.
     FiniteVector3, Vector3, value,
     value.is_finite(),
-    "FiniteVector3 components must be finite", get, as_raw
+    "FiniteVector3 components must be finite", get, as_raw, array
 );
 
 impl FiniteVector3 {
@@ -1306,19 +1249,6 @@ impl FiniteVector3 {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
 
-    pub(crate) fn array<const N: usize>(values: [Vector3; N]) -> Option<[Self; N]> {
-        values
-            .iter()
-            .all(Vector3::is_finite)
-            .then(|| values.map(Self))
-    }
-
-    /// The raw vectors of the array, for a reader that writes or edits them.
-    #[must_use]
-    pub fn raw_array<const N: usize>(values: [Self; N]) -> [Vector3; N] {
-        values.map(Self::get)
-    }
-
     /// Return the components as finite reals. The vector admits only finite
     /// components, so nothing is checked. The route lives beside
     /// [`FiniteReal`] because only this module constructs one.
@@ -1335,7 +1265,7 @@ impl FiniteVector3 {
     #[must_use]
     pub(crate) fn binade_chart(self) -> Option<([FiniteReal; 3], i32)> {
         let vector = self.get();
-        let largest = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
+        let largest = largest_component(vector);
         let exponent = super::power_of_two_bound(largest)?;
         let chart = |value: f64| FiniteReal(crate::math::power_of_two_product(value, -exponent));
         Some((
@@ -1385,7 +1315,7 @@ impl FiniteVector3 {
     pub(crate) fn unit_with_cubed_length(self) -> Option<(Vector3, [NonZeroReal; 4])> {
         let unit = self.unit_nonzero()?;
         let vector = self.get();
-        let scale = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
+        let scale = largest_component(vector);
         let length = (vector.x / scale)
             .portable_hypot(vector.y / scale)
             .portable_hypot(vector.z / scale);

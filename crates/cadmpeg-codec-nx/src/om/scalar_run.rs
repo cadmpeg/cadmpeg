@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed scalar frames with contiguous, derived payload positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::scalar::{ShiftedBinary32, ShiftedBinary64, ShiftedScalar};
 use cadmpeg_core::nonempty::NonEmpty;
 
@@ -35,6 +37,8 @@ pub(crate) trait ScalarFrame: Copy + std::fmt::Debug + Eq {
 pub(crate) struct FramedScalarRun<F: ScalarFrame, O> {
     form: F,
     offset: u64,
+    start: u64,
+    end: u64,
     values: NonEmpty<(F::Atom, O)>,
 }
 
@@ -47,13 +51,15 @@ impl<F: ScalarFrame, O> FramedScalarRun<F, O> {
         let start = offset
             .checked_add(form.prefix_len())
             .ok_or("value_payload_offsets overflow the discriminator")?;
-        values
+        let end = values
             .iter()
             .try_fold(start, |at, (atom, _)| at.checked_add(atom.width()))
             .ok_or("value_payload_offsets overflow the scalar run")?;
         Ok(Self {
             form,
             offset,
+            start,
+            end,
             values,
         })
     }
@@ -67,19 +73,14 @@ impl<F: ScalarFrame, O> FramedScalarRun<F, O> {
     }
 
     pub(crate) fn end(&self) -> u64 {
-        self.values
-            .iter()
-            .fold(self.offset + self.form.prefix_len(), |at, (atom, _)| {
-                at + atom.width()
-            })
+        self.end
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &F::Atom, &O)> + Clone {
-        let mut at = self.offset + self.form.prefix_len();
-        self.values.iter().map(move |(atom, location)| {
-            let offset = at;
-            at += atom.width();
-            (offset, atom, location)
+        self.values.iter().scan(self.start, |at, (atom, location)| {
+            let offset = *at;
+            *at = at.checked_add(atom.width())?;
+            Some((offset, atom, location))
         })
     }
 
@@ -87,15 +88,17 @@ impl<F: ScalarFrame, O> FramedScalarRun<F, O> {
         self,
         mut map: impl FnMut(u64, O) -> Option<P>,
     ) -> Option<FramedScalarRun<F, P>> {
-        let mut at = self.offset + self.form.prefix_len();
+        let mut at = self.start;
         let values = self.values.try_map(|(atom, location)| {
             let offset = at;
-            at += atom.width();
+            at = at.checked_add(atom.width())?;
             Some((atom, map(offset, location)?))
         })?;
         Some(FramedScalarRun {
             form: self.form,
             offset: self.offset,
+            start: self.start,
+            end: self.end,
             values,
         })
     }

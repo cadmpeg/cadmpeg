@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod dimensions;
 mod elements;
 mod frame;
@@ -85,7 +87,12 @@ fn transfer_tolerances(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BTreeMap<u32, Vec<PmiTarget>>, CodecError> {
-    let Some(neutral) = section(scan, "NeuPrtSld") else {
+    let neutral = section(scan, "NeuPrtSld");
+    let stored = neutral
+        .map(|view| attributes::attributes(ctx, view))
+        .transpose()?;
+    super::metadata::transfer(ctx, scan, ir, losses, stored.as_ref())?;
+    let Some(neutral) = neutral else {
         return Ok(BTreeMap::new());
     };
     let has_pmi_attributes = [
@@ -99,9 +106,9 @@ fn transfer_tolerances(
     if !has_pmi_attributes {
         return Ok(BTreeMap::new());
     }
-    let attributes = match attributes::attributes(ctx, neutral)? {
-        Ok(attributes) => attributes,
-        Err(unread) => {
+    let attributes = match stored {
+        Some(Ok(attributes)) => attributes,
+        Some(Err(unread)) => {
             given_up.push(give_up_neutral(
                 ctx,
                 scan,
@@ -111,6 +118,7 @@ fn transfer_tolerances(
             )?);
             return Ok(BTreeMap::new());
         }
+        None => return Ok(BTreeMap::new()),
     };
     let mut tolerances = BTreeMap::<(u32, u32), Tolerance<'_>>::new();
     let mut unresolved = Vec::new();
@@ -218,8 +226,8 @@ fn transfer_tolerances(
         ir,
         losses,
     )?;
-    let mut emitted = 0usize;
-    let mut missing_associations = 0usize;
+    let mut emitted = 0_usize;
+    let mut missing_associations = 0_usize;
     let mut text_magnitudes = Vec::new();
     let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
@@ -300,7 +308,9 @@ fn transfer_tolerances(
             .and_then(PmiMagnitude::new)
         {
             if target_faces.is_empty() || references.1.is_some() {
-                missing_associations += 1;
+                missing_associations = missing_associations.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo PMI missing association count overflow")
+                })?;
             }
             let mut frame = frame::Frame::read(tolerance.text, length_scale, model_unit);
             frame.attributes(&tolerance.flags, tolerance.text, length_scale);
@@ -335,7 +345,9 @@ fn transfer_tolerances(
                 target_faces.clone(),
             )?;
             semantics.push(id);
-            emitted += 1;
+            emitted = emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -357,7 +369,10 @@ fn transfer_tolerances(
                 .and_then(PmiMagnitude::new)
             {
                 if target_faces.is_empty() || second_references.1.is_some() {
-                    missing_associations += 1;
+                    missing_associations =
+                        missing_associations.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Creo PMI missing association count overflow")
+                        })?;
                 }
                 let frame = frame::Frame::read(tolerance.secondary, length_scale, model_unit);
                 if semantics.is_empty() {
@@ -389,7 +404,9 @@ fn transfer_tolerances(
                     target_faces.clone(),
                 )?;
                 semantics.push(id);
-                emitted += 1;
+                emitted = emitted
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
                 text_magnitudes.push(pmi_record(&second_key));
             } else {
                 unformed.push(pmi_record(&second_key));

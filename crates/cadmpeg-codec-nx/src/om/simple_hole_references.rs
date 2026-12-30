@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tagged reference pairs after the two simple-hole scalar witnesses.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -12,6 +14,7 @@ pub(crate) const SECOND_PREFIX: [u8; 8] = [0x50, 0x21, 0x66, 0x62, 0x50, 0x49, 0
 pub(crate) struct ReferencePair {
     tokens: [PayloadIndexToken; 2],
     offset: usize,
+    second_offset: usize,
     wrapped: bool,
 }
 
@@ -19,7 +22,7 @@ impl ReferencePair {
     pub(crate) fn references(self) -> [(PayloadIndexToken, usize); 2] {
         [
             (self.tokens[0], self.offset),
-            (self.tokens[1], self.offset + self.tokens[0].raw().len()),
+            (self.tokens[1], self.second_offset),
         ]
     }
 
@@ -35,24 +38,24 @@ impl ReferencePair {
         let relative = coordinate_offset.checked_sub(record.payload_offset())?;
         let mut r = Reader {
             bytes: record.payload(),
-            at: relative.checked_add(8)?,
+            at: relative.checked_add(8_usize)?,
         };
+        let mut first_start = r.at;
         let (wrapped, first) = if let Some(first) = r.payload() {
             (false, first)
         } else {
             r.fixed(&admitted_prefix)?;
+            first_start = r.at;
             (true, r.payload()?)
         };
-        let offset = record
-            .payload_offset()
-            .checked_add(r.at - first.raw().len())?;
+        let offset = record.payload_offset().checked_add(first_start)?;
         let second = r.payload()?;
-        offset
-            .checked_add(first.raw().len())?
-            .checked_add(second.raw().len())?;
+        let second_offset = offset.checked_add(first.raw().len())?;
+        second_offset.checked_add(second.raw().len())?;
         Some(Self {
             tokens: [first, second],
             offset,
+            second_offset,
             wrapped,
         })
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry the cleared reversal of an extrusion.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::feature::Feature;
@@ -35,7 +37,10 @@ impl Patcher<'_> {
         let mut payloads = BTreeMap::new();
         for anchor in &anchors {
             let lane = &self.native.feature_input_lanes[anchor.lane];
-            let at = anchor.offset + REVERSAL;
+            let at = anchor
+                .offset
+                .checked_add(REVERSAL)
+                .ok_or("its end spec lies outside its lane")?;
             let payload = payloads
                 .entry(anchor.lane)
                 .or_insert_with(|| lane.native_payload.clone());

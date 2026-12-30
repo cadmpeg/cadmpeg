@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection};
 
@@ -158,7 +160,10 @@ fn roles(kind: &str, operands: &[&str]) -> Reading<Vec<(Vec<usize>, Relation)>> 
         .iter()
         .position(|operand| *operand == support || kind == "CURVE_POINT" && *operand == "line")
         .ok_or("the construction support kind is unresolved")?;
-    if operands[1 - index] != "point" {
+    let other = 1_usize
+        .checked_sub(index)
+        .ok_or("the construction point is unresolved")?;
+    if operands[other] != "point" {
         return Err("the construction point is unresolved".into());
     }
     Ok(vec![
@@ -170,6 +175,6 @@ fn roles(kind: &str, operands: &[&str]) -> Reading<Vec<(Vec<usize>, Relation)>> 
                 Relation::Perpendicular
             },
         ),
-        (vec![1 - index], Relation::Coincident),
+        (vec![other], Relation::Coincident),
     ])
 }

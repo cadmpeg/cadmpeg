@@ -2,6 +2,8 @@
 //! The current faces, edges, and planes that the stored selections of a part
 //! name (`catia.md` §7.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeSet, HashMap};
 
@@ -103,10 +105,13 @@ fn connected<'m, T: Ord>(
     let mut groups = Vec::new();
     while let Some(first) = left.pop_first() {
         let mut group = vec![first];
-        let mut at = 0;
+        let mut at = 0_usize;
         while let Some(member) = group.get(at).copied() {
             group.extend(beside(member).into_iter().filter_map(|it| left.take(&it)));
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
         }
         groups.push(group);
     }

@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The STEP writer with the measured roles of the shells of solid regions.
 
-use std::collections::{BTreeMap, BTreeSet};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_codec_step::{RegionShells, ShellRoles, StepCodec, StepWriteOptions};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::topology::shell_volume::{
     bbox_encloses, largest_triangle_center, point_containment, ShellContainment,
 };
-use cadmpeg_ir::topology::{Body, BodyKind, Region};
+use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Region};
 use cadmpeg_ir::CadIr;
+
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<T> = HashSet<T, FastBuildHasher>;
 use cadmpeg_measure::reason::UnavailableReason;
 use cadmpeg_measure::report::BodyMeasures;
 use cadmpeg_measure::value::{Quantity, Reading};
@@ -320,16 +328,429 @@ impl MeasuredShell {
     }
 }
 
+fn extract_shell_subset<'ir>(
+    ctx: &DecodeContext<'_>,
+    geom: &'ir Topology,
+    target_shells: &FastSet<&'ir str>,
+) -> Result<Topology, CodecError> {
+    if target_shells.len() == geom.shells.len() {
+        let mut records = geom.clone();
+        records.bodies.clear();
+        records.regions.clear();
+        return Ok(records);
+    }
+    // `coedge.radial_next` is not traversed because `cadmpeg-measure` does not read it.
+    let mut keep_shells: FastSet<&'ir str> = FastSet::default();
+    let mut keep_faces: FastSet<&'ir str> = FastSet::default();
+    let mut keep_loops: FastSet<&'ir str> = FastSet::default();
+    let mut keep_coedges: FastSet<&'ir str> = FastSet::default();
+    let mut keep_edges: FastSet<&'ir str> = FastSet::default();
+    let mut keep_vertices: FastSet<&'ir str> = FastSet::default();
+    let mut keep_points: FastSet<&'ir str> = FastSet::default();
+    let mut keep_surfaces: FastSet<&'ir str> = FastSet::default();
+    let mut keep_curves: FastSet<&'ir str> = FastSet::default();
+    let mut keep_pcurves: FastSet<&'ir str> = FastSet::default();
+    let mut keep_subds: FastSet<&'ir str> = FastSet::default();
+    let mut keep_proc_surfaces: FastSet<&'ir str> = FastSet::default();
+    let mut keep_proc_curves: FastSet<&'ir str> = FastSet::default();
+
+    let loop_map: FastMap<&'ir str, &_> = geom.loops.iter().map(|l| (l.id.as_str(), l)).collect();
+    let coedge_map: FastMap<&'ir str, &_> =
+        geom.coedges.iter().map(|c| (c.id.as_str(), c)).collect();
+    let edge_map: FastMap<&'ir str, &_> = geom.edges.iter().map(|e| (e.id.as_str(), e)).collect();
+    let vertex_map: FastMap<&'ir str, &_> =
+        geom.vertices.iter().map(|v| (v.id.as_str(), v)).collect();
+    let point_map: FastMap<&'ir str, &_> = geom.points.iter().map(|p| (p.id.as_str(), p)).collect();
+    let surface_map: FastMap<&'ir str, &_> =
+        geom.surfaces.iter().map(|s| (s.id.as_str(), s)).collect();
+    let curve_map: FastMap<&'ir str, &_> = geom.curves.iter().map(|c| (c.id.as_str(), c)).collect();
+    let pcurve_map: FastMap<&'ir str, &_> =
+        geom.pcurves.iter().map(|p| (p.id.as_str(), p)).collect();
+    let proc_surf_map: FastMap<&'ir str, &_> = geom
+        .procedural_surfaces
+        .iter()
+        .map(|s| (s.id.as_str(), s))
+        .collect();
+    let proc_curve_map: FastMap<&'ir str, &_> = geom
+        .procedural_curves
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let surface_owners = geom.procedural_surface_owners();
+    let mut proc_by_surface: FastMap<&'ir str, Vec<&'ir str>> = FastMap::default();
+    for ps in &geom.procedural_surfaces {
+        if let Some(owner) = surface_owners.get(ps.id.as_str()) {
+            proc_by_surface
+                .entry(owner.as_str())
+                .or_default()
+                .push(ps.id.as_str());
+        }
+    }
+    let curve_owners = geom.procedural_curve_owners();
+    let mut proc_by_curve: FastMap<&'ir str, Vec<&'ir str>> = FastMap::default();
+    for pc in &geom.procedural_curves {
+        if let Some(owner) = curve_owners.get(pc.id.as_str()) {
+            proc_by_curve
+                .entry(owner.as_str())
+                .or_default()
+                .push(pc.id.as_str());
+        }
+    }
+
+    let mut pending_surfaces: Vec<&'ir str> = Vec::new();
+    let mut pending_curves: Vec<&'ir str> = Vec::new();
+    let mut pending_pcurves: Vec<&'ir str> = Vec::new();
+    let mut pending_proc_surfaces: Vec<&'ir str> = Vec::new();
+    let mut pending_proc_curves: Vec<&'ir str> = Vec::new();
+
+    for shell in &geom.shells {
+        if !target_shells.contains(shell.id.as_str()) {
+            continue;
+        }
+        keep_shells.insert(shell.id.as_str());
+        for vid in shell.free_vertices() {
+            if let Some((&k, v)) = vertex_map.get_key_value(vid.as_str()) {
+                if keep_vertices.insert(k) {
+                    if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
+                        keep_points.insert(pid);
+                    }
+                }
+            }
+        }
+        for eid in shell.wire_edges() {
+            if let Some((&k, edge)) = edge_map.get_key_value(eid.as_str()) {
+                if keep_edges.insert(k) {
+                    if let Some(ends) = &edge.ends {
+                        for vid in [ends.start.as_str(), ends.end.as_str()] {
+                            if let Some((&vk, v)) = vertex_map.get_key_value(vid) {
+                                if keep_vertices.insert(vk) {
+                                    if let Some((&pid, _)) =
+                                        point_map.get_key_value(v.point.as_str())
+                                    {
+                                        keep_points.insert(pid);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(cid) = edge.curve() {
+                        if let Some((&ck, _)) = curve_map.get_key_value(cid.as_str()) {
+                            pending_curves.push(ck);
+                        }
+                    }
+                }
+            }
+        }
+        for subd in shell.subds() {
+            keep_subds.insert(subd.as_str());
+        }
+    }
+
+    for face in &geom.faces {
+        if !keep_shells.contains(face.shell.as_str()) {
+            continue;
+        }
+        keep_faces.insert(face.id.as_str());
+        if let Some((&sid, _)) = surface_map.get_key_value(face.surface.as_str()) {
+            pending_surfaces.push(sid);
+        }
+        for loop_id in face.loops.stated() {
+            if let Some((&lid, lp)) = loop_map.get_key_value(loop_id.as_str()) {
+                if !keep_loops.insert(lid) {
+                    continue;
+                }
+                match &lp.boundary {
+                    LoopBoundary::Vertex { vertex, pcurves } => {
+                        if let Some((&vk, v)) = vertex_map.get_key_value(vertex.as_str()) {
+                            if keep_vertices.insert(vk) {
+                                if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
+                                    keep_points.insert(pid);
+                                }
+                            }
+                        }
+                        for p in pcurves {
+                            if let Some((&pid, _)) = pcurve_map.get_key_value(p.pcurve.as_str()) {
+                                pending_pcurves.push(pid);
+                            }
+                        }
+                    }
+                    LoopBoundary::Ring(_) => {
+                        for coedge_id in lp.coedges() {
+                            if let Some((&cid, coedge)) =
+                                coedge_map.get_key_value(coedge_id.as_str())
+                            {
+                                if !keep_coedges.insert(cid) {
+                                    continue;
+                                }
+                                for p in &coedge.pcurves {
+                                    if let Some((&pid, _)) =
+                                        pcurve_map.get_key_value(p.pcurve.as_str())
+                                    {
+                                        pending_pcurves.push(pid);
+                                    }
+                                }
+                                if let Some(use_curve) = &coedge.use_curve {
+                                    if let Some((&k, _)) =
+                                        curve_map.get_key_value(use_curve.curve.as_str())
+                                    {
+                                        pending_curves.push(k);
+                                    }
+                                }
+                                if let Some((&ek, edge)) =
+                                    edge_map.get_key_value(coedge.edge.as_str())
+                                {
+                                    if keep_edges.insert(ek) {
+                                        if let Some(ends) = &edge.ends {
+                                            for vid in [ends.start.as_str(), ends.end.as_str()] {
+                                                if let Some((&vk, v)) =
+                                                    vertex_map.get_key_value(vid)
+                                                {
+                                                    if keep_vertices.insert(vk) {
+                                                        if let Some((&pid, _)) = point_map
+                                                            .get_key_value(v.point.as_str())
+                                                        {
+                                                            keep_points.insert(pid);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some(cid) = edge.curve() {
+                                            if let Some((&ck, _)) =
+                                                curve_map.get_key_value(cid.as_str())
+                                            {
+                                                pending_curves.push(ck);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut discovered: Vec<&'ir str> = Vec::new();
+    while !pending_surfaces.is_empty()
+        || !pending_curves.is_empty()
+        || !pending_pcurves.is_empty()
+        || !pending_proc_surfaces.is_empty()
+        || !pending_proc_curves.is_empty()
+    {
+        let mut queue_ref = |target: &str| {
+            if let Some((&k, _)) = surface_map.get_key_value(target) {
+                discovered.push(k);
+            } else if let Some((&k, _)) = curve_map.get_key_value(target) {
+                discovered.push(k);
+            } else if let Some((&k, _)) = pcurve_map.get_key_value(target) {
+                discovered.push(k);
+            } else if let Some((&k, _)) = proc_surf_map.get_key_value(target) {
+                discovered.push(k);
+            } else if let Some((&k, _)) = proc_curve_map.get_key_value(target) {
+                discovered.push(k);
+            } else if let Some((&k, _)) = point_map.get_key_value(target) {
+                keep_points.insert(k);
+            } else if let Some((&k, v)) = vertex_map.get_key_value(target) {
+                if keep_vertices.insert(k) {
+                    if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
+                        keep_points.insert(pid);
+                    }
+                }
+            } else if let Some((&k, e)) = edge_map.get_key_value(target) {
+                if keep_edges.insert(k) {
+                    if let Some(ends) = &e.ends {
+                        for vid in [ends.start.as_str(), ends.end.as_str()] {
+                            if let Some((&vk, v)) = vertex_map.get_key_value(vid) {
+                                if keep_vertices.insert(vk) {
+                                    if let Some((&pid, _)) =
+                                        point_map.get_key_value(v.point.as_str())
+                                    {
+                                        keep_points.insert(pid);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(cid) = e.curve() {
+                        if let Some((&ck, _)) = curve_map.get_key_value(cid.as_str()) {
+                            discovered.push(ck);
+                        }
+                    }
+                }
+            }
+        };
+        while let Some(sid) = pending_surfaces.pop() {
+            if !keep_surfaces.insert(sid) {
+                continue;
+            }
+            if let Some(procs) = proc_by_surface.get(sid) {
+                pending_proc_surfaces.extend(procs.iter().copied());
+            }
+            if let Some(surface) = surface_map.get(sid) {
+                surface.visit_identity_references(ctx, &mut |id| {
+                    queue_ref(id);
+                    Ok(())
+                })?;
+            }
+        }
+        while let Some(cid) = pending_curves.pop() {
+            if !keep_curves.insert(cid) {
+                continue;
+            }
+            if let Some(procs) = proc_by_curve.get(cid) {
+                pending_proc_curves.extend(procs.iter().copied());
+            }
+            if let Some(curve) = curve_map.get(cid) {
+                curve.visit_identity_references(ctx, &mut |id| {
+                    queue_ref(id);
+                    Ok(())
+                })?;
+            }
+        }
+        while let Some(pid) = pending_pcurves.pop() {
+            if !keep_pcurves.insert(pid) {
+                continue;
+            }
+            if let Some(pcurve) = pcurve_map.get(pid) {
+                pcurve.visit_identity_references(ctx, &mut |id| {
+                    queue_ref(id);
+                    Ok(())
+                })?;
+            }
+        }
+        while let Some(psid) = pending_proc_surfaces.pop() {
+            if !keep_proc_surfaces.insert(psid) {
+                continue;
+            }
+            if let Some(ps) = proc_surf_map.get(psid) {
+                ps.visit_identity_references(ctx, &mut |id| {
+                    queue_ref(id);
+                    Ok(())
+                })?;
+            }
+        }
+        while let Some(pcid) = pending_proc_curves.pop() {
+            if !keep_proc_curves.insert(pcid) {
+                continue;
+            }
+            if let Some(pc) = proc_curve_map.get(pcid) {
+                pc.visit_identity_references(ctx, &mut |id| {
+                    queue_ref(id);
+                    Ok(())
+                })?;
+            }
+        }
+        for key in discovered.drain(..) {
+            if surface_map.contains_key(key) {
+                pending_surfaces.push(key);
+            } else if curve_map.contains_key(key) {
+                pending_curves.push(key);
+            } else if pcurve_map.contains_key(key) {
+                pending_pcurves.push(key);
+            } else if proc_surf_map.contains_key(key) {
+                pending_proc_surfaces.push(key);
+            } else if proc_curve_map.contains_key(key) {
+                pending_proc_curves.push(key);
+            }
+        }
+    }
+
+    Ok(Topology {
+        bodies: Vec::new(),
+        regions: Vec::new(),
+        shells: geom
+            .shells
+            .iter()
+            .filter(|s| keep_shells.contains(s.id.as_str()))
+            .cloned()
+            .collect(),
+        faces: geom
+            .faces
+            .iter()
+            .filter(|f| keep_faces.contains(f.id.as_str()))
+            .cloned()
+            .collect(),
+        loops: geom
+            .loops
+            .iter()
+            .filter(|l| keep_loops.contains(l.id.as_str()))
+            .cloned()
+            .collect(),
+        coedges: geom
+            .coedges
+            .iter()
+            .filter(|c| keep_coedges.contains(c.id.as_str()))
+            .cloned()
+            .collect(),
+        edges: geom
+            .edges
+            .iter()
+            .filter(|e| keep_edges.contains(e.id.as_str()))
+            .cloned()
+            .collect(),
+        vertices: geom
+            .vertices
+            .iter()
+            .filter(|v| keep_vertices.contains(v.id.as_str()))
+            .cloned()
+            .collect(),
+        points: geom
+            .points
+            .iter()
+            .filter(|p| keep_points.contains(p.id.as_str()))
+            .cloned()
+            .collect(),
+        surfaces: geom
+            .surfaces
+            .iter()
+            .filter(|s| keep_surfaces.contains(s.id.as_str()))
+            .cloned()
+            .collect(),
+        curves: geom
+            .curves
+            .iter()
+            .filter(|c| keep_curves.contains(c.id.as_str()))
+            .cloned()
+            .collect(),
+        subds: geom
+            .subds
+            .iter()
+            .filter(|s| keep_subds.contains(s.id.as_str()))
+            .cloned()
+            .collect(),
+        pcurves: geom
+            .pcurves
+            .iter()
+            .filter(|p| keep_pcurves.contains(p.id.as_str()))
+            .cloned()
+            .collect(),
+        procedural_surfaces: geom
+            .procedural_surfaces
+            .iter()
+            .filter(|s| keep_proc_surfaces.contains(s.id.as_str()))
+            .cloned()
+            .collect(),
+        procedural_curves: geom
+            .procedural_curves
+            .iter()
+            .filter(|c| keep_proc_curves.contains(c.id.as_str()))
+            .cloned()
+            .collect(),
+    })
+}
+
 fn measure_shells<'ir>(
     ir: &CadIr,
     ctx: &DecodeContext<'_>,
     shells: impl Iterator<Item = &'ir ShellId>,
 ) -> Result<BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>, MeasureError> {
-    let mut records = ir.geometry.clone();
-    records.bodies.clear();
-    records.regions.clear();
+    let shell_list: Vec<&'ir ShellId> = shells.collect();
+    let target_shells: FastSet<&'ir str> = shell_list.iter().map(|s| s.as_str()).collect();
+    let mut records = extract_shell_subset(ctx, &ir.geometry, &target_shells)?;
     let mut owners = BTreeMap::new();
-    for (index, shell) in shells.enumerate() {
+    for (index, shell) in shell_list.into_iter().enumerate() {
         let body = BodyId::compose(
             &cadmpeg_ir::identity_namespace!("cadir", "shell-roles", "body"),
             index,
@@ -363,16 +784,46 @@ fn measure_shells<'ir>(
         work: WorkProfile::Service,
         ..MeasureOptions::default()
     };
-    let report = Measurer::new(input, options).measure(ctx, &Selection::default())?;
+    let measurer = Measurer::new(input, options);
+    let report = measurer.measure_shell_roles(ctx, &Selection::default())?;
     let rows: BTreeMap<&str, &BodyMeasures> = report
         .bodies()
         .iter()
         .map(|row| (row.body().as_str(), row))
         .collect();
-    Ok(owners
-        .into_iter()
-        .filter_map(|(shell, (body, _))| Some((shell, MeasuredShell::of(rows.get(body.as_str())?))))
-        .collect())
+    let mut results: BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>> = owners
+        .iter()
+        .filter_map(|(&shell, (body, _))| {
+            Some((shell, MeasuredShell::of(rows.get(body.as_str())?)))
+        })
+        .collect();
+    let uncertain_bodies: Vec<BodyId> = owners
+        .iter()
+        .filter(|(&shell, _)| matches!(results.get(shell), Some(Err(_))))
+        .map(|(_, (body, _))| body.clone())
+        .collect();
+    if !uncertain_bodies.is_empty() {
+        let fallback = measurer.measure(
+            ctx,
+            &Selection {
+                bodies: uncertain_bodies,
+                ..Selection::default()
+            },
+        )?;
+        let fallback_rows: BTreeMap<&str, &BodyMeasures> = fallback
+            .bodies()
+            .iter()
+            .map(|row| (row.body().as_str(), row))
+            .collect();
+        for (&shell, (body, _)) in &owners {
+            if matches!(results.get(shell), Some(Err(_))) {
+                if let Some(row) = fallback_rows.get(body.as_str()) {
+                    results.insert(shell, MeasuredShell::of(row));
+                }
+            }
+        }
+    }
+    Ok(results)
 }
 
 fn roles(
@@ -417,6 +868,7 @@ fn roles(
             }
         }
         containers.sort_by(|(a, _), (b, _)| a.box_volume().total_cmp(&b.box_volume()));
+        let container_count = containers.len();
         match containers.as_mut_slice() {
             [] => {
                 return Err(format!(
@@ -431,8 +883,7 @@ fn roles(
             [(_, solid), others @ ..] => {
                 if !others.is_empty() {
                     assumed.push(format!(
-                        "cavity shell {id} is enclosed by {} shells of positive volume (or containment could not exclude them) and was given to the smallest",
-                        others.len() + 1
+                        "cavity shell {id} is enclosed by {container_count} shells of positive volume (or containment could not exclude them) and was given to the smallest",
                     ));
                 }
                 solid.push(id.clone());

@@ -363,16 +363,14 @@ impl View {
     /// where the two are parallel.
     #[must_use]
     pub fn axes(&self) -> Option<[Vector3; 3]> {
-        let z = Vector3::from(*self.direction?.as_raw()).unit()?;
-        let x = Vector3::from(*self.x_direction?.as_raw()).unit()?;
-        let across = x - z.scale(z.dot(x));
+        let z = UnitVector3::normalized(Vector3::from(*self.direction?.as_raw()))?;
+        let x = *UnitVector3::normalized(Vector3::from(*self.x_direction?.as_raw()))?.as_raw();
+        let across = z.perpendicular_part(x);
         if across.norm() <= EPS_PARALLEL_VIEW_AXES {
             return None;
         }
-        let x = *UnitVector3::normalized(z)?
-            .perpendicular_direction(x)?
-            .as_raw();
-        Some([x, z.cross(x), z])
+        let x = *z.perpendicular_direction(x)?.as_raw();
+        Some([x, z.as_raw().cross(x), *z.as_raw()])
     }
 
     /// Whether `direction` and `x_direction` are parallel.

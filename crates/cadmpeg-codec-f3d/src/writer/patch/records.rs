@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record patchers that apply validated edit sets to archive bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,7 +185,10 @@ pub(super) fn patch_tolerant_coedge_parameters(
         |bytes, asm_edits, record, range| {
             for (index, value) in [(11usize, range[0]), (12, range[1])] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                let payload_at = offset.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::Malformed("tolerant-coedge payload offset overflows usize".into())
+                })?;
+                AsmEditSet::patch_f64_payload(bytes, payload_at, value)?;
             }
             Ok(())
         },
@@ -317,14 +322,20 @@ pub(crate) fn patch_sketch_curves(
             }
         }
         for (ordinal, value) in values.into_iter().take(scalar_count).enumerate() {
-            AsmEditSet::patch_f64_payload(bytes, start + ordinal * 8, value)?;
+            let at = ordinal
+                .checked_mul(8_usize)
+                .and_then(|step| start.checked_add(step))
+                .ok_or_else(|| {
+                    CodecError::Malformed("sketch-curve scalar offset overflows usize".into())
+                })?;
+            AsmEditSet::patch_f64_payload(bytes, at, value)?;
         }
     }
     Ok(())
 }
 
 fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError> {
-    let Some(marker_at) = values_at.checked_add(9 * 8) else {
+    let Some(marker_at) = values_at.checked_add(72_usize) else {
         return Err(CodecError::Malformed(
             "sketch-line scalar offset exceeds address space".into(),
         ));

@@ -5,6 +5,8 @@
 //! [`DecodeContext::begin_expand`] at its declared size before a byte is
 //! produced, and decoding stops at that size.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -58,15 +60,27 @@ fn block(block: View<'_>, out: &mut Vec<u8>, limit: usize) -> Result<(), CodecEr
         let length = extended(&mut view, usize::from(token & 0x0F))?
             .checked_add(MIN_MATCH)
             .ok_or_else(|| corrupt("a match length overflows"))?;
-        if offset == 0 || offset > out.len() - start {
+        let written = out
+            .len()
+            .checked_sub(start)
+            .ok_or_else(|| corrupt("buffer length underflow"))?;
+        if offset == 0 || offset > written {
             return Err(corrupt("a match refers before the block"));
         }
         if out.len().checked_add(length).is_none_or(|end| end > limit) {
             return Err(corrupt("the output exceeds its declared size"));
         }
-        let from = out.len() - offset;
+        let from = out
+            .len()
+            .checked_sub(offset)
+            .ok_or_else(|| corrupt("a match refers before the block"))?;
         for index in 0..length {
-            let byte = out[from + index];
+            let at = from
+                .checked_add(index)
+                .ok_or_else(|| corrupt("a match offset overflows"))?;
+            let byte = *out
+                .get(at)
+                .ok_or_else(|| corrupt("a match refers past the buffer"))?;
             out.push(byte);
         }
     }

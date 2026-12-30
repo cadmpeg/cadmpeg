@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -200,7 +202,12 @@ pub(crate) fn bind_mirror_constructions(
                 .reference_members()
                 .values()
                 .position(|candidate| candidate == plane_member)
-                .and_then(|ordinal| scopes[index].reference_members().values().nth(ordinal + 1))
+                .and_then(|ordinal| {
+                    scopes[index]
+                        .reference_members()
+                        .values()
+                        .nth(ordinal.checked_add(1)?)
+                })
                 .and_then(|record_index| headers_by_record.get(&(stream.as_str(), *record_index)))
                 .map(|next| next.byte_offset)
                 .filter(|next| *next > plane_header.byte_offset);
@@ -381,29 +388,31 @@ fn mirror_combine(
 
 fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Option<(u32, u64)> {
     let start = usize::try_from(header.byte_offset).ok()?;
-    if bytes.get(start + 11..start + 21) != Some(&[0; 10][..])
-        || bytes.get(start + 21) != Some(&1)
-        || View::u32_le_at(bytes, start + 22) != header.record_index.checked_add(3)
-        || bytes.get(start + 26..start + 32) != Some(&[0; 6][..])
-        || View::u32_le_at(bytes, start + 32) != Some(1)
+    let at = |delta: usize| start.checked_add(delta);
+    if bytes.get(at(11)?..at(21)?) != Some(&[0; 10][..])
+        || bytes.get(at(21)?) != Some(&1)
+        || View::u32_le_at(bytes, at(22)?) != header.record_index.checked_add(3)
+        || bytes.get(at(26)?..at(32)?) != Some(&[0; 6][..])
+        || View::u32_le_at(bytes, at(32)?) != Some(1)
     {
         return None;
     }
-    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, start + 36, 1..=256)?;
+    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, at(36)?, 1..=256)?;
     let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
     if !cadmpeg_f3d_native::bytes::is_guid_relaxed(&asset_id)
         || !cadmpeg_f3d_native::bytes::is_guid_relaxed(&context_id)
         || View::u32_le_at(bytes, after_context_id) != Some(2)
-        || bytes.get(after_context_id + 4..after_context_id + 8) != Some(&[0; 4][..])
+        || bytes.get(after_context_id.checked_add(4)?..after_context_id.checked_add(8)?)
+            != Some(&[0; 4][..])
     {
         return None;
     }
     (|| {
-        let paired_at = next_indexed_record_offset(bytes, after_context_id + 8)?;
-        let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
-        let nested_two_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
-        let identity_at = next_indexed_record_offset(bytes, nested_two_at + 11)?;
-        let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
+        let paired_at = next_indexed_record_offset(bytes, after_context_id.checked_add(8)?)?;
+        let nested_one_at = next_indexed_record_offset(bytes, paired_at.checked_add(11)?)?;
+        let nested_two_at = next_indexed_record_offset(bytes, nested_one_at.checked_add(11)?)?;
+        let identity_at = next_indexed_record_offset(bytes, nested_two_at.checked_add(11)?)?;
+        let next_at = next_indexed_record_offset(bytes, identity_at.checked_add(11)?)?;
         for (offset, expected) in [
             (paired_at, header.record_index),
             (nested_one_at, header.record_index.checked_add(1)?),
@@ -417,15 +426,17 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
                 return None;
             }
         }
+        let id_at = |delta: usize| identity_at.checked_add(delta);
         if identity_at.checked_add(29)? != next_at
-            || bytes.get(identity_at + 11..identity_at + 21)? != [0; 10]
-            || bytes.get(identity_at + 25..identity_at + 29)? != [0; 4]
+            || bytes.get(id_at(11)?..id_at(21)?)? != [0; 10]
+            || bytes.get(id_at(25)?..id_at(29)?)? != [0; 4]
         {
             return None;
         }
+        let value_at = id_at(21)?;
         Some((
-            View::u32_le_at(bytes, identity_at + 21)?,
-            u64::try_from(identity_at + 21).ok()?,
+            View::u32_le_at(bytes, value_at)?,
+            u64::try_from(value_at).ok()?,
         ))
     })()
 }

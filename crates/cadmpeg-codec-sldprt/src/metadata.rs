@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed SW Objects document metadata.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod configuration_manager;
 pub(crate) mod configuration_properties;
@@ -251,7 +252,11 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
     }
     let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
     payload.get(body..body.checked_add(trans_plane::LEN)?)?;
-    if payload.get(body + trans_plane::EXTENT_PRESENT) != Some(&1) {
+    if body
+        .checked_add(trans_plane::EXTENT_PRESENT)
+        .and_then(|at| payload.get(at))
+        != Some(&1)
+    {
         return None;
     }
     let start = body.checked_add(trans_plane::LEN)?;
@@ -261,8 +266,14 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
 }
 
 pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
-    values[9] >= 0.0
-        && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
+    let [x, y, z, x_max, y_max, z_max, x_min, y_min, z_min, radius] = *values;
+    radius >= 0.0
+        && x_min <= x
+        && x <= x_max
+        && y_min <= y
+        && y <= y_max
+        && z_min <= z
+        && z <= z_max
 }
 
 fn scan_units_xml(
@@ -331,11 +342,26 @@ fn scan_vectors(
     let finder = memchr::memmem::Finder::new(token);
     let mut cursor = 0;
     while let Some(rel) = finder.find(&payload[cursor..]) {
-        let offset = cursor + rel;
-        cursor = offset + 1;
-        let start = offset + token.len() + skip;
+        let Some(offset) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = offset.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(start) = offset
+            .checked_add(token.len())
+            .and_then(|end| end.checked_add(skip))
+        else {
+            continue;
+        };
         let Some(values) = (0..count)
-            .map(|index| View::f64_le_at(payload, start + index * 8))
+            .map(|index| {
+                index
+                    .checked_mul(8)
+                    .and_then(|byte_offset| start.checked_add(byte_offset))
+                    .and_then(|at| View::f64_le_at(payload, at))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;

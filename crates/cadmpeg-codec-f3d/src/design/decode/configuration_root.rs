@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the Design `DesignConfigurationRoot` record that names the active configuration row.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::layout::configuration_root_prefix as root;
@@ -68,7 +69,9 @@ fn active_row(record: &[u8]) -> Option<DesignConfigurationActiveRow> {
     }
     let (table_id, table_id_end) = lp_utf16_bounded(record, root::LEN, 1..=ID_WIDTH)?;
     let (row_id, row_id_end) = lp_utf16_bounded(record, table_id_end, 1..=ID_WIDTH)?;
-    if View::u32_le_at(record, row_id_end) != Some(0) || record.len() != row_id_end + 4 {
+    if View::u32_le_at(record, row_id_end) != Some(0)
+        || record.len() != row_id_end.checked_add(4)?
+    {
         return None;
     }
     Some(DesignConfigurationActiveRow {

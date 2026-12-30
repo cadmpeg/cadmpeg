@@ -71,7 +71,7 @@ fn states_point(entity: &SketchEntity<Planar>, records: &PointRecords) -> bool {
     is_point(entity)
         && records
             .get(&entity.id)
-            .is_some_and(|helper| !helper.is_some_and(Helper::no_position))
+            .is_some_and(|helper| helper.is_none_or(|h| !h.no_position()))
 }
 
 /// The picks of the `stated` points, in their order. None where it is open which

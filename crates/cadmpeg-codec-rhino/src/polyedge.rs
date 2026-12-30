@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent polyedge-reference construction decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::ops::Range;
@@ -209,7 +210,9 @@ pub(crate) fn decode(
     let expected_parameters = if segment_count == 0 {
         0
     } else {
-        segment_count + 1
+        segment_count.checked_add(1).ok_or(FramingError::Overflow {
+            offset: param_offset,
+        })?
     };
     if parameter_count != expected_parameters {
         return Err(FramingError::structural(
@@ -264,7 +267,11 @@ pub(crate) fn decode(
                 archive,
             )?)
             .map_err(|error| refused(body.position(), &error))?;
-        body.skip(wrapper.next_offset() - start).ok_or_else(|| {
+        let consumed = wrapper
+            .next_offset()
+            .checked_sub(start)
+            .ok_or(FramingError::Overflow { offset: start })?;
+        body.skip(consumed).ok_or_else(|| {
             FramingError::structural(body.position(), "polyedge segment overruns body")
         })?;
     }

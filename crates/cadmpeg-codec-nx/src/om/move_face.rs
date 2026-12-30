@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete native face-motion cores and ordered result lists, without authored roles.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::body_write::{BodyWriteFrame, BODY_IMAGE_CLASS};
 use super::core_reader::Reader;
@@ -107,7 +108,7 @@ impl<'a> CoreView<'a> {
         r.feature()?;
         let zero_terminated = bytes.get(r.at) == Some(&0);
         if zero_terminated {
-            r.at += 1;
+            r.at = r.at.checked_add(1)?;
         }
         [owner, face, orient].iter().all(|s| *s > 0).then_some(())?;
         Some(Self {
@@ -130,7 +131,7 @@ impl<'a> CoreView<'a> {
         }
         let core = Self::parse(record.payload())?;
         for (selector, expected) in core.selectors.into_iter().zip(CLASSES) {
-            (classes.get(usize::from(selector) - 1)?.name == expected).then_some(())?;
+            (classes.get(usize::from(selector).checked_sub(1)?)?.name == expected).then_some(())?;
         }
         let mut images = Reader {
             bytes: core.bytes,
@@ -138,7 +139,8 @@ impl<'a> CoreView<'a> {
         };
         for _ in 0..core.entries {
             let (class, _, _) = images.image()?;
-            (classes.get(usize::from(class.get()) - 1)?.name == BODY_IMAGE_CLASS).then_some(())?;
+            (classes.get(usize::from(class.get()).checked_sub(1)?)?.name == BODY_IMAGE_CLASS)
+                .then_some(())?;
         }
         if core.byte_len != core.bytes.len() {
             if core.zero_terminated {

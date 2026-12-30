@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design parameters, their owners and the companion records that carry their expressions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{Located, RecordedValue};
 use super::references::DesignClassTag;
@@ -631,12 +632,14 @@ impl DesignParameterOwner {
         &self.class_tag
     }
     pub fn record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 0,
+            ParameterFrameOrder::ParameterOwnerCompanion => 1,
+            ParameterFrameOrder::OwnerCompanionParameter => 0,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 0,
-                ParameterFrameOrder::ParameterOwnerCompanion => 1,
-                ParameterFrameOrder::OwnerCompanionParameter => 0,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
     pub fn is_unscoped(&self) -> bool {
         self.scope_record_index == 0
@@ -654,23 +657,27 @@ impl DesignParameterOwner {
         self.evaluated_value_offset
     }
     pub fn parameter_record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 1,
+            ParameterFrameOrder::ParameterOwnerCompanion => 0,
+            ParameterFrameOrder::OwnerCompanionParameter => 2,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 1,
-                ParameterFrameOrder::ParameterOwnerCompanion => 0,
-                ParameterFrameOrder::OwnerCompanionParameter => 2,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
     pub fn text_value(&self) -> Option<&str> {
         self.text_value.as_ref().map(|field| field.value.as_str())
     }
     pub fn companion_record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 2,
+            ParameterFrameOrder::ParameterOwnerCompanion => 2,
+            ParameterFrameOrder::OwnerCompanionParameter => 1,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 2,
-                ParameterFrameOrder::ParameterOwnerCompanion => 2,
-                ParameterFrameOrder::OwnerCompanionParameter => 1,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
 }
 

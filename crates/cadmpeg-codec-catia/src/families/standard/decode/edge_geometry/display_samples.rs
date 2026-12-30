@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch selection from the stored display samples of an edge row.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, sampled_arc_runs_forward};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
@@ -49,7 +51,7 @@ pub(in crate::families::standard::decode) fn sampled_conic_branch(
         directed = ends.map(|angle| -angle);
     }
     let [first, last] = directed;
-    let sweep = (last - first).rem_euclid(std::f64::consts::TAU);
+    let sweep = f64::rem_euclid(last - first, std::f64::consts::TAU);
     let range = crate::nurbs::canonical_periodic_range([first, first + sweep])?;
     Some((CurveGeometry::Solved(oriented), range))
 }

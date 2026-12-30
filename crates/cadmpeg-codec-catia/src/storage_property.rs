@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded storage-property member rows, separate from surface aliases.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -69,8 +71,12 @@ fn numbered_label(data: &[u8], lower: usize, end: usize) -> Option<Range<usize>>
         return None;
     }
     let mut start = digits_end;
-    while start > lower && data[start - 1].is_ascii_digit() {
-        start -= 1;
+    while start > lower {
+        let prev = start.checked_sub(1)?;
+        if !data[prev].is_ascii_digit() {
+            break;
+        }
+        start = prev;
     }
     if start == digits_end {
         return None;
@@ -78,10 +84,11 @@ fn numbered_label(data: &[u8], lower: usize, end: usize) -> Option<Range<usize>>
     let frame = start
         .checked_sub(number::LEN)
         .filter(|frame| *frame >= lower)?;
-    let length = digits_end - start;
-    if View::u32_le_at(data, frame + number::DIGIT_COUNT).and_then(|n| usize::try_from(n).ok())
+    let length = digits_end.checked_sub(start)?;
+    if View::u32_le_at(data, frame.checked_add(number::DIGIT_COUNT)?)
+        .and_then(|n| usize::try_from(n).ok())
         != Some(length)
-        || View::u16_le_at(data, frame + number::INCLUSIVE_LENGTH).map(usize::from)
+        || View::u16_le_at(data, frame.checked_add(number::INCLUSIVE_LENGTH)?).map(usize::from)
             != length.checked_add(4)
     {
         return None;
@@ -95,7 +102,7 @@ fn member_source(data: &[u8], marker: usize, segment: &FinjplSegment) -> Option<
         || marker
             .checked_add(core::LEN)
             .is_none_or(|end| end > segment.range.end)
-        || data.get(marker..marker + core::TAG) != Some(&[1, 0, 4, 0])
+        || data.get(marker..marker.checked_add(core::TAG)?) != Some(&[1, 0, 4, 0])
     {
         return None;
     }
@@ -103,8 +110,8 @@ fn member_source(data: &[u8], marker: usize, segment: &FinjplSegment) -> Option<
         .checked_sub(nullable::LEN)
         .filter(|start| *start >= segment.range.start)
     {
-        if View::u32_le_at(data, start + nullable::DISCRIMINATOR) == Some(0x133) {
-            let state = match View::u32_le_at(data, start + nullable::STATE) {
+        if View::u32_le_at(data, start.checked_add(nullable::DISCRIMINATOR)?) == Some(0x133) {
+            let state = match View::u32_le_at(data, start.checked_add(nullable::STATE)?) {
                 Some(0x0001_0001) => MemberState::Present,
                 Some(0x0001_0000) => MemberState::Absent,
                 _ => return None,
@@ -119,7 +126,7 @@ fn member_source(data: &[u8], marker: usize, segment: &FinjplSegment) -> Option<
         .checked_sub(direct::LEN)
         .filter(|start| *start >= segment.range.start)
     {
-        if View::u32_le_at(data, start + direct::LEAD) == Some(1) {
+        if View::u32_le_at(data, start.checked_add(direct::LEAD)?) == Some(1) {
             if let Some(label) = numbered_label(data, segment.range.start, start) {
                 return Some(MemberSource {
                     state: MemberState::Direct,
@@ -150,20 +157,52 @@ pub(crate) fn parse(
         .filter(|(_, segment)| segment.type_word == 0x8e)
     {
         for offset in memchr::memmem::find_iter(&data[segment.range.clone()], &[1, 0, 4, 0]) {
-            let marker = segment.range.start + offset;
+            let marker = segment
+                .range
+                .start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member offset overflow"))?;
             let Some(source) = member_source(data, marker, segment) else {
                 continue;
             };
             let (Some(tag_raw), Some(slot)) = (
-                View::u32_le_at(data, marker + core::TAG),
-                View::u32_le_at(data, marker + core::SLOT),
+                marker
+                    .checked_add(core::TAG)
+                    .and_then(|at| View::u32_le_at(data, at)),
+                marker
+                    .checked_add(core::SLOT)
+                    .and_then(|at| View::u32_le_at(data, at)),
             ) else {
                 continue;
             };
-            let prefix = [data[marker + core::PREFIX], data[marker + core::PREFIX + 1]];
-            let tail: [u8; 5] = data[marker + core::TAIL..marker + core::LEN]
+            let prefix_start = marker
+                .checked_add(core::PREFIX)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member prefix overflow"))?;
+            let prefix_end = prefix_start
+                .checked_add(2)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member prefix overflow"))?;
+            let prefix: [u8; 2] = data
+                .get(prefix_start..prefix_end)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member prefix extent"))?
+                .try_into()
+                .map_err(|_| CodecError::malformed("CATIA storage member prefix extent"))?;
+            let tail_start = marker
+                .checked_add(core::TAIL)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member tail overflow"))?;
+            let tail_end = marker
+                .checked_add(core::LEN)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member tail overflow"))?;
+            let tail: [u8; 5] = data
+                .get(tail_start..tail_end)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member tail extent"))?
                 .try_into()
                 .map_err(|_| CodecError::malformed("CATIA storage member tail extent"))?;
+            let flag_at = marker
+                .checked_add(core::FLAG)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member flag overflow"))?;
+            let flag = *data
+                .get(flag_at)
+                .ok_or_else(|| CodecError::malformed("CATIA storage member flag extent"))?;
             let label = source
                 .label
                 .map(|range| {
@@ -180,7 +219,7 @@ pub(crate) fn parse(
                 segment: segment_id,
                 state: source.state,
                 tag_raw,
-                flag: data[marker + core::FLAG],
+                flag,
                 prefix: prefix.into(),
                 slot,
                 tail: tail.into(),

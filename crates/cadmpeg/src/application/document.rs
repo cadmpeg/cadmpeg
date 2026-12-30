@@ -17,6 +17,9 @@ pub(crate) struct LoadReports<'a> {
     pub(crate) read_report: Option<&'a DecodeReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) sidecar_stale: Option<&'a LossNote>,
+    /// What the simulation records of `--simulation` assume or leave out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) simulation: Option<&'a [LossNote]>,
 }
 
 #[derive(Debug)]
@@ -24,6 +27,7 @@ pub(crate) struct OwnedLoadReports {
     decode_report: Option<DecodeReport>,
     read_report: Option<DecodeReport>,
     sidecar_stale: Option<LossNote>,
+    simulation: Option<Vec<LossNote>>,
 }
 
 impl OwnedLoadReports {
@@ -32,6 +36,7 @@ impl OwnedLoadReports {
             decode_report: self.decode_report.as_ref(),
             read_report: self.read_report.as_ref(),
             sidecar_stale: self.sidecar_stale.as_ref(),
+            simulation: self.simulation.as_deref(),
         }
     }
 }
@@ -42,6 +47,7 @@ impl From<LoadReports<'_>> for OwnedLoadReports {
             decode_report: reports.decode_report.cloned(),
             read_report: reports.read_report.cloned(),
             sidecar_stale: reports.sidecar_stale.cloned(),
+            simulation: reports.simulation.map(<[LossNote]>::to_vec),
         }
     }
 }
@@ -72,6 +78,9 @@ pub(crate) struct LoadedDocument {
     pub(crate) read_report: Option<DecodeReport>,
     pub(crate) rendering: Option<Rendering>,
     pub(crate) bounds_clean: bool,
+    /// The losses of the simulation records that `ir` holds beside the
+    /// records of its source.
+    simulation: Option<Vec<LossNote>>,
     edit: Option<DocumentEdit>,
 }
 
@@ -105,6 +114,7 @@ impl LoadedDocument {
             read_report: None,
             rendering: None,
             bounds_clean: false,
+            simulation: None,
             edit: None,
         }
     }
@@ -139,6 +149,7 @@ impl LoadedDocument {
             read_report: None,
             rendering,
             bounds_clean,
+            simulation: None,
             edit: None,
         }
     }
@@ -160,6 +171,7 @@ impl LoadedDocument {
             read_report: None,
             rendering: None,
             bounds_clean: false,
+            simulation: None,
             edit: None,
         }
     }
@@ -189,6 +201,7 @@ impl LoadedDocument {
             decode_report: self.reported_decode(),
             read_report: self.reported_read(),
             sidecar_stale: self.stale_sidecar.as_ref(),
+            simulation: self.simulation.as_deref(),
         }
     }
 
@@ -205,6 +218,20 @@ impl LoadedDocument {
         self.rendering = None;
         self.bounds_clean = false;
         self.edit = Some(edit);
+    }
+
+    /// Adds the records that a simulation needs. The document then no longer
+    /// holds only what its source states, so no writer replays the source.
+    pub(crate) fn add_simulation(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        density: Option<cadmpeg_measure::Density>,
+    ) -> Result<(), cadmpeg_mechanism::MechanismError> {
+        let losses = cadmpeg_mechanism::complete(ctx, &mut self.ir, density)?;
+        self.rendering = None;
+        self.bounds_clean = false;
+        self.simulation = Some(losses);
+        Ok(())
     }
 
     /// How the document differs from the one its decode returned: the edit a
@@ -239,7 +266,9 @@ impl LoadedDocument {
     pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
         let input = EncodeInput::new(&self.ir, self.fidelity());
         match self.origin {
-            LoadOrigin::Decoded { .. } if self.edit.is_none() => input.unedited(),
+            LoadOrigin::Decoded { .. } if self.edit.is_none() && self.simulation.is_none() => {
+                input.unedited()
+            }
             LoadOrigin::Decoded { .. }
             | LoadOrigin::Neutral
             | LoadOrigin::Read { .. }

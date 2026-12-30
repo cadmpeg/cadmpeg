@@ -8,6 +8,8 @@
 //! region. A Cut through the body shows its profile at the face that it enters,
 //! and a drafted extrusion shows it where its walls leave the body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -703,7 +705,7 @@ fn curve(piece: &PlanarSegment) -> Option<DesignExtrudeCapCurve> {
             let curve = if sweep >= TAU - EPS_FULL_TURN {
                 PlanarCurve::Circle { center, radius }
             } else {
-                let start = first.rem_euclid(TAU);
+                let start = f64::rem_euclid(first, TAU);
                 PlanarCurve::Arc {
                     center,
                     radius,

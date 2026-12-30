@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding of shell points, face lists, and vertex normals.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::View;
@@ -78,28 +80,32 @@ pub(super) fn decode_faces(
         WIDTH_32 => 4_usize,
         _ => return Err(ShellError::FaceList),
     };
-    if values.len() % stride != 0 {
+    if values.len().checked_rem(stride) != Some(0) {
         return Err(ShellError::FaceList);
     }
     if values.is_empty() {
         return Ok(Vec::new());
     }
-    let mut remaining = values.len() / stride;
+    let mut remaining = values
+        .len()
+        .checked_div(stride)
+        .ok_or(ShellError::FaceList)?;
     let mut view = View::over_retained(values);
     let mut triangles = Vec::new();
     let mut strip = Vec::new();
     while remaining > 0 {
         let count_u32 = next_face_value(&mut view, width).ok_or(ShellError::FaceList)?;
-        remaining -= 1;
+        remaining = remaining.checked_sub(1).ok_or(ShellError::FaceList)?;
         let count = usize::try_from(count_u32).map_err(|_| ShellError::FaceList)?;
         if count > remaining {
             return Err(ShellError::FaceList);
         }
-        remaining -= count;
+        remaining = remaining.checked_sub(count).ok_or(ShellError::FaceList)?;
         if count >= 3 {
+            let tri_count = count.checked_sub(2).ok_or(ShellError::FaceList)?;
             let total = triangles
                 .len()
-                .checked_add(count - 2)
+                .checked_add(tri_count)
                 .ok_or(ShellError::TooLarge)?;
             if total > max_triangles {
                 return Err(ShellError::TooLarge);
@@ -157,29 +163,36 @@ pub(super) fn read_quantized_code(bytes: &[u8], sample: u64, bits: u8, width: u8
             .map(u32::from);
     }
     let bits_u32 = u32::from(bits);
-    let max_code = (1_u32 << bits_u32) - 1;
+    let max_code = 1_u32.checked_shl(bits_u32)?.checked_sub(1)?;
     let pos = sample.checked_mul(u64::from(bits_u32))?;
-    let at = usize::try_from((pos / 32) * 4).ok()?;
+    let at = usize::try_from((pos / 32).checked_mul(4)?).ok()?;
     let offset = u32::try_from(pos % 32).ok()?;
     let word = View::u32_le_at(bytes, at)?;
-    if offset + bits_u32 <= 32 {
-        Some((word >> (32 - offset - bits_u32)) & max_code)
+    let end_bit = offset.checked_add(bits_u32)?;
+    if end_bit <= 32 {
+        let shift = 32_u32.checked_sub(end_bit)?;
+        Some(word.checked_shr(shift)? & max_code)
     } else {
-        let tail = offset + bits_u32 - 32;
-        let next = View::u32_le_at(bytes, at + 4)?;
-        Some(((word << tail) | (next >> (32 - tail))) & max_code)
+        let tail = end_bit.checked_sub(32)?;
+        let next_shift = 32_u32.checked_sub(tail)?;
+        let next = View::u32_le_at(bytes, at.checked_add(4)?)?;
+        Some((word.checked_shl(tail)? | next.checked_shr(next_shift)?) & max_code)
     }
 }
 
-pub(super) fn dequantize_code(code: u32, bits: u8, lo: f64, hi: f64) -> f64 {
-    let max_code = (1_u32 << u32::from(bits)) - 1;
-    if code == 0 {
+pub(super) fn dequantize_code(code: u32, bits: u8, lo: f64, hi: f64) -> Option<f64> {
+    let max_code = 1_u32.checked_shl(u32::from(bits))?.checked_sub(1)?;
+    if bits == 0 || code > max_code {
+        return None;
+    }
+    let value = if code == 0 {
         lo
     } else if code == max_code {
         hi
     } else {
         lo + (hi - lo) * (f64::from(code) / f64::from(max_code))
-    }
+    };
+    Some(value)
 }
 
 /// Decodes scheme-7 quantized polar normals `(theta, phi)` packed MSB-first in
@@ -208,11 +221,14 @@ fn decode_polar_normals(
     }
     let mut out = Vec::with_capacity(count);
     for v in 0..u64::from(vertex_count) {
-        let theta_code = read_quantized_code(values, v * 2, bits, 2).ok_or(ShellError::Normals)?;
+        let sample_base = v.checked_mul(2).ok_or(ShellError::TooLarge)?;
+        let phi_sample = sample_base.checked_add(1).ok_or(ShellError::TooLarge)?;
+        let theta_code =
+            read_quantized_code(values, sample_base, bits, 2).ok_or(ShellError::Normals)?;
         let phi_code =
-            read_quantized_code(values, v * 2 + 1, bits, 2).ok_or(ShellError::Normals)?;
-        let theta = dequantize_code(theta_code, bits, -PI, PI);
-        let phi = dequantize_code(phi_code, bits, 0.0, PI);
+            read_quantized_code(values, phi_sample, bits, 2).ok_or(ShellError::Normals)?;
+        let theta = dequantize_code(theta_code, bits, -PI, PI).ok_or(ShellError::Normals)?;
+        let phi = dequantize_code(phi_code, bits, 0.0, PI).ok_or(ShellError::Normals)?;
         let sin_phi = phi.sin();
         out.push([sin_phi * theta.cos(), phi.cos(), sin_phi * theta.sin()]);
     }

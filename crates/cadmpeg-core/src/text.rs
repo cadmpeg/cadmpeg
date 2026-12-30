@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text checks and formatting shared by the codecs, and source text that
 //! carries its own non-blank proof.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -59,7 +60,9 @@ impl NamedCount {
 
     /// Adds one name.
     pub fn push(&mut self, name: impl std::fmt::Display) {
-        self.count += 1;
+        if let Some(next) = self.count.checked_add(1) {
+            self.count = next;
+        }
         if self.named.len() < self.shown {
             self.named.push(name.to_string());
         }
@@ -67,8 +70,10 @@ impl NamedCount {
 
     /// Moves the names of `other` after the names of this list.
     pub fn append(&mut self, other: &mut Self) {
-        self.count += std::mem::take(&mut other.count);
-        let room = self.shown - self.named.len().min(self.shown);
+        if let Some(next) = self.count.checked_add(std::mem::take(&mut other.count)) {
+            self.count = next;
+        }
+        let room = self.shown.abs_diff(self.named.len().min(self.shown));
         self.named.extend(other.named.drain(..).take(room));
     }
 
@@ -91,7 +96,7 @@ impl NamedCount {
                 write_separated(formatter, &list.named, separator, |formatter, name| {
                     formatter.write_str(name)
                 })?;
-                match list.count - list.named.len() {
+                match list.count.abs_diff(list.named.len()) {
                     0 => Ok(()),
                     rest if list.named.is_empty() => write!(formatter, "{rest}"),
                     rest => write!(formatter, "{separator}and {rest} more"),
@@ -153,20 +158,21 @@ pub fn is_decimal_digits(text: &str) -> bool {
 pub fn number_length(text: &[u8]) -> Option<usize> {
     let digits = |from: usize| {
         let rest = text.get(from..).unwrap_or_default();
-        from + rest.iter().take_while(|byte| byte.is_ascii_digit()).count()
+        from.checked_add(rest.iter().take_while(|byte| byte.is_ascii_digit()).count())
     };
-    let whole = digits(0);
+    let whole = digits(0)?;
     let mut end = whole;
     if text.get(whole) == Some(&b'.') {
-        end = digits(whole + 1);
+        end = digits(whole.checked_add(1)?)?;
     }
     if whole == 0 && end < 2 {
         return None;
     }
     if matches!(text.get(end), Some(b'e' | b'E')) {
-        let signed = matches!(text.get(end + 1), Some(b'+' | b'-'));
-        let first = end + 1 + usize::from(signed);
-        let last = digits(first);
+        let after_e = end.checked_add(1)?;
+        let signed = matches!(text.get(after_e), Some(b'+' | b'-'));
+        let first = after_e.checked_add(usize::from(signed))?;
+        let last = digits(first)?;
         if last > first {
             end = last;
         }
@@ -222,7 +228,10 @@ pub fn push_lower_hex(text: &mut String, bytes: &[u8]) {
 
 /// Two lowercase hexadecimal digits for each byte.
 pub fn lower_hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
+    let mut text = bytes
+        .len()
+        .checked_mul(2)
+        .map_or_else(String::new, String::with_capacity);
     push_lower_hex(&mut text, bytes);
     text
 }
@@ -260,9 +269,9 @@ pub fn stored_guid_text(bytes: [u8; 16]) -> String {
 /// The value of one hexadecimal digit of either case.
 pub fn hex_value(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'0'..=b'9' => byte.checked_sub(b'0'),
+        b'a'..=b'f' => byte.checked_sub(b'a')?.checked_add(10),
+        b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10),
         _ => None,
     }
 }
@@ -640,7 +649,10 @@ pub const fn is_codec_id(text: &[u8]) -> bool {
         if !matches!(text[index], b'a'..=b'z' | b'0'..=b'9') {
             return false;
         }
-        index += 1;
+        match index.checked_add(1) {
+            Some(next) => index = next,
+            None => return false,
+        }
     }
     true
 }
@@ -777,9 +789,15 @@ macro_rules! codec_id {
 #[inline]
 pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
     let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
+    let Some(exp) = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)).checked_sub(1023)
+    else {
+        return false;
+    };
     let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    ends_halfway(exp - 52 + tz, text)
+    let Some(lowest_bit) = exp.checked_sub(52).and_then(|base| base.checked_add(tz)) else {
+        return false;
+    };
+    ends_halfway(lowest_bit, text)
 }
 
 #[inline]
@@ -794,8 +812,13 @@ fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
     let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
         return false;
     };
-    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
-    lowest_bit == -frac - 1
+    let Some(frac_len) = bytes.len().checked_sub(dot).and_then(|n| n.checked_sub(1)) else {
+        return false;
+    };
+    let Ok(frac) = i32::try_from(frac_len) else {
+        return false;
+    };
+    lowest_bit.checked_add(frac).is_some_and(|sum| sum == -1)
 }
 
 #[cfg(test)]

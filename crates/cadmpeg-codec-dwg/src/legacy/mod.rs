@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pre-R13 (`MC0.0`, `AC1.2` through `AC1009`) legacy DWG reader.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod eed;
 pub(crate) mod entities;
 pub(crate) mod header;
@@ -194,7 +196,12 @@ impl LegacyDocument {
             .map(|(idx, ent)| (ent.common.offset, idx))
             .collect();
 
-        let mut out = Vec::with_capacity(self.entities.len() + self.extra_entities.len());
+        let mut out = Vec::with_capacity(
+            self.entities
+                .len()
+                .checked_add(self.extra_entities.len())
+                .unwrap_or(self.entities.len()),
+        );
         let mut visited = std::collections::BTreeSet::new();
         let mut in_extras = false;
         let mut cursor = 0_usize;
@@ -232,7 +239,7 @@ impl LegacyDocument {
                     let rel = target & 0x3FFF_FFFF;
                     if let Some(&next_idx) = ext_by_rel.get(&rel) {
                         if !in_extras {
-                            resume_entity_cursor = Some(cursor + 1);
+                            resume_entity_cursor = cursor.checked_add(1);
                         }
                         in_extras = true;
                         cursor = next_idx;
@@ -245,17 +252,23 @@ impl LegacyDocument {
                     continue;
                 } else if let Some(&next_idx) = ext_by_abs.get(&target) {
                     if !in_extras {
-                        resume_entity_cursor = Some(cursor + 1);
+                        resume_entity_cursor = cursor.checked_add(1);
                     }
                     in_extras = true;
                     cursor = next_idx;
                     continue;
                 }
-                cursor += 1;
+                let Some(next) = cursor.checked_add(1) else {
+                    break;
+                };
+                cursor = next;
                 continue;
             }
             out.push(ent);
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1) else {
+                break;
+            };
+            cursor = next;
         }
 
         // Append any extra entities not reached via JUMP so nothing is dropped silently.
@@ -272,6 +285,7 @@ impl LegacyDocument {
 
 /// Lightweight structural probe for `detect()`.
 pub(crate) fn probe_version(prefix: View<'_>) -> Option<LegacyVersion> {
+    const LEGACY_EARLY_VARS_END: usize = LEGACY_EARLY_VARS_OFFSET + 0x100;
     let window = prefix.window();
     if window.len() < 12 {
         return None;
@@ -288,7 +302,7 @@ pub(crate) fn probe_version(prefix: View<'_>) -> Option<LegacyVersion> {
             return None;
         }
         let dwg_size = View::u32_le_at(window, 0x24).map(index_from_u32)?;
-        if dwg_size < LEGACY_EARLY_VARS_OFFSET + 0x100 || dwg_size > window.len() {
+        if dwg_size < LEGACY_EARLY_VARS_END || dwg_size > window.len() {
             return None;
         }
         return Some(version);
@@ -418,7 +432,10 @@ fn resolve_anonymous_block_names(
         let bytes = name.as_bytes();
         if bytes.len() == 2 && bytes[0] == b'*' && bytes[1].is_ascii_uppercase() {
             let letter = bytes[1];
-            let letter_idx = usize::from(letter - b'A');
+            let Some(letter_off) = letter.checked_sub(b'A') else {
+                continue;
+            };
+            let letter_idx = usize::from(letter_off);
             let rel = blk.block_offset_raw & 0x3FFF_FFFF;
             if let Some(ent_name) = by_rel_offset.get(&rel) {
                 if let Some((ent_letter_idx, _)) = parse_numbered_anon(ent_name) {
@@ -450,7 +467,7 @@ fn parse_numbered_anon(name: &str) -> Option<(usize, u64)> {
         return None;
     }
     let num = digits.parse::<u64>().ok()?;
-    Some((usize::from(bytes[1] - b'A'), num))
+    Some((usize::from(bytes[1].checked_sub(b'A')?), num))
 }
 
 #[cfg(test)]

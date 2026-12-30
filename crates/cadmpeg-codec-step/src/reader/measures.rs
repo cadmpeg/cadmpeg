@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measures with units: the number and unit that a measure states, and the
 //! factor and quantity of a unit in canonical units.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -32,7 +33,7 @@ pub(super) fn value_and_unit(record: &RawRecord) -> Option<(f64, u64)> {
     let stated = |partial: &PartialRecord, first: usize| {
         Some((
             partial.parameters.get(first)?.typed_number()?,
-            partial.parameters.get(first + 1)?.reference()?,
+            partial.parameters.get(first.checked_add(1)?)?.reference()?,
         ))
     };
     record
@@ -187,7 +188,12 @@ fn derived_scale(
             Err(name) => return Ok(DerivedScale::Unreadable(name)),
         };
         match exact_i8(exponent) {
-            Some(power) if power < 0 => under *= factor.powi(-i32::from(power)),
+            Some(power) if power < 0 => {
+                let Some(negated) = i32::from(power).checked_neg() else {
+                    return Ok(DerivedScale::None);
+                };
+                under *= factor.powi(negated);
+            }
             Some(power) => over *= factor.powi(i32::from(power)),
             None => over *= factor.powf(exponent),
         }

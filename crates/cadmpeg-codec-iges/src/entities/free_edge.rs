@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The points, vertices, curve and edge that state one free curve entity.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::{source_object, SourceSequences};
 use crate::directory::DirectoryEntry;
 use crate::ids::{Stem, Word};
@@ -77,8 +79,14 @@ impl FreeEdge {
                     .map_err(CodecError::malformed)?,
             )
         };
-        let ends = 1 + usize::from(end.is_some());
-        ctx.charge_entities(u64_from_index(2 * ends + 2), operation)?;
+        let ends = 1_usize
+            .checked_add(usize::from(end.is_some()))
+            .ok_or_else(|| CodecError::malformed("IGES free-edge end count overflows"))?;
+        let entity_count = ends
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(2))
+            .ok_or_else(|| CodecError::malformed("IGES free-edge entity count overflows"))?;
+        ctx.charge_entities(u64_from_index(entity_count), operation)?;
         Ok(Self {
             stem,
             sequence: entry.sequence,

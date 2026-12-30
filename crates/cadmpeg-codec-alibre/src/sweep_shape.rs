@@ -6,6 +6,7 @@
 //! keeps its angle to the path, with no twist and no scaling, and finds one
 //! stored face for each curve of the profile on each piece of the path. A
 //! section that moves in another way leaves these faces.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 
@@ -104,7 +105,7 @@ impl Piece {
 
     fn carry(&self, point: Point3, share: f64) -> Point3 {
         match self {
-            Self::Line { start, end } => point + end.vector_from(*start).scale(share),
+            Self::Line { start, end } => point.translated(end.vector_from(*start), share),
             Self::Arc {
                 center,
                 axis,
@@ -430,7 +431,7 @@ fn along(
         return Err(no_cap);
     }
     let mut turns = false;
-    let mut corners = 0;
+    let mut corners = 0_usize;
     let mut before: Option<Vector3> = None;
     for piece in &route.pieces {
         let [leaves, arrives] = piece.tangents().ok_or(BENT)?;
@@ -438,7 +439,9 @@ fn along(
             for point in members.iter_mut().flatten() {
                 *point = turn.point(piece.ends()[0], *point);
             }
-            corners += 1;
+            corners = corners
+                .checked_add(1)
+                .ok_or(Unproven::Reason("sweep corner count overflows"))?;
         }
         for member in &members {
             let grid = (0..=PATH_PARTS)
@@ -464,7 +467,9 @@ fn along(
             for point in members.iter_mut().flatten() {
                 *point = turn.point(start, *point);
             }
-            corners += 1;
+            corners = corners
+                .checked_add(1)
+                .ok_or(Unproven::Reason("sweep corner count overflows"))?;
         }
         let returns = members
             .iter()

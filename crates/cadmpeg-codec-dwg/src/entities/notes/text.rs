@@ -2,6 +2,8 @@
 //! Text, multi-line text, arc-aligned text, reactive text, text styles,
 //! fields, and `AutoCAD` control-code cleaning.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -719,19 +721,23 @@ pub(crate) fn field_evaluated_text(
     if depth > 16 || *node_budget == 0 {
         return None;
     }
+    let next_budget = node_budget.checked_sub(1)?;
     if let Some(cached) = memo.get(&handle) {
         return cached.clone();
     }
     if !active.insert(handle) {
         return None;
     }
-    *node_budget -= 1;
+    *node_budget = next_budget;
     let result = if !field.value_string.is_empty() {
         let mut s = field.value_string.clone();
         if s.len() > MAX_FIELD_TEXT_BYTES {
             let mut cut = MAX_FIELD_TEXT_BYTES;
             while cut > 0 && !s.is_char_boundary(cut) {
-                cut -= 1;
+                let Some(prev) = cut.checked_sub(1) else {
+                    break;
+                };
+                cut = prev;
             }
             s.truncate(cut);
         }
@@ -740,7 +746,10 @@ pub(crate) fn field_evaluated_text(
         if s.len() > MAX_FIELD_TEXT_BYTES {
             let mut cut = MAX_FIELD_TEXT_BYTES;
             while cut > 0 && !s.is_char_boundary(cut) {
-                cut -= 1;
+                let Some(prev) = cut.checked_sub(1) else {
+                    break;
+                };
+                cut = prev;
             }
             s.truncate(cut);
         }
@@ -752,18 +761,28 @@ pub(crate) fn field_evaluated_text(
                 break;
             }
             if let Some(child) = fields.get(&ch) {
+                let Some(next_depth) = depth.checked_add(1) else {
+                    break;
+                };
                 if let Some(s) =
-                    field_evaluated_text(ch, child, fields, depth + 1, active, memo, node_budget)
+                    field_evaluated_text(ch, child, fields, next_depth, active, memo, node_budget)
                 {
-                    let rem = MAX_FIELD_TEXT_BYTES - combined.len();
+                    let Some(rem) = MAX_FIELD_TEXT_BYTES.checked_sub(combined.len()) else {
+                        break;
+                    };
                     if s.len() <= rem {
                         combined.push_str(&s);
                     } else {
                         let mut cut = rem;
                         while cut > 0 && !s.is_char_boundary(cut) {
-                            cut -= 1;
+                            let Some(prev) = cut.checked_sub(1) else {
+                                break;
+                            };
+                            cut = prev;
                         }
-                        combined.push_str(&s[..cut]);
+                        if let Some(prefix) = s.get(..cut) {
+                            combined.push_str(prefix);
+                        }
                         break;
                     }
                 }
@@ -791,157 +810,186 @@ pub(crate) fn clean_text(raw: &str, codepage: u16) -> CleanedText {
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::with_capacity(raw.len());
     let mut font_family: Option<String> = None;
-    let mut i = 0;
+    let mut i: usize = 0;
 
-    while i < chars.len() {
-        let ch = chars[i];
+    while let Some(rest) = chars.get(i..) {
+        let Some(&ch) = rest.first() else {
+            break;
+        };
         if ch == '\r' {
             out.push('\n');
-            if i + 1 < chars.len() && chars[i + 1] == '\n' {
-                i += 1;
-            }
-            i += 1;
+            let step: usize = if rest.get(1) == Some(&'\n') { 2 } else { 1 };
+            let Some(next_i) = i.checked_add(step) else {
+                break;
+            };
+            i = next_i;
             continue;
         }
-        if ch == '%' && i + 2 < chars.len() && chars[i + 1] == '%' {
-            let code = chars[i + 2];
+        if let &['%', '%', code, ..] = rest {
             match code {
                 'c' | 'C' => {
                     out.push('Ø');
-                    i += 3;
+                    let Some(next_i) = i.checked_add(3) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 'd' | 'D' => {
                     out.push('°');
-                    i += 3;
+                    let Some(next_i) = i.checked_add(3) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 'p' | 'P' => {
                     out.push('±');
-                    i += 3;
+                    let Some(next_i) = i.checked_add(3) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 '%' => {
                     out.push('%');
-                    i += 3;
+                    let Some(next_i) = i.checked_add(3) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 'u' | 'U' | 'o' | 'O' | 'k' | 'K' => {
-                    i += 3;
+                    let Some(next_i) = i.checked_add(3) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 d if d.is_ascii_digit() => {
-                    let mut j = i + 2;
-                    let mut val: u32 = 0;
-                    while j < chars.len() && j < i + 5 {
-                        let Some(digit) = chars[j].to_digit(10) else {
+                    if let Some(byte) = rest.get(2..).and_then(parse_dec3) {
+                        if byte < 0x80 {
+                            out.push(char::from(byte));
+                        } else {
+                            out.push_str(&crate::bits::decode_codepage_bytes(&[byte], codepage));
+                        }
+                        let Some(next_i) = i.checked_add(5) else {
                             break;
                         };
-                        val = val * 10 + digit;
-                        j += 1;
-                    }
-                    if j == i + 5 {
-                        if let Ok(byte) = u8::try_from(val) {
-                            if byte < 0x80 {
-                                out.push(char::from(byte));
-                            } else {
-                                out.push_str(&crate::bits::decode_codepage_bytes(
-                                    &[byte],
-                                    codepage,
-                                ));
-                            }
-                            i = j;
-                            continue;
-                        }
+                        i = next_i;
+                        continue;
                     }
                 }
                 _ => {}
             }
         }
-        if ch == '\\' && i + 1 < chars.len() {
-            let next = chars[i + 1];
+        if let &['\\', next, ..] = rest {
             match next {
                 '\\' | '{' | '}' => {
                     out.push(next);
-                    i += 2;
+                    let Some(next_i) = i.checked_add(2) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 'P' | 'N' | 'X' => {
                     out.push('\n');
-                    i += 2;
+                    let Some(next_i) = i.checked_add(2) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 '~' => {
                     out.push(' ');
-                    i += 2;
+                    let Some(next_i) = i.checked_add(2) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
                 'L' | 'l' | 'O' | 'o' | 'K' | 'k' => {
-                    i += 2;
+                    let Some(next_i) = i.checked_add(2) else {
+                        break;
+                    };
+                    i = next_i;
                     continue;
                 }
-                'U' if i + 6 < chars.len() && chars[i + 2] == '+' => {
-                    if let Some(u1) = parse_hex4(&chars[i + 3..i + 7]) {
-                        if (0xD800..=0xDBFF).contains(&u1)
-                            && i + 13 < chars.len()
-                            && chars[i + 7] == '\\'
-                            && chars[i + 8] == 'U'
-                            && chars[i + 9] == '+'
+                'U' if rest.get(2) == Some(&'+') => {
+                    if let Some(u1) = rest.get(3..7).and_then(parse_hex4) {
+                        if let Some(decoded) = rest
+                            .get(7..14)
+                            .filter(|&tail| tail.starts_with(&['\\', 'U', '+']))
+                            .and_then(|tail| tail.get(3..7))
+                            .and_then(parse_hex4)
+                            .and_then(|u2| decode_surrogate_pair(u1, u2))
                         {
-                            if let Some(u2) = parse_hex4(&chars[i + 10..i + 14]) {
-                                if (0xDC00..=0xDFFF).contains(&u2) {
-                                    let cp = 0x10000
-                                        + ((u32::from(u1 - 0xD800)) << 10)
-                                        + u32::from(u2 - 0xDC00);
-                                    if let Some(decoded) = char::from_u32(cp) {
-                                        out.push(decoded);
-                                        i += 14;
-                                        continue;
-                                    }
-                                }
-                            }
+                            out.push(decoded);
+                            let Some(next_i) = i.checked_add(14) else {
+                                break;
+                            };
+                            i = next_i;
+                            continue;
                         }
                         if let Some(decoded) = char::from_u32(u32::from(u1)) {
                             out.push(decoded);
-                            i += 7;
+                            let Some(next_i) = i.checked_add(7) else {
+                                break;
+                            };
+                            i = next_i;
                             continue;
                         }
                     }
                 }
-                'M' if i + 7 < chars.len() && chars[i + 2] == '+' => {
-                    let page_ch = chars[i + 3];
-                    if let Some(word) = parse_hex4(&chars[i + 4..i + 8]) {
-                        if let Some(decoded) = decode_mif_escape(page_ch, word) {
-                            out.push_str(&decoded);
-                            i += 8;
-                            continue;
-                        }
+                'M' if rest.get(2) == Some(&'+') => {
+                    if let Some(decoded) = rest
+                        .get(3)
+                        .zip(rest.get(4..8).and_then(parse_hex4))
+                        .and_then(|(&page_ch, word)| decode_mif_escape(page_ch, word))
+                    {
+                        out.push_str(&decoded);
+                        let Some(next_i) = i.checked_add(8) else {
+                            break;
+                        };
+                        i = next_i;
+                        continue;
                     }
                 }
                 'S' => {
-                    if let Some(semi) = find_semicolon(&chars, i + 2) {
-                        let body: String = chars[i + 2..semi].iter().collect();
+                    if let Some((body, next_i)) = i.checked_add(2).and_then(|start| {
+                        let semi = find_semicolon(&chars, start)?;
+                        let body: String = chars.get(start..semi)?.iter().collect();
+                        Some((body, semi.checked_add(1)?))
+                    }) {
                         out.push_str(&clean_stacked_fraction(&body));
-                        i = semi + 1;
+                        i = next_i;
                         continue;
                     }
                 }
                 'f' | 'F' => {
-                    if let Some(semi) = find_semicolon(&chars, i + 2) {
+                    if let Some((spec, next_i)) = i.checked_add(2).and_then(|start| {
+                        let semi = find_semicolon(&chars, start)?;
+                        let spec: String = chars.get(start..semi)?.iter().collect();
+                        Some((spec, semi.checked_add(1)?))
+                    }) {
                         if font_family.is_none() {
-                            let spec: String = chars[i + 2..semi].iter().collect();
                             let name = spec.split('|').next().unwrap_or("").trim();
                             if !name.is_empty() {
                                 font_family = Some(name.to_owned());
                             }
                         }
-                        i = semi + 1;
+                        i = next_i;
                         continue;
                     }
                 }
                 'C' | 'c' | 'H' | 'W' | 'T' | 'Q' | 'A' | 'p' => {
-                    if let Some(semi) = find_semicolon(&chars, i + 2) {
-                        i = semi + 1;
+                    if let Some(next_i) = i
+                        .checked_add(2)
+                        .and_then(|start| find_semicolon(&chars, start))
+                        .and_then(|semi| semi.checked_add(1))
+                    {
+                        i = next_i;
                         continue;
                     }
                 }
@@ -949,11 +997,17 @@ pub(crate) fn clean_text(raw: &str, codepage: u16) -> CleanedText {
             }
         }
         if ch == '{' || ch == '}' {
-            i += 1;
+            let Some(next_i) = i.checked_add(1) else {
+                break;
+            };
+            i = next_i;
             continue;
         }
         out.push(ch);
-        i += 1;
+        let Some(next_i) = i.checked_add(1) else {
+            break;
+        };
+        i = next_i;
     }
 
     CleanedText {
@@ -962,13 +1016,37 @@ pub(crate) fn clean_text(raw: &str, codepage: u16) -> CleanedText {
     }
 }
 
-fn parse_hex4(slice: &[char]) -> Option<u16> {
-    if slice.len() < 4 {
+fn parse_dec3(slice: &[char]) -> Option<u8> {
+    let &[d0, d1, d2, ..] = slice else {
+        return None;
+    };
+    let a = d0.to_digit(10)?;
+    let b = d1.to_digit(10)?;
+    let c = d2.to_digit(10)?;
+    let val = a
+        .checked_mul(100)?
+        .checked_add(b.checked_mul(10)?)?
+        .checked_add(c)?;
+    u8::try_from(val).ok()
+}
+
+fn decode_surrogate_pair(u1: u16, u2: u16) -> Option<char> {
+    if !(0xD800..=0xDBFF).contains(&u1) || !(0xDC00..=0xDFFF).contains(&u2) {
         return None;
     }
+    let hi = u32::from(u1.checked_sub(0xD800_u16)?);
+    let lo = u32::from(u2.checked_sub(0xDC00_u16)?);
+    let cp = 0x1_0000_u32.checked_add(hi << 10)?.checked_add(lo)?;
+    char::from_u32(cp)
+}
+
+fn parse_hex4(slice: &[char]) -> Option<u16> {
+    let &[a, b, c, d, ..] = slice else {
+        return None;
+    };
     let mut val = 0_u16;
-    for &c in &slice[..4] {
-        val = (val << 4) | u16::try_from(c.to_digit(16)?).ok()?;
+    for ch in [a, b, c, d] {
+        val = (val << 4) | u16::try_from(ch.to_digit(16)?).ok()?;
     }
     Some(val)
 }

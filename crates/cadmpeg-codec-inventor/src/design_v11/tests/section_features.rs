@@ -10,7 +10,6 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::design::PmDcParameter;
 use crate::design_v11::Reads;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::node::{Node, NodeKind, Nodes};
@@ -95,8 +94,7 @@ pub(in crate::design_v11) type Projector = fn(
     &DecodeContext<'_>,
     &mut CadIr,
     &FeatureInventory,
-    &[PmDcParameter],
-    Reads<'_>,
+    &crate::design_v11::FinishIndex<'_>,
     &BTreeMap<String, ResolvedSelection>,
     &mut Vec<LossNote>,
 ) -> Result<(), CodecError>;
@@ -127,16 +125,14 @@ pub(in crate::design_v11) fn project_one_feature(
     inventory.features.push(source);
     inventory.properties.extend(properties);
     let selections = resolve(&inventory);
-    project(
-        &ctx,
-        &mut ir,
+    let index = crate::design_v11::FinishIndex::new(
         &inventory,
         &[],
-        reads,
-        &selections,
-        &mut losses,
-    )
-    .expect("partial projection");
+        reads.parameters,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
+    project(&ctx, &mut ir, &inventory, &index, &selections, &mut losses)
+        .expect("partial projection");
     let feature = ir
         .design
         .features

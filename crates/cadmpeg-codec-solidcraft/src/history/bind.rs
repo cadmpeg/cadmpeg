@@ -4,6 +4,8 @@
 //! parameter that the feature owns. A count parameter is an integer only when
 //! a count dimension binds it and no real dimension does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -277,6 +279,12 @@ pub(super) struct BodyNames {
 }
 
 impl BodyNames {
+    /// Reserves body names from implicit `BodyN` allocation without
+    /// registering a maker or blocking explicit `body_names`.
+    pub(super) fn reserve_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.counter.reserve_names(names);
+    }
+
     /// The selection of the bodies `names` lists, each as the result of the
     /// feature that makes it. It keeps the names as native text where one does
     /// not say one feature with one body.
@@ -287,7 +295,9 @@ impl BodyNames {
         });
         let named = targets.collect::<Option<_>>().and_then(make::named);
         named.or_else(|| {
-            self.unread.set(self.unread.get() + 1);
+            if let Some(next) = self.unread.get().checked_add(1) {
+                self.unread.set(next);
+            }
             make::unread(Value::from(names).to_string())
         })
     }

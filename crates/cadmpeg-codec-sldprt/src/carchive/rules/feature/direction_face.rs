@@ -1,4 +1,5 @@
 //! The face plane a direction specification's reference can write after itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::{Reader, Res};
 use super::super::frame::frame_end;
@@ -20,13 +21,23 @@ pub(super) fn face_plane_end(r: &Reader<'_>) -> Res<Option<usize>> {
     if !r.eq(r.p, &HANDLE_ONLY_LEAD) {
         return Ok(None);
     }
-    let Some(run) = r.find(&M12345, r.p + HANDLE_ONLY_LEAD.len(), r.p + FACE_RUN_REACH) else {
+    let Some(start) = r.p.checked_add(HANDLE_ONLY_LEAD.len()) else {
         return Ok(None);
     };
-    let Some(box_at) = handle_run_end(r, run).filter(|&end| r.ffs(end - 4, 4)) else {
+    let Some(limit) = r.p.checked_add(FACE_RUN_REACH) else {
         return Ok(None);
     };
-    let flag_at = box_at + BOX_TO_FLAG;
+    let Some(run) = r.find(&M12345, start, limit) else {
+        return Ok(None);
+    };
+    let Some(box_at) =
+        handle_run_end(r, run).filter(|&end| end.checked_sub(4).is_some_and(|at| r.ffs(at, 4)))
+    else {
+        return Ok(None);
+    };
+    let Some(flag_at) = box_at.checked_add(BOX_TO_FLAG) else {
+        return Ok(None);
+    };
     let Some(end) = frame_end(r, flag_at) else {
         return Ok(None);
     };

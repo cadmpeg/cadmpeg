@@ -2,6 +2,8 @@
 //! The construction of a reference plane from its parents
 //! (`docs/formats/solidedge.md` §8.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::PI;
 
 use cadmpeg_ir::design::construction::{
@@ -119,7 +121,7 @@ pub(super) fn inputs(
     } else {
         return Err(format!("the construction type {kind} is not read"));
     };
-    let apart = (vector(placed.origin) - built.origin).dot(built.normal);
+    let apart = sub_vec(vector(placed.origin), built.origin).dot(built.normal);
     if !apart.is_finite()
         || apart.abs() > EPS_PLACE_MM
         || !same(built.normal, Vector3::from(placed.normal))
@@ -250,7 +252,7 @@ impl Reader<'_, '_> {
                 ))),
                 ..input(Subject::Whole, Relation::Offset, parent.reference)
             }],
-            origin: parent.origin + parent.normal.scale(along),
+            origin: add_vec(parent.origin, parent.normal.scale(along)),
             normal: parent.normal,
         })
     }
@@ -310,7 +312,10 @@ impl Reader<'_, '_> {
         let axis = intersection(&first, &second)?;
         let origin = axis.origin;
         let line = axis.direction;
-        let normal = first.normal.scale(angle.cos()) + line.cross(first.normal).scale(angle.sin());
+        let normal = add_vec(
+            first.normal.scale(angle.cos()),
+            line.cross(first.normal).scale(angle.sin()),
+        );
         let stated = if first.opposed { angle + PI } else { angle };
         Ok(Built {
             inputs: vec![
@@ -334,7 +339,7 @@ impl Reader<'_, '_> {
         let (line, edge) = self.edge()?;
         let along = line.direction;
         if along.dot(parent.normal).abs() > EPS_DIRECTION
-            || (line.start - parent.origin).dot(parent.normal).abs() > EPS_PLACE_MM
+            || sub_vec(line.start, parent.origin).dot(parent.normal).abs() > EPS_PLACE_MM
         {
             return Err("the edge does not lie in the face".to_owned());
         }
@@ -343,8 +348,8 @@ impl Reader<'_, '_> {
             return Err(format!("the plane angle {angle} is not read"));
         }
         let side = self.double(slots::SIDE, "side")?;
-        let from = vector(placed.origin) - line.start;
-        let lift = (from - along.scale(from.dot(along))).dot(parent.normal);
+        let from = sub_vec(vector(placed.origin), line.start);
+        let lift = sub_vec(from, along.scale(from.dot(along))).dot(parent.normal);
         if !(side == ALONG_NORMAL && lift > EPS_PLACE_MM
             || side == AGAINST_NORMAL && lift < -EPS_PLACE_MM)
         {
@@ -382,7 +387,7 @@ impl Reader<'_, '_> {
                 },
             ],
             origin: line.start,
-            normal: parent.normal.scale(turn.cos()) + across.scale(turn.sin()),
+            normal: add_vec(parent.normal.scale(turn.cos()), across.scale(turn.sin())),
         })
     }
 
@@ -397,10 +402,11 @@ impl Reader<'_, '_> {
         let (first, first_pick) = self.vertex(slots::FIRST_PARENT, "first point")?;
         let (second, second_pick) = self.vertex(slots::SECOND_PARENT, "second point")?;
         let (third, third_pick) = self.vertex(slots::EDGE, "third point")?;
-        let x_axis = UnitVector3::normalized(second - first).ok_or("two points coincide")?;
-        let normal = UnitVector3::normalized((second - first).cross(third - first))
+        let ab = sub_vec(second, first);
+        let x_axis = UnitVector3::normalized(ab).ok_or("two points coincide")?;
+        let normal = UnitVector3::normalized(ab.cross(sub_vec(third, first)))
             .ok_or("the three points lie on one line")?;
-        if (vector(placed.origin) - first).norm() > EPS_PLACE_MM
+        if sub_vec(vector(placed.origin), first).norm() > EPS_PLACE_MM
             || !same(Vector3::from(x_axis), Vector3::from(placed.x_axis))
         {
             return Err("the points do not give the stored origin and x axis".to_owned());
@@ -454,7 +460,7 @@ impl Reader<'_, '_> {
         let stored = vector(placed.origin);
         let (ratio, origin, normal) = ends
             .into_iter()
-            .find(|(_, point, _)| (*point - stored).norm() <= EPS_PLACE_MM)
+            .find(|(_, point, _)| sub_vec(*point, stored).norm() <= EPS_PLACE_MM)
             .ok_or("the stored origin is not an end of the arc")?;
         let curve = picks(OrderedSelection::one(
             Anchor::Input,
@@ -520,8 +526,12 @@ impl Reader<'_, '_> {
             let (sin, cos) = angle.sin_cos();
             let u = center.u + radius.get() * cos;
             let v = center.v + radius.get() * sin;
-            let tangent = y.scale(cos) - x.scale(sin);
-            (ratio, origin + x.scale(u) + y.scale(v), tangent.scale(away))
+            let tangent = sub_vec(y.scale(cos), x.scale(sin));
+            (
+                ratio,
+                add_vec(add_vec(origin, x.scale(u)), y.scale(v)),
+                tangent.scale(away),
+            )
         };
         Ok((
             entity.id.clone(),
@@ -592,13 +602,15 @@ fn intersection(first: &Parent, second: &Parent) -> Result<Line, String> {
     if square.sqrt() <= EPS_DIRECTION {
         return Err("the two parents are parallel".to_owned());
     }
-    let origin = (second
-        .normal
-        .cross(cross)
-        .scale(first.origin.dot(first.normal))
-        + cross
+    let origin = add_vec(
+        second
+            .normal
+            .cross(cross)
+            .scale(first.origin.dot(first.normal)),
+        cross
             .cross(first.normal)
-            .scale(second.origin.dot(second.normal)))
+            .scale(second.origin.dot(second.normal)),
+    )
     .scale(1.0 / square);
     let direction = cross.scale(1.0 / square.sqrt());
     let axis = Construction::<kinds::Axis> {
@@ -641,8 +653,16 @@ fn face_parent(object: &Object<'_>, what: &str) -> Result<Parent, String> {
     })
 }
 
+fn add_vec(first: Vector3, second: Vector3) -> Vector3 {
+    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z)
+}
+
+fn sub_vec(first: Vector3, second: Vector3) -> Vector3 {
+    Vector3::new(first.x - second.x, first.y - second.y, first.z - second.z)
+}
+
 fn same(first: Vector3, second: Vector3) -> bool {
-    (first - second).norm() <= EPS_DIRECTION
+    sub_vec(first, second).norm() <= EPS_DIRECTION
 }
 
 fn vector(point: FinitePoint3) -> Vector3 {
@@ -651,7 +671,7 @@ fn vector(point: FinitePoint3) -> Vector3 {
 }
 
 fn half_turn(angle: f64) -> f64 {
-    let turn = angle.rem_euclid(2.0 * PI);
+    let turn = f64::rem_euclid(angle, 2.0 * PI);
     if turn > PI {
         turn - 2.0 * PI
     } else {

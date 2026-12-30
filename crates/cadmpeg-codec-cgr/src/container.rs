@@ -2,6 +2,8 @@
 //! `V5_CFV2` outer container parsing, standalone `.cgr` detection, logical
 //! stream reconstruction, `FINJPL` segment scanning, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -200,7 +202,7 @@ pub(crate) fn open(
     let dir_offset = View::u32_be_at(data, OUTER_DIR_OFFSET).unwrap_or(0);
     let dir_length = View::u32_be_at(data, OUTER_DIR_LENGTH).unwrap_or(0);
     let hdr_flags = data
-        .get(OUTER_HDR_FLAGS..OUTER_HDR_FLAGS + 8)
+        .get(OUTER_HDR_FLAGS..OUTER_HEADER_LEN)
         .and_then(|slice| <[u8; 8]>::try_from(slice).ok());
 
     if data.len() < OUTER_HEADER_LEN {
@@ -260,11 +262,12 @@ pub(crate) fn open(
     }
     let dir_end = index_from_u32(dir_offset).checked_add(index_from_u32(dir_length));
     if let Some(end) = dir_end {
-        if end < data.len() {
-            losses.push(CgrLossCode::ContainerNoncanonical.note(format!(
-                "outer file carries {} trailing byte(s) after the directory",
-                data.len() - end
-            )));
+        if let Some(trailing) = data.len().checked_sub(end) {
+            if trailing > 0 {
+                losses.push(CgrLossCode::ContainerNoncanonical.note(format!(
+                    "outer file carries {trailing} trailing byte(s) after the directory"
+                )));
+            }
         }
     }
     if has_noncanonical_extent_words(dir) {
@@ -360,9 +363,11 @@ pub(crate) fn parse_outer_directory(
     let dir_start = base.checked_add(dir_off)?;
     let dir_end = dir_start.checked_add(dir_len)?;
     if dir_end > data.len() {
+        let declared_end = u64_from_index(dir_off)
+            .checked_add(u64_from_index(dir_len))
+            .map_or_else(|| "overflow".to_owned(), |end| end.to_string());
         noncanonical.push(format!(
-            "declared directory range [{dir_off}, {}) exceeds container length {}",
-            dir_off.checked_add(dir_len).unwrap_or(dir_len),
+            "declared directory range [{dir_off}, {declared_end}) exceeds container length {}",
             header_slice.len()
         ));
         return None;
@@ -377,14 +382,18 @@ pub(crate) fn parse_outer_directory(
     let mut descriptors = Vec::new();
     let mut count_at = DESC_EXTENT_COUNT;
     while count_at < scan_len {
-        let desc_offset = count_at - DESC_EXTENT_COUNT;
+        let Some(desc_offset) = count_at.checked_sub(DESC_EXTENT_COUNT) else {
+            break;
+        };
         if let Some(extents) = parse_extents(dir_bytes, desc_offset, base, data.len()) {
             if descriptors.len() >= MAX_DESCRIPTORS {
                 capped = true;
                 break;
             }
-            let logical_len =
-                View::u32_be_at(dir_bytes, desc_offset + DESC_LOGICAL_LEN).unwrap_or(0);
+            let logical_len = desc_offset
+                .checked_add(DESC_LOGICAL_LEN)
+                .and_then(|off| View::u32_be_at(dir_bytes, off))
+                .unwrap_or(0);
             let name = descriptor_name(dir_bytes, desc_offset);
             descriptors.push(StreamDescriptor {
                 name,
@@ -392,7 +401,10 @@ pub(crate) fn parse_outer_directory(
                 extents,
             });
         }
-        count_at += 1;
+        let Some(next_count_at) = count_at.checked_add(1) else {
+            break;
+        };
+        count_at = next_count_at;
     }
 
     if descriptors.is_empty() {
@@ -420,7 +432,11 @@ fn parse_extents(
         desc_offset.checked_add(DESC_LOGICAL_LEN)?,
     )?);
     let stored = dir_bytes.len().checked_sub(count_at.checked_add(4)?)?;
-    if count == 0 || count > stored / EXTENT_LEN {
+    if count == 0
+        || count
+            .checked_mul(EXTENT_LEN)
+            .is_none_or(|needed| needed > stored)
+    {
         return None;
     }
     let mut placed = Vec::new();
@@ -429,11 +445,12 @@ fn parse_extents(
         let entry_off = count_at
             .checked_add(4)?
             .checked_add(EXTENT_LEN.checked_mul(index)?)?;
-        let phys_off = View::u32_be_at(dir_bytes, entry_off + EXTENT_PHYS_OFF)?;
-        let phys_len = View::u32_be_at(dir_bytes, entry_off + EXTENT_PHYS_LEN)?;
-        let log_len = View::u32_be_at(dir_bytes, entry_off + EXTENT_LOG_LEN)?;
-        let log_off = View::u32_be_at(dir_bytes, entry_off + EXTENT_LOG_OFF)?;
-        let trailing_word = View::u32_be_at(dir_bytes, entry_off + EXTENT_TRAILING_WORD)?;
+        let phys_off = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_PHYS_OFF)?)?;
+        let phys_len = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_PHYS_LEN)?)?;
+        let log_len = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_LOG_LEN)?)?;
+        let log_off = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_LOG_OFF)?)?;
+        let trailing_word =
+            View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_TRAILING_WORD)?)?;
 
         let phys_len_usize = index_from_u32(phys_len);
         let log_off_usize = index_from_u32(log_off);
@@ -473,23 +490,34 @@ fn descriptor_name(dir_bytes: &[u8], ds: usize) -> String {
     if let Some(tail_start) = ds.checked_sub(3) {
         if dir_bytes.get(tail_start..ds) == Some(&[0, 0, 0]) {
             let mut name_start = tail_start;
-            while name_start >= 2 {
-                let pair_start = name_start - 2;
-                if (0x20..0x7f).contains(&dir_bytes[pair_start]) && dir_bytes[pair_start + 1] == 0 {
+            while let Some(pair_start) = name_start.checked_sub(2) {
+                let Some(hi_idx) = pair_start.checked_add(1) else {
+                    break;
+                };
+                if dir_bytes
+                    .get(pair_start)
+                    .is_some_and(|b| (0x20..0x7f).contains(b))
+                    && dir_bytes.get(hi_idx) == Some(&0)
+                {
                     name_start = pair_start;
                 } else {
                     break;
                 }
             }
-            if name_start < tail_start
-                && View::u16_le_at(dir_bytes, name_start)
-                    .is_some_and(|cell| usize::from(cell) == tail_start - name_start)
-            {
-                name_start += 2;
+            if let Some(len) = tail_start.checked_sub(name_start) {
+                if len > 0
+                    && View::u16_le_at(dir_bytes, name_start)
+                        .is_some_and(|cell| usize::from(cell) == len)
+                {
+                    if let Some(after_len) = name_start.checked_add(2) {
+                        name_start = after_len;
+                    }
+                }
             }
-            let name_bytes = &dir_bytes[name_start..tail_start];
-            if name_bytes.len() >= 6 {
-                return decode_utf16le_ascii(name_bytes);
+            if let Some(name_bytes) = dir_bytes.get(name_start..tail_start) {
+                if name_bytes.len() >= 6 {
+                    return decode_utf16le_ascii(name_bytes);
+                }
             }
         }
     }
@@ -504,16 +532,23 @@ fn descriptor_name(dir_bytes: &[u8], ds: usize) -> String {
         return String::new();
     };
     let mut name_len = 0usize;
-    while name_len + 1 < header_name.len()
-        && (0x20..0x7f).contains(&header_name[name_len])
-        && header_name[name_len + 1] == 0
-    {
-        name_len += 2;
+    while let (Some(hi_idx), Some(next_len)) = (name_len.checked_add(1), name_len.checked_add(2)) {
+        if hi_idx < header_name.len()
+            && (0x20..0x7f).contains(&header_name[name_len])
+            && header_name[hi_idx] == 0
+        {
+            name_len = next_len;
+        } else {
+            break;
+        }
     }
+    let Some(after_nul) = name_len.checked_add(2) else {
+        return String::new();
+    };
     if name_len < 6
-        || header_name.get(name_len..name_len + 2) != Some(&[0, 0])
+        || header_name.get(name_len..after_nul) != Some(&[0, 0])
         || header_name
-            .get(name_len + 2..)
+            .get(after_nul..)
             .is_none_or(|rest| rest.iter().any(|byte| *byte != 0))
     {
         return String::new();
@@ -629,7 +664,10 @@ fn scan_finjpl_segments(
 ) -> Vec<FinjplSegment> {
     let mut positions = Vec::new();
     let mut search = range.start;
-    while search + FINJPL_MARKER.len() <= range.end {
+    while let Some(probe_end) = search.checked_add(FINJPL_MARKER.len()) {
+        if probe_end > range.end {
+            break;
+        }
         if !work.charge() {
             losses.push(
                 CgrLossCode::BodyScanCapped
@@ -648,14 +686,24 @@ fn scan_finjpl_segments(
             );
             break;
         }
-        search = pos + FINJPL_MARKER.len();
+        let Some(next_search) = pos.checked_add(FINJPL_MARKER.len()) else {
+            break;
+        };
+        search = next_search;
     }
     let mut segments = Vec::with_capacity(positions.len());
     for (idx, &pos) in positions.iter().enumerate() {
-        let Some(type_word) = View::u32_be_at(data, pos + FINJPL_MARKER.len()) else {
+        let Some(type_word) = pos
+            .checked_add(FINJPL_MARKER.len())
+            .and_then(|off| View::u32_be_at(data, off))
+        else {
             continue;
         };
-        let end = positions.get(idx + 1).copied().unwrap_or(range.end);
+        let end = idx
+            .checked_add(1)
+            .and_then(|next| positions.get(next))
+            .copied()
+            .unwrap_or(range.end);
         let name = finjpl_primary_name(data, pos, end);
         segments.push(FinjplSegment {
             range: pos..end,
@@ -667,10 +715,10 @@ fn scan_finjpl_segments(
 }
 
 fn finjpl_primary_name(data: &[u8], pos: usize, end: usize) -> Option<String> {
-    let length = index_from_u32(View::u32_be_at(data, pos + 12)?);
+    let length = index_from_u32(View::u32_be_at(data, pos.checked_add(12)?)?);
     let start = pos.checked_add(17)?;
     let name_end = start.checked_add(length)?;
-    if data.get(pos + 16) != Some(&0) || name_end > end {
+    if data.get(pos.checked_add(16)?) != Some(&0) || name_end > end {
         return None;
     }
     let bytes = data.get(start..name_end)?;
@@ -699,7 +747,10 @@ fn extract_storage_properties(
             continue;
         };
         let mut cursor = 0usize;
-        while cursor + STORAGE.len() <= bytes.len() {
+        while let Some(probe_end) = cursor.checked_add(STORAGE.len()) {
+            if probe_end > bytes.len() {
+                break;
+            }
             if !work.charge() || scanned >= MAX_STORAGE_PROPERTIES {
                 losses.push(CgrLossCode::BodyScanCapped.note(
                     "CATStorageProperty scan inside ProjectFlags segments reached its bound",
@@ -709,7 +760,13 @@ fn extract_storage_properties(
             let Some(pos) = find_from(bytes, STORAGE, cursor) else {
                 break;
             };
-            scanned += 1;
+            let Some(next_scanned) = scanned.checked_add(1) else {
+                losses.push(CgrLossCode::BodyScanCapped.note(
+                    "CATStorageProperty scan inside ProjectFlags segments reached its bound",
+                ));
+                return props;
+            };
+            scanned = next_scanned;
             if let Some(item) = parse_storage_property(bytes, pos) {
                 match item {
                     ParsedStorageProp::Identity(raw) => {
@@ -724,7 +781,10 @@ fn extract_storage_properties(
                     }
                 }
             }
-            cursor = pos + STORAGE.len();
+            let Some(next_cursor) = pos.checked_add(STORAGE.len()) else {
+                break;
+            };
+            cursor = next_cursor;
         }
     }
     if let [name] = identities.as_slice() {
@@ -743,24 +803,30 @@ enum ParsedStorageProp {
 fn parse_storage_property(data: &[u8], start: usize) -> Option<ParsedStorageProp> {
     let mut at = start;
     (length_prefixed_ascii(data, &mut at)? == "CATStorageProperty").then_some(())?;
-    (data.get(at..at + 6) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
-    (data.get(at..at + 9) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
-    at += 9;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
+    at = next;
+    let next = at.checked_add(9)?;
+    (data.get(at..next) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
+    at = next;
     (length_prefixed_ascii(data, &mut at)? == "CATUnicodeString").then_some(())?;
-    (data.get(at..at + 6) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
+    at = next;
     (length_prefixed_ascii(data, &mut at)? == "CATIA").then_some(())?;
     (data.get(at) == Some(&0x9f)).then_some(())?;
-    at += 1;
-    (data.get(at..at + 6) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
+    at = at.checked_add(1)?;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
+    at = next;
     let target = length_prefixed_ascii(data, &mut at)?;
     (data.get(at) == Some(&0x9f)).then_some(())?;
-    let tail = at + 1;
-    if data.get(tail..tail + 2) == Some(&[0x3b, 0x10])
+    let tail = at.checked_add(1)?;
+    let tail_tag_end = tail.checked_add(2)?;
+    let tail_zero_end = tail.checked_add(18)?;
+    if data.get(tail..tail_tag_end) == Some(&[0x3b, 0x10])
         && data
-            .get(tail + 2..tail + 18)
+            .get(tail_tag_end..tail_zero_end)
             .is_some_and(|b| b.iter().all(|v| *v == 0))
     {
         if target.is_empty() || is_catia_document_name(target) {
@@ -791,7 +857,9 @@ fn is_null_pointer(data: &[u8], at: usize) -> bool {
     if data.get(at) != Some(&0x00) {
         return false;
     }
-    let mut cursor = at + 1;
+    let Some(mut cursor) = at.checked_add(1) else {
+        return false;
+    };
     length_prefixed_ascii(data, &mut cursor) == Some("__NULL_POINTER")
 }
 
@@ -799,7 +867,11 @@ fn is_catia_document_name(value: &str) -> bool {
     [".catpart", ".catproduct", ".catshape", ".cgr"]
         .iter()
         .any(|ext| {
-            value.len() >= ext.len() && value[value.len() - ext.len()..].eq_ignore_ascii_case(ext)
+            value
+                .len()
+                .checked_sub(ext.len())
+                .and_then(|start| value.get(start..))
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
         })
 }
 
@@ -856,4 +928,17 @@ fn extract_preview(
     };
     let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
     Ok(metadata::parse_preview(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_catia_document_name;
+
+    #[test]
+    fn catia_document_name_handles_non_ascii_suffix_boundaries() {
+        assert!(!is_catia_document_name("ééa"));
+        assert!(!is_catia_document_name(""));
+        assert!(is_catia_document_name("part.CGR"));
+        assert!(is_catia_document_name("é.catpart"));
+    }
 }

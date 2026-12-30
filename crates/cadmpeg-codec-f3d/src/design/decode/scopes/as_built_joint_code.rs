@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk of a joint record, and the kind code and the ordinal in it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -75,7 +76,11 @@ pub(super) fn after_properties<'a>(
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
     let start = *records.offsets(index).first()?;
-    let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
+    let record = bytes.get(
+        ..records
+            .next_offset(start.checked_add(1)?)
+            .unwrap_or(bytes.len()),
+    )?;
     let mut view = View::over_retained(record);
     view.seek(start)?;
     view.skip(crate::layout::indexed_design_record_header::LEN)?;

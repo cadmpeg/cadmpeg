@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded input acquisition under the caller's session budget.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::io::Read;
 
@@ -30,7 +31,7 @@ impl DecodeContext<'_> {
     ) -> Result<(), CodecError> {
         let mut chunk = [0_u8; INPUT_CHUNK];
         while bytes.len() < length {
-            let count = (length - bytes.len()).min(chunk.len());
+            let count = length.abs_diff(bytes.len()).min(chunk.len());
             let read = reader.read(&mut chunk[..count]).map_err(CodecError::Io)?;
             if read == 0 {
                 break;

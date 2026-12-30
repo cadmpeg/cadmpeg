@@ -1677,6 +1677,7 @@ pub(crate) fn project<'a>(
     crate::spatial_sketch::project(ctx, cluster, types, &listed, ir, losses)?;
     crate::reference_planes::project(cluster, types, &listed, ir, losses);
     crate::coord_system::project(cluster, types, &listed, ir, losses);
+    crate::combine::project(cluster, types, &listed, ir, losses);
     crate::scale::project(cluster, types, &listed, &stored.keys, ir, losses);
     let mut producer_links = crate::patterns::project(cluster, types, &listed, ir, losses);
     if targets_at_end && crate::face_names::sole_stored_body_owner(ir).is_some() {

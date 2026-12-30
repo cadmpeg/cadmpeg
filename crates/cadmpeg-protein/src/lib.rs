@@ -7,6 +7,7 @@
 //! rejections, [`SchemaCatalog::load`] to parse the schemas alone, [`framing`]
 //! for paged logical-record assembly, [`property`] for typed property carriers,
 //! and [`appearance`] for neutral material and texture projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -303,7 +304,9 @@ fn resolve_inheritance(
             .ok_or_else(|| inherited_properties_exceeded(current))?;
         let mut properties = inherited.cloned().unwrap_or_default();
         properties.extend(schema.properties.clone());
-        *inherited_entries += properties.len();
+        *inherited_entries = inherited_entries
+            .checked_add(properties.len())
+            .ok_or_else(|| inherited_properties_exceeded(current))?;
         resolved.insert(current.to_owned(), properties);
         drop(depth_guards.pop());
     }

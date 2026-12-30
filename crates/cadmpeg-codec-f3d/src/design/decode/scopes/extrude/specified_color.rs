@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property block that states a display colour in the prologue of an
 //! Extrude scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::extrude_operation_at;
 use cadmpeg_core::decode::View;
@@ -48,7 +49,8 @@ pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
     if !states_color(bytes) {
         return None;
     }
-    let channel = |index: usize| View::f32_le_at(bytes, block::COLOR + 4 * index);
+    let channel =
+        |index: usize| View::f32_le_at(bytes, block::COLOR.checked_add(index.checked_mul(4)?)?);
     Some([channel(0)?, channel(1)?, channel(2)?, channel(3)?])
 }
 
@@ -64,8 +66,11 @@ fn states_color(bytes: &[u8]) -> bool {
         && bytes.get(block::NAME..block::TYPE_LENGTH) == Some(&block::NAME_VALUE)
         && word(block::TYPE_LENGTH, block::TYPE_LENGTH_VALUE)
         && bytes.get(block::TYPE_GUID..block::COLOR) == Some(&block::TYPE_GUID_VALUE)
-        && (0..4).all(|channel| {
-            View::f32_le_at(bytes, block::COLOR + 4 * channel)
+        && (0_usize..4).all(|channel| {
+            channel
+                .checked_mul(4)
+                .and_then(|offset| block::COLOR.checked_add(offset))
+                .and_then(|at| View::f32_le_at(bytes, at))
                 .is_some_and(|value| (0.0..=1.0).contains(&value))
         })
         && bytes.get(block::ASSET_MANAGER) == Some(&block::ASSET_MANAGER_VALUE)

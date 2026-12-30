@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmApp` document-default and rendering-style records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -19,19 +21,19 @@ use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 use crate::unresolved::count_unresolved;
 
-const DEFAULT_STYLE_TYPE: [u8; 16] = [
+pub(crate) const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
 ];
-const RENDERING_STYLE_TYPE: [u8; 16] = [
+pub(crate) const RENDERING_STYLE_TYPE: [u8; 16] = [
     0x6f, 0xd8, 0x59, 0x67, 0xd2, 0x11, 0x38, 0x78, 0x60, 0x00, 0x94, 0xb7, 0x0b, 0x02, 0xec, 0xb0,
 ];
-const GRAPHICS_FACE_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_FACE_TYPE: [u8; 16] = [
     0xa3, 0xe9, 0x94, 0x51, 0xd2, 0x11, 0x9b, 0x28, 0x60, 0x00, 0x6a, 0xb7, 0x2c, 0x39, 0xcd, 0xb0,
 ];
-const GRAPHICS_STYLE_COLLECTION_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_STYLE_COLLECTION_TYPE: [u8; 16] = [
     0x07, 0x86, 0xeb, 0x48, 0xd2, 0x11, 0x0c, 0x07, 0x60, 0x00, 0xf9, 0x9a, 0xc5, 0x36, 0x1a, 0xb0,
 ];
-const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
     0x0f, 0x56, 0x48, 0xaf, 0xd4, 0x11, 0xc7, 0x8d, 0x10, 0x00, 0xd5, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
 ];
 const GRAPHICS_OVERLAY_WRAPPER_TYPE: [u8; 16] = [
@@ -516,7 +518,12 @@ fn project_face_bindings(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-color"),
                 style.identity.key()?,
             );
-            projection.face_color_appearances += 1;
+            projection.face_color_appearances = projection
+                .face_color_appearances
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor face color appearance count overflows")
+                })?;
             projection.appearances.push(Appearance::of_color(
                 id.clone(),
                 "InventorPrimaryColorStyle",
@@ -526,7 +533,12 @@ fn project_face_bindings(
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
-        projection.additional_style_bindings += usize::from(additional_styles);
+        projection.additional_style_bindings = projection
+            .additional_style_bindings
+            .checked_add(usize::from(additional_styles))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor additional style binding count overflows")
+            })?;
         projection.bindings.push(AppearanceBinding {
             native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
             ..AppearanceBinding::new(
@@ -974,8 +986,11 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
     let edge_references =
         cursor.paired_reference_list(2, "graphics-face edge list", Cursor::u32_array)?;
     let visibility_state = cursor.u8("graphics-face visibility state")?;
+    let visibility_padding_len = legacy_block_len(version)
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("Inventor graphics-face padding length overflows"))?;
     cursor.skip(
-        legacy_block_len(version) * 2,
+        visibility_padding_len,
         "graphics-face legacy visibility padding",
     )?;
     let mut bounds = [FiniteReal::ZERO; 6];

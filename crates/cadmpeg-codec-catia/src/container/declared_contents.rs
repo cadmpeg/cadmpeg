@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve declaration metadata to its explicitly named content stream.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{Descriptor, InnerDir};
 use crate::layout::{container_property_header as header, container_property_record as record};
@@ -60,16 +61,22 @@ impl DirectoryNames {
         let Some(width) = name.len().checked_mul(2).and_then(|n| n.checked_add(2)) else {
             return false;
         };
-        let Some(start) = end.checked_sub(width + 3) else {
+        let Some(start) = width.checked_add(3).and_then(|span| end.checked_sub(span)) else {
             return false;
         };
         let Some(length) = View::u16_le_at(data, start) else {
             return false;
         };
-        if usize::from(length) != width || data.get(end - 3..end) != Some(&[0, 0, 0]) {
+        let Some(trailer_start) = end.checked_sub(3) else {
+            return false;
+        };
+        if usize::from(length) != width || data.get(trailer_start..end) != Some(&[0, 0, 0]) {
             return false;
         }
-        if !(data.get(start + 2..end - 3).is_some_and(|bytes| {
+        let Some(text_start) = start.checked_add(2) else {
+            return false;
+        };
+        if !(data.get(text_start..trailer_start).is_some_and(|bytes| {
             bytes
                 .chunks_exact(2)
                 .zip(name.bytes())
@@ -96,9 +103,9 @@ fn text_records(data: &[u8]) -> Option<Vec<&[u8]>> {
     let mut at = header::LEN;
     let mut texts = Vec::with_capacity(count);
     for _ in 0..count {
-        let size = index_from_u32(View::u32_be_at(data, at + record::SIZE)?);
-        let kind = View::u16_be_at(data, at + record::VALUE_TYPE)?;
-        let width = index_from_u32(View::u32_be_at(data, at + record::VALUE_BYTES)?);
+        let size = index_from_u32(View::u32_be_at(data, at.checked_add(record::SIZE)?)?);
+        let kind = View::u16_be_at(data, at.checked_add(record::VALUE_TYPE)?)?;
+        let width = index_from_u32(View::u32_be_at(data, at.checked_add(record::VALUE_BYTES)?)?);
         if size != record::LEN.checked_add(width)?
             || kind != 2
             || width < 2
@@ -107,8 +114,8 @@ fn text_records(data: &[u8]) -> Option<Vec<&[u8]>> {
             return None;
         }
         let end = at.checked_add(size)?;
-        let value = data.get(at + record::LEN..end)?;
-        let (text, nul) = value.split_at(width - 2);
+        let value = data.get(at.checked_add(record::LEN)?..end)?;
+        let (text, nul) = value.split_at(width.checked_sub(2)?);
         if nul != [0, 0] {
             return None;
         }
@@ -137,17 +144,17 @@ fn printable_name(text: &[u8]) -> Option<String> {
 
 fn content_name(data: &[u8], uuid_name: &str) -> Option<String> {
     let own = format!("{CONTENT_PREFIX}{uuid_name}");
-    let (mut storages, mut sets, mut contents) = (0, 0, 0);
+    let (mut storages, mut sets, mut contents) = (0_usize, 0_usize, 0_usize);
     for text in text_records(data)? {
         if is_property(text, "CATStorageProperty") {
-            storages += 1;
+            storages = storages.checked_add(1)?;
         } else if is_property(text, "CATPropertySets") {
-            sets += 1;
+            sets = sets.checked_add(1)?;
         } else {
             let name = printable_name(text)?;
             name.strip_prefix(CONTENT_PREFIX)
                 .filter(|identifier| !identifier.is_empty())?;
-            contents += usize::from(name == own);
+            contents = contents.checked_add(usize::from(name == own))?;
         }
     }
     (storages == 1 && sets <= 1 && contents == 1).then_some(own)

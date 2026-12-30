@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `CATPropertySets` summary metadata and `CATPreview` JPEG thumbnail parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
@@ -212,9 +214,10 @@ impl<'a> Reader<'a> {
                 let raw_count = self.read_u32()?;
                 let remaining = self.data.len().checked_sub(self.at)?;
                 let count = bounded_len(u64::from(raw_count), MIN_LIST_ITEM_BYTES, remaining)?;
+                let next_depth = depth.checked_add(1)?;
                 for _ in 0..count {
                     let elem_type = self.read_u32()?;
-                    self.read_value(elem_type, depth + 1)?;
+                    self.read_value(elem_type, next_depth)?;
                 }
                 Some(PropertyValue::Skipped)
             }
@@ -376,20 +379,23 @@ pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
     let mut at = 2usize;
     let mut frame: Option<(u16, u16, u8)> = None;
     let mut in_entropy = false;
-    while at + 1 < body.len() {
+    while let Some(next_at) = at.checked_add(1) {
+        if next_at >= body.len() {
+            break;
+        }
         if body[at] != 0xff {
             if in_entropy {
-                at += 1;
+                at = next_at;
                 continue;
             }
             return None;
         }
-        at += 1;
+        at = next_at;
         while body.get(at) == Some(&0xff) {
-            at += 1;
+            at = at.checked_add(1)?;
         }
         let marker = *body.get(at)?;
-        at += 1;
+        at = at.checked_add(1)?;
         if in_entropy && marker == 0x00 {
             continue;
         }

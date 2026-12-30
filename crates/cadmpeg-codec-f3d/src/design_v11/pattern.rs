@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
@@ -365,8 +367,8 @@ fn instance(
         let symmetric = symmetric(stored, axis)?;
         Some(match (symmetric, position % 2) {
             (false, _) => position,
-            (true, 0) => -(position / 2),
-            (true, _) => position / 2 + 1,
+            (true, 0) => (position / 2).checked_neg()?,
+            (true, _) => (position / 2).checked_add(1_i32)?,
         })
     });
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
@@ -458,7 +460,7 @@ fn run(
         Length::new(extent)?,
         extent,
         Quantity::LENGTH,
-        stored.owner_record_indices[axis + 2],
+        stored.owner_record_indices[axis.checked_add(2)?],
     );
     let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {

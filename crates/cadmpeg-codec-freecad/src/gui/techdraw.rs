@@ -5,7 +5,7 @@ use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
-use super::property_value::{gui_list_count, sole_gui_list, validate_gui_records};
+use super::property_value::{gui_list_count, validate_gui_records};
 use crate::drawing_formats::{field, fields, Field, Form, Place};
 use crate::native::parse_bool;
 
@@ -52,7 +52,11 @@ pub(super) fn validate_gui_techdraw_list(
 ) -> Result<(), CodecError> {
     let list_tag = format!("{record_tag}List");
     let record_type = format!("TechDraw::{record_tag}");
-    let root = sole_gui_list(property, property_name, &list_tag)?;
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        &list_tag,
+        format_args!("GUI property {property_name}"),
+    )?;
     validate_gui_records(root, property_name, &list_tag, "record type", |record| {
         !record.has_tag_name(record_tag) || record.attribute("type") != Some(record_type.as_str())
     })?;

@@ -2,6 +2,8 @@
 //! Bounds-checked bit-stream parsers for `looks`-owned `AutoCAD` `.dwg`
 //! records (R13 through R2018+).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::bits::{BitError, BitReader, DwgColor};
@@ -238,37 +240,63 @@ fn decode_ltype_strings(
                 break;
             };
             let mut end = 0_usize;
-            while let Some([lo, hi]) = tail
-                .get(end..end + 2)
-                .and_then(|s| <[u8; 2]>::try_from(s).ok())
-            {
-                if lo == 0 && hi == 0 {
+            let mut units = 0_usize;
+            let mut saw_nul = false;
+            for chunk in tail.chunks_exact(2) {
+                if chunk[0] == 0 && chunk[1] == 0 {
+                    saw_nul = true;
                     break;
                 }
-                end += 2;
+                let (Some(next_end), Some(next_units)) = (end.checked_add(2), units.checked_add(1))
+                else {
+                    return;
+                };
+                end = next_end;
+                units = next_units;
             }
             if end > 0 {
-                if let Ok(text) =
-                    cadmpeg_core::decode::utf16le_lossy_text(&tail[..end], end / 2, true)
-                {
+                if let Some(bytes) = tail.get(..end) {
+                    if let Ok(text) = cadmpeg_core::decode::utf16le_lossy_text(bytes, units, true) {
+                        if let Some(slot) = out.get_mut(idx) {
+                            *slot = Some(text);
+                        }
+                    }
+                }
+            }
+            if !saw_nul {
+                break;
+            }
+            let Some(next_cursor) = end
+                .checked_add(2)
+                .and_then(|advance| cursor.checked_add(advance))
+            else {
+                break;
+            };
+            cursor = next_cursor;
+        } else {
+            let Some(tail) = area.get(cursor..) else {
+                break;
+            };
+            let nul_pos = tail.iter().position(|&b| b == 0);
+            let end = nul_pos.unwrap_or(tail.len());
+            if end > 0 {
+                if let Some(bytes) = tail.get(..end) {
+                    let text = crate::bits::decode_codepage_bytes(bytes, codepage);
                     if let Some(slot) = out.get_mut(idx) {
                         *slot = Some(text);
                     }
                 }
             }
-            cursor = cursor.checked_add(end + 2).unwrap_or(area.len());
-        } else {
-            let Some(tail) = area.get(cursor..) else {
+            if nul_pos.is_none() {
+                break;
+            }
+            let Some(next_cursor) = end
+                .checked_add(1)
+                .and_then(|advance| cursor.checked_add(advance))
+            else {
                 break;
             };
-            let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-            if end > 0 {
-                let text = crate::bits::decode_codepage_bytes(&tail[..end], codepage);
-                if let Some(slot) = out.get_mut(idx) {
-                    *slot = Some(text);
-                }
-            }
-            cursor = cursor.checked_add(end + 1).unwrap_or(area.len());
+            cursor = next_cursor;
         }
     }
 }
@@ -563,14 +591,12 @@ pub(crate) fn parse_ole2frame(rec: &mut RecordStreams<'_>) -> Result<ObjectPaylo
         let p_ll = read_f64x3_le(&raw[74..98]);
         // endian-exception: reconstructed-scalar
         let cfb_len = u32::from_le_bytes([raw[124], raw[125], raw[126], raw[127]]);
-        let cfb_end = OLE2_HEADER_BYTES
-            .checked_add(cadmpeg_core::decode::index_from_u32(cfb_len))
-            .unwrap_or(raw.len())
-            .min(raw.len());
-        let body = if cfb_end > OLE2_HEADER_BYTES {
-            raw[OLE2_HEADER_BYTES..cfb_end].to_vec()
+        let tail = raw.get(OLE2_HEADER_BYTES..).unwrap_or_default();
+        let cfb_len_usize = cadmpeg_core::decode::index_from_u32(cfb_len);
+        let body = if cfb_len_usize > 0 {
+            tail.get(..cfb_len_usize).unwrap_or(tail).to_vec()
         } else {
-            raw[OLE2_HEADER_BYTES..].to_vec()
+            tail.to_vec()
         };
         (Some([p_ul, p_ur, p_lr, p_ll]), body)
     } else {
@@ -590,13 +616,10 @@ pub(crate) fn parse_ole2frame(rec: &mut RecordStreams<'_>) -> Result<ObjectPaylo
 
 fn read_f64x3_le(bytes: &[u8]) -> [f64; 3] {
     let mut out = [0.0; 3];
-    for (i, slot) in out.iter_mut().enumerate() {
-        let start = i * 8;
-        if let Some(chunk) = bytes.get(start..start + 8) {
-            if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
-                // endian-exception: reconstructed-scalar
-                *slot = f64::from_le_bytes(arr);
-            }
+    for (chunk, slot) in bytes.chunks_exact(8).zip(out.iter_mut()) {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            // endian-exception: reconstructed-scalar
+            *slot = f64::from_le_bytes(arr);
         }
     }
     out
@@ -848,7 +871,9 @@ fn parse_material_map(rec: &mut RecordStreams<'_>, depth: usize) -> Result<Mater
                         }
                         for _ in 0..count {
                             let _name = rec.read_string()?;
-                            let _sub = parse_material_map(rec, depth + 1)?;
+                            let next_depth =
+                                depth.checked_add(1).ok_or(BitError::LengthOverflow)?;
+                            let _sub = parse_material_map(rec, next_depth)?;
                         }
                         let _flag = rec.data.read_b()?;
                     }
@@ -1752,7 +1777,7 @@ mod tests {
         RecordStreams {
             data: BitReader::window(leaked_data, 0, data_bits, version, 30).expect("data reader"),
             strings,
-            handles: BitReader::new(leaked_hdl, version, 30),
+            handles: BitReader::new(leaked_hdl, version, 30).expect("handle reader"),
             raw_bytes: leaked_data,
             version,
             codepage: 30,
@@ -1970,5 +1995,55 @@ mod tests {
         ));
         assert_eq!(rec.data.remaining(), 0);
         assert_eq!(rec.strings.expect("sr").remaining(), 0);
+    }
+
+    #[test]
+    fn decode_ltype_strings_stops_cleanly_on_unterminated_and_empty_entries() {
+        let dashes = [
+            LtypeDash {
+                length: 1.0,
+                complex_shapecode: 0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                scale: 1.0,
+                rotation: 0.0,
+                shape_flag: 2,
+                style_handle: None,
+                text: None,
+            },
+            LtypeDash {
+                length: 1.0,
+                complex_shapecode: 0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                scale: 1.0,
+                rotation: 0.0,
+                shape_flag: 2,
+                style_handle: None,
+                text: None,
+            },
+            LtypeDash {
+                length: 1.0,
+                complex_shapecode: 0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                scale: 1.0,
+                rotation: 0.0,
+                shape_flag: 2,
+                style_handle: None,
+                text: None,
+            },
+        ];
+
+        // Single-byte: empty string, then unterminated "AB", third stays None.
+        let mut out_sb = vec![None; 3];
+        decode_ltype_strings(b"\0AB", false, 30, &dashes, &mut out_sb);
+        assert_eq!(out_sb, vec![None, Some("AB".to_owned()), None]);
+
+        // UTF-16LE: empty NUL, then unterminated "X" with trailing odd byte.
+        let mut out_u16 = vec![None; 3];
+        let area = [0x00, 0x00, b'X', 0x00, 0xFF];
+        decode_ltype_strings(&area, true, 30, &dashes, &mut out_u16);
+        assert_eq!(out_u16, vec![None, Some("X".to_owned()), None]);
     }
 }

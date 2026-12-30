@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed records from the bounded fast-load assembly structure stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
@@ -195,29 +197,37 @@ enum OccurrenceMarker {
 /// One-based slot in a count-minus-one roster table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
-struct RosterIndex(u8);
+struct RosterIndex {
+    wire: u8,
+    ordinal: usize,
+}
 
 impl TryFrom<u8> for RosterIndex {
     type Error = &'static str;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        if (1..=254).contains(&value) {
-            Ok(Self(value))
-        } else {
-            Err("prototype_index/uuid_index: expected 1 through 254")
+        if !(1..=254).contains(&value) {
+            return Err("prototype_index/uuid_index: expected 1 through 254");
         }
+        let ordinal = usize::from(value)
+            .checked_sub(1)
+            .ok_or("prototype_index/uuid_index: expected 1 through 254")?;
+        Ok(Self {
+            wire: value,
+            ordinal,
+        })
     }
 }
 
 impl From<RosterIndex> for u8 {
     fn from(value: RosterIndex) -> Self {
-        value.0
+        value.wire
     }
 }
 
 impl RosterIndex {
     fn ordinal(self) -> usize {
-        usize::from(self.0 - 1)
+        self.ordinal
     }
 }
 
@@ -698,22 +708,33 @@ fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
 
 fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     (0..bytes.len()).filter(move |&at| {
-        let Some(&[1, encoded]) = at.checked_add(2).and_then(|end| bytes.get(at..end)) else {
+        let Some(state_start) = at.checked_add(2) else {
+            return false;
+        };
+        let Some(&[1, encoded]) = bytes.get(at..state_start) else {
             return false;
         };
         let Some(state_count) = decoded_count(encoded).filter(|count| *count >= 2) else {
             return false;
         };
-        let state_end = at + 2 + state_count;
+        let Some(state_end) = state_start.checked_add(state_count) else {
+            return false;
+        };
+        let Some(count_at) = state_end.checked_add(1) else {
+            return false;
+        };
+        let Some(marker_at) = state_end.checked_add(2) else {
+            return false;
+        };
         bytes
-            .get(at + 2..state_end)
+            .get(state_start..state_end)
             .is_some_and(|state| state.iter().all(|byte| *byte <= 1))
             && bytes.get(state_end) == Some(&1)
             && bytes
-                .get(state_end + 1)
+                .get(count_at)
                 .is_some_and(|count| decoded_count(*count).is_some())
             && bytes
-                .get(state_end + 2)
+                .get(marker_at)
                 .is_some_and(|marker| OccurrenceMarker::try_from(*marker).is_ok())
     })
 }
@@ -732,20 +753,29 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
             return None;
         }
         let string_end = end;
-        let text_end = string_end - 1;
+        let text_end = string_end.checked_sub(1)?;
         end = (0..string_end.checked_sub(2)?)
             .rev()
             .take(usize::from(u8::MAX))
             .find(|&tag| {
+                let Some(len_at) = tag.checked_add(1) else {
+                    return false;
+                };
+                let Some(text_start) = tag.checked_add(2) else {
+                    return false;
+                };
+                let Some(expected_len) = text_end.checked_sub(tag) else {
+                    return false;
+                };
                 bytes.get(tag) == Some(&4)
                     && bytes
-                        .get(tag + 1)
-                        .is_some_and(|length| usize::from(*length) == string_end - tag - 1)
+                        .get(len_at)
+                        .is_some_and(|length| usize::from(*length) == expected_len)
                     && bytes
-                        .get(tag + 2..text_end)
+                        .get(text_start..text_end)
                         .is_some_and(|text| text.iter().all(|byte| *byte >= 0x20))
             })?;
-        count += 1;
+        count = count.checked_add(1)?;
     }
 }
 

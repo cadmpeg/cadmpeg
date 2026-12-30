@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -455,9 +457,10 @@ fn relocate(offset: u64, edits: &[Replacement]) -> Option<u64> {
         if original < field.range.end {
             return None;
         }
-        adjusted = adjusted.checked_add_signed(
-            isize::try_from(field.bytes.len()).ok()? - isize::try_from(field.range.len()).ok()?,
-        )?;
+        let delta = isize::try_from(field.bytes.len())
+            .ok()?
+            .checked_sub(isize::try_from(field.range.len()).ok()?)?;
+        adjusted = adjusted.checked_add_signed(delta)?;
     }
     u64::try_from(adjusted).ok()
 }

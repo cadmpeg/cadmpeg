@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SOLIDWORKS native feature-history records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![deny(clippy::disallowed_methods)]
 
 use serde::{ser::SerializeMap, Deserialize, Serialize};
@@ -126,10 +127,20 @@ fn set_arena_of_large_records<T: Serialize + Sync>(
     let (schedule, chunk) = if records.len() >= SERIALIZE_CHUNK {
         (Schedule::default(), SERIALIZE_CHUNK)
     } else {
-        let workers = parallelism().min(4);
+        let workers = parallelism().clamp(1, 4);
         let schedule = Schedule::at_once(workers)
             .when(estimated_bytes.is_none_or(|bytes| bytes >= NATIVE_PAR_BYTES));
-        (schedule, records.len().div_ceil(workers).max(1))
+        let chunk = if records.is_empty() {
+            1
+        } else {
+            records
+                .len()
+                .checked_sub(1)
+                .and_then(|n| n.checked_div(workers))
+                .and_then(|q| q.checked_add(1))
+                .unwrap_or(1)
+        };
+        (schedule, chunk)
     };
     namespace.set_arena_forked(ctx, schedule, name, records, chunk)
 }
@@ -155,11 +166,13 @@ macro_rules! lane_family {
                 )
             },
             len: |model| {
-                model
-                    .feature_input_lanes
-                    .iter()
-                    .map(|lane| lane.$field.len())
-                    .sum()
+                let mut total = 0_usize;
+                for lane in &model.feature_input_lanes {
+                    if let Some(next) = total.checked_add(lane.$field.len()) {
+                        total = next;
+                    }
+                }
+                total
             },
             counts_toward_emptiness: true,
         }
@@ -226,11 +239,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
             )
         },
         len: |model| {
-            model
-                .feature_histories
-                .iter()
-                .map(|history| history.configurations.len())
-                .sum()
+            let mut total = 0_usize;
+            for history in &model.feature_histories {
+                if let Some(next) = total.checked_add(history.configurations.len()) {
+                    total = next;
+                }
+            }
+            total
         },
         counts_toward_emptiness: true,
     },
@@ -253,11 +268,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
             )
         },
         len: |model| {
-            model
-                .feature_histories
-                .iter()
-                .map(|history| history.features.len())
-                .sum()
+            let mut total = 0_usize;
+            for history in &model.feature_histories {
+                if let Some(next) = total.checked_add(history.features.len()) {
+                    total = next;
+                }
+            }
+            total
         },
         counts_toward_emptiness: true,
     },
@@ -304,23 +321,29 @@ const SLDPRT_CATALOGUE: Catalogue<'static, SldprtNative, (), cadmpeg_ir::NativeN
     Catalogue::new(SLDPRT_FAMILIES);
 
 const fn family_declares(name: &str) -> bool {
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_FAMILIES.len() {
         if cadmpeg_core::bytes::bytes_eq(SLDPRT_FAMILIES[index].arena.as_bytes(), name.as_bytes()) {
             return true;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     false
 }
 
 const fn pinned_declares(name: &str) -> bool {
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_ARENA_NAMES.len() {
         if cadmpeg_core::bytes::bytes_eq(SLDPRT_ARENA_NAMES[index].as_bytes(), name.as_bytes()) {
             return true;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     false
 }
@@ -329,19 +352,25 @@ const fn arena_names_agree_with_families() -> bool {
     if SLDPRT_ARENA_NAMES.len() != SLDPRT_FAMILIES.len() {
         return false;
     }
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_ARENA_NAMES.len() {
         if !family_declares(SLDPRT_ARENA_NAMES[index]) {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < SLDPRT_FAMILIES.len() {
         if !pinned_declares(SLDPRT_FAMILIES[index].arena) {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     true
 }
@@ -1110,7 +1139,8 @@ fn relation_instance_shape_valid(
                 return false;
             }
         } else {
-            if last_operand_position.is_some_and(|previous| position != previous + 1)
+            if last_operand_position
+                .is_some_and(|previous: usize| previous.checked_add(1) != Some(position))
                 || !scalar_operands_match(scalar)
             {
                 return false;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::sweep_options::curve_source;
 use super::{
     blend, bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, u32s, units,
@@ -94,7 +96,12 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
         let profiles = loft_ids(r)?;
         let closing = r.u32()?;
         r.expect_zeros(8, "loft zeros after the profile ids")?;
-        if r.eq(r.p, &[1, 0, 0, 0]) && isclass(r, r.p + 4, PMARK)? {
+        if r.eq(r.p, &[1, 0, 0, 0])
+            && match r.p.checked_add(4) {
+                Some(at) => isclass(r, at, PMARK)?,
+                None => false,
+            }
+        {
             // u32 `1` and the mark record, without option words.
             r.skip(4);
         } else if r.eq(r.p, &LOFT_CUT_UNITS_LEAD) {
@@ -126,7 +133,10 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     let at = r.p;
     let mut parts = Vec::new();
     framed_members(r, &mut parts, LOFT_MEMBERS, LOFT_FRAME_REACH, false)?;
-    let block = r.slice(at, r.p - at).to_vec();
+    let block_len =
+        r.p.checked_sub(at)
+            .ok_or_else(|| bad("loft block length"))?;
+    let block = r.slice(at, block_len).to_vec();
     n.set("head", head);
     n.set("profiles", profiles);
     n.set("closing", V::from(closing));
@@ -163,13 +173,24 @@ const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
 pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
-    let words = at + BODY_LIST_HEAD_ZEROS;
+    let Some(words) = at.checked_add(BODY_LIST_HEAD_ZEROS) else {
+        return false;
+    };
+    let Some(count_list_word) = words.checked_add(4) else {
+        return false;
+    };
+    let Some(count_at) = words.checked_add(8) else {
+        return false;
+    };
+    let Some(obj_at) = words.checked_add(10) else {
+        return false;
+    };
     r.zeros(at, BODY_LIST_HEAD_ZEROS)
         && r.eq(words, &[1, 0, 0, 0])
-        && r.eq(words + 4, &[1, 0, 0, 0])
-        && r.pu16(words + 8)
+        && r.eq(count_list_word, &[1, 0, 0, 0])
+        && r.pu16(count_at)
             .is_ok_and(|n| (1..=BODY_LIST_HEAD_BODIES).contains(&n))
-        && objat(r, words + 10)
+        && objat(r, obj_at)
 }
 
 /// The bodies of such a head after its first u32 `1`: u32 `1`, a u16 count and that many bodies, a

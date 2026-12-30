@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA native ownership, alias, and wire projections.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -553,8 +554,7 @@ pub(crate) fn zero_entity_record(
     records: &[CatiaZeroEntityRecord],
     ordinal: u32,
 ) -> Option<&CatiaZeroEntityRecord> {
-    let index = usize::try_from(ordinal.checked_sub(1)?).ok()?;
-    records.get(index)
+    crate::families::zero_entity::records::by_ordinal(records, ordinal)
 }
 
 pub(crate) fn zero_entity_vertex_owner(
@@ -740,9 +740,16 @@ pub(crate) fn value_schema_selections(
         else {
             continue;
         };
-        let value_end = selectors
-            .get(selector_rank + 1)
+        let value_end = selector_rank
+            .checked_add(1)
+            .and_then(|next| selectors.get(next))
             .map_or(fields.len(), |(next, _)| *next);
+        let Some(value_start) = index.checked_add(1) else {
+            continue;
+        };
+        let Some(encoded_value) = fields.get(value_start..value_end) else {
+            continue;
+        };
         let id = format!("catia:outer:value-selection#{byte_offset:010}");
         let parent = block_id.to_owned();
         selections.push(CatiaValueSchemaSelection {
@@ -752,7 +759,7 @@ pub(crate) fn value_schema_selections(
             ordinal: *ordinal,
             entry: entry.id.clone(),
             name: entry.value.clone(),
-            encoded_value: fields[index + 1..value_end].to_vec(),
+            encoded_value: encoded_value.to_vec(),
         });
     }
     selections

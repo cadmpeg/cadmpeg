@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The depth, the kind and the face of a wrap (`moEmboss_c`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::framedfeature;
 use crate::carchive::reader::{Reader, Res, WalkedEntity, WalkedWrap, V};
 use crate::layout::wrap_values;
@@ -52,12 +54,13 @@ fn values(r: &Reader<'_>, children: &[u32], span: std::ops::Range<usize>) -> Opt
         let object = r.positions.get(&r.back_ref_at(at)?);
         let values = r.tag_end(at);
         let number = object.and_then(|at| r.feature_numbers.get(at))?;
-        if !children.contains(number) || values + wrap_values::LEN > span.end {
+        if !children.contains(number) || values.checked_add(wrap_values::LEN)? > span.end {
             return None;
         }
-        let depth = r.pf64(values + wrap_values::DEPTH).ok()?;
-        let kind = r.byte(values + wrap_values::KIND).ok()?;
-        let marked = r.pu32(values + wrap_values::MARKER).ok()? == wrap_values::MARKER_VALUE;
+        let depth = r.pf64(values.checked_add(wrap_values::DEPTH)?).ok()?;
+        let kind = r.byte(values.checked_add(wrap_values::KIND)?).ok()?;
+        let marked =
+            r.pu32(values.checked_add(wrap_values::MARKER)?).ok()? == wrap_values::MARKER_VALUE;
         (marked && depth.is_finite() && depth > 0.0).then_some((depth, kind))
     })
 }

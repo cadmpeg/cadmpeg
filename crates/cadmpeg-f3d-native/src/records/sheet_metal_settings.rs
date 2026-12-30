@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common settings carriers shared by sheet-metal feature families.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{Located, NativeRecordId};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -99,7 +100,9 @@ impl DesignSheetMetalSettingsInputs {
     }
     pub fn inline_type_width(&self) -> u64 {
         match self {
-            Self::V1 { inline_types, .. } => u64::from(*inline_types) * INLINE_TYPE_WIDTH,
+            Self::V1 { inline_types, .. } => u64::from(*inline_types)
+                .checked_mul(INLINE_TYPE_WIDTH)
+                .unwrap_or(0),
             Self::V2 { .. } | Self::V3 { .. } => 0,
         }
     }

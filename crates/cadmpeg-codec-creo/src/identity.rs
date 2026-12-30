@@ -2,6 +2,8 @@
 //! Checked identity namespaces used by the Creo decoder, and the row
 //! uniqueness a namespace identity depends on.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt::Display;
 
 use cadmpeg_core::text::NonBlankString;
@@ -93,11 +95,14 @@ pub(crate) fn matches_numbered_identity(actual: &str, prefix: &str, number: u32)
     let Some(suffix) = actual.strip_prefix(prefix) else {
         return false;
     };
-    let mut digits = 1;
+    let mut digits = 1_usize;
     let mut remaining = number;
     while remaining >= 10 {
         remaining /= 10;
-        digits += 1;
+        let Some(next) = digits.checked_add(1) else {
+            return false;
+        };
+        digits = next;
     }
     suffix.len() == digits && suffix.parse::<u32>().ok() == Some(number)
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded reference and result-frame reads shared by complete operation cores.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_write::BodyWriteIndex;
 use super::compact::CompactIndexAtom;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
@@ -32,27 +34,27 @@ impl<'a> Reader<'a> {
     }
     pub(super) fn feature(&mut self) -> Option<FeatureReferenceToken> {
         let token = FeatureReferenceToken::read(self.bytes.get(self.at..)?)?;
-        self.at += token.raw().len();
+        self.at = self.at.checked_add(token.raw().len())?;
         Some(token)
     }
     pub(super) fn payload(&mut self) -> Option<PayloadIndexToken> {
         let token = PayloadIndexToken::read(self.bytes.get(self.at..)?)?;
-        self.at += token.raw().len();
+        self.at = self.at.checked_add(token.raw().len())?;
         Some(token)
     }
     pub(super) fn body(&mut self) -> Option<BodyWriteIndex> {
         let token = BodyWriteIndex::read(self.bytes.get(self.at..)?)?;
-        self.at += token.raw().len();
+        self.at = self.at.checked_add(token.raw().len())?;
         Some(token)
     }
     pub(super) fn compact(&mut self) -> Option<CompactIndexAtom> {
         let atom = CompactIndexAtom::read(self.bytes.get(self.at..)?)?;
-        self.at += usize::from(atom.byte_len());
+        self.at = self.at.checked_add(usize::from(atom.byte_len()))?;
         Some(atom)
     }
     pub(super) fn state_index(&mut self) -> Option<StateIndexToken> {
         let token = StateIndexToken::read_at(self.bytes, self.at)?;
-        self.at += token.raw().len();
+        self.at = self.at.checked_add(token.raw().len())?;
         Some(token)
     }
     /// Reads the `UGS::ModlDirect::Constrain::ManagerOptions` core header:

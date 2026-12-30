@@ -2,6 +2,8 @@
 //! The side of an open chain of sketch curves that a thin wall's Side1
 //! takes (§3.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -103,10 +105,10 @@ pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
         return Some(false);
     }
     let ends = rest.concat();
-    let mut alone = 0;
+    let mut alone = 0_usize;
     for end in &ends {
         match ends.iter().filter(|other| joins(**other, *end)).count() {
-            1 => alone += 1,
+            1 => alone = alone.checked_add(1)?,
             2 => {}
             _ => return Some(false),
         }

@@ -4,6 +4,8 @@
 //! Each note lists every record it counts, so its text is charged to the
 //! retained-byte allowance before it enters the report.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity};

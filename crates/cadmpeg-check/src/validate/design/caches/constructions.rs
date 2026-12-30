@@ -18,6 +18,8 @@
 //! construction whose `after` holds a step other than `Flip`
 //! states a value its inputs do not fix, and is not checked.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::f64::consts::PI;
 
@@ -33,6 +35,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::{Bound, Dimension};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -267,21 +270,32 @@ fn direction(locus: Locus) -> Option<Vector3> {
 }
 
 fn skew(first: Vector3, second: Vector3) -> f64 {
-    first.cross(second).norm().min(1.0).portable_asin()
+    let zero = Vector3::new(0.0, 0.0, 0.0);
+    Straight::new(zero, first)
+        .sine(Straight::new(zero, second))
+        .portable_asin()
 }
 
 fn to_line(point: Vector3, origin: Vector3, direction: Vector3) -> f64 {
-    (point - origin).cross(direction).norm()
+    Straight::new(origin, direction).distance(point)
+}
+
+fn add_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
 fn to_plane(point: Vector3, origin: Vector3, normal: Vector3) -> f64 {
-    (point - origin).dot(normal)
+    Straight::new(origin, normal).along(point)
 }
 
 fn incidence(subject: Locus, reference: Locus) -> Option<Residuals> {
     let length = |residual: f64| Some(vec![(residual, Measure::Length)]);
     match (subject, reference) {
-        (Locus::Point(first), Locus::Point(second)) => length((first - second).norm()),
+        (Locus::Point(first), Locus::Point(second)) => length(sub_vec(first, second).norm()),
         (Locus::Point(point), Locus::Line(origin, direction))
         | (Locus::Line(origin, direction), Locus::Point(point)) => {
             length(to_line(point, origin, direction))
@@ -364,7 +378,7 @@ impl Reader<'_, '_> {
                 return match value {
                     CurveValue::Segment { start, end } => {
                         let (start, end) = (point(*start), point(*end));
-                        Some(Locus::Line(start, (end - start).unit()?))
+                        Some(Locus::Line(start, sub_vec(end, start).unit()?))
                     }
                     CurveValue::Arc { center, normal, .. }
                     | CurveValue::Circle { center, normal, .. } => {
@@ -478,7 +492,7 @@ impl Reader<'_, '_> {
                 let distance = self.value(distance)?.get().abs();
                 match (subject, reference) {
                     (Locus::Point(first), Locus::Point(second)) => {
-                        length(((first - second).norm() - distance).abs())
+                        length((sub_vec(first, second).norm() - distance).abs())
                     }
                     (Locus::Point(point), Locus::Plane(origin, normal))
                     | (Locus::Plane(origin, normal), Locus::Point(point)) => {
@@ -503,7 +517,7 @@ impl Reader<'_, '_> {
                 let Some(ScalarDimension::Angle(expected)) = &input.value else {
                     return None;
                 };
-                let expected = self.value(expected)?.get().abs().rem_euclid(PI);
+                let expected = f64::rem_euclid(self.value(expected)?.get().abs(), PI);
                 let (first, second) = (direction(subject)?, direction(reference)?);
                 let between = first.dot(second).clamp(-1.0, 1.0).portable_acos();
                 let difference = (expected - between).abs();
@@ -515,7 +529,7 @@ impl Reader<'_, '_> {
                 }
                 match (&self.references(input)?[..], subject) {
                     ([Locus::Point(first), Locus::Point(second)], Locus::Point(at)) => {
-                        length((at - (*first + *second).scale(0.5)).norm())
+                        length(sub_vec(at, add_vec(*first, *second).scale(0.5)).norm())
                     }
                     (
                         [Locus::Plane(first, first_normal), Locus::Plane(second, second_normal)],
@@ -552,7 +566,7 @@ impl Reader<'_, '_> {
                 let Locus::Point(at) = subject else {
                     return None;
                 };
-                length((at - center).norm())
+                length(sub_vec(at, center).norm())
             }
             Relation::AxisOf => {
                 let [Locus::Round(center, axis) | Locus::Axis(center, axis)] =
@@ -587,16 +601,23 @@ impl Reader<'_, '_> {
                 _ => return None,
             },
         };
-        let in_frame = |[x, y, z]: [f64; 3]| axes[0].scale(x) + axes[1].scale(y) + axes[2].scale(z);
+        let in_frame = |[x, y, z]: [f64; 3]| {
+            add_vec(
+                add_vec(axes[0].scale(x), axes[1].scale(y)),
+                axes[2].scale(z),
+            )
+        };
         match (subject, input.value.as_ref()?) {
             (Locus::Point(at), ScalarDimension::Position { x, y, z }) => {
-                let expected = origin
-                    + in_frame([
+                let expected = add_vec(
+                    origin,
+                    in_frame([
                         self.value(x)?.get(),
                         self.value(y)?.get(),
                         self.value(z)?.get(),
-                    ]);
-                Some(vec![((at - expected).norm(), Measure::Length)])
+                    ]),
+                );
+                Some(vec![(sub_vec(at, expected).norm(), Measure::Length)])
             }
             (
                 Locus::Direction(direction) | Locus::Line(_, direction),

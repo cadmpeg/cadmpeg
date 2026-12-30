@@ -6,10 +6,14 @@ use crate::records::FeatureHistory;
 use crate::sole::sole;
 use cadmpeg_core::text::NamedCount;
 
-pub(crate) fn bind_unique_sketch_feature(
+/// Bind each sketch feature to the one sketch of its name, and a feature without a sketch of its
+/// own to the feature whose sketch it reuses. `reused` gives the name of that feature where the
+/// object of the reuse names it. Else the name and the record of the reuse show it.
+pub(crate) fn bind_unique_sketch_feature<'a>(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
     histories: &[FeatureHistory],
+    reused: impl Fn(&str) -> Option<&'a str>,
 ) {
     let native_features = crate::records::HistoryFeatures::new(histories);
     let sketch_nodes = nodes
@@ -58,19 +62,18 @@ pub(crate) fn bind_unique_sketch_feature(
         if !nodes[index].is_unbound_sketch() && !profileless(&nodes[index]) {
             continue;
         }
-        let Some(base_name) = nodes[index]
-            .name
-            .as_deref()
-            .and_then(sketch_alias_base_name)
-        else {
+        let name = nodes[index].name.as_deref();
+        let stated = name.and_then(&reused);
+        let Some(base_name) = stated.or_else(|| name.and_then(sketch_alias_base_name)) else {
             continue;
         };
         let alias = native_features.get(nodes[index].native_ref.as_str());
         let Some(base) = sole(sketch_nodes.iter().copied().filter(|&base| {
             nodes[base].name.as_deref() == Some(base_name)
-                && alias
-                    .zip(native_features.get(nodes[base].native_ref.as_str()))
-                    .is_some_and(|(alias, base)| repeats_sketch_record(alias, base))
+                && (stated.is_some()
+                    || alias
+                        .zip(native_features.get(nodes[base].native_ref.as_str()))
+                        .is_some_and(|(alias, base)| repeats_sketch_record(alias, base)))
         })) else {
             continue;
         };

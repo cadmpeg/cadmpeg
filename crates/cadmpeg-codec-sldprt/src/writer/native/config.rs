@@ -2,6 +2,8 @@
 //! The `Contents/Config-0` stream of a generated part: its one `moPart_c`
 //! object (`docs/formats/sldprt.md` §2.3 "Configuration objects").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use crate::layout::atom_data;
