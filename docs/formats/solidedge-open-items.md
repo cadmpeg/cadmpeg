@@ -815,7 +815,7 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
 embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
-`0x02 vv 43 02`, `0x02 vv 47 02`, or `0x04 vv 49 02` resolve to derived sketch
+`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, or `0x04 vv 41 06` resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
 distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
