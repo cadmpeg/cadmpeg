@@ -371,7 +371,10 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => match utf16le(bytes) {
+            Some(text) => Some((Cow::Owned(text), false)),
+            None => Some((Cow::Owned(utf16le_lossy(bytes)), true)),
+        },
         _ => None,
     }
 }
