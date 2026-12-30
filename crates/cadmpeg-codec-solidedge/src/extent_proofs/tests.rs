@@ -351,7 +351,7 @@ fn add_draft_face(
     share_with_cutout: bool,
 ) -> FaceId {
     let index = model.index();
-    let u_axis = *cadmpeg_ir::scalar::reference::ReferenceRule::SOLID_EDGE_TEST_PLANE
+    let u_axis = *cadmpeg_ir::scalar::reference::ReferenceRule::SOLID_EDGE_PLANE
         .direction(cadmpeg_ir::scalar::UnitVector3::normalized(normal).unwrap())
         .as_raw();
     let plane = PlaneSurface::try_new(origin, normal, u_axis).unwrap();

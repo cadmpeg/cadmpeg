@@ -254,7 +254,7 @@ pub fn circle_carrier(attr: u16, center: [f64; 3], axis: [f64; 3], radius: f64) 
         axis,
     ))
     .map_or([1.0, 0.0, 0.0], |unit| {
-        let r = *cadmpeg_ir::scalar::reference::ReferenceRule::PARASOLID_TEST_AXIS
+        let r = *cadmpeg_ir::scalar::reference::ReferenceRule::PARASOLID_AXIS
             .direction(unit)
             .as_raw();
         [r.x, r.y, r.z]

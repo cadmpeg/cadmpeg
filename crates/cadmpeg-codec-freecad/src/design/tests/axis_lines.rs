@@ -47,7 +47,7 @@ fn brep_with(planes: &[Plane], [start, along]: [[f64; 3]; 2], curve: &str) -> St
     for [point, normal] in planes {
         let normal = Vector3::new(normal[0], normal[1], normal[2]);
         let unit = cadmpeg_ir::scalar::UnitVector3::normalized(normal).expect("a plane normal");
-        let u = *cadmpeg_ir::scalar::reference::ReferenceRule::FREECAD_TEST_AXIS
+        let u = *cadmpeg_ir::scalar::reference::ReferenceRule::FREECAD_AXIS
             .direction(unit)
             .as_raw();
         let v = normal.cross(u);

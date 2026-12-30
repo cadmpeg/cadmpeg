@@ -12,10 +12,7 @@ use crate::math::Vector3;
 enum Seed {
     LeastAligned,
     XUnlessNear,
-    XUnlessAboveNear,
-    YUnlessNear,
     ZUnlessNearX,
-    ZBelowNearX,
     ZUnlessNearY,
     CyclicAfterLargest,
     FirstAwayFromNormal,
@@ -118,15 +115,6 @@ impl ReferenceRule {
     /// The fallback section x axis of a Revit family sweep: `+x × tangent`
     /// unless `|tangent.x| >= 0.9`, else `+y × tangent`.
     pub const RVT_SWEEP_SECTION: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
-    /// A `FreeCAD` axis-line frame test helper: `+z × normal` unless
-    /// `|normal.z| >= 0.9`, else `+x × normal`.
-    pub const FREECAD_TEST_AXIS: Self = Self::new(Seed::ZBelowNearX, Square::SeedCrossNormal);
-    /// A Solid Edge draft-plane test helper: projects +y unless
-    /// `|normal.y| >= 0.9`, else +x.
-    pub const SOLID_EDGE_TEST_PLANE: Self = Self::new(Seed::YUnlessNear, Square::Projected);
-    /// A Parasolid circle-carrier test helper: projects +x unless
-    /// `|axis.x| > 0.9`, else +y.
-    pub const PARASOLID_TEST_AXIS: Self = Self::new(Seed::XUnlessAboveNear, Square::Projected);
     /// The default reference axis of a STEP placement (ISO 10303-42
     /// `first_proj_axis`): projects +x unless `|axis.x| >= 1 - 1e-12`, else +y.
     pub const STEP_AXIS: Self = Self {
@@ -153,16 +141,8 @@ impl ReferenceRule {
                     Seed::LeastAligned => least_aligned(normal.0),
                     Seed::XUnlessNear if normal.0.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
                     Seed::XUnlessNear => Vector3::new(0.0, 1.0, 0.0),
-                    Seed::XUnlessAboveNear if normal.0.x.abs() > NEAR_X => {
-                        Vector3::new(0.0, 1.0, 0.0)
-                    }
-                    Seed::XUnlessAboveNear => Vector3::new(1.0, 0.0, 0.0),
-                    Seed::YUnlessNear if normal.0.y.abs() < NEAR_X => Vector3::new(0.0, 1.0, 0.0),
-                    Seed::YUnlessNear => Vector3::new(1.0, 0.0, 0.0),
                     Seed::ZUnlessNearY if normal.0.z.abs() > NEAR_X => Vector3::new(0.0, 1.0, 0.0),
                     Seed::ZUnlessNearY => Vector3::new(0.0, 0.0, 1.0),
-                    Seed::ZBelowNearX if normal.0.z.abs() < NEAR_X => Vector3::new(0.0, 0.0, 1.0),
-                    Seed::ZBelowNearX => Vector3::new(1.0, 0.0, 0.0),
                     Seed::ZUnlessNearX if normal.0.z.abs() > NEAR_X => Vector3::new(1.0, 0.0, 0.0),
                     Seed::ZUnlessNearX => Vector3::new(0.0, 0.0, 1.0),
                     Seed::CyclicAfterLargest => {
