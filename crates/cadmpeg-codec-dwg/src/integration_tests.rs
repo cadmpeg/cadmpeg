@@ -996,7 +996,7 @@ fn block_and_layout_tessellations_media_and_pmi_get_owners_at_birth() {
     )
     .unwrap();
     crate::entities::notes::emit_notes(&db, &display_only, &mut ir, &mut losses);
-    crate::looks::bind_all_appearances(&db, &display_only, &mut ir);
+    crate::looks::bind_all_appearances(&db, &display_only, &mut ir, &mut losses);
     ir.model
         .pmi
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));

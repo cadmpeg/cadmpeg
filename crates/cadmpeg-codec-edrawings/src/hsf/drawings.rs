@@ -197,7 +197,8 @@ fn apply_style(
     kind: RecordKind<'_>,
     version: (u16, u16),
     style: &mut StyleState,
-) -> bool {
+    palette_drops: &mut usize,
+) -> Result<bool, CodecError> {
     match kind {
         RecordKind::Colour { mask, rgb } => {
             apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
@@ -215,10 +216,15 @@ fn apply_style(
             }
         }
         RecordKind::ColourByIndex { mask, index } => {
-            if let Some(table) = style.colour_map.as_deref() {
-                if let Some(&rgb) = table.get(usize::from(index)) {
-                    apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
-                }
+            let (line, text) = text::colour_targets(mask);
+            match style
+                .colour_map
+                .as_deref()
+                .and_then(|table| table.get(usize::from(index)))
+            {
+                Some(&rgb) => apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb),
+                None if line || text => bump(palette_drops, "drawing palette drop count overflow")?,
+                None => {}
             }
         }
         RecordKind::LineWeight { value, .. } if value.is_finite() => {
@@ -242,9 +248,9 @@ fn apply_style(
         RecordKind::TextAlignment(byte) => {
             style.text_align = decode_alignment(byte);
         }
-        _ => return false,
+        _ => return Ok(false),
     }
-    true
+    Ok(true)
 }
 
 impl StyleState {
@@ -351,6 +357,7 @@ struct Collector<'a, 't, 'c, 'd> {
     line_styles: Vec<(String, String)>,
     sheet_size_swapped: bool,
     style_dropped: bool,
+    palette_drops: usize,
     layer_visibility_conflicts: usize,
     clips_approximated: usize,
     missing_bitmaps: usize,
@@ -389,6 +396,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             line_styles: Vec::new(),
             sheet_size_swapped: false,
             style_dropped: false,
+            palette_drops: 0,
             layer_visibility_conflicts: 0,
             clips_approximated: 0,
             missing_bitmaps: 0,
@@ -634,7 +642,13 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             }) {
                 continue;
             }
-            if apply_style(self.tree, record.kind, version, &mut style) {
+            if apply_style(
+                self.tree,
+                record.kind,
+                version,
+                &mut style,
+                &mut self.palette_drops,
+            )? {
                 continue;
             }
             match record.kind {
@@ -679,7 +693,13 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             let mut saw_geo_or_image = false;
             let mut saw_text = false;
             for record in &reopened.records {
-                if apply_style(self.tree, record.kind, version, &mut obj_style) {
+                if apply_style(
+                    self.tree,
+                    record.kind,
+                    version,
+                    &mut obj_style,
+                    &mut self.palette_drops,
+                )? {
                     continue;
                 }
                 match record.kind {
@@ -1678,6 +1698,12 @@ pub(super) fn emit<'a>(
             ));
         }
         losses.push(EdrawingsLossCode::DrawingsStyleDropped.note(parts.join("; ")));
+    }
+    if collector.palette_drops > 0 {
+        losses.push(EdrawingsLossCode::DrawingsColourUnresolved.note(format!(
+            "{} indexed drawing colour records referenced a missing or out-of-range colour map and were dropped",
+            collector.palette_drops
+        )));
     }
     if collector.clips_approximated > 0 {
         losses.push(EdrawingsLossCode::DrawingsClipApproximated.note(format!(

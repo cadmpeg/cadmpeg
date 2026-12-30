@@ -381,6 +381,8 @@ pub(crate) struct ResolvedLook {
     pub(crate) color_book: Option<String>,
     /// Optional named color preserved from `ENC`/`CMC` or `DBCOLOR`.
     pub(crate) color_name: Option<String>,
+    /// True when the entity specified a `DBCOLOR` handle missing from the database.
+    pub(crate) color_book_unresolved: bool,
 }
 
 impl Default for ResolvedLook {
@@ -396,6 +398,7 @@ impl Default for ResolvedLook {
             hidden: false,
             color_book: None,
             color_name: None,
+            color_book_unresolved: false,
         }
     }
 }
@@ -526,6 +529,7 @@ pub(crate) fn resolve_entity_look(
         .and_then(|l| direct_rgb(&l.color, None, dbcolors))
         .unwrap_or(DEFAULT_FOREGROUND_RGB);
 
+    let mut color_book_unresolved = false;
     let (rgb, color_name, color_book) = match classify_color(color) {
         ColorSource::Rgb(rgb) => (rgb, color.name.clone(), color.book_name.clone()),
         ColorSource::Aci(idx) => (aci_rgb(idx), color.name.clone(), color.book_name.clone()),
@@ -538,6 +542,7 @@ pub(crate) fn resolve_entity_look(
                     entry.book_name.clone().or_else(|| color.book_name.clone()),
                 )
             } else {
+                color_book_unresolved = true;
                 (layer_rgb, color.name.clone(), color.book_name.clone())
             }
         }
@@ -650,6 +655,7 @@ pub(crate) fn resolve_entity_look(
         hidden,
         color_book,
         color_name,
+        color_book_unresolved,
     }
 }
 

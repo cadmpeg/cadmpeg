@@ -348,6 +348,8 @@ Detection reads the byte prefix only. A bare stream that opens with a valid `;; 
 | `edrawings/geometry.degenerate-triangles` | Degenerate triangles (repeated corners or area below the area limit) were dropped, duplicate back-side triangles were removed from double-sided zero-volume surfaces so each surface remains once as an open sheet, or faces whose only loop shrank to two coedges were removed with their neighbours joined. The message counts each kind. |
 | `edrawings/structure.placement-invalid` | An instance matrix has a value that is not finite. The identity replaced it. |
 | `edrawings/appearance.face-colour-reduced` | Sub-segment appearances differ from the body appearance and the corresponding shell failed to decode, differing colours were kept on B-rep faces without per-triangle display-mesh colours because uncoloured triangles were present, display-mesh colours failed length validation, or an indexed face colour referenced a missing or out-of-range colour map. |
+| `edrawings/annotation.colour-unresolved` | An indexed annotation text colour referenced a missing or out-of-range colour map and was dropped. |
+| `edrawings/drawings.colour-unresolved` | An indexed drawing line or text colour referenced a missing or out-of-range colour map and was dropped. |
 | `edrawings/appearance.override-dropped` | Display-state colour, transparency, or texture-scale overrides, or duplicate differing `materials.xml` entities, could not be transferred. |
 | `edrawings/appearance.texture-reduced` | Texture, bump, matrix, image, style, non-diffuse channel text, or shell UV metadata could not be represented completely in the neutral model. |
 | `edrawings/appearance.materials-unreadable` | `materials.xml` could not be parsed and was ignored. |
