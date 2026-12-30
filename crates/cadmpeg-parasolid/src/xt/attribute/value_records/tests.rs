@@ -246,6 +246,12 @@ fn char_values_accept_non_ascii_printable_bytes_and_reject_control_bytes() {
     assert_eq!(u32::from(records.raw_strings[0].xmt), 10);
     assert_eq!(records.raw_strings[0].value, b"A\xf6B");
 
+    let mut shifted = vec![0xaa; 3];
+    shifted.extend_from_slice(&non_utf8);
+    let records = super::entity_value_records(&shifted).unwrap();
+    assert_eq!(records.raw_strings[0].offset, 3);
+    assert_eq!(records.raw_strings[0].byte_len, non_utf8.len() - 1);
+
     let utf8_non_ascii = char_record(11, "L\u{00f6}t".as_bytes(), 0);
     let records = super::entity_value_records(&utf8_non_ascii).unwrap();
     assert!(records.strings.is_empty());

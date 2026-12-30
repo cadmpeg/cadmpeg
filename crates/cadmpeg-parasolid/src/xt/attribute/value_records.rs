@@ -314,7 +314,7 @@ fn append_value_record<'a>(
         ValuePayload::RawString(value) => {
             records
                 .raw_strings
-                .push(retained(offset, end, xmt, value.to_vec()));
+                .push(retained(offset, byte_len, xmt, value.to_vec()));
         }
         ValuePayload::Points(value) => {
             records
