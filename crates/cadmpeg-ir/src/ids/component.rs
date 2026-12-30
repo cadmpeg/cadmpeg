@@ -50,9 +50,16 @@ pub fn split(id: &str) -> (Option<&str>, std::borrow::Cow<'_, str>) {
     let Some(key) = key(id) else {
         return (None, id.into());
     };
-    let start = id.find(':').map_or(0, |colon| colon + 1);
-    let alone = [&id[..start], &id[start + key.len() + 1..]].concat();
-    (Some(key), alone.into())
+    let Some((format, rest)) = id.split_once(':') else {
+        return (None, id.into());
+    };
+    let Some(scope_rest) = rest
+        .strip_prefix(key)
+        .and_then(|tail| tail.strip_prefix('@'))
+    else {
+        return (None, id.into());
+    };
+    (Some(key), [format, ":", scope_rest].concat().into())
 }
 
 /// Whether `key` can stand before a scope: it holds text, and none of the

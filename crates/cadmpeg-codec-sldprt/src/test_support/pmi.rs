@@ -68,6 +68,7 @@ pub(crate) struct PmiPayloadOptions {
     pub(crate) reorder_and_extra_key: bool,
     pub(crate) key_like_string_in_value: bool,
     pub(crate) truncate_after_dim_items_key: bool,
+    pub(crate) reference_only: Option<bool>,
 }
 
 pub(crate) fn pmi_semantic_payload_record_configured(
@@ -123,7 +124,11 @@ pub(crate) fn pmi_semantic_payload_record_configured(
         fixstr(&mut payload, "isInspection");
         payload.push(0xc2);
         fixstr(&mut payload, "isReferenceOnly");
-        payload.push(0xc3);
+        payload.push(if options.reference_only.unwrap_or(true) {
+            0xc3
+        } else {
+            0xc2
+        });
         fixstr(&mut payload, "valPrecision");
         payload.push(3);
         fixstr(&mut payload, "value");

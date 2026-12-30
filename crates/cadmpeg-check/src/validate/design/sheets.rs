@@ -7,6 +7,8 @@
 //! edges, an `Extrude.sheet_cut` cuts a sheet-metal body, and each body has
 //! at most one governing rule.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::Arrangement;
@@ -376,7 +378,13 @@ fn check_applied_rules<'a>(
             }
         }
         for (at, (first, rule, bodies)) in applied.iter().enumerate() {
-            for (second, other, picked) in &applied[at + 1..] {
+            let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| applied.get(start..))
+            else {
+                continue;
+            };
+            for (second, other, picked) in rest {
                 if rule != other && bodies.at == picked.at && share_pick(bodies, picked) {
                     governed.insert((*first, *second, rule.as_str(), other.as_str()));
                 }

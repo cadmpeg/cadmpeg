@@ -434,7 +434,18 @@ pub(in crate::decode) fn reconciled_model_plane(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
 ) -> Option<PlaneEquation> {
-    let model_plane = match source_carriers.visible_surface(ir, surface_id) {
+    reconciled_plane(
+        local_planes.get(&surface_id).copied(),
+        source_carriers.visible_surface(ir, surface_id),
+    )
+}
+
+/// The plane that the local reading and the model surface agree on.
+pub(in crate::decode) fn reconciled_plane(
+    local_plane: Option<PlaneEquation>,
+    model_surface: Option<NamedSurfaces<&SurfaceGeometry>>,
+) -> Option<PlaneEquation> {
+    let model_plane = match model_surface {
         None
         | Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             ..
@@ -444,7 +455,7 @@ pub(in crate::decode) fn reconciled_model_plane(
         )))) => Some(PlaneEquation::of(plane_surface)),
         Some(_) => return None,
     };
-    match (local_planes.get(&surface_id).copied(), model_plane) {
+    match (local_plane, model_plane) {
         (Some(local), Some(model)) => agreed_plane(&[local, model]),
         (Some(local), None) => Some(local),
         (None, Some(model)) => Some(model),

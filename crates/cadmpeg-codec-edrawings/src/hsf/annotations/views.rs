@@ -216,7 +216,7 @@ fn parse_pzmatrix(
             _ => {}
         });
     }
-    let (matrix_opt, extra_matrices) = first_segment_matrix(tree, segment)?;
+    let (matrix_opt, extra_matrices) = first_segment_matrix(tree, segment).ok()?;
     let matrix = matrix_opt?;
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
     if !r0.is_finite() || r0 <= 0.0 {
@@ -309,7 +309,7 @@ pub(super) fn project_annot_view(
         _ => return None,
     };
 
-    let (matrix_opt, mut extra_matrices) = first_segment_matrix(tree, segment)?;
+    let (matrix_opt, mut extra_matrices) = first_segment_matrix(tree, segment).ok()?;
     let matrix_frame = match matrix_opt {
         Some(m) => {
             let transform = column_transform(&m, 1.0)?;

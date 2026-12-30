@@ -250,6 +250,32 @@ pub(crate) fn vertex_incident_faces(
     by_vertex
 }
 
+/// The start vertices of the two sides of each curve, and the faces that meet
+/// at each vertex.
+pub(crate) struct CurveEndFaces {
+    starts: BTreeMap<u32, [NonZeroU32; 2]>,
+    incident: BTreeMap<NonZeroU32, BTreeSet<u32>>,
+}
+
+impl CurveEndFaces {
+    pub(crate) fn new(
+        vertices: &[TopologicalVertex],
+        edges: &[HalfEdge],
+        incidence: &[HalfEdgeVertexIncidence],
+    ) -> Self {
+        Self {
+            starts: edge_start_vertex_pairs(incidence),
+            incident: vertex_incident_faces(vertices, edges),
+        }
+    }
+
+    /// The faces that meet at the start vertex of each side of `curve_id`.
+    pub(crate) fn of(&self, curve_id: u32) -> Option<[impl Iterator<Item = u32> + '_; 2]> {
+        let starts = self.starts.get(&curve_id)?;
+        Some(starts.map(|vertex| self.incident.get(&vertex).into_iter().flatten().copied()))
+    }
+}
+
 pub(crate) fn edge_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
@@ -443,6 +469,20 @@ pub(crate) fn scoped_nonvisible_successors(
             }
         }
     }
+    let mut rows_on_face = BTreeMap::<u32, Vec<(&CurveTopologyRow, bool)>>::new();
+    for (row, nonvisible) in visible_by_id
+        .values()
+        .map(|row| (*row, false))
+        .chain(nonvisible_by_id.values().map(|row| (*row, true)))
+    {
+        let faces: BTreeSet<_> = row.faces.into_iter().flatten().collect();
+        for face in faces {
+            rows_on_face
+                .entry(face.get())
+                .or_default()
+                .push((row, nonvisible));
+        }
+    }
     let side_on_face = |row: &CurveTopologyRow, face: u32| -> Option<usize> {
         match (
             row.faces[0].map(NonZeroU32::get) == Some(face),
@@ -563,11 +603,7 @@ pub(crate) fn scoped_nonvisible_successors(
                 let mut returns_to_path = Vec::<(u32, usize, bool)>::new();
                 let mut open_ended = Vec::<(u32, usize, bool)>::new();
                 let mut leading = Vec::<(u32, usize, bool)>::new();
-                for (candidate, nonvisible) in visible_by_id
-                    .values()
-                    .map(|row| (*row, false))
-                    .chain(nonvisible_by_id.values().map(|row| (*row, true)))
-                {
+                for &(candidate, nonvisible) in rows_on_face.get(&face).into_iter().flatten() {
                     if candidate.id == current.0 {
                         continue;
                     }

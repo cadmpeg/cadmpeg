@@ -548,7 +548,10 @@ impl Assembly<'_, '_> {
             let steps: Option<Vec<_>> = path.iter().map(|step| placed.get(step)).collect();
             let Some((&&(root, ..), inner)) = steps
                 .as_deref()
-                .filter(|steps| steps.windows(2).all(|pair| pair[0].2 == pair[1].1))
+                .filter(|steps| {
+                    steps.first().is_some_and(|first| first.1 == 0)
+                        && steps.windows(2).all(|pair| pair[0].2 == pair[1].1)
+                })
                 .and_then(<[_]>::split_first)
             else {
                 lost_paths = lost_paths
