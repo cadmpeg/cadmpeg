@@ -14,7 +14,9 @@ use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::queries::state_view::StateBodies;
+use cadmpeg_ir::queries::state_view::{
+    evaluation_holds, is_usable_chain, StateBodies, StateChains,
+};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
@@ -24,6 +26,7 @@ pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) evaluations: Vec<&'a Evaluation>,
     pub(in crate::design_v11) configuration: Option<&'a ConfigurationId>,
     pub(in crate::design_v11) current: (&'a Position, &'a [BodyId]),
+    pub(in crate::design_v11) current_status: EvaluationStatus,
     pub(in crate::design_v11) faces: &'a [Face],
     pub(in crate::design_v11) alone: HashSet<FeatureId>,
 }
@@ -173,20 +176,21 @@ fn states_after<'a>(
         states.evaluations.iter().copied(),
         [(states.scope, at, current)],
     );
+    let mut chains = StateChains::new(states.evaluations.iter().copied(), [(states.scope, at, ())]);
     let mut after = HashMap::new();
-    if let Some(feature) = at.feature() {
-        after.insert(
-            feature,
-            After {
-                bodies: current.iter().map(BodyId::as_str).collect(),
-                evaluation: None,
-            },
-        );
+    if states.current_status == EvaluationStatus::Current {
+        if let Some(feature) = at.feature() {
+            after.insert(
+                feature,
+                After {
+                    bodies: current.iter().map(BodyId::as_str).collect(),
+                    evaluation: None,
+                },
+            );
+        }
     }
     for (index, &evaluation) in states.evaluations.iter().enumerate() {
-        if evaluation.configuration.as_ref() != states.configuration
-            || evaluation.status != EvaluationStatus::Current
-        {
+        if !evaluation_holds(states.scope, states.configuration, evaluation) {
             continue;
         }
         let Evaluated::State(position) = &evaluation.of else {
@@ -195,6 +199,13 @@ fn states_after<'a>(
         let Some(feature) = position.feature() else {
             continue;
         };
+        if !chains.chain(index, limits).is_ok_and(|chain| {
+            is_usable_chain(states.scope, states.configuration, &chain, |()| {
+                states.current_status == EvaluationStatus::Current
+            })
+        }) {
+            continue;
+        }
         if let Ok(held) = bodies.at(index, limits) {
             after.entry(feature).or_insert_with(|| After {
                 bodies: held.clone(),

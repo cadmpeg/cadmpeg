@@ -13,6 +13,9 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bitstream::{BitStreamReader, MAX_AC_WORK};
 use crate::loss::U3dLossCode;
+use crate::texture::{
+    self, U3dTextureContinuation, U3dTextureDeclaration, MAX_TEXTURES_PER_STREAM,
+};
 
 /// Four-byte file header block type signature (`0x0044_3355` little-endian =
 /// ASCII `"U3D\0"`).
@@ -118,6 +121,8 @@ const CTX_PROG_UPD_FACE_COUNT: u32 = 0x0016;
 const CTX_PROG_FACE_IDX: u32 = 0x0017;
 const CTX_PROG_CORNER_SLOT: u32 = 0x0018;
 const CTX_PROG_TEX_FLAG: u32 = 0x0019;
+const CTX_PROG_TEX_COUNT: u32 = 0x001A;
+const CTX_PROG_TEX_DIFF: u32 = 0x001B;
 const CTX_POINT_SIGN: u32 = 0x0020;
 const CTX_POINT_POS_DIFF: u32 = 0x0021;
 const CTX_POINT_NORM_DIFF: u32 = 0x0022;
@@ -386,6 +391,7 @@ pub(crate) struct U3dMeshDeclaration {
     pub(crate) max_resolution: u32,
     pub(crate) inv_quant_pos: f32,
     pub(crate) inv_quant_norm: f32,
+    pub(crate) inv_quant_tex: f32,
     pub(crate) bone_count: u32,
 }
 
@@ -400,9 +406,13 @@ pub(crate) struct U3dBaseMesh {
     pub(crate) base_normal_count: u32,
     pub(crate) positions: Vec<[f64; 3]>,
     pub(crate) normals: Vec<[f64; 3]>,
+    pub(crate) diffuse_colors: Vec<[f64; 4]>,
+    pub(crate) texcoords: Vec<[f64; 2]>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) face_shading_ids: Vec<u32>,
     pub(crate) corner_normals: Option<Vec<[[f64; 3]; 3]>>,
+    pub(crate) corner_diffuse_colors: Option<Vec<[[f64; 4]; 3]>>,
+    pub(crate) corner_texcoords: Option<Vec<[[f64; 2]; 3]>>,
     pub(crate) compressed_faces_pending: bool,
     pub(crate) progressive_texcoord_diffs_omitted: bool,
 }
@@ -457,7 +467,9 @@ pub(crate) struct U3dMaterial {
 /// One texture layer entry inside a `Lit Texture Shader` block (`0xFFFF_FF53`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct U3dTextureLayer {
+    pub(crate) channel_bit: u8,
     pub(crate) texture_name: String,
+    pub(crate) repeat: Option<bool>,
 }
 
 /// Parsed `Lit Texture Shader` resource (`0xFFFF_FF53`).
@@ -492,6 +504,9 @@ pub(crate) struct ParsedU3dStream {
     pub(crate) shading_modifiers: Vec<U3dShadingModifier>,
     pub(crate) shader_names: Vec<String>,
     pub(crate) texture_names: Vec<String>,
+    pub(crate) texture_declarations: Vec<U3dTextureDeclaration>,
+    pub(crate) texture_continuations: Vec<U3dTextureContinuation>,
+    pub(crate) total_texture_bytes: usize,
     pub(crate) light_resource_count: usize,
     pub(crate) view_resource_count: usize,
     pub(crate) progressive_mesh_continuations: usize,
@@ -734,12 +749,14 @@ pub(crate) fn parse_stream(
     let effective_end =
         index_from_u64(header.file_size).map_or(stream_len, |declared| declared.min(stream_len));
 
+    let texture_budget = texture::new_texture_budget();
     let ctx = BlockWalkCtx {
         root,
         limit: effective_end,
         chain_name: None,
         header,
         budget,
+        texture_budget: &texture_budget,
     };
 
     let mut offset = header.first_body_offset;
@@ -768,6 +785,7 @@ struct BlockWalkCtx<'a, 'b> {
     chain_name: Option<&'b str>,
     header: &'b U3dFileHeader,
     budget: &'b WorkBudget,
+    texture_budget: &'b WorkBudget,
 }
 
 fn parse_block_with_ctx(
@@ -912,7 +930,14 @@ fn dispatch_block(
                 )));
                 return None;
             }
-            match parse_modifier_chain(data_view, ctx.header, ctx.budget, parsed, losses) {
+            match parse_modifier_chain(
+                data_view,
+                ctx.header,
+                ctx.budget,
+                ctx.texture_budget,
+                parsed,
+                losses,
+            ) {
                 Ok(name) => Some(name),
                 Err(error) => {
                     losses.push(U3dLossCode::BlockUnreadable.note(format!(
@@ -1102,12 +1127,54 @@ fn dispatch_block(
             }
         },
         U3dBlockKind::TextureDeclaration => {
-            let mut view = data_view;
-            if let Ok(name) = read_u3d_string(&mut view) {
-                parsed.texture_names.push(name.clone());
-                Some(name)
-            } else {
-                None
+            if parsed.texture_declarations.len() >= MAX_TEXTURES_PER_STREAM {
+                losses.push(U3dLossCode::BlockScanCapped.note(format!(
+                    "U3D texture declaration count reached limit ({MAX_TEXTURES_PER_STREAM})"
+                )));
+                return None;
+            }
+            match texture::parse_texture_declaration(data_view, ctx.texture_budget) {
+                Ok(decl) => {
+                    let name = decl.name.clone();
+                    parsed.texture_names.push(name.clone());
+                    parsed.texture_declarations.push(decl);
+                    Some(name)
+                }
+                Err(error) => {
+                    let mut fallback = data_view;
+                    let maybe_name = read_u3d_string(&mut fallback).ok();
+                    if let Some(ref name) = maybe_name {
+                        parsed.texture_names.push(name.clone());
+                    }
+                    losses.push(U3dLossCode::BlockUnreadable.note(format!(
+                        "U3D Texture Declaration at offset {offset} unreadable: {error}"
+                    )));
+                    maybe_name
+                }
+            }
+        }
+        U3dBlockKind::TextureContinuation => {
+            match texture::parse_texture_continuation(
+                data_view,
+                ctx.texture_budget,
+                parsed.total_texture_bytes,
+            ) {
+                Ok(cont) => {
+                    let name = cont.name.clone();
+                    if let Some(next_total) =
+                        parsed.total_texture_bytes.checked_add(cont.data.len())
+                    {
+                        parsed.total_texture_bytes = next_total;
+                    }
+                    parsed.texture_continuations.push(cont);
+                    Some(name)
+                }
+                Err(error) => {
+                    losses.push(U3dLossCode::BlockUnreadable.note(format!(
+                        "U3D Texture Continuation at offset {offset} unreadable: {error}"
+                    )));
+                    None
+                }
             }
         }
         U3dBlockKind::LightResource => {
@@ -1167,8 +1234,7 @@ fn dispatch_block(
         | U3dBlockKind::FileReference
         | U3dBlockKind::PriorityUpdate
         | U3dBlockKind::NewObjectType
-        | U3dBlockKind::MotionResource
-        | U3dBlockKind::TextureContinuation => None,
+        | U3dBlockKind::MotionResource => None,
         U3dBlockKind::Extension(_) | U3dBlockKind::Unknown(_) => {
             if let Some(next) = parsed.unsupported_block_count.checked_add(1) {
                 parsed.unsupported_block_count = next;
@@ -1205,6 +1271,7 @@ fn parse_modifier_chain(
     data_view: View<'_>,
     header: &U3dFileHeader,
     budget: &WorkBudget,
+    texture_budget: &WorkBudget,
     parsed: &mut ParsedU3dStream,
     losses: &mut Vec<LossNote>,
 ) -> Result<String, U3dParseError> {
@@ -1260,6 +1327,7 @@ fn parse_modifier_chain(
             chain_name: Some(&name),
             header,
             budget,
+            texture_budget,
         };
         let Some(next) = parse_block_with_ctx(&child_ctx, child_offset, parsed, losses) else {
             break;
@@ -1373,7 +1441,8 @@ fn parse_clod_mesh_declaration(mut view: View<'_>) -> Result<U3dMeshDeclaration,
     let _quality_factors = view.req_take(12)?;
     let inv_quant_pos = view.req_f32_le()?;
     let inv_quant_norm = view.req_f32_le()?;
-    let _other_quant_and_params = view.req_take(24)?;
+    let inv_quant_tex = view.req_f32_le()?;
+    let _other_quant_and_params = view.req_take(20)?;
     let bone_count = view.req_u32_le()?;
 
     Ok(U3dMeshDeclaration {
@@ -1391,6 +1460,7 @@ fn parse_clod_mesh_declaration(mut view: View<'_>) -> Result<U3dMeshDeclaration,
         max_resolution,
         inv_quant_pos,
         inv_quant_norm,
+        inv_quant_tex,
         bone_count,
     })
 }
@@ -1470,28 +1540,74 @@ fn parse_clod_base_mesh_continuation(
         normals.push([nx, ny, nz]);
     }
 
-    // Skip base diffuse colors, specular colors, and texture coordinates
-    // (each entry is 4 * f32 = 16 bytes).
-    for (label, count_u32) in [
-        ("diffuse colors", base_diffuse_count),
-        ("specular colors", base_specular_count),
-        ("texture coordinates", base_texcoord_count),
-    ] {
-        let count_usize = usize::try_from(count_u32)
-            .map_err(|_| U3dParseError(format!("U3D base {label} count exceeds usize")))?;
-        let skip_bytes = count_usize
-            .checked_mul(16)
-            .ok_or_else(|| U3dParseError(format!("U3D base {label} byte length overflow")))?;
-        let _skipped = view.req_take(skip_bytes)?;
+    let diffuse_count = usize::try_from(base_diffuse_count)
+        .map_err(|_| U3dParseError("U3D base diffuse color count exceeds usize".into()))?;
+    if diffuse_count > MAX_BASE_MESH_POSITIONS {
+        return Err(U3dParseError(format!(
+            "U3D base diffuse color count {diffuse_count} exceeds limit {MAX_BASE_MESH_POSITIONS}"
+        )));
+    }
+    let bounded_diff = view
+        .counted(u64_from_index(diffuse_count), 16)
+        .ok_or_else(|| U3dParseError("U3D base diffuse colors exceed block length".into()))?;
+    let mut diffuse_colors = Vec::with_capacity(bounded_diff.get());
+    for _ in 0..bounded_diff.get() {
+        let r = f64::from(view.req_f32_le()?);
+        let g = f64::from(view.req_f32_le()?);
+        let b = f64::from(view.req_f32_le()?);
+        let a = f64::from(view.req_f32_le()?);
+        diffuse_colors.push([r, g, b, a]);
+    }
+
+    let spec_count = usize::try_from(base_specular_count)
+        .map_err(|_| U3dParseError("U3D base specular color count exceeds usize".into()))?;
+    let skip_spec = spec_count
+        .checked_mul(16)
+        .ok_or_else(|| U3dParseError("U3D base specular color byte length overflow".into()))?;
+    let _skipped_spec = view.req_take(skip_spec)?;
+
+    let tex_count = usize::try_from(base_texcoord_count)
+        .map_err(|_| U3dParseError("U3D base texture coordinate count exceeds usize".into()))?;
+    if tex_count > MAX_BASE_MESH_POSITIONS {
+        return Err(U3dParseError(format!(
+            "U3D base texture coordinate count {tex_count} exceeds limit {MAX_BASE_MESH_POSITIONS}"
+        )));
+    }
+    let bounded_tex = view
+        .counted(u64_from_index(tex_count), 16)
+        .ok_or_else(|| U3dParseError("U3D base texture coordinates exceed block length".into()))?;
+    let mut texcoords = Vec::with_capacity(bounded_tex.get());
+    for _ in 0..bounded_tex.get() {
+        let u = f64::from(view.req_f32_le()?);
+        let v = f64::from(view.req_f32_le()?);
+        let _r = view.req_f32_le()?;
+        let _t = view.req_f32_le()?;
+        texcoords.push([u, v]);
     }
 
     let decl = declarations.get(&name);
     let exclude_normals = decl.map_or(norm_count == 0, |d| d.exclude_normals);
+    let any_diffuse_shading = decl.map_or(!diffuse_colors.is_empty(), |d| {
+        d.shadings.iter().any(U3dShadingDesc::uses_diffuse_colors)
+    });
+    let any_tex_shading = decl.map_or(!texcoords.is_empty(), |d| {
+        d.shadings.iter().any(|s| s.texture_layer_count > 0)
+    });
 
     if !no_compression {
         let mut triangles = Vec::with_capacity(face_count);
         let mut face_shading_ids = Vec::with_capacity(face_count);
         let mut corner_normals_vec = if !exclude_normals && !normals.is_empty() {
+            Some(Vec::with_capacity(face_count))
+        } else {
+            None
+        };
+        let mut corner_diffuse_vec = if any_diffuse_shading && !diffuse_colors.is_empty() {
+            Some(Vec::with_capacity(face_count))
+        } else {
+            None
+        };
+        let mut corner_tex_vec = if any_tex_shading && !texcoords.is_empty() {
             Some(Vec::with_capacity(face_count))
         } else {
             None
@@ -1520,6 +1636,8 @@ fn parse_clod_base_mesh_continuation(
 
                 let mut corners = [0_u32; 3];
                 let mut face_normals = [[0.0_f64; 3]; 3];
+                let mut face_colors = [[1.0_f64; 4]; 3];
+                let mut face_uvs = [[0.0_f64; 2]; 3];
                 for corner in 0..3 {
                     let pos_idx = reader
                         .read_compressed_u32(CTX_BASE_POS_IDX)
@@ -1551,11 +1669,21 @@ fn parse_clod_base_mesh_continuation(
                         }
                     }
                     if uses_diffuse {
-                        let _diffuse_idx = reader
+                        let diffuse_idx = reader
                             .read_compressed_u32(CTX_BASE_DIFFUSE_IDX)
                             .map_err(|e| {
                                 U3dParseError(format!("U3D compressed diffuse_idx: {e}"))
                             })?;
+                        if let Ok(diff_usize) = usize::try_from(diffuse_idx) {
+                            if let Some(&c) = diffuse_colors.get(diff_usize) {
+                                face_colors[corner] = c;
+                            } else if corner_diffuse_vec.is_some() {
+                                return Err(U3dParseError(format!(
+                                    "U3D face diffuse color index {diffuse_idx} out of range (len {})",
+                                    diffuse_colors.len()
+                                )));
+                            }
+                        }
                     }
                     if uses_specular {
                         let _specular_idx = reader
@@ -1564,19 +1692,37 @@ fn parse_clod_base_mesh_continuation(
                                 U3dParseError(format!("U3D compressed specular_idx: {e}"))
                             })?;
                     }
-                    for _ in 0..tex_layers {
-                        let _tex_idx =
+                    for layer in 0..tex_layers {
+                        let tex_idx =
                             reader
                                 .read_compressed_u32(CTX_BASE_TEXCOORD_IDX)
                                 .map_err(|e| {
                                     U3dParseError(format!("U3D compressed texcoord_idx: {e}"))
                                 })?;
+                        if layer == 0 {
+                            if let Ok(tex_usize) = usize::try_from(tex_idx) {
+                                if let Some(&uv) = texcoords.get(tex_usize) {
+                                    face_uvs[corner] = uv;
+                                } else if corner_tex_vec.is_some() {
+                                    return Err(U3dParseError(format!(
+                                        "U3D face texcoord index {tex_idx} out of range (len {})",
+                                        texcoords.len()
+                                    )));
+                                }
+                            }
+                        }
                     }
                 }
                 triangles.push(corners);
                 face_shading_ids.push(shading_id);
                 if let Some(ref mut cn) = corner_normals_vec {
                     cn.push(face_normals);
+                }
+                if let Some(ref mut cc) = corner_diffuse_vec {
+                    cc.push(face_colors);
+                }
+                if let Some(ref mut ct) = corner_tex_vec {
+                    ct.push(face_uvs);
                 }
             }
         }
@@ -1588,9 +1734,13 @@ fn parse_clod_base_mesh_continuation(
             base_normal_count,
             positions,
             normals,
+            diffuse_colors,
+            texcoords,
             triangles,
             face_shading_ids,
             corner_normals: corner_normals_vec,
+            corner_diffuse_colors: corner_diffuse_vec,
+            corner_texcoords: corner_tex_vec,
             compressed_faces_pending: false,
             progressive_texcoord_diffs_omitted: false,
         });
@@ -1603,6 +1753,16 @@ fn parse_clod_base_mesh_continuation(
     let mut triangles = Vec::with_capacity(bounded_faces.get());
     let mut face_shading_ids = Vec::with_capacity(bounded_faces.get());
     let mut corner_normals_vec = if !exclude_normals && !normals.is_empty() {
+        Some(Vec::with_capacity(bounded_faces.get()))
+    } else {
+        None
+    };
+    let mut corner_diffuse_vec = if any_diffuse_shading && !diffuse_colors.is_empty() {
+        Some(Vec::with_capacity(bounded_faces.get()))
+    } else {
+        None
+    };
+    let mut corner_tex_vec = if any_tex_shading && !texcoords.is_empty() {
         Some(Vec::with_capacity(bounded_faces.get()))
     } else {
         None
@@ -1624,6 +1784,8 @@ fn parse_clod_base_mesh_continuation(
 
         let mut corners = [0_u32; 3];
         let mut face_normals = [[0.0_f64; 3]; 3];
+        let mut face_colors = [[1.0_f64; 4]; 3];
+        let mut face_uvs = [[0.0_f64; 2]; 3];
         for corner in 0..3 {
             let pos_idx = view.req_u32_le()?;
             let pos_usize = usize::try_from(pos_idx)
@@ -1650,22 +1812,47 @@ fn parse_clod_base_mesh_continuation(
                 }
             }
             if uses_diffuse {
-                let _diffuse_idx = view.req_u32_le()?;
+                let diffuse_idx = view.req_u32_le()?;
+                if let Ok(diff_usize) = usize::try_from(diffuse_idx) {
+                    if let Some(&c) = diffuse_colors.get(diff_usize) {
+                        face_colors[corner] = c;
+                    } else if corner_diffuse_vec.is_some() {
+                        return Err(U3dParseError(format!(
+                            "U3D face diffuse color index {diffuse_idx} out of range (len {})",
+                            diffuse_colors.len()
+                        )));
+                    }
+                }
             }
             if uses_specular {
                 let _specular_idx = view.req_u32_le()?;
             }
-            if tex_layers > 0 {
-                let skip_tex = tex_layers.checked_mul(4).ok_or_else(|| {
-                    U3dParseError("U3D corner texture index skip overflow".into())
-                })?;
-                let _tex_indices = view.req_take(skip_tex)?;
+            for layer in 0..tex_layers {
+                let tex_idx = view.req_u32_le()?;
+                if layer == 0 {
+                    if let Ok(tex_usize) = usize::try_from(tex_idx) {
+                        if let Some(&uv) = texcoords.get(tex_usize) {
+                            face_uvs[corner] = uv;
+                        } else if corner_tex_vec.is_some() {
+                            return Err(U3dParseError(format!(
+                                "U3D face texcoord index {tex_idx} out of range (len {})",
+                                texcoords.len()
+                            )));
+                        }
+                    }
+                }
             }
         }
         triangles.push(corners);
         face_shading_ids.push(shading_id);
         if let Some(ref mut cn) = corner_normals_vec {
             cn.push(face_normals);
+        }
+        if let Some(ref mut cc) = corner_diffuse_vec {
+            cc.push(face_colors);
+        }
+        if let Some(ref mut ct) = corner_tex_vec {
+            ct.push(face_uvs);
         }
     }
 
@@ -1677,9 +1864,13 @@ fn parse_clod_base_mesh_continuation(
         base_normal_count,
         positions,
         normals,
+        diffuse_colors,
+        texcoords,
         triangles,
         face_shading_ids,
         corner_normals: corner_normals_vec,
+        corner_diffuse_colors: corner_diffuse_vec,
+        corner_texcoords: corner_tex_vec,
         compressed_faces_pending: false,
         progressive_texcoord_diffs_omitted: false,
     })
@@ -1724,14 +1915,26 @@ fn parse_clod_progressive_mesh_continuation(
     let exclude_normals = decl.map_or(mesh.normals.is_empty(), |d| d.exclude_normals);
     let inv_quant_pos = decl.map_or(1.0, |d| effective_inv_quant(d.inv_quant_pos));
     let inv_quant_norm = decl.map_or(1.0, |d| effective_inv_quant(d.inv_quant_norm));
+    let inv_quant_tex = decl.map_or(1.0, |d| effective_inv_quant(d.inv_quant_tex));
+    let has_declared_texcoords = decl.is_some_and(|d| d.texcoord_count > 0);
+    let max_tex_layers = decl.map_or(usize::from(!mesh.texcoords.is_empty()), |d| {
+        d.shadings
+            .iter()
+            .map(|s| usize::try_from(s.texture_layer_count).unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+    });
 
     let orig_pos_len = mesh.positions.len();
     let orig_norm_len = mesh.normals.len();
+    let orig_tex_len = mesh.texcoords.len();
     let orig_tri_len = mesh.triangles.len();
     let orig_sid_len = mesh.face_shading_ids.len();
     let orig_cn_len = mesh.corner_normals.as_ref().map(Vec::len);
+    let orig_ct_len = mesh.corner_texcoords.as_ref().map(Vec::len);
+    let orig_cc_len = mesh.corner_diffuse_colors.as_ref().map(Vec::len);
     let orig_tex_omitted = mesh.progressive_texcoord_diffs_omitted;
-    let mut overwritten_corners: Vec<(usize, usize, u32, Option<[f64; 3]>)> = Vec::new();
+    let mut overwritten_corners: Vec<OverwrittenCorner> = Vec::new();
 
     let result = apply_progressive_updates(
         &mut ProgressiveUpdateArgs {
@@ -1741,12 +1944,17 @@ fn parse_clod_progressive_mesh_continuation(
             exclude_normals,
             inv_quant_pos,
             inv_quant_norm,
+            inv_quant_tex,
+            has_declared_texcoords,
+            max_tex_layers,
             overwritten_corners: &mut overwritten_corners,
         },
         mesh,
     );
     if result.is_err() {
-        for (face_idx, corner_slot, old_pos, old_norm) in overwritten_corners.into_iter().rev() {
+        for (face_idx, corner_slot, old_pos, old_norm, old_uv) in
+            overwritten_corners.into_iter().rev()
+        {
             if let Some(tri) = mesh.triangles.get_mut(face_idx) {
                 tri[corner_slot] = old_pos;
             }
@@ -1755,19 +1963,33 @@ fn parse_clod_progressive_mesh_continuation(
                     fnorms[corner_slot] = n;
                 }
             }
+            if let (Some(uv), Some(ct)) = (old_uv, mesh.corner_texcoords.as_mut()) {
+                if let Some(fuvs) = ct.get_mut(face_idx) {
+                    fuvs[corner_slot] = uv;
+                }
+            }
         }
         mesh.positions.truncate(orig_pos_len);
         mesh.normals.truncate(orig_norm_len);
+        mesh.texcoords.truncate(orig_tex_len);
         mesh.triangles.truncate(orig_tri_len);
         mesh.face_shading_ids.truncate(orig_sid_len);
         if let (Some(len), Some(cn)) = (orig_cn_len, mesh.corner_normals.as_mut()) {
             cn.truncate(len);
+        }
+        if let (Some(len), Some(ct)) = (orig_ct_len, mesh.corner_texcoords.as_mut()) {
+            ct.truncate(len);
+        }
+        if let (Some(len), Some(cc)) = (orig_cc_len, mesh.corner_diffuse_colors.as_mut()) {
+            cc.truncate(len);
         }
         mesh.progressive_texcoord_diffs_omitted = orig_tex_omitted;
     }
     result?;
     Ok(name)
 }
+
+type OverwrittenCorner = (usize, usize, u32, Option<[f64; 3]>, Option<[f64; 2]>);
 
 struct ProgressiveUpdateArgs<'a> {
     view: View<'a>,
@@ -1776,7 +1998,10 @@ struct ProgressiveUpdateArgs<'a> {
     exclude_normals: bool,
     inv_quant_pos: f32,
     inv_quant_norm: f32,
-    overwritten_corners: &'a mut Vec<(usize, usize, u32, Option<[f64; 3]>)>,
+    inv_quant_tex: f32,
+    has_declared_texcoords: bool,
+    max_tex_layers: usize,
+    overwritten_corners: &'a mut Vec<OverwrittenCorner>,
 }
 
 fn apply_progressive_updates(
@@ -1789,6 +2014,9 @@ fn apply_progressive_updates(
     let exclude_normals = args.exclude_normals;
     let inv_quant_pos = args.inv_quant_pos;
     let inv_quant_norm = args.inv_quant_norm;
+    let inv_quant_tex = args.inv_quant_tex;
+    let decode_tex_diffs = args.has_declared_texcoords || !mesh.texcoords.is_empty();
+    let extra_tex_layers = args.max_tex_layers > 1;
     let overwritten_corners = &mut *args.overwritten_corners;
     if no_compression {
         for _ in 0..update_count {
@@ -1836,6 +2064,7 @@ fn apply_progressive_updates(
             if new_face_count > MAX_BASE_MESH_FACES {
                 return Err(U3dParseError("new face count exceeds limit".into()));
             }
+            let new_face_start = mesh.triangles.len();
             for _ in 0..new_face_count {
                 if mesh.triangles.len() >= MAX_BASE_MESH_FACES {
                     return Err(U3dParseError(
@@ -1871,6 +2100,12 @@ fn apply_progressive_updates(
                 if let Some(ref mut cn) = mesh.corner_normals {
                     cn.push(face_normals);
                 }
+                if let Some(ref mut ct) = mesh.corner_texcoords {
+                    ct.push([[0.0, 0.0]; 3]);
+                }
+                if let Some(ref mut cc) = mesh.corner_diffuse_colors {
+                    cc.push([[1.0, 1.0, 1.0, 1.0]; 3]);
+                }
             }
 
             let upd_face_count = usize::try_from(view.req_u32_le()?)
@@ -1878,6 +2113,7 @@ fn apply_progressive_updates(
             if upd_face_count > MAX_BASE_MESH_FACES {
                 return Err(U3dParseError("updated face count exceeds limit".into()));
             }
+            let mut upd_targets: Vec<(usize, usize)> = Vec::with_capacity(upd_face_count);
             for _ in 0..upd_face_count {
                 let face_idx = usize::try_from(view.req_u32_le()?)
                     .map_err(|_| U3dParseError("updated face index exceeds usize".into()))?;
@@ -1900,7 +2136,13 @@ fn apply_progressive_updates(
                     .as_ref()
                     .and_then(|cn| cn.get(face_idx))
                     .map(|fnorms| fnorms[corner_slot]);
-                overwritten_corners.push((face_idx, corner_slot, old_pos, old_norm));
+                let old_uv = mesh
+                    .corner_texcoords
+                    .as_ref()
+                    .and_then(|ct| ct.get(face_idx))
+                    .map(|fuvs| fuvs[corner_slot]);
+                overwritten_corners.push((face_idx, corner_slot, old_pos, old_norm, old_uv));
+                upd_targets.push((face_idx, corner_slot));
                 mesh.triangles[face_idx][corner_slot] = new_pos_idx;
                 if !exclude_normals {
                     let new_norm_idx = view.req_u32_le()?;
@@ -1918,7 +2160,70 @@ fn apply_progressive_updates(
 
             let tex_diff_flag = view.req_u32_le()?;
             if tex_diff_flag != 0 {
-                mesh.progressive_texcoord_diffs_omitted = true;
+                if decode_tex_diffs {
+                    let new_tex_count = usize::try_from(view.req_u32_le()?)
+                        .map_err(|_| U3dParseError("new texcoord count exceeds usize".into()))?;
+                    if new_tex_count > MAX_BASE_MESH_POSITIONS {
+                        return Err(U3dParseError("new texcoord count exceeds limit".into()));
+                    }
+                    for _ in 0..new_tex_count {
+                        let u = f64::from(view.req_f32_le()?);
+                        let v = f64::from(view.req_f32_le()?);
+                        if !u.is_finite() || !v.is_finite() {
+                            return Err(U3dParseError(
+                                "progressive mesh produced non-finite texcoord".into(),
+                            ));
+                        }
+                        if mesh.texcoords.len() < MAX_BASE_MESH_POSITIONS {
+                            mesh.texcoords.push([u, v]);
+                        }
+                    }
+                    for face_offset in 0..new_face_count {
+                        let mut face_uvs = [[0.0_f64; 2]; 3];
+                        for slot in &mut face_uvs {
+                            let tidx = view.req_u32_le()?;
+                            let tusize = usize::try_from(tidx).map_err(|_| {
+                                U3dParseError("progressive new face texcoord index overflow".into())
+                            })?;
+                            let Some(&uv) = mesh.texcoords.get(tusize) else {
+                                return Err(U3dParseError(format!(
+                                    "progressive new face texcoord index {tidx} out of range (len {})",
+                                    mesh.texcoords.len()
+                                )));
+                            };
+                            *slot = uv;
+                        }
+                        if let Some(target_idx) = new_face_start.checked_add(face_offset) {
+                            if let Some(ref mut ct) = mesh.corner_texcoords {
+                                if let Some(dest) = ct.get_mut(target_idx) {
+                                    *dest = face_uvs;
+                                }
+                            }
+                        }
+                    }
+                    for (face_idx, corner_slot) in upd_targets {
+                        let tidx = view.req_u32_le()?;
+                        let tusize = usize::try_from(tidx).map_err(|_| {
+                            U3dParseError("progressive upd texcoord index overflow".into())
+                        })?;
+                        let Some(&uv) = mesh.texcoords.get(tusize) else {
+                            return Err(U3dParseError(format!(
+                                "progressive upd texcoord index {tidx} out of range (len {})",
+                                mesh.texcoords.len()
+                            )));
+                        };
+                        if let Some(ref mut ct) = mesh.corner_texcoords {
+                            if let Some(fuvs) = ct.get_mut(face_idx) {
+                                fuvs[corner_slot] = uv;
+                            }
+                        }
+                    }
+                    if extra_tex_layers {
+                        mesh.progressive_texcoord_diffs_omitted = true;
+                    }
+                } else {
+                    mesh.progressive_texcoord_diffs_omitted = true;
+                }
             }
         }
         return Ok(());
@@ -2004,6 +2309,7 @@ fn apply_progressive_updates(
         if new_face_count > MAX_BASE_MESH_FACES {
             return Err(U3dParseError("new face count exceeds limit".into()));
         }
+        let new_face_start = mesh.triangles.len();
         for _ in 0..new_face_count {
             if mesh.triangles.len() >= MAX_BASE_MESH_FACES {
                 return Err(U3dParseError(
@@ -2044,6 +2350,12 @@ fn apply_progressive_updates(
             if let Some(ref mut cn) = mesh.corner_normals {
                 cn.push(face_normals);
             }
+            if let Some(ref mut ct) = mesh.corner_texcoords {
+                ct.push([[0.0, 0.0]; 3]);
+            }
+            if let Some(ref mut cc) = mesh.corner_diffuse_colors {
+                cc.push([[1.0, 1.0, 1.0, 1.0]; 3]);
+            }
         }
 
         let upd_face_count = usize::try_from(
@@ -2055,6 +2367,7 @@ fn apply_progressive_updates(
         if upd_face_count > MAX_BASE_MESH_FACES {
             return Err(U3dParseError("updated face count exceeds limit".into()));
         }
+        let mut upd_targets: Vec<(usize, usize)> = Vec::with_capacity(upd_face_count);
         for _ in 0..upd_face_count {
             let face_idx = usize::try_from(
                 reader
@@ -2087,7 +2400,13 @@ fn apply_progressive_updates(
                 .as_ref()
                 .and_then(|cn| cn.get(face_idx))
                 .map(|fnorms| fnorms[corner_slot]);
-            overwritten_corners.push((face_idx, corner_slot, old_pos, old_norm));
+            let old_uv = mesh
+                .corner_texcoords
+                .as_ref()
+                .and_then(|ct| ct.get(face_idx))
+                .map(|fuvs| fuvs[corner_slot]);
+            overwritten_corners.push((face_idx, corner_slot, old_pos, old_norm, old_uv));
+            upd_targets.push((face_idx, corner_slot));
             mesh.triangles[face_idx][corner_slot] = new_pos_idx;
             if !exclude_normals {
                 let new_norm_idx = reader
@@ -2109,7 +2428,84 @@ fn apply_progressive_updates(
             .read_compressed_u32(CTX_PROG_TEX_FLAG)
             .map_err(|e| U3dParseError(format!("progressive tex_diff_flag: {e}")))?;
         if tex_diff_flag != 0 {
-            mesh.progressive_texcoord_diffs_omitted = true;
+            if decode_tex_diffs {
+                let new_tex_count = usize::try_from(
+                    reader
+                        .read_compressed_u32(CTX_PROG_TEX_COUNT)
+                        .map_err(|e| U3dParseError(format!("progressive tex count: {e}")))?,
+                )
+                .map_err(|_| U3dParseError("new texcoord count exceeds usize".into()))?;
+                if new_tex_count > MAX_BASE_MESH_POSITIONS {
+                    return Err(U3dParseError("new texcoord count exceeds limit".into()));
+                }
+                for _ in 0..new_tex_count {
+                    let qu = reader
+                        .read_compressed_i32(CTX_PROG_SIGN, CTX_PROG_TEX_DIFF)
+                        .map_err(|e| U3dParseError(format!("progressive tex u: {e}")))?;
+                    let qv = reader
+                        .read_compressed_i32(CTX_PROG_SIGN, CTX_PROG_TEX_DIFF)
+                        .map_err(|e| U3dParseError(format!("progressive tex v: {e}")))?;
+                    let uv = [
+                        dequant_i32_to_f64(qu, inv_quant_tex)?,
+                        dequant_i32_to_f64(qv, inv_quant_tex)?,
+                    ];
+                    if mesh.texcoords.len() < MAX_BASE_MESH_POSITIONS {
+                        mesh.texcoords.push(uv);
+                    }
+                }
+                for face_offset in 0..new_face_count {
+                    let mut face_uvs = [[0.0_f64; 2]; 3];
+                    for slot in &mut face_uvs {
+                        let tidx =
+                            reader
+                                .read_compressed_u32(CTX_BASE_TEXCOORD_IDX)
+                                .map_err(|e| {
+                                    U3dParseError(format!("progressive new face tex_idx: {e}"))
+                                })?;
+                        let tusize = usize::try_from(tidx).map_err(|_| {
+                            U3dParseError("progressive new face texcoord index overflow".into())
+                        })?;
+                        let Some(&uv) = mesh.texcoords.get(tusize) else {
+                            return Err(U3dParseError(format!(
+                                "progressive new face texcoord index {tidx} out of range (len {})",
+                                mesh.texcoords.len()
+                            )));
+                        };
+                        *slot = uv;
+                    }
+                    if let Some(target_idx) = new_face_start.checked_add(face_offset) {
+                        if let Some(ref mut ct) = mesh.corner_texcoords {
+                            if let Some(dest) = ct.get_mut(target_idx) {
+                                *dest = face_uvs;
+                            }
+                        }
+                    }
+                }
+                for (face_idx, corner_slot) in upd_targets {
+                    let tidx = reader
+                        .read_compressed_u32(CTX_BASE_TEXCOORD_IDX)
+                        .map_err(|e| U3dParseError(format!("progressive upd tex_idx: {e}")))?;
+                    let tusize = usize::try_from(tidx).map_err(|_| {
+                        U3dParseError("progressive upd texcoord index overflow".into())
+                    })?;
+                    let Some(&uv) = mesh.texcoords.get(tusize) else {
+                        return Err(U3dParseError(format!(
+                            "progressive upd texcoord index {tidx} out of range (len {})",
+                            mesh.texcoords.len()
+                        )));
+                    };
+                    if let Some(ref mut ct) = mesh.corner_texcoords {
+                        if let Some(fuvs) = ct.get_mut(face_idx) {
+                            fuvs[corner_slot] = uv;
+                        }
+                    }
+                }
+                if extra_tex_layers {
+                    mesh.progressive_texcoord_diffs_omitted = true;
+                }
+            } else {
+                mesh.progressive_texcoord_diffs_omitted = true;
+            }
         }
     }
 
@@ -2415,10 +2811,19 @@ fn parse_lit_texture_shader(mut view: View<'_>) -> Result<U3dLitTextureShader, U
         let _texture_mode = view.req_u8()?;
         // Skip optional 2x 4x4 f32 texture transforms + u8 repeat if present.
         let rem = view.window().get(view.read_len()..).map_or(0, <[u8]>::len);
-        if rem >= 129 {
-            let _transforms_and_repeat = view.req_take(129)?;
-        }
-        texture_layers.push(U3dTextureLayer { texture_name });
+        let repeat = if rem >= 129 {
+            let _transforms = view.req_take(128)?;
+            let rep = view.req_u8()?;
+            Some(rep != 0)
+        } else {
+            None
+        };
+        let channel_bit = u8::try_from(bit).unwrap_or(0);
+        texture_layers.push(U3dTextureLayer {
+            channel_bit,
+            texture_name,
+            repeat,
+        });
     }
 
     Ok(U3dLitTextureShader {

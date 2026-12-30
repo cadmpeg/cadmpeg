@@ -39,6 +39,56 @@ use super::{decode_text, string_text};
 
 mod context;
 
+pub(super) struct InvisibilityRecord {
+    pub(super) id: u64,
+    pub(super) targets: Option<Vec<u64>>,
+}
+
+/// Collects every `INVISIBILITY` record in `exchange` with the entity IDs from
+/// its parameter-0 list (unwrapping `Value::Typed` SELECT wrappers). `targets`
+/// is `None` when parameter 0 is missing or not a list.
+pub(super) fn invisibility_records(
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<InvisibilityRecord>, CodecError> {
+    let mut records = Vec::new();
+    for (&id, record) in exchange.records() {
+        if record.partial("INVISIBILITY").is_none() {
+            continue;
+        }
+        let Some(items) = named_parameter(record, "INVISIBILITY", 0).and_then(ValueExt::list)
+        else {
+            records.push(InvisibilityRecord { id, targets: None });
+            continue;
+        };
+        let mut targets = Vec::new();
+        for item in items {
+            for target in references(item, ctx) {
+                targets.push(target?);
+            }
+        }
+        records.push(InvisibilityRecord {
+            id,
+            targets: Some(targets),
+        });
+    }
+    Ok(records)
+}
+
+/// Collects every entity ID targeted by well-formed `INVISIBILITY` records.
+pub(super) fn hidden_entity_ids(
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeSet<u64>, CodecError> {
+    let mut hidden = BTreeSet::new();
+    for entry in invisibility_records(exchange, ctx)? {
+        if let Some(targets) = entry.targets {
+            hidden.extend(targets);
+        }
+    }
+    Ok(hidden)
+}
+
 pub(super) fn decode(
     exchange: &Exchange,
     topology: &TopologyData,
@@ -147,12 +197,9 @@ pub(super) fn decode(
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
     let mut hidden_body_meshes = Vec::new();
-    for (&id, record) in exchange.records() {
-        if record.partial("INVISIBILITY").is_none() {
-            continue;
-        }
-        let Some(items) = named_parameter(record, "INVISIBILITY", 0).and_then(ValueExt::list)
-        else {
+    for entry in invisibility_records(exchange, ctx)? {
+        let id = entry.id;
+        let Some(targets) = entry.targets else {
             exchange.lost().give_up_for(
                 id,
                 Cause::Unreadable,
@@ -163,82 +210,79 @@ pub(super) fn decode(
         let mut supported = true;
         let mut style_targets = BTreeSet::new();
         let mut layer_targets = BTreeSet::new();
-        for item in items {
-            for target in references(item, ctx) {
-                let target = target?;
-                if exchange
-                    .records()
-                    .get(target)
-                    .is_some_and(|record| record.partial("PRESENTATION_LAYER_ASSIGNMENT").is_some())
-                {
-                    hidden_layer_ids.insert(target);
-                    layer_targets.insert(target);
-                    continue;
-                }
-                if let Some(target_record) = exchange.records().get(target) {
-                    if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
-                        if let Some(occurrence_idx) = invisible_occurrence_index(
-                            target,
-                            exchange,
-                            &occurrence_indices_by_id,
-                            &cdsr_by_relationship,
-                        ) {
-                            hidden_occurrence_indices.insert(occurrence_idx);
-                            typed.insert(target);
-                            continue;
-                        }
+        for target in targets {
+            if exchange
+                .records()
+                .get(target)
+                .is_some_and(|record| record.partial("PRESENTATION_LAYER_ASSIGNMENT").is_some())
+            {
+                hidden_layer_ids.insert(target);
+                layer_targets.insert(target);
+                continue;
+            }
+            if let Some(target_record) = exchange.records().get(target) {
+                if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
+                    if let Some(occurrence_idx) = invisible_occurrence_index(
+                        target,
+                        exchange,
+                        &occurrence_indices_by_id,
+                        &cdsr_by_relationship,
+                    ) {
+                        hidden_occurrence_indices.insert(occurrence_idx);
+                        typed.insert(target);
+                        continue;
                     }
                 }
-                if exchange
-                    .records()
-                    .get(target)
-                    .is_some_and(|record| styled_item_parts(record).is_some())
-                {
-                    style_targets.insert(target);
-                    continue;
+            }
+            if exchange
+                .records()
+                .get(target)
+                .is_some_and(|record| styled_item_parts(record).is_some())
+            {
+                style_targets.insert(target);
+                continue;
+            }
+            if exchange
+                .records()
+                .get(target)
+                .is_some_and(super::drawing::is_supported_invisibility_target)
+                || super::drawing::is_saved_view(target, exchange)
+            {
+                continue;
+            }
+            if exchange
+                .records()
+                .get(target)
+                .is_some_and(super::pmi::is_supported_invisibility_target)
+            {
+                continue;
+            }
+            let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
+            if let Some(&index) = mesh_indices.get(&mesh_id) {
+                let mesh = &mut ir.model.tessellations[index];
+                if let Meshed::Definition { visible, .. } = &mut mesh.of {
+                    *visible = Some(false);
                 }
-                if exchange
-                    .records()
-                    .get(target)
-                    .is_some_and(super::drawing::is_supported_invisibility_target)
-                    || super::drawing::is_saved_view(target, exchange)
-                {
-                    continue;
+                continue;
+            }
+            if let Some(body) = body_meshes.get(&mesh_id) {
+                hidden_body_meshes.push((id, target, body));
+                continue;
+            }
+            let (body_ids, target_supported) =
+                invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
+            let mut hidden = false;
+            for body_id in body_ids {
+                if let Some(index) = body_indices.get(body_id.as_str()) {
+                    ir.geometry.bodies[*index].visible = Some(false);
+                    hidden = true;
                 }
-                if exchange
-                    .records()
-                    .get(target)
-                    .is_some_and(super::pmi::is_supported_invisibility_target)
-                {
-                    continue;
-                }
-                let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
-                if let Some(&index) = mesh_indices.get(&mesh_id) {
-                    let mesh = &mut ir.model.tessellations[index];
-                    if let Meshed::Definition { visible, .. } = &mut mesh.of {
-                        *visible = Some(false);
-                    }
-                    continue;
-                }
-                if let Some(body) = body_meshes.get(&mesh_id) {
-                    hidden_body_meshes.push((id, target, body));
-                    continue;
-                }
-                let (body_ids, target_supported) =
-                    invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
-                let mut hidden = false;
-                for body_id in body_ids {
-                    if let Some(index) = body_indices.get(body_id.as_str()) {
-                        ir.geometry.bodies[*index].visible = Some(false);
-                        hidden = true;
-                    }
-                }
-                if !target_supported || !hidden {
-                    losses.push(StepLossCode::DecodeWarning.note(format!(
-                        "INVISIBILITY #{id} targets unsupported item #{target}"
-                    )));
-                    supported = false;
-                }
+            }
+            if !target_supported || !hidden {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "INVISIBILITY #{id} targets unsupported item #{target}"
+                )));
+                supported = false;
             }
         }
         if style_targets.is_empty() && layer_targets.is_empty() && supported {

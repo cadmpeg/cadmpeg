@@ -116,6 +116,14 @@ fn placed(record: &Value, points: &[[f32; 3]]) -> Option<Vec<FinitePoint3>> {
 }
 
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut check = cadmpeg_ir::part21::lex::Base64Check::default();
+    for byte in text.bytes() {
+        check.push(byte).ok()?;
+    }
+    check.finish().ok()?;
     let cap = text.len().checked_div(4)?.checked_mul(3)?;
     let mut out = Vec::with_capacity(cap);
     let mut bits = 0_u32;

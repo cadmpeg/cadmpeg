@@ -86,3 +86,55 @@ fn the_report_of_a_refused_write_has_the_losses_of_the_records() {
     let losses = report["simulation"].as_array().expect("losses");
     assert!(!losses.is_empty());
 }
+
+#[test]
+fn a_urdf_model_has_its_meshes_in_a_folder_beside_it() {
+    let dir = tempdir().expect("temporary directory");
+    let convert = |name: &str, flags: &[&str]| {
+        let mut command = cadmpeg();
+        command.arg("convert").arg(corpus(ASSEMBLY)).args(flags);
+        if name == "-" {
+            command.args(["--to", "urdf", "-o", "-"]);
+        } else {
+            command.arg("-o").arg(dir.path().join(name));
+        }
+        command.output().expect("cadmpeg runs")
+    };
+    assert!(convert("arm.urdf", &[]).status.success());
+    let model = std::fs::read_to_string(dir.path().join("arm.urdf")).expect("the model");
+    let meshes: Vec<_> = model
+        .split("<mesh filename=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(!meshes.is_empty());
+    for mesh in meshes {
+        let bytes = std::fs::read(dir.path().join(mesh)).expect("the mesh");
+        assert_eq!((bytes.len() - 84) % 50, 0, "{mesh}");
+    }
+    assert!(dir.path().join("arm_meshes").exists());
+    // A second model leaves the meshes of the first one.
+    assert!(convert("other.urdf", &[]).status.success());
+    assert!(dir.path().join("other_meshes").exists());
+    std::fs::remove_file(dir.path().join("arm.urdf")).expect("the model goes");
+    let again = convert("arm.urdf", &[]);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(!dir.path().join("arm.urdf").exists());
+    assert!(convert("arm.urdf", &["--force"]).status.success());
+    // A model with an accent or a space in its name keeps it.
+    assert!(convert("bras é & 1.urdf", &[]).status.success());
+    assert!(dir.path().join("bras é & 1_meshes").is_dir());
+    let model = std::fs::read_to_string(dir.path().join("bras é & 1.urdf")).expect("the model");
+    assert!(model.contains("<mesh filename=\"bras é &amp; 1_meshes/"));
+    for flags in [&[][..], &["--dry-run"]] {
+        let stream = convert("-", flags);
+        assert_eq!(stream.status.code(), Some(2));
+        let error = String::from_utf8_lossy(&stream.stderr);
+        assert!(error.contains("name an output file"), "{error}");
+        assert!(stream.stdout.is_empty());
+    }
+    // A file in the place of the folder stops the write before the model.
+    std::fs::write(dir.path().join("third_meshes"), b"kept").expect("a file");
+    assert_eq!(convert("third.urdf", &["--force"]).status.code(), Some(2));
+    assert!(!dir.path().join("third.urdf").exists());
+}
