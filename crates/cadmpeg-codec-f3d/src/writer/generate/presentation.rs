@@ -388,7 +388,7 @@ impl GeneratedDesignRegistry {
         crate::metastream::sole_type_version(
             self.types
                 .iter()
-                .map(|row| (row.module, row.type_guid.as_str(), row.version)),
+                .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
             crate::metastream::SKETCH_CURVE_BASE_TYPE,
         )
     }

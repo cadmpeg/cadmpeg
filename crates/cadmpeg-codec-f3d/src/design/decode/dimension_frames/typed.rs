@@ -284,7 +284,7 @@ pub(crate) fn decode_typed_dimension_frames(
                 let source = Source::Payload {
                     companion_record_index: companion.record_index(),
                     end,
-                    headers: record_offsets,
+                    headers: &record_offsets,
                 };
                 let Some(mut frame) = parse_typed_dimension_frame(bytes, at, &source, &context)
                 else {

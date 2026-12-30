@@ -49,7 +49,7 @@ pub(crate) struct BrowserNodeRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PresentationMaterial {
-    node_guid: Option<String>,
+    pub(crate) node_guid: Option<String>,
     pub(crate) rgba: Option<cadmpeg_ir::topology::Color>,
     pub(crate) physical_guid: Option<String>,
     pub(crate) body_name: Option<String>,

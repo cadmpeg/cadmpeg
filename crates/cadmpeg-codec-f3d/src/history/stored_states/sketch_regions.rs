@@ -246,15 +246,15 @@ fn shift_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default>
     Ok(())
 }
 
-fn link_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default>(
+fn link_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default, T>(
     nodes: &mut FastMap<Id, Node>,
     id: &Id,
     parent: &ParentId,
     change: Change,
     parents_mut: impl FnOnce(&mut Node) -> &mut Multiset<ParentId>,
-    contribution: impl FnOnce(&Node) -> Result<Tally, CodecError>,
+    contribution: impl FnOnce(&Node) -> Result<T, CodecError>,
     is_vacant: impl FnOnce(&Node) -> bool,
-    propagate: impl FnOnce(Tally) -> Result<(), CodecError>,
+    propagate: impl FnOnce(T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     let node = nodes.entry(id.clone()).or_default();
     parents_mut(node).change(parent, change)?;
@@ -308,19 +308,15 @@ impl Regions {
     }
 
     fn link(&mut self, region: &RegionId, body: &BodyId, change: Change) -> Result<(), CodecError> {
-        let mut verdict = Verdict::Passes;
         link_node(
             &mut self.nodes,
             region,
             body,
             change,
             |node| &mut node.bodies,
-            |node| {
-                verdict = node.tally.verdict();
-                Ok(Tally::ZERO)
-            },
+            |node| Ok(node.tally.verdict()),
             RegionNode::is_vacant,
-            |_| {
+            |verdict| {
                 self.bodies
                     .adjust(body, change, 1, u64::from(verdict == Verdict::Fails))
             },

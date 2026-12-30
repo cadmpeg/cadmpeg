@@ -1290,6 +1290,7 @@ pub(crate) fn bind_with_body_bindings(
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
                 material_appearances.push(BodyAppearance {
                     body,
+                    asset_scope: asset_scope(&stream.stream),
                     entity_suffix: *entity_suffix,
                     visual_guid: visual_guid.clone(),
                 });
@@ -1692,7 +1693,7 @@ fn decode_body_appearance_overrides(
             let Some(body) = appearance_body(stream, body_map, body_index, entity_suffix)? else {
                 continue;
             };
-            if !seen.insert((body.clone(), entity_suffix, visual_guid.as_str().to_owned())) {
+            if !seen.insert((body.clone(), entity_suffix, (*visual_guid).to_owned())) {
                 continue;
             }
             out.push(BodyAppearance {

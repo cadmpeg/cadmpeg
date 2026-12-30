@@ -494,7 +494,7 @@ fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
 pub(crate) struct BodyBinding {
     pub(crate) asm_key: u64,
     pub(crate) asm_key_offset: usize,
-    entity_suffix_offset: usize,
+    pub(crate) entity_suffix_offset: usize,
     pub(crate) entity_suffix: u64,
 }
 

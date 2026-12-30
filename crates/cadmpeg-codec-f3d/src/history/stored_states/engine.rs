@@ -402,9 +402,7 @@ impl F3dIncrementalDecoder {
             return self.apply_step_on_snapshot(
                 ctx,
                 snapshot,
-                delta_changes.to_vec(),
-                planned_slots.to_vec(),
-                false,
+                (delta_changes.to_vec(), planned_slots.to_vec(), false),
                 source,
                 workers,
             );
@@ -420,17 +418,15 @@ impl F3dIncrementalDecoder {
         )
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal step runner sharing fast path and version refill"
-    )]
     fn apply_step_on_snapshot(
         &mut self,
         ctx: &DecodeContext<'_>,
         mut snapshot: F3dEngineSnapshot,
-        changes: Vec<cadmpeg_asm::brep::incremental::SlotChange<'_>>,
-        slots: Vec<i64>,
-        refill: bool,
+        (changes, slots, refill): (
+            Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>,
+            Vec<i64>,
+            bool,
+        ),
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> HotUnitOutcome {
@@ -546,7 +542,7 @@ impl F3dIncrementalDecoder {
         } else {
             build_delta_slot_changes(&slots, versions, archive, workers)
         };
-        self.apply_step_on_snapshot(ctx, snapshot, changes, slots, refill, source, workers)
+        self.apply_step_on_snapshot(ctx, snapshot, (changes, slots, refill), source, workers)
     }
 
     /// Executes a subphase-barriered multi-step wave of `AsmStepInput`s through

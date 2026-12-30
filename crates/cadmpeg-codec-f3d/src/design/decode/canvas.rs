@@ -34,7 +34,7 @@ pub(crate) fn decode_canvas_images(
         &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
         |bytes, stream, scope| {
             let offsets = scan.design_record_offsets(stream)?;
-            Ok(parse_canvas_image(bytes, offsets, stream, scope))
+            Ok(parse_canvas_image(bytes, &offsets, stream, scope))
         },
         |image| image.id.as_str(),
     )
@@ -461,7 +461,13 @@ pub(crate) mod tests {
             }
             let scope =
                 cadmpeg_f3d_native::native::parameter_scope_from_json_value(scope_wire).unwrap();
-            let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
+            let image = parse_canvas_image(
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                "Design/BulkStream.dat",
+                &scope,
+            )
+            .unwrap();
             assert_eq!(image.asset_name(), "a.png");
             assert!(image.geometry().prologue.visible());
             let wire = json::to_value(&image).unwrap();
@@ -497,13 +503,24 @@ pub(crate) mod tests {
                 let mut invalid = bytes.clone();
                 invalid[offset] = 2;
                 assert!(
-                    parse_canvas_image(&invalid, "Design/BulkStream.dat", &scope).is_none(),
+                    parse_canvas_image(
+                        &invalid,
+                        &IndexedRecordOffsets::build(&invalid),
+                        "Design/BulkStream.dat",
+                        &scope
+                    )
+                    .is_none(),
                     "label offset {label}, mutation {offset}"
                 );
             }
             let mut toggled = bytes.clone();
             toggled[state] ^= 1;
-            let toggled_image = parse_canvas_image(&toggled, "Design/BulkStream.dat", &scope);
+            let toggled_image = parse_canvas_image(
+                &toggled,
+                &IndexedRecordOffsets::build(&toggled),
+                "Design/BulkStream.dat",
+                &scope,
+            );
             if label == 210 {
                 assert!(toggled_image.is_none());
             } else {
@@ -520,11 +537,23 @@ pub(crate) mod tests {
             if width == 51 {
                 let mut invalid = bytes.clone();
                 invalid[plane + 13] = b'0';
-                assert!(parse_canvas_image(&invalid, "Design/BulkStream.dat", &scope).is_none());
+                assert!(parse_canvas_image(
+                    &invalid,
+                    &IndexedRecordOffsets::build(&invalid),
+                    "Design/BulkStream.dat",
+                    &scope
+                )
+                .is_none());
             }
             if payload == 81 {
                 bytes[73] = 2;
-                assert!(parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).is_none());
+                assert!(parse_canvas_image(
+                    &bytes,
+                    &IndexedRecordOffsets::build(&bytes),
+                    "Design/BulkStream.dat",
+                    &scope
+                )
+                .is_none());
             }
         }
     }

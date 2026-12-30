@@ -166,7 +166,7 @@ fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
 
 #[test]
 fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
-    use crate::design::decode::body::{BodyBinding, BodyMapPair};
+    use crate::design::decode::body::BodyBinding;
     use crate::materials::{
         decode_body_appearance_overrides, BodyAppearances, ScannedDesignBulkStream,
     };
@@ -183,10 +183,10 @@ fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
         asm_key: 10,
         asm_key_offset: 0,
         entity_suffix: 7,
-        pair: BodyMapPair::Standard,
+        entity_suffix_offset: 0,
     };
     let design_binding: DesignBodyBinding =
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "id": format!("{stream_name}:body-binding#0"),
             "asm_body_key": 10,
             "asm_body_key_offset": 0,
@@ -215,15 +215,15 @@ fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
     let body_index = crate::materials::index_body_bindings(&body_bindings);
     let overrides =
         decode_body_appearance_overrides(&[stream], &body_maps, &body_index).expect("overrides");
-    let tokens: Vec<&str> = overrides.iter().map(|o| o.visual_guid.as_str()).collect();
-    assert_eq!(tokens, [visual_late.as_str(), visual_early.as_str()]);
+    let tokens: Vec<&str> = overrides.iter().map(|o| &*o.visual_guid).collect();
+    assert_eq!(tokens, [&*visual_late, &*visual_early]);
 }
 
 #[test]
 fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
-    use crate::design::decode::body::{BodyBinding, BodyMapPair};
+    use crate::design::decode::body::BodyBinding;
     use crate::design::decode::presentation::{
-        BodyPresentation, BodyPresentationMaterial, BodyPresentationOwner,
+        BodyPresentation, BodyPresentationOwner, PresentationMaterial,
     };
     use crate::materials::{
         index_body_bindings, index_body_map, resolve_body_physical_materials,
@@ -240,10 +240,10 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
         asm_key: 10,
         asm_key_offset: 0,
         entity_suffix: 7,
-        pair: BodyMapPair::Standard,
+        entity_suffix_offset: 0,
     };
     let design_binding: DesignBodyBinding =
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "id": format!("{stream_name}:body-binding#0"),
             "asm_body_key": 10,
             "asm_body_key_offset": 0,
@@ -252,18 +252,30 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
             "body": first_body.as_str(),
         }))
         .expect("design body binding");
-    let make_pres = |offset: usize, guid: &str, token: &str| BodyPresentation {
+    let make_pres = |offset: u64, guid: &str, token: &str| BodyPresentation {
         entity_suffix: 7,
         byte_offset: offset,
-        owner: BodyPresentationOwner::Named { name: "B".into() },
+        name: Some("B".to_owned()),
+        owner: BodyPresentationOwner::Named {
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+                "0_7".to_owned(),
+            )
+            .unwrap(),
+            entity_id_offset: 0,
+        },
         browser_node: None,
-        material: Some(BodyPresentationMaterial {
+        material: Some(PresentationMaterial {
+            node_guid: None,
             visual_guid: DesignVisualToken::try_from(
                 "11111111-1111-1111-1111-111111111111".to_owned(),
             )
             .unwrap(),
+            visual_guid_offset: 0,
+            visual_preset: None,
             physical_token: token.to_owned(),
+            physical_token_offset: 0,
             physical_guid: Some(guid.to_owned()),
+            body_name: None,
             rgba: None,
         }),
     };
@@ -319,18 +331,17 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
 #[test]
 fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
     use cadmpeg_f3d_native::records::act::ActEntity;
-    let first: ActEntity =
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::serde_erase::json::json!({
-            "id": "f3d:Asset%2FACT1%2FBulkStream.dat:act-entity#1",
-            "record_index": 1,
-            "entity_id": "0_7",
-            "channel_record_index_offset": 0,
-            "channel_entity_id_offset": 0,
-            "channel_class_tag": "100",
-            "channels": {"Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"},
-            "channel_class_tail": "00"
-        }))
-        .expect("first act entity");
+    let first: ActEntity = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Asset%2FACT1%2FBulkStream.dat:act-entity#1",
+        "record_index": 1,
+        "entity_id": "0_7",
+        "channel_record_index_offset": 0,
+        "channel_entity_id_offset": 0,
+        "channel_class_tag": "100",
+        "channels": {"Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"},
+        "channel_class_tail": "00"
+    }))
+    .expect("first act entity");
     let mut losses = Vec::new();
     let channels = crate::materials::named_act_channels(
         format_args!("f3d:test:binding#7"),
@@ -349,8 +360,9 @@ fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
 
 #[test]
 fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
-    use crate::metastream::{MetaStream, PrimaryRecordFrame, SegmentTypeData};
+    use crate::metastream::{MetaStream, PrimaryRecordFrame};
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
+    use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
     use cadmpeg_f3d_native::records::presentation::{
         BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
     };
@@ -387,7 +399,8 @@ fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
             entities: [(0, 1_u64)].into_iter().collect(),
             ..SegmentTypeData::default()
         }],
-        ..MetaStream::default()
+        records: Vec::new(),
+        secondary_records: Vec::new(),
     };
     let frames = vec![
         PrimaryRecordFrame {
@@ -441,10 +454,10 @@ fn decode_protein_without_schema_catalog_gives_up_unknown_record() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let assets = crate::materials::decode_assets(&ctx, scan).expect("decode assets");
         assert!(
-            assets
-                .given_up
-                .iter()
-                .any(|part| part.part().kind() == "protein-record"),
+            assets.given_up.iter().any(|part| {
+                part.id().as_str().contains("protein-record")
+                    && part.loss().code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            }),
             "expected protein-record GivenUpPart, got {:?}",
             assets.given_up
         );

@@ -2246,7 +2246,7 @@ impl StateDecoder<'_> {
                         &selector,
                         out.arenas().bodies().values().map(|b| &b.id),
                         |id| eng.is_sketch_region_body(id),
-                        out.body_native_keys(),
+                        &out.body_native_keys().values().cloned().collect::<Vec<_>>(),
                     )? {
                         Err(reason) => Ok(Err(reason)),
                         Ok((head, kept)) => {
@@ -2894,7 +2894,7 @@ impl StateDecoder<'_> {
             .filter_map(|body| graph.get(body).cloned())
             .collect();
         Ok(self
-            .fresh(ctx, asm, &kept, self.sequence.get())?
+            .fresh(ctx, asm, &kept, self.sequence.get(), false)?
             .map(|records| {
                 let rows = row_snapshot::RowSnapshot::from_state_records(&records);
                 (
@@ -2949,7 +2949,7 @@ impl StateDecoder<'_> {
             }
         }
         Ok(self
-            .fresh(ctx, asm, &kept, self.sequence.get())?
+            .fresh(ctx, asm, &kept, self.sequence.get(), false)?
             .map(|records| row_snapshot::RequestedSnapshot::from_state_records(&records)))
     }
 

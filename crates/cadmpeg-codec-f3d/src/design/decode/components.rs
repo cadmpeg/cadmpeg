@@ -1958,7 +1958,7 @@ fn stream_records(
 
 fn stream_records_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
-    pick: impl Fn(&StreamComponents) -> &NamedRecords,
+    pick: impl Fn(&StreamComponents) -> &[u64],
     code: crate::loss::F3dLossCode,
     finding: &str,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {

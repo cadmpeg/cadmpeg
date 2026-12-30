@@ -828,7 +828,9 @@ fn mp_map_len(
         tag @ 0x80..=0x8f => Ok(usize::from(tag & 0x0f)),
         0xde if allow_extended => {
             let raw = mp_take(bytes, at, 2, ctx)?;
-            Ok(usize::from(u16::from_be_bytes([raw[0], raw[1]])))
+            View::u16_be_at(raw, 0)
+                .map(usize::from)
+                .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))
         }
         _ => Err(CodecError::malformed(format_args!(
             "paramesh {ctx} is not a MessagePack map"
@@ -871,11 +873,14 @@ fn mp_uint_after_tag(
         _ => return Ok(None),
     };
     let raw = mp_take(bytes, at, width, ctx)?;
-    let mut buf = [0_u8; 8];
-    if let Some(start) = buf.len().checked_sub(raw.len()) {
-        buf[start..].copy_from_slice(raw);
-    }
-    Ok(Some(u64::from_be_bytes(buf)))
+    raw.iter()
+        .try_fold(0_u64, |total, &byte| {
+            total
+                .checked_shl(8)
+                .map(|shifted| shifted | u64::from(byte))
+        })
+        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} integer overflow")))
+        .map(Some)
 }
 
 fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError> {
