@@ -412,3 +412,38 @@ fn small_radius_circle_interval_uses_position_relative_tolerance() {
         "large circle point beyond position-scaled tolerance must be refused"
     );
 }
+
+#[test]
+fn cylinder_frame_rejects_normal_tilted_by_sqrt_angle_eps() {
+    let angle = (1.0e-9_f64).sqrt(); // 3.16e-5 rad: |1 - cos(angle)| ~ 5e-10 <= 1e-9, sin(angle) ~ 3.16e-5 >> 1e-9
+    let tilted = [angle.sin(), 0.0, angle.cos()];
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        tilted,
+        [angle.cos(), 0.0, -angle.sin()],
+        2.0,
+        None,
+    )
+    .expect("tilted cylinder frame");
+    let mut geometry = CurveGeometry::Solved(circle_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+    ));
+    let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+    let tolerances = crate::decode::analytic::edges::CylinderIntervalTolerances {
+        position_scale: 1.0e-9,
+        angle_eps: 1.0e-9,
+    };
+    assert!(
+        crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+            &mut geometry,
+            points,
+            [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 4.0]])],
+            tolerances,
+        )
+        .is_none(),
+        "frame axis tilted by sqrt(angle_eps) radians must be refused"
+    );
+}
