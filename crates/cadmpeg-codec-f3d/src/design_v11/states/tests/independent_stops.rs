@@ -501,14 +501,15 @@ fn a_failed_history_on_an_unrelated_item_does_not_shift_a_sibling_history() {
 
 #[test]
 fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
+    use super::super::memo::{DeferredScopeProjection, StoredWalk, StoredWalkSteps, WalkArena};
+    use super::super::steps::{Change, Source, Target};
     use super::super::FastSet;
     use cadmpeg_asm::history::MemoryLedger;
-    use cadmpeg_ir::brep::BodyKind;
     use cadmpeg_ir::design::refs::RecordRef;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::native::unknown::{UnknownId, UnknownRecord};
-    use cadmpeg_ir::topology::Body;
+    use cadmpeg_ir::ids::{SurfaceId, UnknownId};
+    use cadmpeg_ir::native::unknown::UnknownRecord;
+    use cadmpeg_ir::topology::{Body, BodyKind};
     use std::sync::Arc;
 
     let temp_body_id = BodyId::mint("f3d:brep:x:body#temp").unwrap();

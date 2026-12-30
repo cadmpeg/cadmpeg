@@ -7590,19 +7590,20 @@ fn targets(
     (out, items)
 }
 
-fn fold_arena<T>(
+fn fold_arena<T, C: ?Sized>(
     out: &mut Vec<T>,
     mut next: Vec<T>,
     removed_ids: &FastSet<&str>,
-    id: impl Fn(&T) -> &str,
+    ctx: &C,
+    id: impl for<'a> Fn(&'a T, &'a C) -> &'a str,
 ) {
     if !removed_ids.is_empty() {
-        out.retain(|item| !removed_ids.contains(id(item)));
+        out.retain(|item| !removed_ids.contains(id(item, ctx)));
     }
     if !next.is_empty() {
         if !out.is_empty() {
-            let written: FastSet<&str> = next.iter().map(&id).collect();
-            out.retain(|item| !written.contains(id(item)));
+            let written: FastSet<&str> = next.iter().map(|item| id(item, ctx)).collect();
+            out.retain(|item| !written.contains(id(item, ctx)));
         }
         if out.is_empty() {
             *out = std::mem::take(&mut next);
@@ -7641,7 +7642,8 @@ fn fold_deltas(deltas: impl IntoIterator<Item = StateDelta>) -> StateDelta {
                     &mut out.records.$field,
                     next.records.$field,
                     &removed_ids,
-                    |item| item.record_identity(),
+                    &(),
+                    |item, ()| item.record_identity(),
                 );
             )*};
         }
@@ -7669,7 +7671,8 @@ fn fold_compact_deltas<'a>(
                     &mut out.records.$field,
                     next.records.$field.clone(),
                     &removed_ids,
-                    |edit| edit.resolve(&global.$field).record_identity(),
+                    global.$field.as_slice(),
+                    |edit, arena| edit.resolve(arena).record_identity(),
                 );
             )*};
         }
