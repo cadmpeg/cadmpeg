@@ -101,6 +101,10 @@ impl SketchPlaces<Planar> for Relations<'_> {
             .get(entity)
             .map(|curve| EntityClass::from(*curve))
     }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.curves.get(entity).map(|curve| curve.is_bounded())
+    }
 }
 
 impl Relations<'_> {

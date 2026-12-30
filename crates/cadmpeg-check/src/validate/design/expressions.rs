@@ -22,7 +22,7 @@ use cadmpeg_ir::design::expr::{
     Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node,
 };
 use cadmpeg_ir::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
@@ -174,7 +174,12 @@ pub(super) fn check_expressions(
         }
     }
     for feature in &design.features {
-        check_feature_expressions(ctx, index, feature, findings)?;
+        check_feature_expressions(ctx, index, feature, &feature.definition, findings)?;
+    }
+    for (_, feature_id, definition) in design.overridden_feature_definitions() {
+        if let Some(feature) = index.features.get(feature_id.as_str()) {
+            check_feature_expressions(ctx, index, feature, definition, findings)?;
+        }
     }
     check_process_parameters(index, findings);
     check_external_kinds(index, findings);
@@ -610,10 +615,11 @@ fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     feature: &Feature,
+    definition: &FeatureDefinition,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut walked = Expressions::default();
-    feature.definition.operation.walk(ctx, &mut walked)?;
+    definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
     for (place, expression) in walked.0 {
         let expected = place_kind(place);
