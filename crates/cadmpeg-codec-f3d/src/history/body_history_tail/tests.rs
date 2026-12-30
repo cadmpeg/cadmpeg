@@ -974,6 +974,8 @@ fn multi_transition_gap_history(state_count: usize, change_body2_at: Option<usiz
     history
 }
 
+type InteriorGapRun = (Option<(i64, i64, FeatureId)>, usize, bool, Option<usize>);
+
 fn run_interior_gap_with(
     history: &AsmHistory,
     changes: &[Change<'_>],
@@ -981,7 +983,7 @@ fn run_interior_gap_with(
     limit: usize,
     workers: usize,
     use_closures: bool,
-) -> (Option<(i64, i64, FeatureId)>, usize, bool, Option<usize>) {
+) -> InteriorGapRun {
     let slot = super::super::body_closures::stable_ref(body_id.as_str()).unwrap();
     let work = WorkBudget::new(limit);
     let mut touch_cache = FastMap::default();
@@ -1093,7 +1095,7 @@ fn pass3_interior_gap_sliding_prefetch_matches_single_thread_and_exhaustion() {
             used_1t / 3,
             used_1t / 2,
             (used_1t * 3) / 4,
-            used_1t.checked_sub(1).unwrap_or(0),
+            if used_1t > 0 { used_1t - 1 } else { 0 },
             used_1t,
             used_1t + 1,
         ];
@@ -1155,23 +1157,191 @@ fn pass3_interior_gap_walked_closures_matches_uncached_closures() {
             }),
         },
     ];
-    let (res_cached, used_cached, exh_cached, _) = run_interior_gap_with(
+    for workers in [1_usize, 16] {
+        let (res_cached, used_cached, exh_cached, _) = run_interior_gap_with(
+            &history,
+            &changes,
+            &output[0],
+            MAX_HISTORY_TAIL_WORK,
+            workers,
+            true,
+        );
+        let (res_plain, used_plain, exh_plain, _) = run_interior_gap_with(
+            &history,
+            &changes,
+            &output[0],
+            MAX_HISTORY_TAIL_WORK,
+            workers,
+            false,
+        );
+        assert_eq!(res_cached, res_plain, "workers={workers}: result mismatch");
+        assert_eq!(used_cached, used_plain, "workers={workers}: used mismatch");
+        assert_eq!(
+            exh_cached, exh_plain,
+            "workers={workers}: exhausted mismatch"
+        );
+    }
+}
+
+#[test]
+fn pass3_shared_surface_budget_matches_single_thread_across_exhaustion() {
+    use cadmpeg_asm::sab::{Record, Token};
+    use cadmpeg_f3d_native::history_records::{
+        AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalRelation,
+        AsmHistoricalTopology, CachedRecordArchive,
+    };
+
+    let state_count = 36_usize;
+    let history_id = "f3d:BREP.panel.smbh:asm-history#shared-surf".to_string();
+    let mut archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
+    let insert_rec =
+        |archive: &mut cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
+         rev: i64,
+         val: i64| {
+            archive.insert(
+                rev,
+                Record {
+                    index: 0,
+                    name: "plane-surface".into(),
+                    tokens: vec![Token::Ref(-1), Token::Long(val)].into(),
+                    offset: 0,
+                    len: 0,
+                },
+            );
+        };
+    for slot in [1_i64, 2, 3, 4, 5, 6, 10, 20, 21, 110, 120] {
+        insert_rec(&mut archive, slot, 0);
+    }
+    insert_rec(&mut archive, 1110, 0);
+    insert_rec(&mut archive, 1120, 0);
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut states = Vec::with_capacity(state_count);
+    for i in (0..state_count).rev() {
+        let i64_i = i64::try_from(i).unwrap();
+        let state_id = 100 + i64_i;
+        let topo = AsmHistoricalTopology {
+            bodies: vec![1, 2].into(),
+            regions: vec![3, 4].into(),
+            shells: vec![5, 6].into(),
+            body_regions: vec![relation(1, vec![3]), relation(2, vec![4])].into(),
+            region_shells: vec![relation(3, vec![5]), relation(4, vec![6])].into(),
+            shell_faces: vec![relation(5, vec![10]), relation(6, vec![20, 21])].into(),
+            shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+            shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+            face_loops: vec![
+                relation(10, Vec::new()),
+                relation(20, Vec::new()),
+                relation(21, Vec::new()),
+            ]
+            .into(),
+            // Faces 20 and 21 on body 2 share surface 120, so raw walk emits 120 twice.
+            face_surfaces: vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 10,
+                    carrier: 110,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 20,
+                    carrier: 120,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 21,
+                    carrier: 120,
+                },
+            ]
+            .into(),
+            surfaces: vec![110, 120].into(),
+            faces: vec![10, 20, 21].into(),
+            ..Default::default()
+        };
+        let body1_rev = if i % 2 == 0 { 1110 } else { 110 };
+        let body2_rev = if i % 2 == 0 { 1120 } else { 120 };
+        let versions = topo
+            .slots()
+            .into_iter()
+            .map(|slot| AsmEntityVersion {
+                entity_ref: slot,
+                record_ref: match slot {
+                    110 => body1_rev,
+                    120 => body2_rev,
+                    other => other,
+                },
+            })
+            .collect();
+        let next_ref = (i > 0).then_some(i64_i - 1);
+        states.push((
+            AsmDeltaState {
+                next_ref,
+                node_index: i64_i,
+                ..delta_state(
+                    format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                    &history_id,
+                    state_id,
+                )
+            },
+            Some(topo),
+            versions,
+        ));
+    }
+    let mut history = crate::test_support::history::history(history_id, 0, None, false, states);
+    history.cache_record_archive(CachedRecordArchive {
+        archive,
+        active_count: 0,
+        archived_ids: Vec::new(),
+        subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+    });
+    history.compact_record_archive();
+    let output = [body(2)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    let changes = [
+        Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 100,
+            }),
+        },
+        Change {
+            feature: &last,
+            ordinal: 2,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 100 + i64::try_from(state_count - 1).unwrap(),
+            }),
+        },
+    ];
+    let (_, full_used, full_exh, _) = run_interior_gap_with(
         &history,
         &changes,
         &output[0],
         MAX_HISTORY_TAIL_WORK,
-        16,
+        1,
         true,
     );
-    let (res_plain, used_plain, exh_plain, _) = run_interior_gap_with(
-        &history,
-        &changes,
-        &output[0],
+    assert!(!full_exh);
+    assert!(full_used > 0);
+    for limit in [
+        full_used - 1,
+        full_used,
+        full_used / 2,
         MAX_HISTORY_TAIL_WORK,
-        16,
-        false,
-    );
-    assert_eq!(res_cached, res_plain);
-    assert_eq!(used_cached, used_plain);
-    assert_eq!(exh_cached, exh_plain);
+    ] {
+        let (r1, u1, e1, _) = run_interior_gap_with(&history, &changes, &output[0], limit, 1, true);
+        let (r4, u4, e4, _) = run_interior_gap_with(&history, &changes, &output[0], limit, 4, true);
+        let (r16, u16, e16, _) =
+            run_interior_gap_with(&history, &changes, &output[0], limit, 16, true);
+        assert_eq!(r1, r4, "limit={limit}: 1T vs 4T result");
+        assert_eq!(r1, r16, "limit={limit}: 1T vs 16T result");
+        assert_eq!(u1, u4, "limit={limit}: 1T vs 4T work used");
+        assert_eq!(u1, u16, "limit={limit}: 1T vs 16T work used");
+        assert_eq!(e1, e4, "limit={limit}: 1T vs 4T exhausted");
+        assert_eq!(e1, e16, "limit={limit}: 1T vs 16T exhausted");
+    }
 }

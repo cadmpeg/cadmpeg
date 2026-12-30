@@ -2340,7 +2340,7 @@ fn interior_gap<'h>(
     let order = history.states_oldest_first()?;
     let mut upcoming: Vec<(&'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
     let mut upcoming_ranks: Vec<usize> = Vec::new();
-    if spec_state.is_some() {
+    if unique_history && spec_state.is_some() {
         let last_placed_rank = order.iter().rposition(|&index| {
             history
                 .states()
@@ -2401,23 +2401,26 @@ fn interior_gap<'h>(
         let changed = inverted
             .and_then(|index| index.changed_after(previous, state, slot, work))
             .unwrap_or_else(|| {
-                if let Some(spec) = spec_state.as_deref_mut() {
-                    let state_ptr = std::ptr::from_ref(state).addr();
-                    let is_geom_change = state
-                        .transition
-                        .as_ref()
-                        .is_some_and(|tr| !tr.geometry_unchanged);
-                    if is_geom_change
-                        && upcoming_cursor < upcoming.len()
-                        && touch_store.get_cached(state, false).is_none()
-                        && !spec.cache.contains_key(&state_ptr)
-                        && work.remaining() > 0
-                    {
-                        let cache_ref: &TouchCache = match touch_store {
-                            TouchStore::Local(cache) | TouchStore::Window { cache, .. } => cache,
-                            TouchStore::Layered { local, .. } => local,
-                        };
-                        spec.prefetch(cache_ref, &upcoming[upcoming_cursor..], work.remaining());
+                if unique_history {
+                    if let Some(spec) = spec_state.as_deref_mut() {
+                        let state_ptr = std::ptr::from_ref(state).addr();
+                        if upcoming_ranks.get(upcoming_cursor) == Some(&rank)
+                            && touch_store.get_cached(state, false).is_none()
+                            && !spec.cache.contains_key(&state_ptr)
+                            && work.remaining() > 0
+                        {
+                            let cache_ref: &TouchCache = match touch_store {
+                                TouchStore::Local(cache) | TouchStore::Window { cache, .. } => {
+                                    cache
+                                }
+                                TouchStore::Layered { local, .. } => local,
+                            };
+                            spec.prefetch(
+                                cache_ref,
+                                &upcoming[upcoming_cursor..],
+                                work.remaining(),
+                            );
+                        }
                     }
                 }
                 changed_after_with_store_spec(
@@ -2868,8 +2871,9 @@ fn same_body_cached(
     revisions: &mut Revisions<'_>,
 ) -> bool {
     let closure = |topology: &AsmHistoricalTopology, u: Option<&ClosureUndo>| {
-        let slots = cache.body_closure_with_undo(u, topology, body)?;
-        if !charge_tracked(work, work_units(slots.len()), failed) {
+        let (slots, raw_walk_count) =
+            cache.body_closure_with_undo_and_walk_count(u, topology, body)?;
+        if !charge_tracked(work, work_units(raw_walk_count), failed) {
             return None;
         }
         Some(slots)
