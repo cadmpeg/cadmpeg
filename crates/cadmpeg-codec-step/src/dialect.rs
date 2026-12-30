@@ -529,6 +529,15 @@ impl StepSchema {
         !matches!(self, Self::Ap203Edition1)
     }
 
+    /// Whether the schema supports AP242 assembly geometric constraints,
+    /// kinematic joint pairs, mechanism states, and motion sequences.
+    pub(crate) const fn supports_kinematics(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

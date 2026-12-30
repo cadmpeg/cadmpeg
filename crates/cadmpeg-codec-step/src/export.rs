@@ -105,6 +105,7 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+pub(crate) mod kinematics;
 pub(crate) mod locally_refined;
 mod loss_names;
 pub(crate) mod manufacturing;
@@ -184,6 +185,7 @@ pub(crate) fn write_step_outcome_with_workers(
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
         },
         context,
         WriteRun::new(workers),
@@ -214,6 +216,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
         },
         context,
         WriteRun {
@@ -259,6 +262,7 @@ struct OverlayInput<'a> {
     manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
     design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
     configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
+    kinematics: &'a [crate::kinematics::StepKinematicsRecord],
 }
 
 #[cfg(test)]
@@ -284,6 +288,7 @@ pub(crate) fn write_step_outcome(
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -310,6 +315,7 @@ pub(crate) struct StepNativeExportData<'a> {
     pub(crate) design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
     pub(crate) configuration_control:
         &'a [crate::configuration_control::StepConfigurationControlRecord],
+    pub(crate) kinematics: &'a [crate::kinematics::StepKinematicsRecord],
 }
 
 pub(crate) fn write_step_outcome_overlay_with_native(
@@ -344,6 +350,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
         },
         context,
     )
@@ -378,6 +385,7 @@ pub(crate) fn write_step_outcome_overlay_sink_with_native(
             manufacturing_histories: native.manufacturing_histories,
             design_recipes: native.design_recipes,
             configuration_control: native.configuration_control,
+            kinematics: native.kinematics,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -422,6 +430,7 @@ pub(crate) fn write_step_member_with_refs(
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
         },
         context,
         WriteRun {
@@ -528,6 +537,7 @@ fn write_step_outcome_core(
     b.manufacturing_histories = overlay.manufacturing_histories;
     b.design_recipes = overlay.design_recipes;
     b.configuration_control = overlay.configuration_control;
+    b.kinematics = overlay.kinematics;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -1008,6 +1018,7 @@ pub(crate) struct Builder<'a> {
     manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
     design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
     configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
+    kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1650,6 +1661,7 @@ impl<'a> Builder<'a> {
             manufacturing_histories: &[],
             design_recipes: &[],
             configuration_control: &[],
+            kinematics: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -1960,6 +1972,12 @@ impl<'a> Builder<'a> {
             let schema = self.schema;
             self.emitter.write_for(None);
             configuration_control::emit_records(&mut self.emitter, records, schema);
+        }
+        if !self.kinematics.is_empty() {
+            let records = self.kinematics;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            kinematics::emit_records(&mut self.emitter, records, schema);
         }
     }
 

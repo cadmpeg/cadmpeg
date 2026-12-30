@@ -50,6 +50,7 @@ pub(crate) mod geometry;
 mod groups;
 mod header;
 mod index;
+pub(crate) mod kinematics;
 mod locally_refined;
 mod management;
 mod manufacturing;
@@ -391,6 +392,7 @@ fn decode_exchange_mode(
         manufacturing_out,
         design_recipes_out,
         config_control_out,
+        kinematics_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
         (
             Vec::new(),
@@ -398,6 +400,7 @@ fn decode_exchange_mode(
             None,
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
         )
@@ -602,6 +605,13 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut config_control.losses);
         session.typed_records.append(config_control.claims);
+        let mut kinematics = kinematics::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut kinematics.losses);
+        session.typed_records.append(kinematics.claims);
         if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -682,6 +692,7 @@ fn decode_exchange_mode(
             Some((mfg.histories, mfg.task_graphs)),
             recipes.recipes,
             config_control.records,
+            kinematics.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -913,6 +924,9 @@ fn decode_exchange_mode(
                 &config_control_out,
                 session.ctx,
             )?;
+        }
+        if !kinematics_out.is_empty() {
+            kinematics::store_native(&mut session.ir, token, &kinematics_out, session.ctx)?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
