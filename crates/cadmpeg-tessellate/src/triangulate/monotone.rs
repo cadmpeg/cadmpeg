@@ -176,20 +176,28 @@ fn split_faces(
 ) -> Option<Vec<Vec<usize>>> {
     let m = ring.len();
     // Build directed half-edges: polygon boundary + both directions per diagonal.
-    let mut edges: Vec<(usize, usize)> =
-        Vec::with_capacity(m.checked_add(diagonals.len().checked_mul(2)?)?);
+    let mut edges: Vec<(usize, usize)> = Vec::with_capacity(
+        m.checked_mul(2)?
+            .checked_add(diagonals.len().checked_mul(2)?)?,
+    );
     let mut out_edges: Vec<Vec<usize>> = (0..m).map(|_| Vec::new()).collect();
-    let mut add = |u: usize, v: usize| {
+    let mut visited: Vec<bool> = Vec::with_capacity(
+        m.checked_mul(2)?
+            .checked_add(diagonals.len().checked_mul(2)?)?,
+    );
+    let mut add = |u: usize, v: usize, skip: bool| {
         let id = edges.len();
         edges.push((u, v));
         out_edges[u].push(id);
+        visited.push(skip);
     };
     for (u, &v) in next.iter().enumerate() {
-        add(u, v);
+        add(u, v, false);
+        add(v, u, true);
     }
     for &(u, v) in diagonals {
-        add(u, v);
-        add(v, u);
+        add(u, v, false);
+        add(v, u, false);
     }
     // Sort outgoing half-edges counterclockwise around each vertex.
     for (u, list) in out_edges.iter_mut().enumerate() {
@@ -202,8 +210,7 @@ fn split_faces(
             aa.total_cmp(&ab)
         });
     }
-    // Find twin position for each half-edge using the sorted adjacency lists.
-    let mut visited = vec![false; edges.len()];
+    // Trace each interior face counterclockwise using the sorted adjacency lists.
     let mut faces = Vec::new();
     for start in 0..edges.len() {
         if visited[start] {
@@ -264,8 +271,9 @@ fn triangulate_monotone(
             bot_pos = pos;
         }
     }
+    let last_pos = k.checked_sub(1)?;
     let advance = |pos: usize| pos.checked_add(1).filter(|&n| n < k).unwrap_or(0);
-    let step_back = |pos: usize| pos.checked_sub(1).unwrap_or(k.checked_sub(1).unwrap_or(0));
+    let step_back = |pos: usize| pos.checked_sub(1).unwrap_or(last_pos);
     // Left chain goes CCW from top_pos to bot_pos; right chain goes CW from top_pos to bot_pos.
     let mut left_chain = Vec::new();
     let mut pos = top_pos;
@@ -313,9 +321,7 @@ fn triangulate_monotone(
     let mut stack = vec![sorted[0], sorted[1]];
     let last_idx = k.checked_sub(1)?;
     for &(u, u_left) in &sorted[2..last_idx] {
-        let Some(&(_top, top_left)) = stack.last() else {
-            return None;
-        };
+        let &(_, top_left) = stack.last()?;
         if u_left != top_left {
             let mut prev_v = stack.pop()?.0;
             let saved_top = prev_v;

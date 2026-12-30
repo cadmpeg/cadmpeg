@@ -1539,6 +1539,18 @@ fn instance_bodies_replace_shared_prototype_bodies_in_usd_output() {
     alt_body.id = alt_id.clone();
     alt_body.name = Some("AltCube".to_owned());
     ir.geometry.bodies.push(alt_body);
+    let mut alt_mesh = decode(&format!(
+        "#usda 1.0\ndef Mesh \"AltCube\"\n{{\n        {MESH}\n}}\n"
+    ))
+    .ir()
+    .model
+    .tessellations[0]
+        .clone();
+    alt_mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
+        body: alt_id.clone(),
+        faces: Vec::new(),
+    };
+    ir.model.tessellations.push(alt_mesh);
 
     let root_id =
         ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();

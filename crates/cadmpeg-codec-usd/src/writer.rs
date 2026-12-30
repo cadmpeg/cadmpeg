@@ -2996,6 +2996,30 @@ impl<'ir> Writer<'ir, '_> {
             cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve).filter(|_| !open || nurbs)
         };
         let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
+        if range.is_none() && open && nurbs {
+            if let (Some((start, end)), Some(SolvedCurveGeometry::Nurbs(spline))) = (
+                ends,
+                curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
+            ) {
+                let query = cadmpeg_ir::index::StandardIndex;
+                let reach = edge.tolerance.map_or(brep::DEFAULT_TOLERANCE, |tol| {
+                    tol.get().max(brep::DEFAULT_TOLERANCE)
+                });
+                let reach = [edge.start(), edge.end()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| self.index.vertices(id.as_str(), query))
+                    .filter_map(|v| v.tolerance)
+                    .fold(reach, |acc, tol| acc.max(tol.get()));
+                let record = records::nurbs_curve_record(spline)?;
+                let nurbs = brep::nurbs::Nurbs::from_record(&record)?;
+                let (_, start_sq) = nurbs.nearest_with_distance([start.x, start.y, start.z])?;
+                let (_, end_sq) = nurbs.nearest_with_distance([end.x, end.y, end.z])?;
+                if start_sq.sqrt() > reach || end_sq.sqrt() > reach {
+                    return None;
+                }
+            }
+        }
         written.whole |= open && nurbs && range.is_none();
         Some(written)
     }

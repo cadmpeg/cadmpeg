@@ -388,7 +388,8 @@ fn a_gear_outline_past_the_limit_covers_its_exact_area() {
     let count = 8193_usize;
     let ring: Vec<Point3> = (0..count)
         .map(|i| {
-            let angle = std::f64::consts::TAU * (i as f64) / (count as f64);
+            let angle = std::f64::consts::TAU * f64::from(u32::try_from(i).unwrap())
+                / f64::from(u32::try_from(count).unwrap());
             let r = if i % 2 == 0 { 10.0 } else { 7.0 };
             Point3::new(r * angle.cos(), r * angle.sin(), 0.0)
         })

@@ -612,10 +612,19 @@ pub fn de_boor_blend<const N: usize>(
             let left = knots[index];
             let right = knots[base + j];
             let denom = right - left;
-            let alpha = if denom.abs() <= min_denom {
-                0.0
+            let alpha = if denom.is_finite() {
+                if denom.abs() <= min_denom {
+                    0.0
+                } else {
+                    (t - left) / denom
+                }
             } else {
-                (t - left) / denom
+                let half_denom = right * 0.5 - left * 0.5;
+                if half_denom.abs() <= min_denom {
+                    0.0
+                } else {
+                    (t * 0.5 - left * 0.5) / half_denom
+                }
             };
             let one_minus = 1.0 - alpha;
             let prev = work[j - 1];
