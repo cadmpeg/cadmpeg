@@ -415,10 +415,15 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
 fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities() {
     let (mut scan, mut ir, mut section) = admitted_extrusion_fixture();
     let lower = -5.0e307;
-    let upper = 4.989_600_773_836_799_5e292;
-    let normal = [0.6, 0.8, 0.0];
-    let u_axis = [-0.8, 0.6, 0.0];
-    let origin = [1.0e308, 0.0, 0.0];
+    let upper = 5.0e292;
+    let normal = [0.6, -0.8, 0.0];
+    let u_axis = [0.8, 0.6, 0.0];
+    let origin = [1.797_693_134_862_315_5e308, 0.0, 0.0];
+    let upper_plane_origin = [
+        origin[0] + (-1.0e307) * u_axis[0] + upper * normal[0],
+        origin[1] + (-1.0e307) * u_axis[1] + upper * normal[1],
+        0.0,
+    ];
     scan.features.section_transforms[0] = crate::placement::FeatureSectionTransform::new(
         7,
         Some(7),
@@ -428,28 +433,27 @@ fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities
         0,
     )
     .expect("section frame");
-    // Place caps along `normal` at `lower` and `upper`.
-    let cap_plane = |id, offset: f64| {
+    ir.geometry.surfaces = vec![
         model_surface(
-            id,
+            31,
             plane_geometry(
-                std::array::from_fn(|i| origin[i] + offset * normal[i]),
+                std::array::from_fn(|i| origin[i] + lower * normal[i]),
                 normal,
                 u_axis,
             ),
-        )
-    };
-    ir.geometry.surfaces = vec![cap_plane(31, lower), cap_plane(32, upper)];
-    // Interior control point places at finite `placed.x == 1.7976931348623155e308`;
-    // `bot.x + 0.6 * (upper - lower)` rounds to `f64::MAX` (so `extrusion_brep_side_surface`
-    // succeeds), whereas `placed.x + 0.6 * upper` overflows to infinity on the top edge.
+        ),
+        model_surface(32, plane_geometry(upper_plane_origin, normal, u_axis)),
+    ];
+    // Keep the profile unit-scale and non-self-intersecting so `ordered_extrusion_profiles`
+    // and `extrusion_brep_side_surface` succeed (`bot.x + sweep.x` rounds to `f64::MAX`),
+    // while `origin.x + 0.6 * upper` overflows to infinity on the top edge.
     section.curves[1].stored.geometry = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             vec![
                 Point2::new(1.0, 0.0),
-                Point2::new(-9.971_164_185_778_943e307, 0.0),
+                Point2::new(2.0, 0.5),
                 Point2::new(1.0, 1.0),
             ],
             None,
