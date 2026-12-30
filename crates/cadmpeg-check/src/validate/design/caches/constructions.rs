@@ -33,7 +33,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::{Bound, Dimension};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
