@@ -583,17 +583,6 @@ pub(crate) struct FeatureTrimVertexTable {
     pub(crate) offset: usize,
 }
 
-impl FeatureTrimVertexTable {
-    fn has_complete_bucket_index_sequence(&self) -> bool {
-        complete_bucket_index_sequence(self.declared_count, &self.buckets)
-    }
-
-    pub(crate) fn has_complete_bucket_frame(&self) -> bool {
-        self.has_complete_bucket_index_sequence()
-            && self.buckets.iter().all(FeatureTrimBucket::is_complete)
-    }
-}
-
 fn complete_bucket_index_sequence(
     declared_count: Option<u32>,
     buckets: &[FeatureTrimBucket],

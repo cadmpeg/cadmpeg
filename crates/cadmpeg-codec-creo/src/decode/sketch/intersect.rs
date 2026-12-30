@@ -49,11 +49,18 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         Some(variables) => variables.reconciled_points().points,
         None => BTreeMap::new(),
     };
+    let has_complete_trim_entities = definition
+        .trim_entities
+        .as_ref()
+        .is_some_and(|table| table.has_complete_bucket_frame());
+    let has_unique_trim_entities = definition
+        .trim_entities
+        .as_ref()
+        .is_some_and(|table| table.has_unique_external_ids());
     let vertices = || {
         definition
             .trim_vertices
             .iter()
-            .filter(|table| table.has_complete_bucket_frame())
             .flat_map(|table| &table.rows)
     };
     let mut duplicate_vertex_ids =
@@ -87,60 +94,62 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         }
     }
     let mut incident = BTreeMap::<u32, Vec<u32>>::new();
+    let mut trim_entity_incident = BTreeMap::<u32, Vec<u32>>::new();
+    let mut trim_entity_segments = BTreeMap::<u32, Option<u32>>::new();
     for entity in definition
         .trim_entities
         .iter()
         .flat_map(|table| &table.rows)
     {
-        let Some(external_id) = trim_segment_id(definition, entity) else {
+        let external_id = if has_complete_trim_entities {
+            trim_segment_id(definition, entity)
+        } else if has_unique_trim_entities {
+            segments
+                .unique_segment(entity.external_id)
+                .map(|segment| segment.external_id)
+        } else {
+            None
+        };
+        trim_entity_segments
+            .entry(entity.external_id)
+            .and_modify(|entry| *entry = None)
+            .or_insert(external_id);
+        let Some(external_id) = external_id else {
             continue;
         };
         for vertex in entity.vertices {
-            let entities = incident.entry(vertex).or_default();
-            entities.push(external_id);
+            if has_complete_trim_entities {
+                incident.entry(vertex).or_default().push(external_id);
+            }
+            trim_entity_incident
+                .entry(vertex)
+                .or_default()
+                .push(external_id);
         }
     }
-    let trim_entity_segments = {
-        let mut by_external_id = BTreeMap::<u32, Option<u32>>::new();
-        for entity in definition
-            .trim_entities
-            .iter()
-            .flat_map(|table| &table.rows)
-        {
-            by_external_id
-                .entry(entity.external_id)
-                .and_modify(|entry| *entry = None)
-                .or_insert_with(|| trim_segment_id(definition, entity));
-        }
-        by_external_id
-    };
-    let explicit_incident = definition
-        .trim_vertices
-        .as_ref()
-        .filter(|table| table.has_complete_bucket_frame())
-        .map(|table| {
-            let mut result = BTreeMap::<u32, Vec<u32>>::new();
-            for vertex in &table.rows {
-                let mut resolved = Vec::new();
-                for entity_id in &vertex.entities {
-                    let external_id = match trim_entity_segments.get(entity_id) {
-                        Some(&entry) => entry,
-                        None => segments
-                            .unique_segment(*entity_id)
-                            .map(|segment| segment.external_id),
-                    };
-                    if let Some(external_id) = external_id {
-                        resolved.push(external_id);
-                    }
-                }
-                resolved.sort_unstable_by(Ord::cmp);
-                if resolved.len() == vertex.entities.len() {
-                    let entities = result.entry(vertex.vertex_id).or_default();
-                    entities.extend(resolved);
+    let explicit_incident = definition.trim_vertices.as_ref().map(|table| {
+        let mut result = BTreeMap::<u32, Vec<u32>>::new();
+        for vertex in &table.rows {
+            let mut resolved = Vec::new();
+            for entity_id in &vertex.entities {
+                let external_id = match trim_entity_segments.get(entity_id) {
+                    Some(&entry) => entry,
+                    None => segments
+                        .unique_segment(*entity_id)
+                        .map(|segment| segment.external_id),
+                };
+                if let Some(external_id) = external_id {
+                    resolved.push(external_id);
                 }
             }
-            result
-        });
+            resolved.sort_unstable_by(Ord::cmp);
+            if resolved.len() == vertex.entities.len() {
+                let entities = result.entry(vertex.vertex_id).or_default();
+                entities.extend(resolved);
+            }
+        }
+        result
+    });
     if let Some(explicit) = &explicit_incident {
         let has_trim_entities = definition.trim_entities.is_some();
         for (vertex, entities) in explicit {
@@ -148,7 +157,7 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                 continue;
             }
             if has_trim_entities {
-                let mut derived = incident
+                let mut derived = trim_entity_incident
                     .get(vertex)
                     .into_iter()
                     .flatten()
@@ -1109,6 +1118,155 @@ mod tests {
         assert_eq!(
             solve(diag_segs, diag_pts, vec![], vec![42, 43], None, None),
             Some([1.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn resolved_trim_vertex_coordinates_keeps_consistent_vertices_with_incomplete_buckets() {
+        use crate::feature::definitions::{
+            FeatureSegment, FeatureSegmentKind, FeatureTrimBucket, FeatureTrimEntity,
+            FeatureTrimEntityTable, FeatureTrimVertex, FeatureTrimVertexTable, TrimEntityKind,
+        };
+        let line = |external_id, point_ids| FeatureSegment {
+            construction: false,
+            kind: FeatureSegmentKind::Line(point_ids),
+            directions: [None; 3],
+            center_id: None,
+            arc_orientation: None,
+            vertical_horizontal: None,
+            radius_ref: None,
+            radius2_ref: None,
+            external_id,
+            body: Vec::new(),
+            offset: 0,
+        };
+        let points = BTreeMap::from([
+            (0, [0.0, 1.0]),
+            (1, [-1.0, 0.0]),
+            (2, [1.0, 0.0]),
+            (3, [2.0, 0.0]),
+        ]);
+        let resolve = |trim_entities, trim_vertices| {
+            let definition = crate::feature::definitions::FeatureDefinition {
+                segments: Some(crate::test_support::segment_table(vec![
+                    line(4, [0, 1]),
+                    line(5, [1, 2]),
+                    line(9, [2, 0]),
+                    line(10, [2, 3]),
+                ])),
+                trim_entities: Some(trim_entities),
+                trim_vertices: Some(trim_vertices),
+                ..blank_definition(1, None)
+            };
+            crate::decode::with_service_context(|ctx| {
+                let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, &definition)?;
+                Ok::<_, cadmpeg_core::CodecError>(resolved_trim_vertex_coordinates(
+                    &definition,
+                    &points,
+                    &radii,
+                ))
+            })
+            .expect("resolve")
+        };
+        let trim_rows = vec![
+            FeatureTrimEntity {
+                external_id: 4,
+                mode: Some(0),
+                vertices: [0, 1],
+                kind: TrimEntityKind::Line,
+                offset: 0,
+            },
+            FeatureTrimEntity {
+                external_id: 5,
+                mode: Some(0),
+                vertices: [1, 2],
+                kind: TrimEntityKind::Line,
+                offset: 0,
+            },
+            FeatureTrimEntity {
+                external_id: 9,
+                mode: Some(0),
+                vertices: [2, 0],
+                kind: TrimEntityKind::Line,
+                offset: 0,
+            },
+            FeatureTrimEntity {
+                external_id: 10,
+                mode: Some(0),
+                vertices: [2, 3],
+                kind: TrimEntityKind::Line,
+                offset: 0,
+            },
+        ];
+        // Both tables lack bucket frames (declared_count > 0, buckets empty).
+        let unbucketed_te = FeatureTrimEntityTable {
+            declared_count: Some(3),
+            entity_ref: None,
+            entry_ref: None,
+            buckets: Vec::new(),
+            rows: trim_rows.clone(),
+            solved_external_ids: vec![4, 5, 9, 10],
+            offset: 0,
+        };
+        let unbucketed_tv = FeatureTrimVertexTable {
+            declared_count: Some(6),
+            entity_ref: None,
+            entry_ref: None,
+            buckets: Vec::new(),
+            rows: vec![
+                FeatureTrimVertex {
+                    vertex_id: 0,
+                    entities: vec![4, 9],
+                    offset: 0,
+                },
+                FeatureTrimVertex {
+                    vertex_id: 99,
+                    entities: vec![4, 10],
+                    offset: 0,
+                },
+            ],
+            offset: 0,
+        };
+        // Explicit vertex 0 matches trim_entities; vertex 99 disagrees; implicit vertex 1 is not synthesized.
+        assert_eq!(
+            resolve(unbucketed_te, unbucketed_tv),
+            BTreeMap::from([(0, [0.0, 1.0])])
+        );
+        // Complete trim_vertices with an incomplete trim_entities bucket also keeps consistent vertex 0.
+        let partial_bucket_te = FeatureTrimEntityTable {
+            declared_count: Some(1),
+            entity_ref: None,
+            entry_ref: None,
+            buckets: vec![FeatureTrimBucket {
+                index: 0,
+                declared_entry_count: 1,
+                decoded_entry_count: Some(0),
+                offset: 0,
+            }],
+            rows: trim_rows,
+            solved_external_ids: vec![4, 5, 9, 10],
+            offset: 0,
+        };
+        let complete_tv = FeatureTrimVertexTable {
+            declared_count: Some(1),
+            entity_ref: None,
+            entry_ref: None,
+            buckets: vec![FeatureTrimBucket {
+                index: 0,
+                declared_entry_count: 1,
+                decoded_entry_count: Some(1),
+                offset: 0,
+            }],
+            rows: vec![FeatureTrimVertex {
+                vertex_id: 0,
+                entities: vec![4, 9],
+                offset: 0,
+            }],
+            offset: 0,
+        };
+        assert_eq!(
+            resolve(partial_bucket_te, complete_tv),
+            BTreeMap::from([(0, [0.0, 1.0])])
         );
     }
 }
