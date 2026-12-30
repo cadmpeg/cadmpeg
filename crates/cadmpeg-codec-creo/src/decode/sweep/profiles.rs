@@ -978,6 +978,7 @@ fn append_nurbs_profile_span_with_midpoint(
     if let Some((param, point)) = known_midpoint {
         midpoints.insert(param.to_bits(), point);
     }
+    let _depth = ctx.enter_nested("creo NURBS profile sampling depth")?;
     let result = cadmpeg_ir::numeric::halve::halve_spans(
         &[span.start, span.end],
         &[span.start_point, span.end_point],
