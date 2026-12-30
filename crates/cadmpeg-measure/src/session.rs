@@ -342,18 +342,22 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         .map_err(Into::into)
     }
 
-    pub(super) fn procedural_surfaces(
+    pub(super) fn procedural_surfaces<'s>(
         &self,
         needed_faces: &BTreeSet<&'ir str>,
         needed_edges: &BTreeSet<&'ir str>,
-        extra_surfaces: impl IntoIterator<Item = &'ir str>,
+        extra_surfaces: impl IntoIterator<Item = &'s str>,
     ) -> Result<BTreeSet<&'ir str>, ResourceLimit> {
-        let mut surface_ids: BTreeSet<&str> = needed_faces
+        let mut surface_ids: BTreeSet<&'ir str> = needed_faces
             .iter()
             .filter_map(|id| self.owners.face(id))
             .map(|face| face.surface.as_str())
             .collect();
-        surface_ids.extend(extra_surfaces);
+        surface_ids.extend(
+            extra_surfaces
+                .into_iter()
+                .filter_map(|id| self.owners.surface(id).map(|surface| surface.id.as_str())),
+        );
         for id in needed_edges {
             let Some(edge) = self.owners.edge(id) else {
                 continue;

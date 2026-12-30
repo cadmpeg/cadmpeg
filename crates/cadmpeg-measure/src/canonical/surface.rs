@@ -100,6 +100,10 @@ pub(crate) struct TorusChart {
 }
 
 impl TorusChart {
+    pub(crate) fn is_horn_within(&self, tolerance: f64) -> bool {
+        self.sheet_domain().is_none() && (self.major - self.minor.abs()).abs() <= tolerance
+    }
+
     pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
@@ -1415,10 +1419,6 @@ impl Chart<'_> {
             }
             _ => None,
         }
-    }
-
-    pub(crate) fn is_horn_within(&self, tolerance: f64) -> bool {
-        self.sheet_domain().is_none() && (self.major - self.minor.abs()).abs() <= tolerance
     }
 
     pub(crate) fn collapsing_within(self, tolerance: f64) -> Self {
