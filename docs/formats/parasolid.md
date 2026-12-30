@@ -400,10 +400,10 @@ complete type-81, type-82, type-83, or type-88 record that ends at a record
 boundary and spans at most 16,384 bytes owns its bytes: a fixed-record-shaped
 byte run inside that record is attribute data. An attribute-tag run with a
 count that spans more than 16,384 bytes is schema text or node fields, and the
-nodes inside that span frame as nodes. The scan follows a type-88 record of at
-most 8,192 values. The compact index 81, 82, 83, or 88 of a complete fixed
-record has the same two bytes as these tags, so those bytes belong to the fixed
-record.
+nodes inside that span frame as nodes. For a type-88 record of more than 8,192
+values, the scan reads the first 8,192 values to accept the boundary. The
+compact index 81, 82, 83, or 88 of a complete fixed record has the same two
+bytes as these tags, so those bytes belong to the fixed record.
 
 Type 38 is the XT `INTERSECTION` node. A first-use declaration may append
 an `intersection_data` pointer to type 204 (`00cc`) `INTERSECTION_DATA`.

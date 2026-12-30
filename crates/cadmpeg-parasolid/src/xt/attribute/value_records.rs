@@ -2,7 +2,7 @@
 //! Framed Parasolid attribute-value records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::counted_values::{reference_lane_end, BorrowedValues, CountedValues, ReferenceLane};
+use super::counted_values::{nonzero_references_end, BorrowedValues, CountedValues, ReferenceLane};
 use super::unicode_value::{UnicodeLane, UnicodeValue};
 use crate::pointer::read_at as read_xmt;
 use crate::records::node_type::{
@@ -189,7 +189,7 @@ fn value_record_frame_at(bytes: &[u8], offset: usize) -> Option<ValueRecordFrame
     let header = value_record_header_at(bytes, offset, tag)?;
     let at = header.payload_offset;
     let end = if u16::from(tag) == TAG_VALUES {
-        reference_lane_end(bytes, at, header.count)?
+        nonzero_references_end(bytes, at, header.count)?
     } else {
         at.checked_add(header.count.checked_mul(value_width(tag)?)?)?
     };

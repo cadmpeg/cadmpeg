@@ -158,7 +158,7 @@ impl<'a, T: CountedValue> BorrowedValues<'a, T> {
 }
 
 /// The end of the `count` non-zero encoded references at `at`.
-pub(super) fn reference_lane_end(bytes: &[u8], at: usize, count: usize) -> Option<usize> {
+pub(super) fn nonzero_references_end(bytes: &[u8], at: usize, count: usize) -> Option<usize> {
     let shortest = at.checked_add(count.checked_mul(2)?)?;
     bytes.get(at..shortest)?;
     let mut end = at;
@@ -182,15 +182,15 @@ impl<'a> ReferenceLane<'a> {
         Some(Self(lane))
     }
 
-    /// The encoded index of each reference; the null index is `1`.
+    /// The encoded index of each reference; the null index is `1`. A wire zero
+    /// is the null reference of base 11000.
     pub(super) fn materialize(self) -> Result<CountedValues<u32>, CodecError> {
         let mut view = self.0;
         let mut values = Vec::new();
         while view.remaining() > 0 {
-            values.push(
-                pointer::read(&mut view)
-                    .ok_or_else(|| CodecError::malformed("invalid admitted reference lane"))?,
-            );
+            let value = pointer::read(&mut view)
+                .ok_or_else(|| CodecError::malformed("invalid admitted reference lane"))?;
+            values.push(value.max(1));
         }
         Ok(CountedValues(values))
     }

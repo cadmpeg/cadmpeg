@@ -23,7 +23,7 @@ use crate::xmt::{NonNullXmt, XmtTarget};
 
 use super::attribute_action::AttributeAction;
 use super::attribute_nodes;
-use super::counted_values::reference_lane_end;
+use super::counted_values::nonzero_references_end;
 use super::entity_references::EntityReferences;
 use super::name_references::NameReferences;
 use super::value_records;
@@ -741,7 +741,7 @@ fn definition_prefix_at(
     prefix().map(Ok).or(known.then_some(Err(xmt)))
 }
 
-/// The largest tag count that a byte scan follows to the end of its record.
+/// The number of values of one type-88 record that a byte scan reads.
 // resource-cap: MAX_SCANNED_TAG_VALUES = 2
 const MAX_SCANNED_TAG_VALUES: usize = 8_192;
 
@@ -765,6 +765,32 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
         _ => return None,
     };
     (bytes.get(offset) == Some(&0)).then_some(())?;
+    let (count, at) = counted_payload_at(bytes, offset)?;
+    if u16::from(tag) == node_type::TAG_VALUES {
+        (count <= MAX_SCANNED_TAG_VALUES).then_some(())?;
+        return nonzero_references_end(bytes, at, count);
+    }
+    let end = at.checked_add(count.checked_mul(width)?)?;
+    bytes.get(at..end).map(|_| end)
+}
+
+/// Whether a type-88 record starts at `offset`. A count above the scan limit
+/// needs the bytes of its shortest encoding, and its first values are read.
+#[must_use]
+pub(crate) fn tag_values_start(bytes: &[u8], offset: usize) -> bool {
+    let read = || {
+        let tag = bytes.get(offset..offset.checked_add(2)?)?;
+        (tag == node_type::TAG_VALUES.to_be_bytes()).then_some(())?;
+        let (count, at) = counted_payload_at(bytes, offset)?;
+        bytes.get(at..at.checked_add(count.checked_mul(2)?)?)?;
+        nonzero_references_end(bytes, at, count.min(MAX_SCANNED_TAG_VALUES))
+    };
+    read().is_some()
+}
+
+/// The count of the counted record at `offset` and the offset after its
+/// non-null identity.
+fn counted_payload_at(bytes: &[u8], offset: usize) -> Option<(usize, usize)> {
     let mut at = offset.checked_add(2)?;
     if bytes.get(at) == Some(&0xff) {
         at = at.checked_add(1)?;
@@ -772,12 +798,7 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at = at.checked_add(4)?;
     NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    if u16::from(tag) == node_type::TAG_VALUES {
-        (count <= MAX_SCANNED_TAG_VALUES).then_some(())?;
-        return reference_lane_end(bytes, at, count);
-    }
-    let end = at.checked_add(count.checked_mul(width)?)?;
-    bytes.get(at..end).map(|_| end)
+    Some((count, at))
 }
 
 #[cfg(test)]

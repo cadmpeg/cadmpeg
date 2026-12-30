@@ -17,7 +17,7 @@ use cadmpeg_core::decode::View;
 use crate::pointer;
 use crate::records::node_type;
 use crate::xmt::NonNullXmt;
-use crate::xt::attribute::attribute_record_end;
+use crate::xt::attribute::{attribute_record_end, tag_values_start};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 
@@ -146,7 +146,10 @@ fn starts_known_record(layout: &dyn FixedLayout, stream: &[u8], at: usize) -> bo
             .is_some_and(|tag| {
                 layout.kind(*tag).is_some()
                     || ATTRIBUTE_RECORDS.contains(tag)
-                    || matches!(*tag, CHART | TERM | MEMBER_OF_FEATURE | RING_LINK)
+                    || matches!(
+                        *tag,
+                        CHART | TERM | MEMBER_OF_FEATURE | RING_LINK | TAG_VALUES
+                    )
             })
 }
 
@@ -181,9 +184,8 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
             read_sequence_at::<5>(stream, &mut at)
                 .is_some_and(|references| references.iter().all(|reference| *reference > 1))
         }
-        tag if ATTRIBUTE_RECORDS.contains(&tag) || tag == TAG_VALUES => {
-            attribute_record_end(stream, end).is_some()
-        }
+        TAG_VALUES => tag_values_start(stream, end),
+        tag if ATTRIBUTE_RECORDS.contains(&tag) => attribute_record_end(stream, end).is_some(),
         _ => false,
     }
 }
