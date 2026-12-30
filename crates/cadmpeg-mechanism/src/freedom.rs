@@ -366,8 +366,8 @@ impl Space<'_> {
         }
     }
 
-    /// The joint with `motion` in the frame at `origin` with the z axis and the
-    /// x axis of `axes`, where finite steps of it keep the equations. Limits
+    /// The joint with `motion` in the frame at `origin` with the z axis of
+    /// `axes` and the x axis nearest to the other one, where finite steps of it keep the equations. Limits
     /// hold the turn of a planar joint that is `parallel` to itself.
     fn kept(
         &self,
@@ -376,7 +376,10 @@ impl Space<'_> {
         axes: [UnitVector3; 2],
         parallel: bool,
     ) -> Option<Freedom> {
-        let frame = FrameValue::from_axes(FinitePoint3::new(origin)?, axes[0], axes[1])?;
+        let [axis, near] = axes;
+        let beside = near.as_raw().dot(*axis.as_raw());
+        let across = UnitVector3::normalized(*near.as_raw() - axis.as_raw().scale(beside))?;
+        let frame = FrameValue::from_axes(FinitePoint3::new(origin)?, axis, across)?;
         let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis];
         let (slides, turns) = match &motion {
             JointMotion::Slider { .. } => (vec![z], vec![]),

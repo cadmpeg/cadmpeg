@@ -302,6 +302,19 @@ impl<'ir> Writer<'ir, '_> {
             ));
         }
         preview_inputs.extend(self.preview_textures(&planned, path));
+        if planned.iter().any(|texture| {
+            texture.slot.kind == crate::schema::texture::SlotKind::Normal
+                && texture
+                    .texture
+                    .bump
+                    .as_ref()
+                    .and_then(|bump| bump.normal_scale)
+                    .is_some_and(|scale| scale.get() != 1.0)
+        }) {
+            self.unwritten
+                .reduced_appearances
+                .insert(appearance.id.to_string());
+        }
         if let Some(column) = crate::schema::shading::family(&materialx).filter(|_| self.materialx)
         {
             materialx_inputs.extend(self.materialx_textures(&planned, path, column));

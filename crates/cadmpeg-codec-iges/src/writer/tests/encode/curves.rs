@@ -28,7 +28,7 @@ fn encode_emits_the_typed_ellipse_form_for_v5_0() {
         .find(|record| record.field("entity_type") == Some(104.into()))
         .expect("the output has a Type 104 entity");
     assert_eq!(conic.field("form"), Some(1.into()));
-    assert!(round_trip.report().losses.is_empty());
+    crate::test_support::assert_lossless(&round_trip);
     assert_eq!(
         round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.0"

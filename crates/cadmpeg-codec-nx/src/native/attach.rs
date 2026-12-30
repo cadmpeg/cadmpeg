@@ -2177,6 +2177,7 @@ fn attach_feature_operations(
                     entities.push(SketchEntityRecord {
                         id: entity_id,
                         content: SketchEntityContent::Solved(entity.curve.clone()),
+                        roles: Vec::new(),
                         native_ref: None,
                         source_offset: entity.source_offset,
                     });
@@ -2240,12 +2241,41 @@ fn attach_feature_operations(
                     .id
                     .strip_prefix("nx:feature-history:operation-label#")
                     .unwrap_or(label.id.as_str());
+                let mut local_vertex_ids = BTreeMap::<u32, SketchEntityId>::new();
+                let mut pending_vertices = BTreeMap::<u32, SketchEntityRecord>::new();
+                for vertex in &resolved.vertices {
+                    let Some(owner_id) = local_entity_ids.get(&vertex.owner_object_id) else {
+                        continue;
+                    };
+                    let Some(entity_id) = sketch_entity_identity(
+                        "model-vtx-",
+                        &format!("{sketch_key}-oid-{}", vertex.object_id),
+                    ) else {
+                        continue;
+                    };
+                    local_vertex_ids.insert(vertex.object_id, entity_id.clone());
+                    pending_vertices.insert(
+                        vertex.object_id,
+                        SketchEntityRecord {
+                            id: entity_id,
+                            content: SketchEntityContent::Solved(
+                                cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(vertex.point),
+                            ),
+                            roles: vec![(owner_id.clone(), vertex.role)],
+                            native_ref: None,
+                            source_offset: vertex.source_offset,
+                        },
+                    );
+                }
                 let mut constraints = Vec::with_capacity(resolved.constraints.len());
+                let mut used_vertex_ids = BTreeSet::<SketchEntityId>::new();
                 let mut unread = resolved.unread_constraint_count;
                 for constraint in &resolved.constraints {
-                    let Some(kind) =
-                        SketchConstraintKind::resolve(&constraint.kind, &local_entity_ids)
-                    else {
+                    let Some(kind) = SketchConstraintKind::resolve(
+                        &constraint.kind,
+                        &local_entity_ids,
+                        &local_vertex_ids,
+                    ) else {
                         if let Some(next) = unread.checked_add(1) {
                             unread = next;
                         }
@@ -2260,6 +2290,18 @@ fn attach_feature_operations(
                         }
                         continue;
                     };
+                    if let SketchConstraintKind::Coincident(a, b)
+                    | SketchConstraintKind::Distance { a, b, .. }
+                    | SketchConstraintKind::Angle { a, b, .. } = &kind
+                    {
+                        for op in [a, b] {
+                            if let crate::native::operation::SketchConstraintOperand::Entity(id) =
+                                op
+                            {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                        }
+                    }
                     annotations.note(
                         &constraint_id,
                         &stream,
@@ -2272,6 +2314,18 @@ fn attach_feature_operations(
                         kind,
                         source_offset: constraint.source_offset,
                     });
+                }
+                for (_, vertex_entity) in pending_vertices {
+                    if used_vertex_ids.contains(&vertex_entity.id) {
+                        annotations.note(
+                            &vertex_entity.id,
+                            &stream,
+                            vertex_entity.source_offset,
+                            Some("SKETCH_MODEL_CURVE"),
+                        );
+                        annotations.exactness(&vertex_entity.id, Exactness::Derived);
+                        record.entities.push(vertex_entity);
+                    }
                 }
                 record.constraints = constraints;
                 record.constraint_list_decoded = resolved.constraint_list_decoded;
@@ -2839,6 +2893,7 @@ fn attach_sketch_graph(
             entities.push(SketchEntityRecord {
                 id: entity_id,
                 content: SketchEntityContent::Native(SketchEntityKind::CoordinatePair),
+                roles: Vec::new(),
                 native_ref: Some(pair.id.clone()),
                 source_offset: pair.source_offset,
             });
@@ -2931,6 +2986,7 @@ fn attach_sketch_graph(
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::PointGroup),
+            roles: Vec::new(),
             native_ref: Some(native_ref_source.to_owned()),
             source_offset,
         });
@@ -3093,6 +3149,7 @@ fn fixed_point_entities(
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::FixedPoint),
+            roles: Vec::new(),
             native_ref: Some(point.id.clone()),
             source_offset: point.source_offset,
         });

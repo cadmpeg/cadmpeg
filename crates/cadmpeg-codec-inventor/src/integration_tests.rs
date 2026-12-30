@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod assembly;
+mod assembly_sketch;
 mod base;
 mod companion;
 mod giveups;

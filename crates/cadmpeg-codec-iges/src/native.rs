@@ -23,13 +23,14 @@ use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::{ParameterResolver, Pointer, ReferenceEdge, ReferenceKind};
 use crate::ids::{directory_entity, DirectoryId};
 use crate::parameter::{
-    connect_node_layout, signal_string_layout, text_node_layout, trailing_groups, CountedList,
-    DefaultTailCount, MacroDataError, OverdeclaredCount, ParameterRecord, ResolvedGroups,
-    TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
+    connect_node_layout, signal_string_layout, text_node_layout, trailing_groups, two_list_counts,
+    CountedList, DefaultTailCount, MacroDataError, OverdeclaredCount, ParameterRecord,
+    ResolvedGroups, TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
 };
 use crate::profile::{
-    assembly_item_type, boolean_operand_type, color_definition_type, dimension_type, group_type,
-    line_font_definition_type, primitive_solid_type, solid_instance_target_type,
+    assembly_item_type, boolean_operand_type, color_definition_type, dimension_type,
+    general_note_type, group_type, line_font_definition_type, primitive_solid_type,
+    solid_instance_target_type,
 };
 use annotations::subordinate_annotation;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -1374,6 +1375,23 @@ fn attribute_table_rows<'a>(
     }))
 }
 
+fn resolve_named(
+    resolver: &ParameterResolver<'_>,
+    source: u32,
+    index: usize,
+    raw_pointer: Option<impl Into<Pointer>>,
+    label: ExpectationLabel,
+    accepts: impl FnOnce(&DirectoryEntry) -> bool,
+) -> Option<u32> {
+    resolver.resolve(
+        source,
+        index,
+        raw_pointer?,
+        ReferenceExpectation::Named(label),
+        accepts,
+    )
+}
+
 #[derive(Default)]
 struct OverdeclaredCounts(BTreeMap<u32, OverdeclaredCount>);
 
@@ -1436,6 +1454,10 @@ impl OverdeclaredCounts {
 
     fn charge(&mut self, sequence: u32, count: OverdeclaredCount) {
         self.0.entry(sequence).or_insert(count);
+    }
+
+    fn charge_short(&mut self, sequence: u32) -> impl FnMut(usize, usize) + '_ {
+        move |declared, present| self.charge(sequence, OverdeclaredCount { declared, present })
     }
 }
 
@@ -2822,23 +2844,20 @@ pub(crate) fn store(
                     ProceduralSolidKind::LinearExtrusion
                 },
                 form: entry.form,
-                profile: record
-                    .and_then(|record| record.integer(1))
-                    .and_then(|sequence| {
-                        parameter_resolver.resolve(
-                            entry.sequence,
-                            1,
-                            sequence,
-                            ReferenceExpectation::Named(ExpectationLabel::CurveEntity),
-                            |target| {
-                                matches!(
-                                    target.entity_type,
-                                    100 | 102 | 104 | 106 | 110 | 112 | 126 | 130
-                                )
-                            },
+                profile: resolve_named(
+                    &parameter_resolver,
+                    entry.sequence,
+                    1,
+                    record.and_then(|record| record.integer(1)),
+                    ExpectationLabel::CurveEntity,
+                    |target| {
+                        matches!(
+                            target.entity_type,
+                            100 | 102 | 104 | 106 | 110 | 112 | 126 | 130
                         )
-                    })
-                    .map(directory_entity),
+                    },
+                )
+                .map(directory_entity),
                 amount: number(2),
                 origin: revolution.then(|| axis(3)),
                 direction: axis(if revolution { 6 } else { 3 }),
@@ -2862,23 +2881,19 @@ pub(crate) fn store(
                         .ok_or_else(|| CodecError::malformed("IGES boolean tree index overflow"))?;
                     Ok(match record.and_then(|record| record.integer(term_index)) {
                         Some(value) if value < 0 => NativeBooleanTerm::Operand {
-                            entity: parameter_resolver
-                                .resolve(
-                                    entry.sequence,
-                                    term_index,
-                                    Pointer::Negated(value),
-                                    if entry.form == 1 {
-                                        ReferenceExpectation::Named(
-                                            ExpectationLabel::ConstructiveSolidOrType186,
-                                        )
-                                    } else {
-                                        ReferenceExpectation::Named(
-                                            ExpectationLabel::ConstructiveSolid,
-                                        )
-                                    },
-                                    |target| boolean_operand_type(entry.form, target.entity_type),
-                                )
-                                .map(directory_entity),
+                            entity: resolve_named(
+                                &parameter_resolver,
+                                entry.sequence,
+                                term_index,
+                                Some(Pointer::Negated(value)),
+                                if entry.form == 1 {
+                                    ExpectationLabel::ConstructiveSolidOrType186
+                                } else {
+                                    ExpectationLabel::ConstructiveSolid
+                                },
+                                |target| boolean_operand_type(entry.form, target.entity_type),
+                            )
+                            .map(directory_entity),
                             raw: value,
                         },
                         Some(value) => NativeBooleanTerm::Operation { operation: value },
@@ -2949,26 +2964,19 @@ pub(crate) fn store(
                             CodecError::malformed("IGES solid assembly transform index overflow")
                         })?;
                         Ok(NativeAssemblyItem {
-                            item: record
-                                .and_then(|record| record.integer(item_index))
-                                .and_then(|sequence| {
-                                    parameter_resolver.resolve(
-                                        entry.sequence,
-                                        item_index,
-                                        sequence,
-                                        if entry.form == 1 {
-                                            ReferenceExpectation::Named(
-                                                ExpectationLabel::ConstructiveSolidOrType186,
-                                            )
-                                        } else {
-                                            ReferenceExpectation::Named(
-                                                ExpectationLabel::ConstructiveSolid,
-                                            )
-                                        },
-                                        |target| assembly_item_type(entry.form, target.entity_type),
-                                    )
-                                })
-                                .map(directory_entity),
+                            item: resolve_named(
+                                &parameter_resolver,
+                                entry.sequence,
+                                item_index,
+                                record.and_then(|record| record.integer(item_index)),
+                                if entry.form == 1 {
+                                    ExpectationLabel::ConstructiveSolidOrType186
+                                } else {
+                                    ExpectationLabel::ConstructiveSolid
+                                },
+                                |target| assembly_item_type(entry.form, target.entity_type),
+                            )
+                            .map(directory_entity),
                             transformation: record
                                 .and_then(|record| record.integer(transform_index))
                                 .filter(|sequence| *sequence != 0)
@@ -3054,11 +3062,12 @@ pub(crate) fn store(
                         if entry.form == 1 {
                             parameter_resolver.resolve_type(entry.sequence, 1, sequence, 186, &[])
                         } else {
-                            parameter_resolver.resolve(
+                            resolve_named(
+                                &parameter_resolver,
                                 entry.sequence,
                                 1,
-                                sequence,
-                                ReferenceExpectation::Named(ExpectationLabel::ConstructiveSolid),
+                                Some(sequence),
+                                ExpectationLabel::ConstructiveSolid,
                                 |target| solid_instance_target_type(entry.form, target.entity_type),
                             )
                         }
@@ -3146,9 +3155,11 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let members = CountedList::after(3, 1);
-            let member_count = overdeclared_counts.held(entry.sequence, record, end, members);
-            let member_count = record.zip(member_count).and_then(|(record, count)| {
+            let counts = record.and_then(|record| {
+                let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                two_list_counts(record, 3, false, 3, false, end, &mut on_short)
+            });
+            let member_count = record.zip(counts).and_then(|(record, (count, _, _, _))| {
                 let type_flag = field_at(4_usize, count)?;
                 let primary_reference_designator = field_at(type_flag, 1)?;
                 let display_template = field_at(type_flag, 2)?;
@@ -3161,11 +3172,10 @@ pub(crate) fn store(
                     && record.integer(connect_count).is_some())
                 .then_some(count)
             });
-            let connect_count_index = member_count.and_then(|count| field_at(7_usize, count));
-            let connect_count = connect_count_index.and_then(|index| {
-                let connections = CountedList::after(index, 1);
-                overdeclared_counts.held(entry.sequence, record, end, connections)
-            });
+            let (connect_count_index, connect_count) = match (member_count, counts) {
+                (Some(_), Some((_, index, connect_count, _))) => (Some(index), connect_count),
+                _ => (None, None),
+            };
             Ok(NativeNetworkDefinition {
                 id: format!("iges:product:network-definition#D{}", entry.sequence),
                 source_entity: directory_entity(entry.sequence),
@@ -3424,18 +3434,15 @@ pub(crate) fn store(
             Ok(NativeRectangularArray {
                 id: format!("iges:product:rectangular-array#D{}", entry.sequence),
                 source_entity: directory_entity(entry.sequence),
-                base: record
-                    .and_then(|record| record.integer(1))
-                    .and_then(|sequence| {
-                        parameter_resolver.resolve(
-                            entry.sequence,
-                            1,
-                            sequence,
-                            ReferenceExpectation::Named(ExpectationLabel::ArrayBaseEntity),
-                            |target| array_base_type(target.entity_type, target.form),
-                        )
-                    })
-                    .map(directory_entity),
+                base: resolve_named(
+                    &parameter_resolver,
+                    entry.sequence,
+                    1,
+                    record.and_then(|record| record.integer(1)),
+                    ExpectationLabel::ArrayBaseEntity,
+                    |target| array_base_type(target.entity_type, target.form),
+                )
+                .map(directory_entity),
                 scale: record.and_then(|record| record.number(2)),
                 origin: [
                     record.and_then(|record| record.number(3)),
@@ -3476,18 +3483,15 @@ pub(crate) fn store(
             Ok(NativeCircularArray {
                 id: format!("iges:product:circular-array#D{}", entry.sequence),
                 source_entity: directory_entity(entry.sequence),
-                base: record
-                    .and_then(|record| record.integer(1))
-                    .and_then(|sequence| {
-                        parameter_resolver.resolve(
-                            entry.sequence,
-                            1,
-                            sequence,
-                            ReferenceExpectation::Named(ExpectationLabel::ArrayBaseEntity),
-                            |target| array_base_type(target.entity_type, target.form),
-                        )
-                    })
-                    .map(directory_entity),
+                base: resolve_named(
+                    &parameter_resolver,
+                    entry.sequence,
+                    1,
+                    record.and_then(|record| record.integer(1)),
+                    ExpectationLabel::ArrayBaseEntity,
+                    |target| array_base_type(target.entity_type, target.form),
+                )
+                .map(directory_entity),
                 location_count: record.and_then(|record| record.integer(2)),
                 center: [
                     record.and_then(|record| record.number(3)),
@@ -3702,13 +3706,15 @@ pub(crate) fn store(
                     .map(directory_entity)
             };
             let dimension_link = || {
-                let sequence = record?.integer(3)?;
-                let expected = ReferenceExpectation::Named(ExpectationLabel::DimensionEntity);
-                parameter_resolver
-                    .resolve(entry.sequence, 3, sequence, expected, |target| {
-                        dimension_type(target.entity_type)
-                    })
-                    .map(directory_entity)
+                resolve_named(
+                    &parameter_resolver,
+                    entry.sequence,
+                    3,
+                    record.and_then(|record| record.integer(3)),
+                    ExpectationLabel::DimensionEntity,
+                    |target| dimension_type(target.entity_type),
+                )
+                .map(directory_entity)
             };
             let association = match entry.form {
                 5 => {
@@ -3858,7 +3864,8 @@ pub(crate) fn store(
                 }
                 8 => {
                     let fields = record.and_then(|record| {
-                        signal_string_layout(record).map(|layout| (record, layout))
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        signal_string_layout(record, &mut on_short).map(|layout| (record, layout))
                     });
                     let (signal_names, connections, schematic_entities, physical_entities) =
                         match fields {
@@ -3884,25 +3891,20 @@ pub(crate) fn store(
                                     |indices: std::ops::Range<usize>| -> Vec<Option<String>> {
                                         indices
                                             .map(|index| {
-                                                record
-                                                    .integer(index)
-                                                    .and_then(|sequence| {
-                                                        parameter_resolver.resolve(
-                                                        entry.sequence,
-                                                        index,
-                                                        sequence,
-                                                        ReferenceExpectation::Named(
-                                                            ExpectationLabel::SignalStringGeometry,
-                                                        ),
-                                                        |target| {
-                                                            signal_string_geometry_target(
-                                                                target.entity_type,
-                                                                target.form,
-                                                            )
-                                                        },
-                                                    )
-                                                    })
-                                                    .map(directory_entity)
+                                                resolve_named(
+                                                    &parameter_resolver,
+                                                    entry.sequence,
+                                                    index,
+                                                    record.integer(index),
+                                                    ExpectationLabel::SignalStringGeometry,
+                                                    |target| {
+                                                        signal_string_geometry_target(
+                                                            target.entity_type,
+                                                            target.form,
+                                                        )
+                                                    },
+                                                )
+                                                .map(directory_entity)
                                             })
                                             .collect::<Vec<_>>()
                                     };
@@ -3936,7 +3938,10 @@ pub(crate) fn store(
                     }
                 }
                 10 => {
-                    let layout = record.and_then(text_node_layout);
+                    let layout = record.and_then(|record| {
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        text_node_layout(record, &mut on_short)
+                    });
                     let description_start = layout.as_ref().map(TextNodeLayout::description_start);
                     let font_index = description_start.and_then(|index| field_at(index, 2));
                     let font_characteristic = font_index
@@ -3946,13 +3951,12 @@ pub(crate) fn store(
                         .zip(font_characteristic)
                         .filter(|(_, value)| *value < 0)
                         .and_then(|(index, value)| {
-                            parameter_resolver.resolve(
+                            resolve_named(
+                                &parameter_resolver,
                                 entry.sequence,
                                 index,
-                                Pointer::Negated(value),
-                                ReferenceExpectation::Named(
-                                    ExpectationLabel::Type310Form0FontDefinition,
-                                ),
+                                Some(Pointer::Negated(value)),
+                                ExpectationLabel::Type310Form0FontDefinition,
                                 |target| target.entity_type == 310 && target.form == 0,
                             )
                         })
@@ -4014,7 +4018,8 @@ pub(crate) fn store(
                 }
                 11 => {
                     let fields = record.and_then(|record| {
-                        connect_node_layout(record).map(|layout| (record, layout))
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        connect_node_layout(record, &mut on_short).map(|layout| (record, layout))
                     });
                     let (points, data) = match fields {
                         Some((record, layout)) => {
@@ -4141,25 +4146,23 @@ pub(crate) fn store(
                         Ok(start..cursor)
                     };
                     let associated_flows = targets(next(counts[0])?, &|index, sequence| {
-                        parameter_resolver.resolve(
+                        resolve_named(
+                            &parameter_resolver,
                             entry.sequence,
                             index,
-                            sequence,
-                            ReferenceExpectation::Named(
-                                ExpectationLabel::MatchingFlowAssociativity,
-                            ),
+                            Some(sequence),
+                            ExpectationLabel::MatchingFlowAssociativity,
                             |target| target.entity_type == 402 && target.form == entry.form,
                         )
                     });
                     let connections = targets(next(counts[1])?, &|index, sequence| {
                         if entry.form == 18 {
-                            let expected =
-                                ReferenceExpectation::Named(ExpectationLabel::Type132OrGroup);
-                            parameter_resolver.resolve(
+                            resolve_named(
+                                &parameter_resolver,
                                 entry.sequence,
                                 index,
-                                sequence,
-                                expected,
+                                Some(sequence),
+                                ExpectationLabel::Type132OrGroup,
                                 |target| {
                                     target.entity_type == 132
                                         || group_type(target.entity_type, target.form)
@@ -4176,13 +4179,12 @@ pub(crate) fn store(
                         }
                     });
                     let joins = targets(next(counts[2])?, &|index, sequence| {
-                        parameter_resolver.resolve(
+                        resolve_named(
+                            &parameter_resolver,
                             entry.sequence,
                             index,
-                            sequence,
-                            ReferenceExpectation::Named(
-                                ExpectationLabel::NonAssociativityOrType402Form7,
-                            ),
+                            Some(sequence),
+                            ExpectationLabel::NonAssociativityOrType402Form7,
                             |target| flow_join_target_valid(target, global.global_table()),
                         )
                     });
@@ -4194,19 +4196,27 @@ pub(crate) fn store(
                         })
                         .collect::<Vec<_>>();
                     let name_displays = targets(next(counts[4])?, &|index, sequence| {
-                        let expected = if entry.form == 18 {
-                            ReferenceExpectation::AnyOf {
-                                first: 312,
-                                second: 212,
-                                rest: vec![],
-                            }
+                        if entry.form == 18 {
+                            resolve_named(
+                                &parameter_resolver,
+                                entry.sequence,
+                                index,
+                                Some(sequence),
+                                ExpectationLabel::Type312OrType212GeneralNote,
+                                |target| {
+                                    target.entity_type == 312
+                                        || general_note_type(target.entity_type, target.form)
+                                },
+                            )
                         } else {
-                            ReferenceExpectation::Type {
-                                entity_type: 312,
-                                forms: vec![],
-                            }
-                        };
-                        parameter_resolver.resolve_named(entry.sequence, index, sequence, expected)
+                            parameter_resolver.resolve_type(
+                                entry.sequence,
+                                index,
+                                sequence,
+                                312,
+                                &[],
+                            )
+                        }
                     });
                     let continuations = targets(next(counts[5])?, &|index, sequence| {
                         let forms: &[i64] = if entry.form == 18 { &[11, 18] } else { &[20] };
@@ -4530,6 +4540,15 @@ pub(crate) fn store(
                                             .checked_add(value_count)
                                             .filter(|next| *next <= end)
                                         else {
+                                            if let Some(present) = end.checked_sub(cursor) {
+                                                overdeclared_counts.charge(
+                                                    entry.sequence,
+                                                    OverdeclaredCount {
+                                                        declared: value_count,
+                                                        present,
+                                                    },
+                                                );
+                                            }
                                             valid = false;
                                             break;
                                         };
@@ -4553,13 +4572,29 @@ pub(crate) fn store(
                                         });
                                         cursor = next;
                                     }
-                                    let dependent_value_count = valid
+                                    let dependent_needed = valid
                                         .then(|| dependent_count.checked_mul(point_count))
-                                        .flatten()
-                                        .filter(|count| {
-                                            end.checked_sub(cursor)
-                                                .is_some_and(|available| *count <= available)
-                                        });
+                                        .flatten();
+                                    let dependent_available = end.checked_sub(cursor);
+                                    let dependent_value_count =
+                                        match (dependent_needed, dependent_available) {
+                                            (Some(needed), Some(available))
+                                                if needed <= available =>
+                                            {
+                                                Some(needed)
+                                            }
+                                            (Some(needed), Some(available)) => {
+                                                overdeclared_counts.charge(
+                                                    entry.sequence,
+                                                    OverdeclaredCount {
+                                                        declared: needed,
+                                                        present: available,
+                                                    },
+                                                );
+                                                None
+                                            }
+                                            _ => None,
+                                        };
                                     match dependent_value_count {
                                         Some(count) => (
                                             independent_variables,
@@ -4573,7 +4608,23 @@ pub(crate) fn store(
                                         None => (Vec::new(), Vec::new()),
                                     }
                                 }
-                                None => (Vec::new(), Vec::new()),
+                                None => {
+                                    if header_end.is_none() {
+                                        if let Some(present) = end
+                                            .checked_sub(5)
+                                            .and_then(|available| available.checked_div(2))
+                                        {
+                                            overdeclared_counts.charge(
+                                                entry.sequence,
+                                                OverdeclaredCount {
+                                                    declared: independent_count,
+                                                    present,
+                                                },
+                                            );
+                                        }
+                                    }
+                                    (Vec::new(), Vec::new())
+                                }
                             }
                         }
                         _ => (Vec::new(), Vec::new()),
@@ -4956,8 +5007,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 color_index,
                                 Pointer::Negated(color),
-                                314,
-                                &[0],
+                                crate::profile::COLOR_DEFINITION.0,
+                                crate::profile::COLOR_DEFINITION.1,
                             );
                         }
                         Ok(NativeViewDisplay {
@@ -4984,8 +5035,8 @@ pub(crate) fn store(
                                                 entry.sequence,
                                                 line_font_def_index,
                                                 sequence,
-                                                304,
-                                                &[1, 2],
+                                                crate::profile::LINE_FONT_DEFINITION.0,
+                                                crate::profile::LINE_FONT_DEFINITION.1,
                                             )
                                         })
                                         .map(|sequence| {
@@ -5065,8 +5116,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 color_index,
                                 Pointer::Negated(color),
-                                314,
-                                &[0],
+                                crate::profile::COLOR_DEFINITION.0,
+                                crate::profile::COLOR_DEFINITION.1,
                             );
                         }
                         if let Some(line_font) = record
@@ -5077,8 +5128,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 line_font_index,
                                 Pointer::Negated(line_font),
-                                304,
-                                &[1, 2],
+                                crate::profile::LINE_FONT_DEFINITION.0,
+                                crate::profile::LINE_FONT_DEFINITION.1,
                             );
                         }
                         Ok(NativeSegmentDisplay {
@@ -5202,22 +5253,15 @@ pub(crate) fn store(
                             let token_index = field_at(start, index).ok_or_else(|| {
                                 CodecError::malformed("IGES drawing annotation index overflow")
                             })?;
-                            Ok(record
-                                .and_then(|record| record.integer(token_index))
-                                .and_then(|sequence| {
-                                    parameter_resolver.resolve(
-                                        entry.sequence,
-                                        token_index,
-                                        sequence,
-                                        ReferenceExpectation::Named(
-                                            ExpectationLabel::DrawingSpaceAnnotation,
-                                        ),
-                                        |target| {
-                                            subordinate_annotation(target, global.global_table())
-                                        },
-                                    )
-                                })
-                                .map(directory_entity))
+                            Ok(resolve_named(
+                                &parameter_resolver,
+                                entry.sequence,
+                                token_index,
+                                record.and_then(|record| record.integer(token_index)),
+                                ExpectationLabel::DrawingSpaceAnnotation,
+                                |target| subordinate_annotation(target, global.global_table()),
+                            )
+                            .map(directory_entity))
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?
                 } else {

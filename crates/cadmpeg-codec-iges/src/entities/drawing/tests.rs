@@ -62,7 +62,7 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
     const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
     let v4 = decode_drawing_directory_case(GLOBAL_V4, "00000200", true);
-    let v4_drawings = &v4.ir().native.namespace_any("iges").unwrap().arenas()["drawings"];
+    let v4_drawings = crate::test_support::iges_arena(&v4, "drawings");
     assert_eq!(v4_drawings.len(), 1);
     assert!(!code_has_tag(
         v4.report(),
@@ -72,7 +72,7 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
 
     let v5_use = decode_drawing_directory_case(GLOBAL_V5_0, "00000200", false);
     assert_eq!(
-        v5_use.ir().native.namespace_any("iges").unwrap().arenas()["drawings"].len(),
+        crate::test_support::iges_arena(&v5_use, "drawings").len(),
         1
     );
     assert!(code_has_tag(
@@ -117,7 +117,7 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
 
     let v5_valid = decode_drawing_directory_case(GLOBAL_V5_0, "00000100", false);
     assert_eq!(
-        v5_valid.ir().native.namespace_any("iges").unwrap().arenas()["drawings"].len(),
+        crate::test_support::iges_arena(&v5_valid, "drawings").len(),
         1
     );
     assert!(!code_has_tag(
@@ -143,10 +143,7 @@ fn v5_view_retains_definition_use_flag_clipping_plane_with_noncanonical_warning(
         ],
         GLOBAL_V5_0,
     ));
-    assert_eq!(
-        retained.ir().native.namespace_any("iges").unwrap().arenas()["views"].len(),
-        1
-    );
+    assert_eq!(crate::test_support::iges_arena(&retained, "views").len(), 1);
     assert!(code_has_tag(
         retained.report(),
         IgesLossCode::DirectoryMetadataNoncanonical,
@@ -199,7 +196,7 @@ fn decode_view_visibility_use_flag_follows_v4_and_v5_rules() {
         "directory_entry:D3"
     ));
     assert_eq!(
-        v4.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"].len(),
+        crate::test_support::iges_arena(&v4, "view_visibility").len(),
         1
     );
 
@@ -449,7 +446,7 @@ fn decode_view_visibility_entity_count_requirement_follows_dialect() {
         "{:#?}",
         v5.report().losses
     );
-    let visibility = &v5.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"];
+    let visibility = crate::test_support::iges_arena(&v5, "view_visibility");
     assert_eq!(visibility.len(), 1);
     assert_eq!(
         visibility[0].fields().unwrap()["displays"]
