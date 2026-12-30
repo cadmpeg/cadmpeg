@@ -1016,9 +1016,10 @@ fn stating_scalars_keeps_a_thin_revolve_value_only_scalar() {
     use crate::test_support::records::feature_node;
 
     let build = |input_class: &str, expression: &str| {
-        let mut payload = vec![0xff, 0xfe, 0xff, 0x02];
+        let mut payload = vec![0x00, 0x00, 0xff, 0xfe, 0xff, 0x02];
         payload.extend("D1".encode_utf16().flat_map(u16::to_le_bytes));
         let header_at = payload.len();
+        assert_eq!(header_at, 10);
         payload.extend([
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
         ]);

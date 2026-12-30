@@ -1737,7 +1737,7 @@ pub(crate) fn project_marker_dimensioned_circles(
             if *construction {
                 continue;
             }
-            let mut roster = group.markers.to_vec();
+            let mut roster = group.markers.clone();
             super::endpoints::sort_markers_by_position(&mut roster);
             for (parameter, radius) in &radial_dimensions {
                 let Some(pairs) = terminal_repeated_radial_circle_pairs(
@@ -1818,7 +1818,7 @@ pub(crate) fn project_marker_dimensioned_circles(
             let mut resolved = Vec::new();
             for (group, (offset, radial_index, construction)) in radial_records {
                 let lane = group.lane;
-                let mut roster = group.markers.to_vec();
+                let mut roster = group.markers.clone();
                 super::endpoints::sort_markers_by_position(&mut roster);
                 let Some(radial) = roster.get(radial_index).copied() else {
                     continue;
