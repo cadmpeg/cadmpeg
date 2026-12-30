@@ -714,10 +714,10 @@ pub(crate) fn registered_asset_settings(
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    pub(super) start: usize,
-    pub(super) member_end: usize,
-    pub(super) end: usize,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(crate) start: usize,
+    pub(crate) member_end: usize,
+    pub(crate) end: usize,
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
