@@ -131,7 +131,7 @@ impl PointDirectionCarrier<'_> {
     ) -> DesignDirectionFrame {
         self.frame(bytes, version, |record| {
             Some((
-                sole_start(bytes, records, record)?,
+                records.sole_start(bytes, record)?,
                 types.get(u64::from(record))?,
             ))
         })
@@ -199,7 +199,7 @@ impl FrameTail {
         }
         self.frame(bytes, current, |record| {
             Some((
-                sole_start(bytes, records, record)?,
+                records.sole_start(bytes, record)?,
                 types.get(u64::from(record))?,
             ))
         })
@@ -246,29 +246,13 @@ impl FrameTail {
     }
 }
 
-/// The start of the one frame of `record`. The paired header that closes a
-/// frame has another class tag than its primary header, so a second header with
-/// the same tag starts a second frame.
-pub(super) fn sole_start(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    record: u32,
-) -> Option<usize> {
-    let tag = |at: usize| bytes.get(at.checked_add(4)?..at.checked_add(7)?);
-    match records.offsets(record) {
-        [start] => Some(*start),
-        [start, paired] if tag(*start) != tag(*paired) => Some(*start),
-        _ => None,
-    }
-}
-
 /// The entity that the one frame of `selector` selects.
 pub(super) fn selector_identity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     selector: u32,
 ) -> Option<DesignWorkPlaneInputSelection> {
-    sole_identity_selection(bytes, selector, sole_start(bytes, records, selector)?)
+    sole_identity_selection(bytes, selector, records.sole_start(bytes, selector)?)
 }
 
 struct LocatorFrame {

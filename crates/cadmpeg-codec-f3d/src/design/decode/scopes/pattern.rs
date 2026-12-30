@@ -7,7 +7,6 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 
-use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
@@ -337,7 +336,7 @@ fn selection_entity(
         (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
         _ => return None,
     };
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
     (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
@@ -1586,7 +1585,7 @@ fn exact_axis_entity(
     records: &IndexedRecordOffsets,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let at = u64::try_from(start).ok()?;
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {

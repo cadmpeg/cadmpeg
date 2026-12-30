@@ -336,7 +336,7 @@ pub(in crate::design::decode) fn selection_plane_frame(
         return None;
     }
     let record_index = u32::try_from(target).ok()?;
-    let frame_at = *records.offsets(record_index).first()?;
+    let frame_at = records.sole_start(bytes, record_index)?;
     let frame = bytes.get(frame_at..frame_at.checked_add(plane_frame::LEN)?)?;
     if frame.get(plane_frame::ZERO_RUN..plane_frame::ORIGIN)? != [0; 11]
         || frame.get(plane_frame::MARKER) != Some(&1)

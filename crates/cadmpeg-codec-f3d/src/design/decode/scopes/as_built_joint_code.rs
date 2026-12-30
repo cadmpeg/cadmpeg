@@ -75,7 +75,7 @@ pub(super) fn after_properties<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
-    let start = *records.offsets(index).first()?;
+    let start = records.sole_start(bytes, index)?;
     let record = bytes.get(
         ..records
             .next_offset(start.checked_add(1)?)

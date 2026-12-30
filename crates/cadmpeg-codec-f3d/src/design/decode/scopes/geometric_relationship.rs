@@ -127,7 +127,7 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
-        let start = *self.records.offsets(index).first()?;
+        let start = self.records.sole_start(self.source.window(), index)?;
         let end = self
             .records
             .next_offset(start.checked_add(1)?)

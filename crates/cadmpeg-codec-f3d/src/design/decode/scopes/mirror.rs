@@ -380,7 +380,7 @@ fn mirror_combine(
     if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }
-    let at = *records.offsets(record).first()?;
+    let at = records.sole_start(bytes, record)?;
     let frame = bytes.get(at..at.checked_add(settings_prefix::LEN)?)?;
     let agrees = frame.get(settings_prefix::ZERO_RUN_10..settings_prefix::COMBINE)? == [0; 10]
         && marked_record_reference(frame, settings_prefix::STITCH_TOLERANCE_REFERENCE)
