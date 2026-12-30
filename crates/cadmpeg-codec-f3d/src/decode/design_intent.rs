@@ -2608,21 +2608,20 @@ fn charge_unread_dimension_frames(
     Ok(())
 }
 
+type DimensionFramesBundle = (
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup>,
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs,
+    Vec<LossNote>,
+);
+
 fn decode_dimension_bundle(
     dim_inputs: &crate::design::decode::dimension_frames::DimensionDecodeInputs<'_>,
     headers: &[DesignEntityHeader],
     workers: usize,
-) -> Result<
-    (
-        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs,
-        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame>,
-        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame>,
-        Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup>,
-        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs,
-        Vec<LossNote>,
-    ),
-    CodecError,
-> {
+) -> Result<DimensionFramesBundle, CodecError> {
     use crate::design::decode::dimension_frames as frames;
     let ((pairs, annotations), (presentations, groups)) = cadmpeg_f3d_native::scoped::join(
         workers >= 2,

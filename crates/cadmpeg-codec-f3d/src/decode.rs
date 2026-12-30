@@ -220,8 +220,7 @@ fn unresolved_dimension_companions(
         .flatten()
         .collect::<FastSet<_>>();
     let mut typed = dimension_typed_companions(
-        sources.locus_pairs,
-        sources.null_locus_pairs,
+        [sources.locus_pairs, sources.null_locus_pairs],
         sources.annotation_frames,
         sources.locus_groups,
         sources.recipe_records,
@@ -277,8 +276,8 @@ fn unresolved_dimension_companions(
 }
 
 fn dimension_typed_companions<'a>(
-    locus_pairs: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair],
-    null_locus_pairs: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair],
+    [locus_pairs, null_locus_pairs]: [&'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair];
+        2],
     annotation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame],
     locus_groups: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup],
     recipe_records: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionRecipeRecord],
@@ -827,8 +826,10 @@ fn design_projection_gaps(
         unprojected_dimensions: {
             let container_only = container_only_dimension_parameters(native);
             let mut relation_bearing_companions = dimension_typed_companions(
-                &native.design_dimension_locus_pairs,
-                &native.design_dimension_null_locus_pairs,
+                [
+                    &native.design_dimension_locus_pairs,
+                    &native.design_dimension_null_locus_pairs,
+                ],
                 &native.design_dimension_annotation_frames,
                 &native.design_dimension_locus_groups,
                 &native.design_dimension_recipe_records,

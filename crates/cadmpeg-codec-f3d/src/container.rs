@@ -910,7 +910,7 @@ pub(crate) struct ScanOptions<'a, 'p> {
     pub(crate) reuse_pooled_raw: bool,
 }
 
-impl<'a, 'p> ScanOptions<'a, 'p> {
+impl ScanOptions<'_, '_> {
     pub(crate) fn new(scope: ScanScope) -> Self {
         Self {
             scope,

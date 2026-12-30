@@ -62,9 +62,10 @@ pub(crate) fn placement(
                     sources.components,
                 )
             });
-            super::paths::current_pose(carrier, superseded)
-                .map(|pose| crate::xref::pose_rows(pose.transform))
-                .unwrap_or_else(|| carrier.pose().rows())
+            super::paths::current_pose(carrier, superseded).map_or_else(
+                || carrier.pose().rows(),
+                |pose| crate::xref::pose_rows(pose.transform),
+            )
         } else {
             carrier.pose().rows()
         };

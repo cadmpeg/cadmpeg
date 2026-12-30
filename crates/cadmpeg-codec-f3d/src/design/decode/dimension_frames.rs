@@ -2108,12 +2108,12 @@ struct PlainDimensionFrameHead<'a, T> {
     end: usize,
 }
 
-fn parse_plain_dimension_frame_head<'a, T>(
-    bytes: &'a [u8],
+fn parse_plain_dimension_frame_head<T>(
+    bytes: &[u8],
     start: usize,
     read_operand: impl Fn(usize, Option<NonZeroU32>, u32) -> Option<T>,
     resolve_geometry: impl Fn(u32) -> Option<Option<NonZeroU32>>,
-) -> Option<PlainDimensionFrameHead<'a, T>> {
+) -> Option<PlainDimensionFrameHead<'_, T>> {
     let (class_tag, after_tag) = dimension_class_tag(bytes, start)?;
     if after_tag != start.checked_add(7)?
         || bytes.get(start + 11..start + 19) != Some(&[0; 8])
