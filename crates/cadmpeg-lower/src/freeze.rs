@@ -16,12 +16,11 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::queries::state_view::{CurrentResult, ResolvedState};
+use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult, ResolvedState};
 
 /// What a feature does to the bodies of its timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,7 +250,7 @@ pub fn current_is_after(
                 return false;
             };
             let mut held = current.bodies.iter().collect::<BTreeSet<_>>();
-            current.status == EvaluationStatus::Current
+            is_usable_root(&ir.design, &scope.definition, configuration, current)
                 && current.poses.is_empty()
                 && !bodies.is_empty()
                 && current.bodies.len() == bodies.len()

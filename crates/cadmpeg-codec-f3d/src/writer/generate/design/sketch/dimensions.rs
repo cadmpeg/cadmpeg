@@ -25,7 +25,7 @@ const CIRCLE_ATTACH: f64 = std::f64::consts::FRAC_PI_4;
 const REFLEX_ANGLE: &str =
     "Fusion's angular dimension holds the angle between two lines of at most a half turn";
 const HALF_TURN: f64 = std::f64::consts::PI;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 /// The decimals of a driven dimension's display text (f3d-open-items.md
 /// DR-917).
 pub(in crate::writer::generate::design) const DRIVEN_DECIMALS: usize = 2;

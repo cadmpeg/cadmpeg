@@ -238,3 +238,77 @@ fn a_process_state_keeps_the_carriers_its_records_use() {
         .insert(EntityRef::Surface(face.surface.clone()), None);
     assert!(holds(&without(named)));
 }
+
+#[test]
+fn a_surface_named_by_a_feature_override_is_kept() {
+    use crate::design::configuration::{
+        Arrangement, DesignConfiguration, FeatureStateOverride, Overrides,
+    };
+    use crate::design::feature::{FeatureDefinition, FeatureOperation};
+    use crate::design::ids::{ArrangementId, ConfigurationId, FeatureId};
+    use crate::design::options::NativeOption;
+    use crate::design::refs::EntityRef;
+    use crate::design::selection::{Anchor, PickTarget, Picked, Selection};
+    use crate::ids::ProductDefinitionId;
+
+    let base_ir = crate::examples::unit_cube().unwrap();
+    let dropped_face = base_ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = base_ir.geometry.faces[0].surface.clone();
+    let scope = ProductDefinitionId::mint("test:model:definition#1").unwrap();
+    let override_with = |surface| {
+        let mut operation = FeatureOperation::native(crate::codec_name!("test:override"));
+        if let FeatureOperation::Native { native_options, .. } = &mut operation {
+            let pick = Picked {
+                resolved: Some(vec![EntityRef::Surface(surface)]),
+                ..Picked::new(PickTarget::Native { within: None })
+            };
+            native_options.insert(
+                crate::codec_name!("test:target"),
+                NativeOption::Selection(Selection::one(Anchor::Input, pick)),
+            );
+        }
+        let mut overrides = Overrides::default();
+        overrides.features.insert(
+            FeatureId::mint("test:model:feature#1").unwrap(),
+            FeatureStateOverride {
+                definition: Some(FeatureDefinition::new(operation)),
+                ..FeatureStateOverride::new()
+            },
+        );
+        overrides
+    };
+    for in_arrangement in [false, true] {
+        let mut ir = base_ir.clone();
+        crate::examples::add_document_root(&mut ir);
+        let overrides = override_with(surface.clone());
+        if in_arrangement {
+            ir.design.arrangements.push(Arrangement::new(
+                ArrangementId::mint("test:model:arrangement#1").unwrap(),
+                scope.clone(),
+                overrides,
+            ));
+        } else {
+            ir.design.configurations.push(DesignConfiguration::new(
+                ConfigurationId::mint("test:model:configuration#1").unwrap(),
+                scope.clone(),
+                overrides,
+            ));
+        }
+        let written = without_faces_and_bodies(
+            &context(),
+            &ir,
+            &BTreeSet::from([dropped_face.as_str()]),
+            &BTreeSet::new(),
+            &mut None,
+        )
+        .unwrap();
+        assert!(
+            written
+                .geometry
+                .surfaces
+                .iter()
+                .any(|row| row.id == surface),
+            "surface dropped for in_arrangement={in_arrangement}"
+        );
+    }
+}
