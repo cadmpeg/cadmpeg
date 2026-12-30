@@ -18,6 +18,8 @@ mod relations;
 mod sketch_relation_bounds;
 mod tangent;
 
+use crate::design::test_support::millimetre_parameter;
+
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
 fn driving<'a>(
@@ -92,51 +94,6 @@ fn presentation_frame(
         governing_parameter_record_index: 0,
         governing_companion_record_index: 0,
     }
-}
-
-fn millimetre_parameter(
-    source_ordinal: u32,
-    source_kind: &str,
-    expression: &str,
-    name: &str,
-    evaluated_value: f64,
-) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
-    use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
-    use cadmpeg_f3d_native::records::parameters::{
-        DesignParameter, DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
-    };
-
-    DesignParameter::try_from(DesignParameterDraft {
-        id: "f3d:A:design-parameter#20".into(),
-        byte_offset: 0,
-        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
-            "305".to_owned(),
-        )
-        .unwrap(),
-        record_index: 20,
-        source_ordinal,
-        source: DesignParameterSource::new(
-            source_kind.into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: expression.into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: name.into(),
-        name_offset: 80,
-        evaluated_value,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
 }
 
 mod numerical_ranges;

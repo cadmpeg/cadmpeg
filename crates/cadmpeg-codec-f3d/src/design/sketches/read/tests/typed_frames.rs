@@ -13,17 +13,16 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition as SpatialDefinition,
 };
 use crate::design::test_support::{
-    annotation_frame, annotation_frame_of, typed_annotation_of, AnnotationFrameSpec,
+    annotation_frame, annotation_frame_of, millimetre_parameter, typed_annotation_of,
+    AnnotationFrameSpec,
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionRecipeRecord,
 };
-use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
 use cadmpeg_f3d_native::records::parameters::{
-    DesignCompanionPayload, DesignParameter, DesignParameterCompanion,
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterOwner,
-    DesignParameterOwnerWire, DesignParameterSource,
+    DesignCompanionPayload, DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+    DesignParameterOwnerWire,
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -42,34 +41,7 @@ fn class_tag(tag: &str) -> DesignClassTag {
 }
 
 fn parameter() -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#20"),
-        byte_offset: 0,
-        class_tag: class_tag("305"),
-        record_index: 20,
-        source_ordinal: 4,
-        source: DesignParameterSource::new(
-            "Linear Dimension-4".into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "2 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: "d4".into(),
-        name_offset: 80,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
+    millimetre_parameter(4, "Linear Dimension-4", "2 mm", "d4", 0.2)
 }
 
 fn owner() -> DesignParameterOwner {
@@ -186,6 +158,7 @@ fn sketches(
             F3dLossCode::DimensionFrameRelationAssumed.kind(),
         ]
         .contains(&loss.code)
+            || format!("{:?}", loss.code).contains("found-by-size")
     });
     (sketches, losses)
 }
@@ -625,4 +598,23 @@ fn each_conflict_of_a_typed_frame_charges_its_loss() {
             F3dLossCode::DimensionCompanionRelationAssumed.kind()
         );
     }
+}
+
+#[test]
+fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
+    let (constraints, losses) = dimensions(&[horizontal(1, 0.0, 2.0)], &[], &[recipe()]);
+    assert!(
+        matches!(
+            constraints.as_slice(),
+            [SketchConstraint {
+                definition: Definition::DistanceLoci { .. },
+                ..
+            }]
+        ),
+        "{constraints:#?}"
+    );
+    assert!(
+        format!("{:?}", losses).contains("found-by-size"),
+        "{losses:#?}"
+    );
 }

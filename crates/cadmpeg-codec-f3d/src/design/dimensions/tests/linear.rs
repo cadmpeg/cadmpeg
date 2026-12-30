@@ -425,9 +425,9 @@ pub(super) struct ExactPair {
     entities: Vec<SketchEntity>,
 }
 
-pub(super) fn exact_pair() -> ExactPair {
-    let stream = "f3d:A";
-    let placement = DesignSketchPlacement {
+/// The placement of the sketch `0_100` in `stream`.
+pub(super) fn offset_placement(stream: &str) -> DesignSketchPlacement {
+    DesignSketchPlacement {
         display_name: None,
         frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
@@ -454,7 +454,12 @@ pub(super) fn exact_pair() -> ExactPair {
             "259".to_owned(),
         )
         .unwrap(),
-    };
+    }
+}
+
+pub(super) fn exact_pair() -> ExactPair {
+    let stream = "f3d:A";
+    let placement = offset_placement(stream);
     let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#20"),

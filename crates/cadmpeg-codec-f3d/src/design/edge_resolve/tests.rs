@@ -120,6 +120,24 @@ fn group(record_index: u32, member: u32) -> DesignConstructionOperandGroup {
     .expect("construction operand group")
 }
 
+/// The operand group of `record_index` with each member at the offset eleven
+/// times its value.
+fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
+    let mut selection_group = group(record_index, members[0]);
+    selection_group
+        .try_set_members(
+            members
+                .iter()
+                .map(|&value| Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    selection_group
+}
+
 #[test]
 fn a_group_takes_the_edges_that_its_records_show() {
     let scopes = [fixed_scope()];
@@ -291,27 +309,7 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
         DesignEdgeTreatmentVertexOperand, DesignVertexRecipe,
     };
 
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 12,
-                offset: 22,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 13,
-                offset: 33,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11, 12, 13]);
     let mut first_edge = recipe_edge_operand(11, &[], &[]);
     first_edge.recipe_state_id = Some(7);
     first_edge.resolved_edge_slot = Some(17);
@@ -481,19 +479,7 @@ fn standard_patch_operand(
 
 #[test]
 fn grouped_surface_patch_recipe_projects_historical_edges() {
-    let mut group = group(2, 10);
-    group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let group = group_with_members(2, &[10, 11]);
     let first = standard_patch_operand(10, 1, vec![], vec![recipe_reference(&[17])]);
     let second = standard_patch_operand(11, 1, vec![], vec![recipe_reference(&[18])]);
 
@@ -827,19 +813,7 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
 
 #[test]
 fn compact_identity_group_uses_selected_recipe_context_boundaries() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let first_identity = identity(10, &[(17, 1.0), (18, 1.0)]);
     let mut second_identity = identity(11, &[(17, 1.0), (18, 1.0)]);
     second_identity.group_member_ordinal = 1;
@@ -883,19 +857,7 @@ fn compact_identity_group_uses_selected_recipe_context_boundaries() {
 
 #[test]
 fn lost_references_preserve_a_complete_compact_transition_chain() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let mut selection_group = group_with_members(2, &[10, 11]);
     let first_identity = identity(10, &[(17, 1.0), (18, 1.0)]);
     let mut second_identity = identity(11, &[(17, 1.0), (18, 1.0)]);
     second_identity.group_member_ordinal = 1;
@@ -948,19 +910,7 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
 
 #[test]
 fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let first = identity(10, &[(17, 5.0), (19, 5.0)]);
     let mut second = identity(11, &[(17, 5.0), (19, 5.0)]);
     second.group_member_ordinal = 1;

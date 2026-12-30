@@ -12,8 +12,8 @@ use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
     AngleSweep, NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
-    SketchNativeOperand, SketchOffsetPair, SpatialSketchConstraint,
-    SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
+    SketchNativeOperand, SpatialSketchConstraint, SpatialSketchConstraintDefinition,
+    SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{
     coordinate_resolution, midpoint_relation, points_close, spatial_points_close, spatial_relation,
@@ -119,10 +119,8 @@ const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9: f64 = 1.0e-9;
 
@@ -1518,13 +1516,7 @@ fn project_all_dimension_constraints(
                     &secondary_ids,
                     linear_tolerance,
                 )?;
-                let parameter =
-                    offset_parameter_factor(distance.get(), evaluated_mm).map(|factor| {
-                        crate::design::sketches::OffsetParameter {
-                            id: parameter_id,
-                            negated: factor.is_sign_negative(),
-                        }
-                    });
+                let parameter = offset_parameter(&parameter_id, distance.get(), evaluated_mm);
                 return Some(Definition::Offset {
                     pairs,
                     distance,
@@ -3517,32 +3509,31 @@ pub(crate) fn bind_offset_dimension_parameters(
             else {
                 continue;
             };
-            if pairs.iter().any(|pair| &pair.source == entity)
-                && scalar_close(distance.get(), parameter_value.abs())
-                && candidate.replace(offset_index).is_some()
-            {
+            if !pairs.iter().any(|pair| &pair.source == entity) {
+                continue;
+            }
+            let Some(bound) = offset_parameter(parameter, distance.get(), parameter_value) else {
+                continue;
+            };
+            if candidate.replace((offset_index, bound)).is_some() {
                 ambiguous = true;
                 break;
             }
         }
-        if let Some(offset_index) = candidate.filter(|_| !ambiguous) {
-            let parameter = parameter.clone();
-            bindings.push((dimension_index, offset_index, parameter, parameter_value));
+        if let Some((offset_index, bound)) = candidate.filter(|_| !ambiguous) {
+            bindings.push((dimension_index, offset_index, bound));
         }
     }
     let unique_offsets =
         cadmpeg_core::decode::unique_keys(bindings.iter().map(|binding| binding.1));
     bindings.retain(|binding| unique_offsets.contains(&binding.1));
     let mut removed = HashSet::new();
-    for (dimension_index, offset_index, parameter, parameter_value) in bindings {
+    for (dimension_index, offset_index, bound) in bindings {
         if let Definition::Offset {
             parameter: slot, ..
         } = &mut constraints[offset_index].definition
         {
-            *slot = Some(crate::design::sketches::OffsetParameter {
-                id: parameter,
-                negated: parameter_value.is_sign_negative(),
-            });
+            *slot = Some(bound);
             removed.insert(dimension_index);
         }
     }
@@ -4685,7 +4676,7 @@ fn spatial_counted_offset_dimension_definition(
     {
         return None;
     }
-    let parameter_factor = offset_parameter_factor(distance, signed_parameter)?;
+    let parameter = offset_parameter(parameter, distance, signed_parameter)?;
     let scope = operands
         .iter()
         .find_map(|operand| native_stream(operand.native_ref.as_deref()?))?;
@@ -4807,10 +4798,7 @@ fn spatial_counted_offset_dimension_definition(
         results,
         normal,
         distance: Length::new(distance)?.try_into().ok()?,
-        parameter: Some(crate::design::sketches::OffsetParameter {
-            id: parameter.clone(),
-            negated: parameter_factor.is_sign_negative(),
-        }),
+        parameter: Some(parameter),
     })
 }
 
@@ -5144,8 +5132,6 @@ fn annotation_offset_dimension_definition(
     linear_tolerance: f64,
     governed_by_offset_group: bool,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use cadmpeg_ir::scalar::Length;
-
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let (parameter, parameter_id) = parameter;
@@ -5276,18 +5262,13 @@ fn annotation_offset_dimension_definition(
         }
         result
     };
-    let parameter_factor = offset_parameter_factor(distance.abs(), expected)?;
+    let parameter = offset_parameter(&parameter_id, distance.abs(), expected)?;
+    let CurveOffset { pairs, distance } =
+        offset_of_pairs([[*source, *result]], |_, _| Some(distance))?;
     Some(Definition::Offset {
-        pairs: vec![SketchOffsetPair {
-            source: source.id().clone(),
-            result: result.id().clone(),
-            source_reversed: distance.is_sign_negative(),
-        }],
-        distance: Length::new(distance.abs())?,
-        parameter: Some(crate::design::sketches::OffsetParameter {
-            id: parameter_id.clone(),
-            negated: parameter_factor.is_sign_negative(),
-        }),
+        pairs,
+        distance,
+        parameter: Some(parameter),
     })
 }
 
@@ -5806,22 +5787,10 @@ pub(super) fn exact_atomic_constraint(
                 let (first, second) = (entities[0].id().clone(), entities[1].id().clone());
                 return Some(Definition::Concentric { first, second });
             }
-            let (first, second, axis) =
-                reflected_symmetry_at_tolerance(entities, linear_tolerance)?;
-            Some(Definition::Symmetric {
-                first: SketchLocus::Entity(first.id().clone()),
-                second: SketchLocus::Entity(second.id().clone()),
-                axis: axis.id().clone(),
-            })
+            reflected_symmetry_at_tolerance(entities, linear_tolerance)
         }
         SketchConstraintKind::Symmetry => {
-            let (first, second, axis) =
-                reflected_symmetry_at_tolerance(entities, linear_tolerance)?;
-            Some(Definition::Symmetric {
-                first: SketchLocus::Entity(first.id().clone()),
-                second: SketchLocus::Entity(second.id().clone()),
-                axis: axis.id().clone(),
-            })
+            reflected_symmetry_at_tolerance(entities, linear_tolerance)
         }
         SketchConstraintKind::EqualLength => {
             lines().map(|(first, second)| Definition::Equal { first, second })
@@ -6730,10 +6699,6 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
     if first.id() == second.id() {
         return false;
     }
-    let close = |first: f64, second: f64| {
-        (first - second).abs()
-            <= EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E9 * (1.0 + first.abs().max(second.abs()))
-    };
     match (&first.geometry, &second.geometry) {
         (
             SketchGeometry::Curve(PlanarCurve::Line {
@@ -6750,7 +6715,7 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
                 (second_end.u - second_start.u).hypot(second_end.v - second_start.v);
             first_length > EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12
                 && second_length > EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12
-                && close(first_length, second_length)
+                && scalar_close(first_length, second_length)
         }
         (
             SketchGeometry::Curve(
@@ -6760,12 +6725,10 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
                 PlanarCurve::Circle { radius: second, .. }
                 | PlanarCurve::Arc { radius: second, .. },
             ),
-        ) => close(first.get(), second.get()),
+        ) => scalar_close(first.get(), second.get()),
         _ => false,
     }
 }
-
-const EPS_CENTERED_RELATION: f64 = 1.0e-9;
 
 fn exact_centered_entity_relation(
     entities: &[&crate::design::sketches::SketchEntity],
@@ -6792,8 +6755,7 @@ fn exact_centered_entity_relation(
         return None;
     }
     if let (Some(first_radius), Some(second_radius)) = (first_radius, second_radius) {
-        let scale = 1.0 + first_radius.abs().max(second_radius.abs());
-        if (first_radius - second_radius).abs() <= EPS_CENTERED_RELATION * scale {
+        if scalar_close(first_radius, second_radius) {
             return Some(Definition::Coradial {
                 first: first.id().clone(),
                 second: second.id().clone(),
@@ -6835,13 +6797,8 @@ fn exact_counted_dimension_relation_at_tolerance(
     if let Some(definition) = exact_centered_entity_relation(entities) {
         return Some(definition);
     }
-    if let Some((first, second, axis)) = reflected_symmetry_at_tolerance(entities, linear_tolerance)
-    {
-        return Some(Definition::Symmetric {
-            first: SketchLocus::Entity(first.id().clone()),
-            second: SketchLocus::Entity(second.id().clone()),
-            axis: axis.id().clone(),
-        });
+    if let Some(definition) = reflected_symmetry_at_tolerance(entities, linear_tolerance) {
+        return Some(definition);
     }
     let [first, second] = entities else {
         return None;
@@ -6971,19 +6928,17 @@ fn exact_counted_offset(
     })
 }
 
-fn offset_parameter_factor(distance: f64, parameter_value: f64) -> Option<f64> {
-    let scale = 1.0 + distance.abs().max(parameter_value.abs());
-    (distance.is_finite()
-        && parameter_value.is_finite()
-        && (distance - parameter_value.abs()).abs()
-            <= scale * EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9)
-        .then(|| {
-            if parameter_value.is_sign_positive() {
-                1.0
-            } else {
-                -1.0
-            }
-        })
+/// The binding of an offset to the parameter whose size is its distance. A
+/// parameter with a negative value is negated.
+fn offset_parameter(
+    id: &cadmpeg_ir::design::ids::ParameterId,
+    distance: f64,
+    stated: f64,
+) -> Option<crate::design::sketches::OffsetParameter> {
+    scalar_close(distance, stated.abs()).then(|| crate::design::sketches::OffsetParameter {
+        id: id.clone(),
+        negated: stated.is_sign_negative(),
+    })
 }
 
 fn line_angle_matches(
@@ -7212,14 +7167,12 @@ fn reflected_carriers_match(
     }
 }
 
-fn reflected_symmetry_at_tolerance<'a>(
-    entities: &[&'a crate::design::sketches::SketchEntity],
+/// The symmetry of two of the three entities in the line that is the third.
+/// `None` when no line or more than one line is such an axis.
+fn reflected_symmetry_at_tolerance(
+    entities: &[&crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
-) -> Option<(
-    &'a crate::design::sketches::SketchEntity,
-    &'a crate::design::sketches::SketchEntity,
-    &'a crate::design::sketches::SketchEntity,
-)> {
+) -> Option<SketchConstraintDefinition> {
     let [first, second, third] = entities else {
         return None;
     };
@@ -7247,7 +7200,13 @@ fn reflected_symmetry_at_tolerance<'a>(
             axis_start,
             axis_end,
             linear_tolerance,
-        ) && candidate.replace((others[0], others[1], axis)).is_some()
+        ) && candidate
+            .replace(SketchConstraintDefinition::Symmetric {
+                first: SketchLocus::Entity(others[0].id().clone()),
+                second: SketchLocus::Entity(others[1].id().clone()),
+                axis: axis.id().clone(),
+            })
+            .is_some()
         {
             return None;
         }
