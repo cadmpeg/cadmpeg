@@ -8,16 +8,13 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
-use cadmpeg_ir::design::selection::{PickTarget, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
 use cadmpeg_ir::math::Point2;
 
 use super::super::ops::agreement::Track;
 use super::{arrange_all, face_region, faces, rings, taken, Curves};
 use crate::carchive::reader::ContourBox;
 use crate::frame::Frame;
-
-#[cfg(test)]
-mod tests;
 
 /// A curve of a region, with the curves that meet it at its ends, each where the region names it.
 pub(in crate::design_v11) type RegionCurve = (SketchEntityId, [Option<SketchEntityId>; 2]);
@@ -335,3 +332,53 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         _ => None,
     }
 }
+
+/// The curves that a sheet or a thin wall takes of a sketch.
+pub(in crate::design_v11) struct ChosenCurves {
+    /// Each curve once: those of the chains, then those around the contours.
+    pub(in crate::design_v11) curves: Vec<SketchEntityId>,
+    /// Whether they are all curves of the sketch.
+    pub(in crate::design_v11) whole: bool,
+    /// Whether a contour names a curve that the sketch does not hold, and no region.
+    pub(in crate::design_v11) passed_over: bool,
+}
+
+/// The curves of `sketch` that `named` and `chains` name. A contour that takes a piece of a curve
+/// names no whole curve.
+pub(in crate::design_v11) fn chosen_curves(
+    sketch: &SketchId,
+    named: &[NamedRegion],
+    chains: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> Option<ChosenCurves> {
+    let mut taken = chains.concat();
+    let mut passed_over = false;
+    if !named.is_empty() {
+        let chosen = chosen_regions(sketch, named, &[], curves)?;
+        passed_over = chosen.passed_over;
+        taken.extend(whole_curves(&chosen.regions)?);
+    }
+    let mut held = HashSet::new();
+    taken.retain(|curve| held.insert(curve.clone()));
+    let whole = curves.keys().all(|curve| held.contains(*curve));
+    (!taken.is_empty()).then_some(ChosenCurves {
+        curves: taken,
+        whole,
+        passed_over,
+    })
+}
+
+/// The curves around `regions`, where no region takes a piece of one.
+fn whole_curves(regions: &[SketchRegion]) -> Option<Vec<SketchEntityId>> {
+    let rings = regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.outer).chain(&region.holes));
+    let whole = |usage: &BoundaryUse| {
+        let whole = usage.fragment.is_none();
+        whole.then(|| usage.entity.clone())
+    };
+    rings.flatten().map(whole).collect()
+}
+
+#[cfg(test)]
+mod tests;

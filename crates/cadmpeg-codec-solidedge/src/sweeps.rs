@@ -102,6 +102,7 @@ fn trace(
             stated: true,
         });
     };
+    cluster.charge_scan(&proxy)?;
     let Some(curve) = counted_name_end(proxy.bytes, SMOOTH_EDGES_NAME)
         .and_then(|end| end.checked_add(smooth_edge_proxy::FEATURE))
         .and_then(|at| View::u32_le_at(proxy.bytes, at))
