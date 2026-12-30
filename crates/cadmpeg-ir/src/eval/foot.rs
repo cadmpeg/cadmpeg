@@ -586,7 +586,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
     macro_rules! norm_of {
         ($v:expr) => {{
             let norm_v = $v;
-            if J::FAST_NORM {
+            if J::FAST_NORM && norm_v.is_finite() {
                 let max_c = largest_component_finite(norm_v.x, norm_v.y, norm_v.z);
                 if (1.0e-120..=1.0e120).contains(&max_c) {
                     ((norm_v.x * norm_v.x + norm_v.y * norm_v.y) + norm_v.z * norm_v.z).sqrt()
@@ -595,48 +595,6 @@ pub fn surface_foot<J: SurfaceJet, E>(
                 }
             } else {
                 norm_v.norm()
-            }
-        }};
-    }
-    macro_rules! gn_step {
-        ($du:expr, $dv:expr, $res:expr) => {{
-            let (gn_du, gn_dv, gn_res) = ($du, $dv, $res);
-            if J::FAST_NORM && gn_res.is_finite() {
-                let (du_v, dv_v) = (gn_du.get(), gn_dv.get());
-                let du_s = largest_component_finite(du_v.x, du_v.y, du_v.z);
-                let dv_s = largest_component_finite(dv_v.x, dv_v.y, dv_v.z);
-                let res_s = largest_component_finite(gn_res.x, gn_res.y, gn_res.z);
-                if (1.0e-70..=1.0e70).contains(&du_s)
-                    && (1.0e-70..=1.0e70).contains(&dv_s)
-                    && res_s <= 1.0e70
-                {
-                    if res_s == 0.0 {
-                        Some((FiniteReal::ZERO, FiniteReal::ZERO))
-                    } else {
-                        let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
-                        let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
-                        let juv = (du_v.x * dv_v.x + du_v.y * dv_v.y) + du_v.z * dv_v.z;
-                        let j_det = juu * jvv - juv * juv;
-                        if j_det > 1.0e-14 * (juu * jvv) {
-                            let gu = (du_v.x * gn_res.x + du_v.y * gn_res.y) + du_v.z * gn_res.z;
-                            let gv = (dv_v.x * gn_res.x + dv_v.y * gn_res.y) + dv_v.z * gn_res.z;
-                            let su = (jvv * gu - juv * gv) / j_det;
-                            let sv = (juu * gv - juv * gu) / j_det;
-                            if let (Some(su), Some(sv)) = (FiniteReal::new(su), FiniteReal::new(sv))
-                            {
-                                Some((su, sv))
-                            } else {
-                                fast_gauss_newton_step(gn_du, gn_dv, gn_res)
-                            }
-                        } else {
-                            fast_gauss_newton_step(gn_du, gn_dv, gn_res)
-                        }
-                    }
-                } else {
-                    fast_gauss_newton_step(gn_du, gn_dv, gn_res)
-                }
-            } else {
-                fast_gauss_newton_step(gn_du, gn_dv, gn_res)
             }
         }};
     }
@@ -683,7 +641,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
                 )
             } else {
                 let [du, dv] = partials;
-                let direct = gn_step!(du, dv, here.residual).and_then(|(u, v)| {
+                let direct = fast_gauss_newton_step(du, dv, here.residual).and_then(|(u, v)| {
                     let cut_u = search.axes[0].cut(here.parameters[0], u);
                     let cut_v = search.axes[1].cut(here.parameters[1], v);
                     if cut_u.is_none() && cut_v.is_none() {

@@ -5320,6 +5320,7 @@ pub(super) fn restate_departures(
         statements,
         (reordered, rails),
         COMPLETED_PCURVE_STATEMENT_WORK,
+        solves,
     )
 }
 
@@ -5329,6 +5330,7 @@ pub(super) fn restate_departures_within(
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
     statement_work: usize,
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,

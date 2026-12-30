@@ -512,7 +512,7 @@ impl<'ir> NurbsChart<'ir> {
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
-        span_hint: &mut Option<(usize, usize)>,
+        _span_hint: &mut Option<(usize, usize)>,
         ir_patch: &mut Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>,
     ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
@@ -532,11 +532,10 @@ impl<'ir> NurbsChart<'ir> {
             Some(existing) if existing.matches_surface(self.surface) => existing,
             slot => slot.insert(cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(self.surface)),
         };
-        let mut ir_hint = span_hint.map(|(uh, vh)| [uh, vh]);
+        let mut no_hint = None;
         let local = eval.work.evaluate(eval.ctx, |admission| {
-            patch.second_partials(admission, u, v, &mut ir_hint)
+            patch.second_partials(admission, u, v, &mut no_hint)
         })?;
-        *span_hint = ir_hint.map(|[uh, vh]| (uh, vh));
         let placement = &self.placement;
         Ok(Some(SecondPartials {
             first: placement.partials(local.point, local.du, local.dv),
