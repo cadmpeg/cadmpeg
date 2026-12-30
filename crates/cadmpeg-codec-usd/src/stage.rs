@@ -318,21 +318,26 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn connections(&self, name: &str) -> Vec<String> {
-        self.composed_paths(Site::map_path, |property| match property {
-            PropertySpec::Attribute(attribute) if attribute.name == name => {
-                match &attribute.field {
-                    AttributeField::Connect(PathList::None) => {
-                        Some((attribute.list_op, Vec::new()))
+        self.composed_paths(
+            Site::map_path,
+            |property| match property {
+                PropertySpec::Attribute(attribute) if attribute.name == name => {
+                    match &attribute.field {
+                        AttributeField::Connect(PathList::None) => {
+                            Some((attribute.list_op, Vec::new()))
+                        }
+                        AttributeField::Connect(PathList::Paths(paths)) => Some((
+                            attribute.list_op,
+                            paths.iter().map(String::as_str).collect(),
+                        )),
+                        _ => None,
                     }
-                    AttributeField::Connect(PathList::Paths(paths)) => Some((
-                        attribute.list_op,
-                        paths.iter().map(String::as_str).collect(),
-                    )),
-                    _ => None,
                 }
-            }
-            _ => None,
-        })
+                _ => None,
+            },
+            false,
+        )
+        .0
     }
 
     pub(crate) fn relationship_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
@@ -371,16 +376,29 @@ impl<'l> Prim<'l> {
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
         track_unmapped: bool,
     ) -> (Vec<String>, bool) {
+        self.composed_paths(
+            map,
+            |property| match property {
+                PropertySpec::Relationship(relationship) if relationship.name == name => {
+                    relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
+                }
+                _ => None,
+            },
+            track_unmapped,
+        )
+    }
+
+    fn composed_paths(
+        &self,
+        map: impl Fn(&Site<'l>, &str) -> Option<String>,
+        statement: impl Fn(&'l PropertySpec) -> Option<Statement<&'l str>>,
+        track_unmapped: bool,
+    ) -> (Vec<String>, bool) {
         let statements = |site: &Site<'l>| {
             site.body
                 .properties
                 .iter()
-                .filter_map(|property| match property {
-                    PropertySpec::Relationship(relationship) if relationship.name == name => {
-                        relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
-                    }
-                    _ => None,
-                })
+                .filter_map(&statement)
                 .map(|(op, paths)| {
                     let mapped = paths
                         .into_iter()
