@@ -57,16 +57,6 @@ const BYTES_PER_GEOM_ENTITY: u64 = 160;
 /// Bytes charged per emitted edge display attribute.
 const BYTES_PER_EDGE_ATTR: u64 = 96;
 
-/// Summary of emitted geometry records.
-#[derive(Debug, Default)]
-pub(crate) struct GeometryOutput {
-    pub(crate) faces: usize,
-    pub(crate) edges: usize,
-    pub(crate) solids: usize,
-    pub(crate) sheets: usize,
-    pub(crate) wires: usize,
-}
-
 /// Converts every definition's faces, edges, curves, arcs, isolated vertices,
 /// and display attributes from `model` into `ir`.
 pub(crate) fn emit(
@@ -74,17 +64,15 @@ pub(crate) fn emit(
     model: &SkpModel,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<GeometryOutput, CodecError> {
-    let mut out = GeometryOutput::default();
+) -> Result<(), CodecError> {
     if ctx.container_only() || !ctx.depth().scope().holds(ArenaClass::Model) {
-        return Ok(out);
+        return Ok(());
     }
     let mut hidden_items: BTreeSet<InstanceTarget<PresentationItem>> = BTreeSet::new();
 
     let mut state = EmitState {
         hidden_items: &mut hidden_items,
         losses,
-        out: &mut out,
     };
 
     for (raw_idx, def) in model.definitions.iter().enumerate() {
@@ -113,7 +101,7 @@ pub(crate) fn emit(
         });
     }
 
-    Ok(out)
+    Ok(())
 }
 
 /// Compact CSR adjacency table mapping each edge index to its face uses.
@@ -221,7 +209,6 @@ impl DefEmitter<'_> {
         e_idx: EdgeIdx,
         ir: &mut CadIr,
         emit_edge_hidden_to_layer: bool,
-        out: &mut GeometryOutput,
     ) -> Option<(EdgeId, CurveId)> {
         let i = e_idx.index();
         if let Some(pair) = &self.emitted_edges[i] {
@@ -251,7 +238,6 @@ impl DefEmitter<'_> {
                 .insert(PresentationItem::Edge { edge: eid.clone() }.into());
         }
         push_edge_display_attribute(self.def_key, key, raw.flags, &eid, ir);
-        out.edges = out.edges.checked_add(1)?;
         let pair = (eid, cid);
         self.emitted_edges[i] = Some(pair.clone());
         Some(pair)
@@ -291,7 +277,6 @@ fn push_edge_display_attribute(
 struct EmitState<'a> {
     hidden_items: &'a mut BTreeSet<InstanceTarget<PresentationItem>>,
     losses: &'a mut Vec<LossNote>,
-    out: &'a mut GeometryOutput,
 }
 
 fn emit_definition(
@@ -319,7 +304,6 @@ fn emit_definition(
 
     let hidden_items = &mut *state.hidden_items;
     let losses = &mut *state.losses;
-    let out = &mut *state.out;
 
     let mut vertex_pts = ctx.alloc_filled(def.vertices.len(), None, "skp vertex points")?;
     for (vi, v) in def.vertices.iter().enumerate() {
@@ -489,28 +473,6 @@ fn emit_definition(
             .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
         ir.geometry.shells.push(Shell::new(s_id.clone(), r_id));
 
-        match kind {
-            BodyKind::Solid => {
-                out.solids = out
-                    .solids
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("solid body count overflow".to_owned()))?;
-            }
-            BodyKind::Sheet => {
-                out.sheets = out
-                    .sheets
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("sheet body count overflow".to_owned()))?;
-            }
-            BodyKind::Wire => {
-                out.wires = out
-                    .wires
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("wire body count overflow".to_owned()))?;
-            }
-            BodyKind::General => {}
-        }
-
         let mut comp_coedges: Vec<Coedge> = Vec::new();
         for &fi in &face_indices {
             let pf = &prepared_faces[fi];
@@ -540,7 +502,7 @@ fn emit_definition(
                     } else {
                         lp.coedges[co_ord]
                     };
-                    let Some((e_id, _)) = emitter.ensure_edge(e_idx, ir, !all_hidden, out) else {
+                    let Some((e_id, _)) = emitter.ensure_edge(e_idx, ir, !all_hidden) else {
                         continue;
                     };
                     let ord_u32 = u32::try_from(co_ord).map_err(|_| {
@@ -593,10 +555,6 @@ fn emit_definition(
                     .hidden_items
                     .insert(PresentationItem::Face { face: f_id }.into());
             }
-            out.faces = out
-                .faces
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("face count overflow".to_owned()))?;
         }
 
         radial_rings::link(&mut comp_coedges);
@@ -649,7 +607,7 @@ fn emit_definition(
             .all(|idx| def.edges[idx.index()].flags.is_hidden());
         let mut wire_edge_ids = Vec::with_capacity(group.len());
         for e_idx in &group {
-            if let Some((e_id, _)) = emitter.ensure_edge(*e_idx, ir, !all_hidden, out) {
+            if let Some((e_id, _)) = emitter.ensure_edge(*e_idx, ir, !all_hidden) {
                 wire_edge_ids.push(e_id);
             }
         }
@@ -671,10 +629,6 @@ fn emit_definition(
             if all_hidden {
                 body.visible = Some(false);
             }
-            out.wires = out
-                .wires
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("wire body count overflow".to_owned()))?;
         }
     }
 
@@ -709,12 +663,7 @@ fn emit_definition(
                 free_vertex_ids,
             )
             .is_some()
-        {
-            out.wires = out
-                .wires
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("wire body count overflow"))?;
-        }
+        {}
     }
 
     emit_support_curves(&mut emitter, ir)?;

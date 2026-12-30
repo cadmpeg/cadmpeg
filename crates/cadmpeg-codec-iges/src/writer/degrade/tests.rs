@@ -645,7 +645,10 @@ fn a_construction_without_a_carrier_is_a_free_record() {
         ProceduralSurfaceId::mint("test:model:procedural-surface#free").expect("valid identity");
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
-        ProceduralSurfaceDefinition::Unknown { record: None },
+        ProceduralSurfaceDefinition::Unknown {
+            record: None,
+            cache: None,
+        },
         None,
     ));
     let free = super::free_records(&ir);

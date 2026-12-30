@@ -287,13 +287,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let source_fidelity =
         SourceFidelity::with_annotations(annotations.build(), Sha256Digest::digest(bytes));
+    let geometry_transferred = ir.has_transferred_geometry();
     Ok(Decoded {
         ir,
         body: {
-            let mut body = DecodeBody::new(DecodeTransfer::at(
-                ctx.depth(),
-                ir.has_transferred_geometry(),
-            ));
+            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
             body.losses = losses;
             body
         },

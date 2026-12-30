@@ -273,7 +273,7 @@ fn convert_model(
 
     model::normalise::normalise_entity_ids(ctx, model, losses)?;
 
-    let geom = geometry::emit(ctx, model, ir, losses)?;
+    geometry::emit(ctx, model, ir, losses)?;
     if retain_model {
         structure::apply_structure(ctx, model, ir, losses)?;
         looks::apply(ctx, token, model, ir, losses)?;

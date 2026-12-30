@@ -20,12 +20,10 @@ use std::hash::Hash;
 
 #[cfg(test)]
 use crate::brep::{CurveWire, SurfaceWire};
-#[cfg(test)]
-use crate::ids::{CurveId, SurfaceId};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 #[cfg(test)]
-use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};

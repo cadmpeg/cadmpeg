@@ -21,7 +21,7 @@ fn connected_components(edges: &[(Ref, &Edge)]) -> Vec<Vec<Ref>> {
     let uses = edges
         .iter()
         .enumerate()
-        .flat_map(|(index, (_, edge))| edge.vertices().into_iter().map(move |at| (index, at)));
+        .flat_map(|(index, (_, edge))| edge.vertices().map(move |at| (index, at)));
     groups(&labels(edges.len(), uses))
         .into_iter()
         .map(|part| part.into_iter().map(|index| edges[index].0).collect())
