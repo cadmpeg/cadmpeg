@@ -2200,9 +2200,9 @@ mod tests {
             .open("view0")
             .open("3dmodel")
             .open("includes");
-        s.open("part0")
-            .modelling_matrix(&mirror)
+        s.open("instance0")
             .open("part")
+            .modelling_matrix(&mirror)
             .open("/include library/shared/body0");
         for _ in 0..6 {
             s.shell_placeholder().slot();
