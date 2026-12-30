@@ -534,10 +534,9 @@ fn inherited_thread_diameters(
                 |hole| drawn_profile_of_hole(hole, &by_source, &history.features),
                 |hole| hole_data(&objects, hole).family.value(),
             ) {
-                ThreadMajor::None => continue,
+                ThreadMajor::None => {}
                 ThreadMajor::Disagree => {
                     inherited.insert(thread.id.clone(), None);
-                    continue;
                 }
                 ThreadMajor::One(_, major) => {
                     let diameter = major.get();

@@ -624,6 +624,7 @@ fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
     history.features[0].source_id = FeatureSource::from_value(7);
     history.features[0].ordinal = 1;
     let mut pos = reordered_sketch(&template, 15, 10, None);
+    pos.id = "pos-15".into();
     pos.source_id = FeatureSource::from_value(15);
     // Two adjacent sketches both at source 16 (outside (7, 15)) tie at step 1
     // without polluting the bounded range (7, 15) in step 2.
@@ -634,12 +635,13 @@ fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
     adj_b.id = "adj-b".into();
     adj_b.source_id = FeatureSource::from_value(16);
     let mut middle = reordered_sketch(&template, 11, 40, Some("<MOD-DIAM>6.0"));
+    middle.id = "middle-11".into();
     middle.source_id = FeatureSource::from_value(11);
     history.features.extend([pos, adj_a, adj_b, middle]);
 
     let lanes = [lane_with_position_reference(15)];
     let named = super::super::named_lanes(&lanes);
-    // Tie at adjacent_sources (14, 16) falls through to sole bounded sketch (11).
+    // Tie at adjacent_sources (16, 16) falls through to sole bounded sketch (11).
     let found = super::super::hole_profile_from_position_source(
         &history.features[0],
         &history,
@@ -651,10 +653,12 @@ fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
         found.map(|(f, rank)| (f.source_value(), rank)),
         Some((Some(11), 2))
     );
-    // Adding a second bounded sketch (12) adjacent by ordinal (11) falls through to adjacent_ordinals (9).
+    // Adding a second bounded sketch (12) falls through to adjacent_ordinals (9).
     let mut middle2 = reordered_sketch(&template, 12, 50, Some("<MOD-DIAM>7.0"));
+    middle2.id = "middle-12".into();
     middle2.source_id = FeatureSource::from_value(12);
     let mut ord_adj = reordered_sketch(&template, 9, 9, Some("<MOD-DIAM>8.0"));
+    ord_adj.id = "ord-adj-9".into();
     ord_adj.source_id = FeatureSource::from_value(9);
     history.features.extend([middle2, ord_adj]);
     let found = super::super::hole_profile_from_position_source(
@@ -668,8 +672,9 @@ fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
         found.map(|(f, rank)| (f.source_value(), rank)),
         Some((Some(9), 1))
     );
-    // Adding a second ordinal-adjacent sketch (11) leaves all three tied -> None.
+    // Adding a second ordinal-adjacent sketch (ordinal 11) leaves all three tied -> None.
     let mut ord_adj2 = reordered_sketch(&template, 20, 11, Some("<MOD-DIAM>9.0"));
+    ord_adj2.id = "ord-adj-11".into();
     ord_adj2.source_id = FeatureSource::from_value(20);
     history.features.push(ord_adj2);
     assert!(super::super::hole_profile_from_position_source(
