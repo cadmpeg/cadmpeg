@@ -1723,14 +1723,11 @@ fn extended_wide_selected_axis_endpoints<'a>(
         Some(encoded)
     })();
     let encoded = encoded?;
-    let resolve_object = |index| {
-        sole_point_marker(markers, curve, |marker| {
-            marker.object_index() == Some(index)
-        })
-    };
-    let object_endpoints = encoded.map(|index| index.checked_add(1_u32).and_then(resolve_object));
-    if let [Some(first), Some(second)] = object_endpoints {
-        if let Some(pair) = distinct_endpoints([first, second]) {
+    if let (Some(first), Some(second)) = (
+        encoded[0].checked_add(1_u32),
+        encoded[1].checked_add(1_u32),
+    ) {
+        if let Some(pair) = resolve_object_index_endpoints(curve, markers, [first, second], false) {
             return Some(pair);
         }
     }
@@ -2012,21 +2009,19 @@ fn coordinate_centered_line_center(
     };
     if marker_head(payload, offset, SKETCH_MARKER)
         && locus == Locus::Geometry
-        && slice(64, 66) == Some(&[0x1e, 0x00])
         && slice(82, 86) == Some(&1u32.to_le_bytes())
         && slice(86, 92) == Some(&[0; 6])
         && slice(92, 96) == Some(&(-2i32).to_le_bytes())
         && slice(96, 138) == Some(&[0; 42])
         && sketch_marker_prefix_at(payload, offset.checked_add(142)?)
     {
-        return finite_coordinate_pair(payload, offset.checked_add(66)?);
+        return super::markers::tagged_point_body(payload, offset, true);
     }
     let direct = View::u16_le_at(payload, offset.checked_add(74)?)?;
     let count = View::u16_le_at(payload, offset.checked_add(76)?)?;
     let tagged = View::u16_le_at(payload, offset.checked_add(82)?)?;
     if marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && locus == Locus::Profile
-        && slice(56, 58) == Some(&[0x1e, 0x00])
         && ((direct == 1 && count == 0 && tagged == 0)
             || (direct == 0 && (1..=3).contains(&count) && tagged <= 1))
         && slice(78, 82) == Some(&[0; 4])
@@ -2034,7 +2029,7 @@ fn coordinate_centered_line_center(
         && slice(88, 130) == Some(&[0; 42])
         && sketch_marker_prefix_at(payload, offset.checked_add(134)?)
     {
-        return finite_coordinate_pair(payload, offset.checked_add(58)?);
+        return super::markers::tagged_point_body(payload, offset, false);
     }
     None
 }

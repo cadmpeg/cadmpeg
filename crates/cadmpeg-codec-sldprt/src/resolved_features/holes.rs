@@ -131,32 +131,26 @@ pub(crate) fn hole_profiles<'a>(
         found.extend(profile.map(|(profile, rank)| (feature_index, profile, rank)));
     }
     let mut claimed_profiles = claimed_hole_profiles(&history.features);
-    let mut profile_claim_ranks = HashMap::<&str, (u8, usize)>::new();
+    let mut profile_claim_ranks = HashMap::<&str, u8>::new();
     for (_, profile, rank) in &found {
-        let entry = profile_claim_ranks
-            .entry(profile.id.as_str())
-            .or_insert((0, 0));
-        match rank.cmp(&entry.0) {
-            std::cmp::Ordering::Greater => *entry = (*rank, 1),
-            std::cmp::Ordering::Equal => {
-                if let Some(next) = entry.1.checked_add(1) {
-                    entry.1 = next;
-                }
-            }
-            std::cmp::Ordering::Less => {}
+        let entry = profile_claim_ranks.entry(profile.id.as_str()).or_insert(0);
+        if *rank > *entry {
+            *entry = *rank;
         }
     }
     let claims = |claimed: &HashSet<String>, profile: &crate::records::Feature| {
         claimed.contains(&profile.source_text())
     };
-    let mut profiles = found
-        .iter()
-        .filter(|(_, profile, rank)| {
-            !claims(&claimed_profiles, profile)
-                && profile_claim_ranks.get(profile.id.as_str()) == Some(&(*rank, 1))
-        })
-        .map(|(hole, profile, _)| (*hole, *profile))
-        .collect::<Vec<_>>();
+    let mut profiles = claimed_once(
+        found
+            .iter()
+            .filter(|(_, profile, rank)| {
+                !claims(&claimed_profiles, profile)
+                    && profile_claim_ranks.get(profile.id.as_str()) == Some(rank)
+            })
+            .map(|(hole, profile, _)| (*hole, *profile))
+            .collect(),
+    );
     claimed_profiles.extend(profiles.iter().map(|(_, profile)| profile.source_text()));
     let mut interval = Vec::new();
     for (feature_index, feature) in history.features.iter().enumerate() {
@@ -304,7 +298,6 @@ fn hole_profile_from_position_source<'a>(
     }
     let adjacent_sources = [source.checked_sub(1), source.checked_add(1)];
     let mut first = None;
-    let mut ambiguous = false;
     for candidate in &history.features {
         if !candidate
             .source_value()
@@ -315,15 +308,12 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if first.is_some() {
-            ambiguous = true;
-            break;
+            return None;
         }
         first = Some(candidate);
     }
     if let Some(profile) = first {
-        if !ambiguous {
-            return Some((profile, 3));
-        }
+        return Some((profile, 3));
     }
     let hole_source = feature.source_value()?;
     let (lower, upper) = if hole_source < source {

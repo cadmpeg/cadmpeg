@@ -261,6 +261,20 @@ fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
 }
 
 #[test]
+fn spatial_vertex_coordinates_scales_metres_to_millimetres() {
+    let mut payload = vec![0; 4];
+    payload.extend([0xff, 0xfe, 0xff, 0x06]);
+    payload.extend("Vertex".encode_utf16().flat_map(u16::to_le_bytes));
+    payload.extend([0x00; 27]);
+    payload.extend([0x0e, 0x00]);
+    payload.extend([1.0_f64, 2.5, -0.25].map(f64::to_le_bytes).concat());
+    let points = crate::resolved_features::markers::spatial_vertex_coordinates(&payload);
+    assert_eq!(points.len(), 1);
+    let point = points[0].get();
+    assert_eq!([point.x, point.y, point.z], [1000.0, 2500.0, -250.0]);
+}
+
+#[test]
 fn reference_cells_index_classes_by_parent_and_offset() {
     const CELLS: u64 = 1 << 14;
     let parent = "sldprt:feature-input:resolved-features#synthetic";

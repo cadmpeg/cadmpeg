@@ -171,10 +171,8 @@ fn fold_radial_construction_state<'a>(
     feature_markers: impl Iterator<Item = &'a SketchInputEntity>,
     records: &[(usize, usize, bool)],
 ) -> Option<()> {
-    let mut roster = feature_markers
-        .filter(|marker| marker.coordinates_m.is_some())
-        .collect::<Vec<_>>();
-    roster.sort_unstable_by_key(|left| left.offset());
+    let mut roster = feature_markers.collect::<Vec<_>>();
+    super::endpoints::sort_markers_by_position(&mut roster);
     for &(_, radial_index, construction) in records {
         let Some(radial) = roster.get(radial_index) else {
             continue;
@@ -1631,9 +1629,24 @@ pub(crate) fn project_marker_dimensioned_circles(
                 if center_index.checked_add(1).is_some_and(|next| {
                     marker_circle_one_to_one(&roster[next..], &radial_dimensions, [cu, cv])
                 }) {
-                    let carrier_radius = roster
+                    let mut full_point_roster = feature_markers
+                        .iter()
+                        .flat_map(|group| group.markers.iter().copied())
+                        .filter(|marker| {
+                            matches!(
+                                marker.kind(),
+                                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    super::endpoints::sort_markers_by_position(&mut full_point_roster);
+                    let carrier_radius = full_point_roster
                         .get(radial_index)
-                        .map(|(_, [ru, rv])| (ru - cu).hypot(rv - cv) * NATIVE_TO_IR);
+                        .and_then(|marker| marker.coordinates_m)
+                        .map(|coords| {
+                            let [ru, rv] = coords.get();
+                            (ru - cu).hypot(rv - cv) * NATIVE_TO_IR
+                        });
                     let native_center = native_cell([cu, cv]);
                     if let Some(center) =
                         unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
@@ -1724,13 +1737,8 @@ pub(crate) fn project_marker_dimensioned_circles(
             if *construction {
                 continue;
             }
-            let mut roster = (group
-                .markers
-                .iter()
-                .copied()
-                .filter(|marker| marker.coordinates_m.is_some()))
-            .collect::<Vec<_>>();
-            roster.sort_unstable_by_key(|left| left.offset());
+            let mut roster = group.markers.iter().copied().collect::<Vec<_>>();
+            super::endpoints::sort_markers_by_position(&mut roster);
             for (parameter, radius) in &radial_dimensions {
                 let Some(pairs) = terminal_repeated_radial_circle_pairs(
                     *radial_index,
@@ -1810,14 +1818,15 @@ pub(crate) fn project_marker_dimensioned_circles(
             let mut resolved = Vec::new();
             for (group, (offset, radial_index, construction)) in radial_records {
                 let lane = group.lane;
-                let mut roster = (group.markers.iter().copied().filter_map(|marker| {
-                    marker
-                        .coordinates_m
-                        .map(|coordinates| (marker, coordinates.get()))
-                }))
-                .collect::<Vec<_>>();
-                roster.sort_unstable_by_key(|(left, _)| left.offset());
-                let Some((radial, [ru, rv])) = roster.get(radial_index).copied() else {
+                let mut roster = group.markers.iter().copied().collect::<Vec<_>>();
+                super::endpoints::sort_markers_by_position(&mut roster);
+                let Some(radial) = roster.get(radial_index).copied() else {
+                    continue;
+                };
+                let Some([ru, rv]) = radial
+                    .coordinates_m
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                else {
                     continue;
                 };
                 let mut candidates = Vec::new();

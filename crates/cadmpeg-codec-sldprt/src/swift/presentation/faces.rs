@@ -21,8 +21,6 @@ const REFERENCE_CLASSES: [&str; 4] = [
     "moLoopRef_c",
     "moSilhEdgeRef_c",
 ];
-// resource-cap: MAX_REFERENCE_HOPS = 1
-const MAX_REFERENCE_HOPS: u32 = 64;
 const DOCUMENT_FORM: u16 = 2;
 const DOCUMENT_STRINGS: usize = 3;
 const DOCUMENT_BYTES_BEFORE_CONFIGURATION: [usize; 2] = [17, 18];
@@ -118,7 +116,7 @@ fn headers(archive: &[u8]) -> Vec<usize> {
                     == Some(header::ZERO_TAIL_VALUE)
                 && field(header::HOP_COUNT)
                     .and_then(|at| View::u32_le_at(archive, at))
-                    .is_some_and(|count| (1..=MAX_REFERENCE_HOPS).contains(&count))
+                    .is_some_and(|count| (1..=header::REFERENCE_HOP_LIMIT).contains(&count))
         })
         .collect()
 }

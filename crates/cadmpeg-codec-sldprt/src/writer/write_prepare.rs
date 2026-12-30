@@ -269,7 +269,7 @@ fn stage_spatial_sketch(
         };
         for (&offset, point) in offsets.iter().zip([start.get(), end.get()]) {
             let at = spatial_vertex_coordinate_offset(payload, offset)?;
-            writes.push((*lane_index, at, [point.x, point.y, point.z]));
+            writes.push((*lane_index, at, spatial_point_native_coordinates(point)?));
         }
     }
 

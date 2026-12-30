@@ -393,30 +393,39 @@ fn lane_operation(
     if ambiguous_thin_join_operation(record, lane_names) {
         return None;
     }
-    let mut operations = lane_names.iter().filter_map(|(lane, names)| {
-        let name = names.of(record)?;
+    let mut operations = Vec::new();
+    for (lane, names) in lane_names {
+        if !names.has_candidate(record) {
+            continue;
+        }
+        let Some(name) = names.of(record) else {
+            return None;
+        };
         if default_join && inline_operation_fields(lane, name, false).is_none() {
-            return None;
+            continue;
         }
-        if let Some(operation) = feature_inline_operation(lane, name).filter(|operation| {
-            *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
-        }) {
-            return Some((operation, false));
-        }
-        if default_join {
-            return None;
-        }
-        let class = record.input_class.as_deref();
-        extrusion_operation(
-            class,
-            feature_operation_code(lane, name, class, form_padding)?,
-        )
-    });
-    let (first, mut assumed) = operations.next()?;
+        let operation = if let Some(operation) = feature_inline_operation(lane, name).filter(
+            |operation| *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name),
+        ) {
+            Some((operation, false))
+        } else if default_join {
+            None
+        } else {
+            let class = record.input_class.as_deref();
+            feature_operation_code(lane, name, class, form_padding)
+                .and_then(|code| extrusion_operation(class, code))
+        };
+        operations.push(operation);
+    }
+    let (first, mut assumed) = operations.first().copied().flatten()?;
     operations
-        .all(|(operation, lane_assumed)| {
-            assumed &= lane_assumed;
-            operation == first
+        .into_iter()
+        .all(|entry| match entry {
+            Some((operation, lane_assumed)) => {
+                assumed &= lane_assumed;
+                operation == first
+            }
+            None => false,
         })
         .then_some((first, assumed))
 }

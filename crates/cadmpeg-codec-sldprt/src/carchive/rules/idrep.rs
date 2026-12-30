@@ -5,7 +5,6 @@
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use crate::framed_string::MARKER as STRING_MARKER;
-use crate::layout::three_int_identity_own as three_int;
 use crate::word::LONG_TAG_WORD;
 
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -78,49 +77,7 @@ const MACRO_FEATURE_REP_WORDS: u32 = 64;
 const MACRO_FEATURE_REP_FIXED: usize = 2;
 
 fn own(c: &str) -> Option<usize> {
-    Some(match c {
-        "moSimpleSurfIdRep_c"
-        | "moDraftSurfIdRep_c"
-        | "moFromSktEntSurfIdRep_c"
-        | "moFromSktTopSurfIdRep_c"
-        | "moFilletSurfIdRep_c"
-        | "moThinOffsetSurfIdRep_c"
-        | "moWireEdgeIdRep_c"
-        | "moSimpleEdgeIdRep_c"
-        | "moEndEdgeIdRep_c"
-        | "moBottomEdgeIdRep_c"
-        | "moTopEdgeIdRep_c"
-        | "moStartEdgeIdRep_c"
-        | "moSegmEdgeIdRep_c"
-        | "moSimpleCoreSurfIdRep_c"
-        | "moSimpleCavitySurfIdRep_c"
-        | "moFaceBlendSurfIdRep_c" => 4,
-        "moMoldPartingGeomSurfIdRep_c"
-        | "moMoldPartingGeomEdgeIdRep_c"
-        | "moMoldPartingGeomStartEdgeIdRep_c"
-        | "moMoldPartingGeomEndEdgeIdRep_c" => 8,
-        "moCornerRelief3IntSurfIdRep_c"
-        | "moFromSktEnt3IntSurfIdRep_c"
-        | "moEndFace3IntSurfIdRep_c"
-        | "moSideFace3IntSurfIdRep_c"
-        | "moPenetratedFace3IntSurfIdRep_c" => three_int::LEN,
-        "moExtensionSurfIdRep_c" | "moMacroFeatEdgeIdRep_c" => 12,
-        "moEndFaceSurfIdRep_c"
-        | "moFormFeatureSurfIdRep_c"
-        | "moThinClosingSurfIdRep_c"
-        | "moUnBendSurfIdRep_c"
-        | "moBendEndSurfIdRep_c"
-        | "moRadiateSurfIdRep_c"
-        | "moSegmLeftTrimEdgeIdRep_c"
-        | "moSegmRightTrimEdgeIdRep_c"
-        | "moSweepSideSurfIdRep_c"
-        | "moRadiateEdgeIdRep_c"
-        | "moWzdHoleSurfIdRep_c"
-        | "moTrimWireExtEdgeIdRep_c"
-        | "moNetSideSurfIdRep_c" => 8,
-        "moSurfaceIdRep_c" => 0,
-        _ => return None,
-    })
+    crate::word::identity_own_words(c).and_then(|words| words.checked_mul(4))
 }
 
 fn wrap(c: &str) -> Option<usize> {

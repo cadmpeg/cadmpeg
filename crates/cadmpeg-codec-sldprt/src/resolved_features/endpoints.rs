@@ -411,7 +411,6 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
     if !(marker_head(payload, offset, SKETCH_MARKER)
         || marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER))
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 94, 100) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || slice_at(payload, offset, 100, 136) != Some(&[0; 36])
         || slice_at(payload, offset, 140, 142) != Some(&[0; 2])
@@ -419,6 +418,7 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
     {
         return None;
     }
+    let inline = super::markers::tagged_point_body(payload, offset, false)?;
     let endpoint = |relative| {
         let cell = slice_at(payload, offset, relative, relative.checked_add(8)?)?;
         let kind = operand_kind(cell[..2].try_into().ok()?)?;
@@ -432,7 +432,7 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
         return None;
     }
     Some(LinkedProfileCurveRecord {
-        inline: finite_coordinate_pair_at(payload, offset, 58)?,
+        inline,
         references,
         state: u16_at(payload, offset, 74)?,
         reference_count: u16_at(payload, offset, 76)?,
@@ -893,41 +893,31 @@ fn extended_compact_endpoint_markers<'a>(
     if first == second {
         return Vec::new();
     }
-    let endpoint_by_object = |id| {
-        sole_point_marker(source.markers(), curve, |marker| {
-            marker.object_index() == (id != 0).then_some(id)
-        })
-    };
-    match (endpoint_by_object(first), endpoint_by_object(second)) {
-        (Some(first), Some(second))
-            if super::typed_relations::distinct_endpoints([first, second]).is_some() =>
-        {
-            vec![first, second]
-        }
-        _ => {
-            if compact_indexed_curve_record_end(payload, offset)
-                == Some(CompactIndexedCurveRecordEnd::Terminal116)
-            {
-                let owned = point_roster(source.markers(), curve);
-                let endpoint = |id: u32| {
-                    let index = usize::try_from(id.checked_sub(1)?).ok()?;
-                    owned.get(index).copied()
-                };
-                if let (Some(first), Some(second)) = (endpoint(first), endpoint(second)) {
-                    if let Some(pair) = super::typed_relations::distinct_endpoints([first, second])
-                    {
-                        return pair.to_vec();
-                    }
-                }
-            }
-            if marker_profile_curve_role(payload, offset) != Some(1) {
-                return Vec::new();
-            }
-            match roster_ends(source, curve, ids.map(usize::from), is_placed_point) {
-                [Some(first), Some(second)] => vec![first, second],
-                _ => Vec::new(),
+    if let Some([first, second]) =
+        super::typed_relations::resolve_object_index_endpoints(curve, source.markers(), [first, second], true)
+    {
+        return vec![first, second];
+    }
+    if compact_indexed_curve_record_end(payload, offset)
+        == Some(CompactIndexedCurveRecordEnd::Terminal116)
+    {
+        let owned = point_roster(source.markers(), curve);
+        let endpoint = |id: u32| {
+            let index = usize::try_from(id.checked_sub(1)?).ok()?;
+            owned.get(index).copied()
+        };
+        if let (Some(first), Some(second)) = (endpoint(first), endpoint(second)) {
+            if let Some(pair) = super::typed_relations::distinct_endpoints([first, second]) {
+                return pair.to_vec();
             }
         }
+    }
+    if marker_profile_curve_role(payload, offset) != Some(1) {
+        return Vec::new();
+    }
+    match roster_ends(source, curve, ids.map(usize::from), is_placed_point) {
+        [Some(first), Some(second)] => vec![first, second],
+        _ => Vec::new(),
     }
 }
 
@@ -1945,7 +1935,6 @@ pub(super) fn extended_declared_inline_line_endpoints(
     let declaration_id = View::u16_le_at(declaration, 0)?;
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 78) != Some(&[0x00, 0x00, 0x02, 0x00])
         || slice_at(payload, offset, 78, 84) != Some(&[0xff, 0xff, 0x01, 0x00, 0x0c, 0x00])
         || slice_at(payload, offset, 84, 96) != Some(b"sgLineHandle")
@@ -1961,6 +1950,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
     {
         return None;
     }
+    let inline = super::markers::tagged_point_body(payload, offset, false)?;
     let cell = slice_at(payload, offset, 106, 114)?;
     let kind = operand_kind(cell[..2].try_into().ok()?)?;
     if !operand_accepts_marker(kind, SketchInputKind::Point) {
@@ -1975,7 +1965,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
         Some(external) => external.coordinates_m?,
         _ => return None,
     };
-    Some([external, finite_coordinate_pair_at(payload, offset, 58)?])
+    Some([external, inline])
 }
 
 pub(super) fn extended_linked_inline_line_endpoints(
@@ -2820,6 +2810,15 @@ fn extended_terminal_wide_repeated_circle_record(payload: &[u8], offset: usize) 
                 .is_some_and(|at| class_declaration_at(payload, at)))
 }
 
+pub(super) fn sort_markers_by_position(markers: &mut [&SketchInputEntity]) {
+    markers.sort_unstable_by(|left, right| {
+        left.offset()
+            .cmp(&right.offset())
+            .then_with(|| left.ordinal().cmp(&right.ordinal()))
+            .then_with(|| left.id().cmp(right.id()))
+    });
+}
+
 /// The markers of `feature` that `keep` accepts, in stored order.
 pub(super) fn sorted_markers<'a>(
     markers: impl IntoIterator<Item = &'a SketchInputEntity>,
@@ -2830,12 +2829,7 @@ pub(super) fn sorted_markers<'a>(
         .into_iter()
         .filter(|marker| marker.feature_ref.as_deref() == feature && keep(marker))
         .collect();
-    markers.sort_unstable_by(|left, right| {
-        left.offset()
-            .cmp(&right.offset())
-            .then_with(|| left.ordinal().cmp(&right.ordinal()))
-            .then_with(|| left.id().cmp(right.id()))
-    });
+    sort_markers_by_position(&mut markers);
     markers
 }
 

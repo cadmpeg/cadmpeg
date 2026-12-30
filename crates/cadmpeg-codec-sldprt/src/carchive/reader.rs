@@ -561,7 +561,6 @@ fn only_in<'a, T>(kept: &'a [(usize, T)], span: &std::ops::Range<usize>) -> Opti
     sole(kept[first..].iter().take_while(|(at, _)| *at < span.end)).map(|(_, entry)| entry)
 }
 
-const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
 const EDGE_IDENTITY_SUFFIX: &str = "EdgeIdRep_c";
 const PROJECTED_LINE_IDENTITY: &str = "moPLineProjIdRep_c";
 const EXTENSION_NEIGHBOR_IDENTITY: &str = "moSurfExtNeighborIdRep_c";
@@ -2979,7 +2978,7 @@ impl<'b> Reader<'b> {
         if class == "moCompFace_c" {
             let hop = hops.next()?;
             let identity = || {
-                let own = hop.class.ends_with(FACE_IDENTITY_SUFFIX) && hop.unlisted();
+                let own = crate::word::is_surf_id_rep_class(&hop.class) && hop.unlisted();
                 own.then(|| WalkedEntity::Identity(Box::new(hop.clone())))
             };
             return hop.list().map(WalkedEntity::Face).or_else(identity);
@@ -4258,5 +4257,24 @@ mod glyph_outline_tests {
         assert!(r.sketch_curves.is_empty());
         assert_eq!(r.last_tag, None);
         assert_eq!(r.end_direction, None);
+    }
+
+    #[test]
+    fn unlisted_surf_id_rep2_is_read_as_an_identity() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let bytes = [0u8; 4];
+        let mut r = super::Reader::new(&ctx, &bytes, 0, std::collections::HashMap::new(), 2, None);
+        let hop = super::WalkedFaceHop {
+            class: "moIndirectSurfIdRep2_c".into(),
+            fid: 11,
+            ts: 0,
+            own: Vec::new(),
+            wraps: None,
+        };
+        r.hop_reads.push((2, Box::new(hop.clone())));
+        assert_eq!(
+            r.entity("moCompFace_c", 0, &super::V::Null),
+            Some(super::WalkedEntity::Identity(Box::new(hop)))
+        );
     }
 }

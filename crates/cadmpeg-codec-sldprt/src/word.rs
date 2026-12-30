@@ -94,6 +94,55 @@ pub(crate) fn is_surf_id_rep_class(class: &str) -> bool {
     class.ends_with("SurfIdRep_c") || class.ends_with("SurfIdRep2_c")
 }
 
+/// The number of own u32 words that a non-wrapping `*IdRep_c` class writes
+/// (`docs/formats/sldprt.md` §2.3).
+pub(crate) fn identity_own_words(class: &str) -> Option<usize> {
+    Some(match class {
+        "moSimpleSurfIdRep_c"
+        | "moDraftSurfIdRep_c"
+        | "moFromSktEntSurfIdRep_c"
+        | "moFromSktTopSurfIdRep_c"
+        | "moFilletSurfIdRep_c"
+        | "moThinOffsetSurfIdRep_c"
+        | "moWireEdgeIdRep_c"
+        | "moSimpleEdgeIdRep_c"
+        | "moEndEdgeIdRep_c"
+        | "moBottomEdgeIdRep_c"
+        | "moTopEdgeIdRep_c"
+        | "moStartEdgeIdRep_c"
+        | "moSegmEdgeIdRep_c"
+        | "moSimpleCoreSurfIdRep_c"
+        | "moSimpleCavitySurfIdRep_c"
+        | "moFaceBlendSurfIdRep_c" => 1,
+        "moMoldPartingGeomSurfIdRep_c"
+        | "moMoldPartingGeomEdgeIdRep_c"
+        | "moMoldPartingGeomStartEdgeIdRep_c"
+        | "moMoldPartingGeomEndEdgeIdRep_c"
+        | "moEndFaceSurfIdRep_c"
+        | "moFormFeatureSurfIdRep_c"
+        | "moThinClosingSurfIdRep_c"
+        | "moUnBendSurfIdRep_c"
+        | "moBendEndSurfIdRep_c"
+        | "moRadiateSurfIdRep_c"
+        | "moSegmLeftTrimEdgeIdRep_c"
+        | "moSegmRightTrimEdgeIdRep_c"
+        | "moSweepSideSurfIdRep_c"
+        | "moRadiateEdgeIdRep_c"
+        | "moWzdHoleSurfIdRep_c"
+        | "moTrimWireExtEdgeIdRep_c"
+        | "moNetSideSurfIdRep_c" => 2,
+        "moCornerRelief3IntSurfIdRep_c"
+        | "moFromSktEnt3IntSurfIdRep_c"
+        | "moEndFace3IntSurfIdRep_c"
+        | "moSideFace3IntSurfIdRep_c"
+        | "moPenetratedFace3IntSurfIdRep_c"
+        | "moExtensionSurfIdRep_c"
+        | "moMacroFeatEdgeIdRep_c" => 3,
+        "moSurfaceIdRep_c" => 0,
+        _ => return None,
+    })
+}
+
 /// A word at or above this value, without bit 15, is data inside a body.
 const DATA_WORD_FLOOR: u16 = 0x1000;
 

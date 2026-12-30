@@ -165,8 +165,9 @@ pub(crate) fn wrapper_list(
 pub(crate) fn own_words(class: &str) -> Option<usize> {
     CLASSES
         .iter()
-        .find(|(name, _, _)| *name == class)
-        .map(|(_, _, words)| *words)
+        .any(|(name, _, _)| *name == class)
+        .then(|| crate::word::identity_own_words(class))
+        .flatten()
 }
 
 pub(crate) fn face_id_list(

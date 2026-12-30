@@ -709,17 +709,9 @@ fn point_coordinates(payload: &[u8], record: usize) -> Option<[f64; 2]> {
     if curve_body(payload, record) {
         return None;
     }
-    for tag_at in [64_usize, 56] {
-        if let Some(end_tag) = tag_at.checked_add(2) {
-            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
-                let base = record.checked_add(tag_at)?;
-                let u = View::f64_le_at(payload, base.checked_add(2)?)?;
-                let v = View::f64_le_at(payload, base.checked_add(10)?)?;
-                return (u.is_finite() && v.is_finite()).then_some([u, v]);
-            }
-        }
-    }
-    None
+    super::markers::tagged_point_body(payload, record, true)
+        .or_else(|| super::markers::tagged_point_body(payload, record, false))
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 /// The curves of one sketch block by the point slots they name: end points at

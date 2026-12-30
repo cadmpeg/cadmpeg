@@ -3023,6 +3023,8 @@ pub(crate) mod identity_reference_header {
     pub(crate) const ZERO_TAIL: usize = 36;
     /// Stated value of `zero_tail` (`u16`). Spec §2.3.
     pub(crate) const ZERO_TAIL_VALUE: u16 = 0x0000;
+    /// Maximum hop count admitted in an identity reference header.
+    pub(crate) const REFERENCE_HOP_LIMIT: u32 = 4096;
 }
 
 /// Byte offsets for the `identity_hop_body` record.

@@ -1489,12 +1489,7 @@ impl<'a> RelationOperandIndex<'a> {
             }
         }
         for entities in feature_entities.values_mut() {
-            entities.sort_unstable_by(|left, right| {
-                left.offset()
-                    .cmp(&right.offset())
-                    .then_with(|| left.ordinal().cmp(&right.ordinal()))
-                    .then_with(|| left.id().cmp(right.id()))
-            });
+            super::endpoints::sort_markers_by_position(entities);
         }
         Self {
             scalar_values,

@@ -260,7 +260,7 @@ pub(super) fn scalar_value_offset(
 /// finite f64 with a framed trailer after them, and no framed trailer after
 /// either four-byte cell, and none of its value-only scalars has the
 /// 18-byte header with a nonzero low half in its f64.
-pub(crate) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool {
+pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool {
     let mut witness = false;
     for name in names {
         let Some(header_end) = usize::try_from(name.offset)

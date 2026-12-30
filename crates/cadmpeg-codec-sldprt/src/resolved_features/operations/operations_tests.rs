@@ -390,6 +390,87 @@ fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
     );
 }
 
+#[test]
+fn lane_operation_rejects_disagreeing_unmapped_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
+    let lane_with_code = |id: &str, code: u32| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Cut1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: Some(id.into()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "cut".into(),
+        parent: "history".into(),
+        xml_tag: "Cut".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Cut1".into(),
+        kind: "Cut".into(),
+        input_class: Some("moCut_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let cut = lane_with_code("cut", 11);
+    let unmapped = lane_with_code("unmapped", 6);
+    assert_eq!(
+        super::lane_operation(
+            &record,
+            &names(std::slice::from_ref(&cut)),
+            Some(8),
+            false
+        ),
+        Some((Stated::Cut, false))
+    );
+    assert_eq!(
+        super::lane_operation(&record, &names(&[cut, unmapped]), Some(8), false),
+        None
+    );
+}
+
 mod sweep_consensus;
 
 mod inline_continuations;

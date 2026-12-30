@@ -1620,7 +1620,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
 
     let mut roster = Vec::new();
     roster.extend_from_slice(markers);
-    roster.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut roster);
     let mut records = Vec::new();
     for marker in markers {
         let record = (|| {
@@ -1972,10 +1972,10 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice(56, 58) != Some(&[0x1e, 0x00])
     {
         return None;
     }
+    let point = super::markers::tagged_point_body(payload, offset, false)?;
     let (first, second, tail_valid) = if slice(74, 78) == Some(&[0x00, 0x00, 0x03, 0x00]) {
         let identity_end = slice(100, 136) == Some(&[0; 36])
             && slice(136, 140) == Some(&1u32.to_le_bytes())
@@ -2008,7 +2008,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset.checked_add(58)?)
+    Some(point)
 }
 
 pub(super) fn unique_dimensioned_rectangle_markers<'a>(
