@@ -3479,7 +3479,7 @@ fn attempt_support_uv_lane(
 }
 
 /// The number of periods from which on a solved parameter is a stray of the
-/// solver: that far out, the whole periods cost the parameter its digits.
+/// solver and not a turn of the curve. The whole periods cost it digits.
 const STRAY_PERIODS: f64 = 1024.0;
 
 /// Bring each sample of a solved lane that lies more than [`STRAY_PERIODS`]
@@ -3531,12 +3531,13 @@ fn solved_lane_solution(
         off_edge_boundaries,
     } = lane;
     let periods = model_surface_periods(model_index, surface_id);
-    let returned = return_stray_samples(periods, &mut uv);
+    let all_parameters_certified =
+        !return_stray_samples(periods, &mut uv) && all_parameters_certified;
     unwrap_lane(periods, &mut uv);
     let mut endpoint_values = [None, None];
     let reproduces_chart = if !support_uv_spans_chart(&uv, points) {
         false
-    } else if all_parameters_certified && !returned {
+    } else if all_parameters_certified {
         for (end, sample_uv) in endpoint_values.iter_mut().zip([uv.first(), uv.last()]) {
             if let Some(sample_uv) = sample_uv {
                 *end = decoded_surface_point_with_geometry_and_budget(
@@ -3597,7 +3598,7 @@ fn solved_lane_solution(
     let pcurve = linear_pcurve_geometry(parameters, &uv, periods)?;
     let witness = match endpoint_values {
         [Some(first), Some(last)] => Some([first, last]),
-        _ if all_parameters_certified && !returned => Some(samples.endpoints()),
+        _ if all_parameters_certified => Some(samples.endpoints()),
         _ => None,
     };
     Ok(LaneSolution::Solved {
