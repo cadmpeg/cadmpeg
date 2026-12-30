@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tagged fields of a `7C0A` payload (`catia.md` §7.3.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::WorkBudget;
 
@@ -128,18 +129,22 @@ impl<'b> Iterator for Fields<'b> {
 
     fn next(&mut self) -> Option<Field<'b>> {
         let field = self.entries.get(self.next).copied()?;
-        self.next += 1;
+        self.next = self.next.checked_add(1)?;
         Some(field)
     }
 }
 
 pub(super) fn final_run_start(payload: &[u8]) -> usize {
-    payload.len()
-        - payload
-            .iter()
-            .rev()
-            .take_while(|byte| **byte == 0xfe)
-            .count()
+    let trailing = payload
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == 0xfe)
+        .count();
+    if payload.len() >= trailing {
+        payload.len().abs_diff(trailing)
+    } else {
+        0
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -201,12 +206,12 @@ impl<'b> Reader<'b> {
         let ordinal = token.ordinal()?;
         self.entry_count
             .is_none_or(|count| ordinal < count)
-            .then_some((token, self.payload.len() - rest.len()))
+            .then_some((token, self.payload.len().checked_sub(rest.len())?))
     }
 
     fn field_of(&self, final_run: usize, at: usize) -> Option<(Value<'b>, usize)> {
         (self.payload.get(at) == Some(&0xfd)).then_some(())?;
-        let entity = self.entity(at + 1)?;
+        let entity = self.entity(at.checked_add(1)?)?;
         let (field, end) = self.field_token(entity.end)?;
         self.ends_value(final_run, end)
             .then_some((Value::FieldOf { entity, field }, end))
@@ -220,7 +225,7 @@ impl<'b> Reader<'b> {
     ) -> Option<(Value<'b>, usize)> {
         let (count, opener, _, first) = list_header(self.payload, at, self.allow_nonzero_offset)?;
         let len = usize::try_from(count).ok()?;
-        if len > (self.payload.len() - first) / 2 {
+        if len > self.payload.len().checked_sub(first)? / 2 {
             return None;
         }
         let mut end = first;
@@ -259,7 +264,7 @@ impl<'b> Reader<'b> {
             .payload
             .get(at)
             .filter(|byte| matches!(byte, 0x05 | 0x07 | 0x09));
-        let start = at + usize::from(form.is_some());
+        let start = at.checked_add(usize::from(form.is_some()))?;
         let leading = match form {
             Some(0x07) => None,
             _ => self.descriptor(start),
@@ -294,7 +299,7 @@ impl<'b> Reader<'b> {
     fn descriptor(&self, at: usize) -> Option<(&'b [u8], usize)> {
         (self.payload.get(at) == Some(&0xe5)).then_some(())?;
         let end = blob_end(self.payload, at)?;
-        Some((self.payload.get(at + 5..end)?, end))
+        Some((self.payload.get(at.checked_add(5)?..end)?, end))
     }
 
     fn identity(&self, at: usize) -> Option<(u32, usize)> {
@@ -325,7 +330,8 @@ pub(super) fn decode_list(
     entry_count: Option<usize>,
     allow_nonzero_offset: bool,
 ) -> Option<(PayloadField, usize, bool)> {
-    let (members, header_end) = identity_before_end(payload, at + 1)?;
+    let header_at = at.checked_add(1)?;
+    let (members, header_end) = identity_before_end(payload, header_at)?;
     let declared_count = members.checked_add(1)?;
     if members == 0 {
         return Some((
@@ -340,7 +346,7 @@ pub(super) fn decode_list(
         ));
     }
     let (_, opener_offset, opener_value, mut end) =
-        list_header(payload, at + 1, allow_nonzero_offset)?;
+        list_header(payload, header_at, allow_nonzero_offset)?;
     let reader = Reader {
         payload,
         entry_count,
@@ -370,7 +376,7 @@ pub(super) fn decode_list(
         });
         end = entity.end;
         let Some((persistent_id, next)) = pid else {
-            unclosed = member + 1 == members;
+            unclosed = member.checked_add(1) == Some(members);
             break;
         };
         member_offset = if payload[entity.end] == 0x81 {
@@ -447,7 +453,8 @@ impl NullReferences<'_> {
 
     fn entity(&mut self, token: &EntityToken<'_>) {
         if token.bare && token.identity != 0 {
-            self.offsets.pop_if(|zero| *zero + 1 == token.offset);
+            self.offsets
+                .pop_if(|zero| zero.checked_add(1) == Some(token.offset));
         }
         self.zero(token.offset);
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Simple drilled-hole recipes, envelopes, and dimension matching.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::axis::Axis;
 use crate::vecmath::unit_length;
@@ -31,7 +32,7 @@ pub(in crate::decode) fn is_counterbore_hole(
     tables: &[crate::feature::entity::FeatureEntityTable],
     rows: &[crate::surface::SurfaceRow],
 ) -> bool {
-    let mut candidates = 0;
+    let mut found = false;
     for table in tables
         .iter()
         .filter(|table| table.feature_id == feature_id && table.table_class_id == 29)
@@ -40,10 +41,13 @@ pub(in crate::decode) fn is_counterbore_hole(
             .as_ref()
             .is_some_and(paired_hole_replay_is_counterbore);
         if paired || split_patch_table_is_counterbore(feature_id, table, rows) {
-            candidates += 1;
+            if found {
+                return false;
+            }
+            found = true;
         }
     }
-    candidates == 1
+    found
 }
 
 fn paired_hole_replay_is_counterbore(
@@ -86,18 +90,30 @@ fn split_patch_table_is_counterbore(
     table: &crate::feature::entity::FeatureEntityTable,
     rows: &[crate::surface::SurfaceRow],
 ) -> bool {
-    let mut surface_count = 0;
-    let mut cylinder_count = 0;
-    let mut plane_count = 0;
+    let mut surface_count = 0_usize;
+    let mut cylinder_count = 0_usize;
+    let mut plane_count = 0_usize;
     for surface_id in table.surface_ids_iter() {
         let Some(row) = crate::surface::unique_surface_row(rows, surface_id)
             .filter(|row| row.feature_id == feature_id)
         else {
             return false;
         };
-        surface_count += 1;
-        cylinder_count += usize::from(row.kind == crate::surface::SurfaceKind::Cylinder);
-        plane_count += usize::from(row.kind == crate::surface::SurfaceKind::Plane);
+        let Some(next_surface) = surface_count.checked_add(1_usize) else {
+            return false;
+        };
+        surface_count = next_surface;
+        if row.kind == crate::surface::SurfaceKind::Cylinder {
+            let Some(next_cylinder) = cylinder_count.checked_add(1_usize) else {
+                return false;
+            };
+            cylinder_count = next_cylinder;
+        } else if row.kind == crate::surface::SurfaceKind::Plane {
+            let Some(next_plane) = plane_count.checked_add(1_usize) else {
+                return false;
+            };
+            plane_count = next_plane;
+        }
     }
     let unique_surface_count = table.unique_surface_ids().len();
     if surface_count != 5 || unique_surface_count != 5 || cylinder_count != 4 || plane_count != 1 {
@@ -210,16 +226,19 @@ fn paired_hole_replay_surfaces_by_source(
         }
     };
     let mut runs = Vec::<BTreeMap<u32, Option<crate::surface::SurfaceKind>>>::new();
-    let mut framed_class_200_count = 0;
-    let mut source_zero_count = 0;
-    let mut index = 0;
+    let mut framed_class_200_count = 0_usize;
+    let mut saw_source_zero = false;
+    let mut index = 0_usize;
     while index < table.entries.len() {
-        let Some(class_203) = table.entries.get(index + 1) else {
+        let Some(class_203) = index
+            .checked_add(1_usize)
+            .and_then(|next| table.entries.get(next))
+        else {
             break;
         };
         let class_204 = &table.entries[index];
         if class_204.class_id() != 204 || class_203.class_id() != 203 {
-            index += 1;
+            index = index.checked_add(1_usize)?;
             continue;
         }
         if !matches!(entry_kind(class_204), Some(None))
@@ -227,21 +246,21 @@ fn paired_hole_replay_surfaces_by_source(
         {
             return None;
         }
-        index += 2;
+        index = index.checked_add(2_usize)?;
         let mut run = BTreeMap::new();
         while let Some(entry) = table
             .entries
             .get(index)
             .filter(|entry| entry.class_id() == 200)
         {
-            framed_class_200_count += 1;
+            framed_class_200_count = framed_class_200_count.checked_add(1_usize)?;
             let kind = entry_kind(entry)?;
             match entry.source_entity_id() {
                 Some(0) => {
-                    if kind.is_some() {
+                    if kind.is_some() || saw_source_zero {
                         return None;
                     }
-                    source_zero_count += 1;
+                    saw_source_zero = true;
                 }
                 Some(source_id) => {
                     if run.contains_key(&source_id) {
@@ -252,17 +271,16 @@ fn paired_hole_replay_surfaces_by_source(
                 None if kind.is_some() => return None,
                 None => {}
             }
-            index += 1;
+            index = index.checked_add(1_usize)?;
         }
         runs.push(run);
     }
-    if !(source_zero_count <= 1
-        && framed_class_200_count
-            == table
-                .entries
-                .iter()
-                .filter(|entry| entry.class_id() == 200)
-                .count())
+    if framed_class_200_count
+        != table
+            .entries
+            .iter()
+            .filter(|entry| entry.class_id() == 200)
+            .count()
     {
         return None;
     }
@@ -341,7 +359,7 @@ pub(in crate::decode) fn simple_drilled_hole_recipe<'a>(
         };
         if paired(crate::surface::SurfaceKind::Cone) == 1
             && paired(crate::surface::SurfaceKind::Cylinder) == 1
-            && generated_by_source.len() == rowless + 2
+            && rowless.checked_add(2_usize) == Some(generated_by_source.len())
         {
             if candidate.is_some() {
                 return None;
@@ -372,8 +390,11 @@ fn controlled_drilled_patch_corners(body: &[u8]) -> Option<[[f64; 3]; 2]> {
     let cache = crate::scalar::ScalarCache::default();
     let (_, after_first) = crate::scalar::decode_round_edge_coordinate(body, cursor, &cache)?;
     (body.get(after_first) == Some(&separator)).then_some(())?;
-    let (_, after_second) =
-        crate::scalar::decode_round_edge_coordinate(body, after_first + 1, &cache)?;
+    let (_, after_second) = crate::scalar::decode_round_edge_coordinate(
+        body,
+        after_first.checked_add(1_usize)?,
+        &cache,
+    )?;
     cursor = after_second;
     drilled_patch_corners_after_parameters(body, cursor)
 }

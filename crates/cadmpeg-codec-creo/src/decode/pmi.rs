@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod dimensions;
 mod elements;
 mod frame;
@@ -224,8 +226,8 @@ fn transfer_tolerances(
         ir,
         losses,
     )?;
-    let mut emitted = 0usize;
-    let mut missing_associations = 0usize;
+    let mut emitted = 0_usize;
+    let mut missing_associations = 0_usize;
     let mut text_magnitudes = Vec::new();
     let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
@@ -306,7 +308,9 @@ fn transfer_tolerances(
             .and_then(PmiMagnitude::new)
         {
             if target_faces.is_empty() || references.1.is_some() {
-                missing_associations += 1;
+                missing_associations = missing_associations.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo PMI missing association count overflow")
+                })?;
             }
             let mut frame = frame::Frame::read(tolerance.text, length_scale, model_unit);
             frame.attributes(&tolerance.flags, tolerance.text, length_scale);
@@ -341,7 +345,9 @@ fn transfer_tolerances(
                 target_faces.clone(),
             )?;
             semantics.push(id);
-            emitted += 1;
+            emitted = emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -363,7 +369,10 @@ fn transfer_tolerances(
                 .and_then(PmiMagnitude::new)
             {
                 if target_faces.is_empty() || second_references.1.is_some() {
-                    missing_associations += 1;
+                    missing_associations =
+                        missing_associations.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Creo PMI missing association count overflow")
+                        })?;
                 }
                 let frame = frame::Frame::read(tolerance.secondary, length_scale, model_unit);
                 if semantics.is_empty() {
@@ -395,7 +404,9 @@ fn transfer_tolerances(
                     target_faces.clone(),
                 )?;
                 semantics.push(id);
-                emitted += 1;
+                emitted = emitted
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
                 text_magnitudes.push(pmi_record(&second_key));
             } else {
                 unformed.push(pmi_record(&second_key));

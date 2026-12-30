@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native spherical UV jets selected by complete source owner occurrences.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -220,39 +221,45 @@ fn retained_size(
         1,
         std::mem::size_of::<(String, cadmpeg_ir::AnnotationProvenance)>(),
     )?;
-    add(
-        1,
-        std::mem::size_of::<cadmpeg_ir::StreamName>()
-            + std::mem::size_of::<usize>() * 2
-            + "catia:".len()
-            + STREAM.len()
-            + TAG.len(),
-    )?;
+    let stream_entry_bytes = std::mem::size_of::<usize>()
+        .checked_mul(2)
+        .and_then(|pair| pair.checked_add(std::mem::size_of::<cadmpeg_ir::StreamName>()))
+        .and_then(|n| n.checked_add("catia:".len()))
+        .and_then(|n| n.checked_add(STREAM.len()))
+        .and_then(|n| n.checked_add(TAG.len()))
+        .ok_or_else(|| CodecError::malformed("source pcurve retention exceeds its lane"))?;
+    add(1, stream_entry_bytes)?;
     add(
         1,
         std::mem::size_of::<(String, cadmpeg_ir::annotations::ExactnessNote)>(),
     )?;
-    add(
-        1,
-        std::mem::size_of::<(cadmpeg_ir::annotations::FieldName, Exactness)>() + "geometry".len(),
-    )?;
+    let geometry_field_bytes =
+        std::mem::size_of::<(cadmpeg_ir::annotations::FieldName, Exactness)>()
+            .checked_add("geometry".len())
+            .ok_or_else(|| CodecError::malformed("source pcurve retention exceeds its lane"))?;
+    add(1, geometry_field_bytes)?;
     if coedge.pcurves.is_empty() {
         add(1, std::mem::size_of::<PcurveUse>())?;
     }
     let old = annotations.exactness().get(coedge.id.as_str());
     if old.is_none() {
-        add(
-            1,
-            coedge.id.as_str().len()
-                + std::mem::size_of::<(String, cadmpeg_ir::annotations::ExactnessNote)>(),
-        )?;
+        let entity_note_bytes = coedge
+            .id
+            .as_str()
+            .len()
+            .checked_add(std::mem::size_of::<(
+                String,
+                cadmpeg_ir::annotations::ExactnessNote,
+            )>())
+            .ok_or_else(|| CodecError::malformed("source pcurve retention exceeds its lane"))?;
+        add(1, entity_note_bytes)?;
     }
     if old.is_none_or(|note| !note.fields().contains_key("pcurves")) {
-        add(
-            1,
+        let pcurves_field_bytes =
             std::mem::size_of::<(cadmpeg_ir::annotations::FieldName, Exactness)>()
-                + "pcurves".len(),
-        )?;
+                .checked_add("pcurves".len())
+                .ok_or_else(|| CodecError::malformed("source pcurve retention exceeds its lane"))?;
+        add(1, pcurves_field_bytes)?;
     }
     Ok(bytes)
 }
@@ -341,7 +348,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     }
     coedges.sort_unstable_by(|a, b| a.1.edge.cmp(&b.1.edge));
     let mut plans = ctx.alloc_filled(ir.geometry.coedges.len(), None, OPERATION)?;
-    let mut used = 0;
+    let mut used: usize = 0;
     {
         let mut planned_ids = std::collections::HashSet::new();
         let once_used = cadmpeg_core::decode::unique_keys(
@@ -465,10 +472,15 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let one = std::slice::from_ref(carrier);
                 let chart = if carrier.class() == 0x27 {
-                    let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(face_plane))) =
-                        Some(&surface.geometry)
+                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(face_plane)) =
+                        &surface.geometry
                     else {
-                        result.unresolved_source_uses += 1;
+                        result.unresolved_source_uses = result
+                            .unresolved_source_uses
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("unresolved source use overflow")
+                            })?;
                         continue;
                     };
                     let Some((source_plane, _)) =
@@ -476,11 +488,21 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                             crate::families::consolidated::plane_record::plane_record(&payload)
                         })
                     else {
-                        result.unresolved_source_uses += 1;
+                        result.unresolved_source_uses = result
+                            .unresolved_source_uses
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("unresolved source use overflow")
+                            })?;
                         continue;
                     };
                     let Some(chart) = super::plane_rigid_chart(&source_plane, face_plane) else {
-                        result.unresolved_source_uses += 1;
+                        result.unresolved_source_uses = result
+                            .unresolved_source_uses
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("unresolved source use overflow")
+                            })?;
                         continue;
                     };
                     chart
@@ -505,12 +527,22 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                             .map(|torus| (b2_torus_geometry(&torus), torus.chart())),
                         _ => None,
                     }) else {
-                        result.unresolved_source_uses += 1;
+                        result.unresolved_source_uses = result
+                            .unresolved_source_uses
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("unresolved source use overflow")
+                            })?;
                         continue;
                     };
 
                     if surface.geometry != expected_geometry {
-                        result.unresolved_source_uses += 1;
+                        result.unresolved_source_uses = result
+                            .unresolved_source_uses
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("unresolved source use overflow")
+                            })?;
                         continue;
                     }
                     super::ConsolidatedCarrierChart::Scaled(chart)
@@ -522,11 +554,17 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 )
                 .into_iter()
                 .next() else {
-                    result.unresolved_source_uses += 1;
+                    result.unresolved_source_uses = result
+                        .unresolved_source_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved source use overflow"))?;
                     continue;
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(&jet, &chart, refusal) else {
-                    result.unresolved_source_uses += 1;
+                    result.unresolved_source_uses = result
+                        .unresolved_source_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved source use overflow"))?;
                     continue;
                 };
                 let range = jet.range.endpoints();
@@ -541,7 +579,10 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                         range,
                     },
                 ) else {
-                    result.unresolved_source_uses += 1;
+                    result.unresolved_source_uses = result
+                        .unresolved_source_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved source use overflow"))?;
                     continue;
                 };
                 let endpoints = [first_point, second_point]
@@ -550,7 +591,10 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     .iter()
                     .any(|(_, tolerance)| !tolerance.is_finite())
                 {
-                    result.unresolved_source_uses += 1;
+                    result.unresolved_source_uses = result
+                        .unresolved_source_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved source use overflow"))?;
                     continue;
                 }
 
@@ -563,7 +607,10 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     coedge.sense,
                 )?
                 else {
-                    result.unresolved_source_uses += 1;
+                    result.unresolved_source_uses = result
+                        .unresolved_source_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved source use overflow"))?;
                     continue;
                 };
 
@@ -601,12 +648,20 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                         .contains_key(id.as_str())
                     || planned_ids.contains(id.as_str())
                 {
-                    result.unresolved_identity_collisions += 1;
+                    result.unresolved_identity_collisions = result
+                        .unresolved_identity_collisions
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("unresolved identity collision overflow")
+                        })?;
                     continue;
                 }
 
                 if !replaceable(coedge, annotations.annotations()) {
-                    result.unresolved_existing_uses += 1;
+                    result.unresolved_existing_uses = result
+                        .unresolved_existing_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved existing use overflow"))?;
                     continue;
                 }
                 let replaced_pcurve = coedge.pcurves.first().map(|usage| usage.pcurve.clone());
@@ -614,7 +669,10 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     .as_ref()
                     .is_some_and(|replaced| !once_used.contains(replaced.as_str()))
                 {
-                    result.unresolved_existing_uses += 1;
+                    result.unresolved_existing_uses = result
+                        .unresolved_existing_uses
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("unresolved existing use overflow"))?;
                     continue;
                 }
                 planned_ids.insert(id.as_str().to_owned());
@@ -638,11 +696,13 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     use_slots,
                     replaced_pcurve,
                 });
-                used += 1;
+                used = used
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("planned pcurve count overflow"))?;
             }
         }
     }
-    for plan in plans[..used].iter().flatten() {
+    for plan in plans.iter().take(used).flatten() {
         ctx.retain_bytes(
             u64_from_index(retained_size(
                 plan,
@@ -655,8 +715,9 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     for _ in 0..used {
         admission.charge()?;
     }
-    let replaced_pcurves: BTreeSet<_> = plans[..used]
+    let replaced_pcurves: BTreeSet<_> = plans
         .iter()
+        .take(used)
         .flatten()
         .filter_map(|plan| plan.replaced_pcurve.clone())
         .collect();

@@ -665,7 +665,12 @@ impl RevolvedArc {
         let [x, y] = [pdx, pdy].map(|direction| *UnitVector3::from(direction).as_raw());
         let normal = UnitVector3::normalized(x.cross(y))?;
         let middle = chart.prof_bounds[0].midpoint(chart.prof_bounds[1]) / radius.get();
-        let at_middle = x.scale(middle.cos()) + y.scale(middle.sin());
+        let (cos, sin) = (middle.cos(), middle.sin());
+        let at_middle = cadmpeg_ir::math::Vector3::new(
+            x.x * cos + y.x * sin,
+            x.y * cos + y.y * sin,
+            x.z * cos + y.z * sin,
+        );
         let surface = revolved_circle(
             FinitePoint3::new(center)?,
             radius,

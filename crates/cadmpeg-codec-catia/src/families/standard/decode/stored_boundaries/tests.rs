@@ -245,7 +245,8 @@ fn stored_vertices_with_one_coordinate_take_one_vertex_fan_each() {
         &faces,
         &[ends, second].concat(),
         &StoredPositions::new(&points),
-    );
+    )
+    .expect("split shared positions");
     let mut apexes = [pairs[0][0], pairs[6][0]];
     assert_eq!([pairs[1][0], pairs[2][0]], [apexes[0]; 2]);
     assert_eq!([pairs[7][0], pairs[8][0]], [apexes[1]; 2]);
