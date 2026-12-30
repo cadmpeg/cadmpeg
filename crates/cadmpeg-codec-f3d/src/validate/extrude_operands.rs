@@ -35,11 +35,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
     for scope in native.design_parameter_scopes.iter().filter(|scope| {
         matches!(
             design::design_feature_family(&scope.kind()),
-            Some(
-                design::DesignFeatureFamily::Extrude
-                    | design::DesignFeatureFamily::Fillet
-                    | design::DesignFeatureFamily::Chamfer
-            )
+            Some(design::DesignFeatureFamily::Extrude | design::DesignFeatureFamily::Sweep)
         )
     }) {
         let native_stream = design_stream(&scope.id);
@@ -529,26 +525,42 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
         }
         if design::design_feature_family(&scope.kind()) == Some(design::DesignFeatureFamily::Sweep)
         {
-            let mut profile_groups =
+            let profile_groups = native
+                .design_construction_operand_groups
+                .iter()
+                .filter(|group| {
+                    design_stream(&group.id) == native_stream
+                        && group.scope_record_index == scope.record_index
+                        && group.role() == DesignOperandRole::PROFILE
+                })
+                .collect::<Vec<_>>();
+            let has_guide_surface_group =
                 native
                     .design_construction_operand_groups
                     .iter()
-                    .filter(|group| {
+                    .any(|group| {
                         design_stream(&group.id) == native_stream
                             && group.scope_record_index == scope.record_index
-                            && group.role() == DesignOperandRole::PROFILE
+                            && group.role() == DesignOperandRole::FACES
                     });
-            let profile_group = profile_groups.next();
-            let profile_matches_operand = profile_groups.next().is_none()
-                && scope.sweep_profile().is_none_or(|profile| {
-                    profile_group.is_some_and(|group| {
-                        group
-                            .members()
+            let expected_profile_groups = if has_guide_surface_group { 2 } else { 1 };
+            let profile_matches_operand = match scope.sweep_profile() {
+                None => profile_groups.len() <= expected_profile_groups,
+                Some(profile) => {
+                    profile_groups.len() == expected_profile_groups
+                        && profile_groups
                             .iter()
-                            .map(|member| member.value)
-                            .eq([profile.record_index])
-                    })
-                });
+                            .filter(|group| {
+                                group
+                                    .members()
+                                    .iter()
+                                    .map(|member| member.value)
+                                    .eq([profile.record_index])
+                            })
+                            .count()
+                            == 1
+                }
+            };
             if !profile_matches_operand {
                 push_constant_finding(
                     findings,

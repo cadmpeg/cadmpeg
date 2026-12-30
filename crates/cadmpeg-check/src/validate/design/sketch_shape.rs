@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchSpace, Spatial, SpatialCurve,
 };
+use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::geometry::InlineCurve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,22 +29,22 @@ pub(super) enum Shape {
 }
 
 impl Shape {
-    pub(super) const fn bounded(self) -> bool {
-        matches!(
-            self,
-            Self::Line
-                | Self::Arc
-                | Self::Ellipse(true)
-                | Self::Parabola(true)
-                | Self::Hyperbola(true)
-                | Self::Nurbs { .. }
-                | Self::Spatial { .. }
-                | Self::Other
-        )
+    pub(super) const fn circular(self) -> bool {
+        self.entity_class().suits_circle()
     }
 
-    pub(super) const fn circular(self) -> bool {
-        matches!(self, Self::Circle | Self::Arc)
+    pub(super) const fn entity_class(self) -> EntityClass {
+        match self {
+            Self::Point => EntityClass::Point,
+            Self::Line | Self::InfiniteLine => EntityClass::Line,
+            Self::Circle | Self::Arc => EntityClass::Circle,
+            Self::Ellipse(_) => EntityClass::Ellipse,
+            Self::Parabola(_)
+            | Self::Hyperbola(_)
+            | Self::Nurbs { .. }
+            | Self::Spatial { .. }
+            | Self::Other => EntityClass::Curve,
+        }
     }
 
     pub(super) const fn may_be_straight(self) -> bool {
@@ -60,9 +61,14 @@ impl Shape {
 
 pub(super) trait Shaped: SketchSpace {
     fn shape(curve: &Self::Curve) -> Shape;
+    fn is_bounded(curve: &Self::Curve) -> bool;
 }
 
 impl Shaped for Planar {
+    fn is_bounded(curve: &PlanarCurve) -> bool {
+        curve.is_bounded()
+    }
+
     fn shape(curve: &PlanarCurve) -> Shape {
         match curve {
             PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)) => Shape::Point,
@@ -86,6 +92,10 @@ impl Shaped for Planar {
 }
 
 impl Shaped for Spatial {
+    fn is_bounded(curve: &SpatialCurve) -> bool {
+        curve.is_bounded()
+    }
+
     fn shape(curve: &SpatialCurve) -> Shape {
         let SpatialCurve::Bounded(curve) = curve else {
             return Shape::Point;
@@ -117,6 +127,14 @@ pub(super) fn stated_shape<S: Shaped>(definition: &EntityDefinition<S>) -> Optio
         .or_else(|| frame().then_some(Shape::Point))
 }
 
+pub(super) fn stated_bounded<S: Shaped>(definition: &EntityDefinition<S>) -> Option<bool> {
+    let frame = || matches!(definition, EntityDefinition::Defined { form, .. } if matches!(**form, EntityForm::Frame));
+    definition
+        .solved_curve()
+        .map(S::is_bounded)
+        .or_else(|| frame().then_some(false))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntityShape {
     Of(Shape),
@@ -145,18 +163,26 @@ impl EntityShape {
 
     pub(super) fn is_point(self) -> Option<bool> {
         match self {
-            Self::Of(shape) => Some(shape == Shape::Point),
+            Self::Of(shape) => Some(shape.entity_class().suits_point()),
             Self::Conic => Some(false),
             Self::NoCurve | Self::Unstated => None,
         }
     }
 
     pub(super) fn may_be_point(self) -> bool {
-        matches!(self, Self::Of(Shape::Point) | Self::Unstated)
+        match self {
+            Self::Of(shape) => shape.entity_class().suits_point(),
+            Self::Unstated => true,
+            Self::Conic | Self::NoCurve => false,
+        }
     }
 
     pub(super) fn may_be_curve(self) -> bool {
-        !matches!(self, Self::Of(Shape::Point) | Self::NoCurve)
+        match self {
+            Self::Of(shape) => shape.entity_class().suits_curve(),
+            Self::NoCurve => false,
+            Self::Conic | Self::Unstated => true,
+        }
     }
 
     pub(super) fn may_be_straight(self) -> bool {

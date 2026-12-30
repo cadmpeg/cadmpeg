@@ -137,3 +137,55 @@ fn a_timeline_holds_a_member_once_and_ends_at_a_cycle() {
         ]
     );
 }
+
+#[test]
+fn a_timeline_keeps_the_first_container_of_a_repeated_id() {
+    let design = design(
+        vec![
+            ordered("dup", vec![member("first")], None),
+            ordered(
+                "dup",
+                vec![member("second")],
+                Some(Rollback::Before(member("second"))),
+            ),
+        ],
+        &["dup"],
+    );
+    let timeline = Timelines::new(&design).of(&design.scopes[0]);
+    let listed: Vec<_> = timeline
+        .features
+        .iter()
+        .map(|entry| (entry.feature.clone(), entry.rolled_back))
+        .collect();
+    assert_eq!(listed, [(feature("first"), false)]);
+}
+
+#[test]
+fn history_and_normalize_states_keep_first_container_of_repeated_id() {
+    let design = design(
+        vec![
+            ordered("dup", vec![member("first")], None),
+            ordered(
+                "dup",
+                vec![member("second")],
+                Some(Rollback::Before(member("second"))),
+            ),
+        ],
+        &["dup"],
+    );
+    let history = crate::queries::history::History::new(&design);
+    let listed = history.members(container("dup").as_str());
+    assert_eq!(
+        listed.map(|(_, members)| members.clone()),
+        Some(vec![member("first")])
+    );
+    let states = crate::normalize::states::States::new(&design);
+    let original = crate::design::refs::Position::After(Member::Container(container("dup")));
+    let mut state_ref =
+        crate::design::refs::StateRef::new(crate::design::refs::Evaluated::State(original.clone()));
+    states.state_ref(&mut state_ref);
+    assert_eq!(
+        state_ref.of,
+        crate::design::refs::Evaluated::State(original)
+    );
+}

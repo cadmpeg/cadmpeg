@@ -36,6 +36,7 @@ pub(super) struct Loci {
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
     pub(super) positions: BTreeMap<SketchEntityId, [f64; 2]>,
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
+    pub(super) bounded: BTreeMap<SketchEntityId, bool>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
     /// The points that are `fixed` in their own record.
@@ -50,6 +51,7 @@ impl Loci {
             curves: BTreeMap::new(),
             positions: BTreeMap::new(),
             classes: BTreeMap::new(),
+            bounded: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
             fixed: BTreeMap::new(),
@@ -91,6 +93,10 @@ impl SketchPlaces<Planar> for &Loci {
                 .copied()
                 .unwrap_or(EntityClass::Point),
         )
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.bounded.get(entity).copied()
     }
 }
 

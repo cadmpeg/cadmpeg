@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_CONTACT_MM: f64 = 1.0e-9;
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 fn sense(reversed: bool) -> Token {
     if reversed {

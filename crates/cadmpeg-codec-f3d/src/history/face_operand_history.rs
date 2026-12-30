@@ -1468,7 +1468,9 @@ fn scope_face_motion(
     match scope.payload() {
         DesignScopePayload::OffsetFaces(Some(stored)) => {
             Some(super::face_motion::FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+                distance: cadmpeg_ir::scalar::Length::new(
+                    stored.distance.get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                )?,
             })
         }
         DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {

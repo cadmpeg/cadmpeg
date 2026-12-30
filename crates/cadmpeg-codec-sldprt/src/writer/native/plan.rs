@@ -609,7 +609,15 @@ fn extrudable<'s, 'a>(
     let shown = ir
         .current_results_at(scope, &positions)
         .find_map(|result| match result {
-            CurrentResult::Stated(current) if current.bodies.contains(&body.id) => {
+            CurrentResult::Stated(current)
+                if current.bodies.contains(&body.id)
+                    && cadmpeg_ir::queries::state_view::is_usable_root(
+                        &ir.design,
+                        &scope.definition,
+                        scope.active_configuration.as_ref(),
+                        current,
+                    ) =>
+            {
                 Some(State::Current)
             }
             CurrentResult::RollbackUnstated(current) if current.bodies.contains(&body.id) => {

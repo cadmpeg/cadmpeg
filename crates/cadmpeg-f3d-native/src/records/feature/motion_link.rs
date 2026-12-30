@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const ROTATE_Z: u32 = 2;
 pub const SLIDE_Z: u32 = 8;
-const MM_PER_CM: f64 = 10.0;
+use crate::records::DESIGN_LENGTH_TO_MILLIMETRE;
 pub const SCOPE_TYPE: &str = "29098FE8-08FC-4FD8-9D31-42CF164F73EB";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,11 +43,11 @@ impl DesignLinkedMotions {
         match self.freedoms {
             [ROTATE_Z, ROTATE_Z] => signed(second / first).map(LinkedRatio::Rotations),
             [ROTATE_Z, SLIDE_Z] => {
-                let ratio = signed(first / (second * MM_PER_CM))?;
+                let ratio = signed(first / (second * DESIGN_LENGTH_TO_MILLIMETRE))?;
                 Some(LinkedRatio::RackPinion { ratio, pinion: 0 })
             }
             [SLIDE_Z, ROTATE_Z] => {
-                let ratio = signed(second / (first * MM_PER_CM))?;
+                let ratio = signed(second / (first * DESIGN_LENGTH_TO_MILLIMETRE))?;
                 Some(LinkedRatio::RackPinion { ratio, pinion: 1 })
             }
             _ => None,
