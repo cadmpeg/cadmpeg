@@ -21,7 +21,6 @@ use cadmpeg_ir::units::Tolerances;
 use super::reach_witness::{EdgeId as ReachEdgeId, NodeId, WitnessReachGraph};
 use super::row_snapshot::{PagedArcIrArenas, PagedRowArena, RowOrderKey, RowSnapshot};
 use super::subset_spring::RetentionAdmissionState;
-use crate::geometry_admission::Note;
 
 /// Row arenas that participate in the F3D retention graph.
 const RETENTION_ARENAS: [ArenaKind; 16] = [
@@ -1318,7 +1317,6 @@ pub(super) struct F3dRetentionState {
     /// `ProceduralCurve`s are bound in `WitnessReachState` under their carrier
     /// `CurveId` (`row.0`), not `row.1.id`, so keep a separate map for them.
     proc_curve_keys: FastMap<ProceduralCurveId, OrderKey>,
-    framing_losses: std::collections::BTreeMap<OrderKey, cadmpeg_ir::report::loss::LossNote>,
     synced: bool,
     scratch: RetentionScratch,
 }
@@ -1335,7 +1333,6 @@ impl F3dRetentionState {
             cached_unknowns: Arc::from([]),
             unknowns_dirty: false,
             proc_curve_keys: FastMap::default(),
-            framing_losses: std::collections::BTreeMap::new(),
             synced: false,
             scratch: RetentionScratch::default(),
         }
@@ -1577,63 +1574,16 @@ impl F3dRetentionState {
 
         let is_live_eligible =
             !self.subset_and_spring.has_retained_subsets() && self.retained_arenas.subds.is_empty();
-        self.sync_framing_losses(out, full_seed)?;
-        let notes: Vec<Note> = self
-            .framing_losses
-            .values()
-            .cloned()
-            .map(|loss| Note::FramingLoss(Box::new(loss)))
-            .chain(outcome.notes)
-            .collect();
         self.synced = true;
 
         let snapshot = RowSnapshot::new(
             final_arenas,
             Arc::clone(&self.cached_unknowns),
-            Arc::from(notes),
+            Arc::from(outcome.notes),
             outcome.projected_ends,
             out.helix_axes_assumed(),
         );
         Ok(Some((snapshot, is_live_eligible)))
-    }
-
-    fn sync_framing_losses(
-        &mut self,
-        out: &AsmStepOutput,
-        full_seed: bool,
-    ) -> Result<(), CodecError> {
-        let attributes = out.arenas().attributes();
-        if full_seed {
-            self.framing_losses.clear();
-            for (key, attribute) in attributes.iter() {
-                if let Some(loss) = crate::brep::subentity_tag_framing_loss(attribute)? {
-                    self.framing_losses.insert(key, loss);
-                }
-            }
-            return Ok(());
-        }
-        let Some(dirty) = out.dirty_manifest().arena(ArenaKind::Attributes) else {
-            return Ok(());
-        };
-        for &key in dirty.removed() {
-            self.framing_losses.remove(&key);
-        }
-        for &key in dirty.upserted() {
-            match attributes.get(key) {
-                Some(attribute) => match crate::brep::subentity_tag_framing_loss(attribute)? {
-                    Some(loss) => {
-                        self.framing_losses.insert(key, loss);
-                    }
-                    None => {
-                        self.framing_losses.remove(&key);
-                    }
-                },
-                None => {
-                    self.framing_losses.remove(&key);
-                }
-            }
-        }
-        Ok(())
     }
 
     fn remove_retained_row(&mut self, kind: ArenaKind, key: OrderKey) {
@@ -2339,155 +2289,5 @@ mod tests {
         assert!(ret.scratch.upserted_rows.is_empty());
         assert!(ret.scratch.gained_nodes.is_empty());
         assert!(ret.scratch.lost_nodes.is_empty());
-    }
-
-    #[test]
-    fn framing_loss_matches_between_stage1_and_stage2() {
-        let bytes = vec![b'R'; 128];
-        let b0 = mk_rec(
-            0,
-            "body",
-            vec![
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-            ],
-        );
-        let r1 = mk_rec(
-            1,
-            "lump",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(2),
-                Token::Ref(0),
-            ],
-        );
-        let s2 = mk_rec(
-            2,
-            "shell",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(3),
-                Token::Ref(-1),
-                Token::Ref(1),
-            ],
-        );
-        let f3 = mk_rec(
-            3,
-            "face",
-            vec![
-                Token::Ref(5),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(2),
-                Token::Ref(-1),
-                Token::Ref(4),
-                Token::False,
-                Token::False,
-                Token::False,
-            ],
-        );
-        let p4 = mk_rec(
-            4,
-            "plane",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([1.0, 0.0, 0.0]),
-                Token::False,
-            ],
-        );
-        let a5 = mk_rec(
-            5,
-            "attrib",
-            vec![
-                Token::Ref(-1),
-                Token::Long(0),
-                Token::Ref(-1),
-                Token::Ref(-1),
-                Token::Ref(3),
-                Token::Str("generic_tag_attrib_def".into()),
-                Token::Long(3),
-                Token::Long(3),
-                Token::Long(-1),
-                Token::Str("generic_tag_attrib_def ".into()),
-                Token::Long(-1),
-            ],
-        );
-        let recs = vec![b0, r1, s2, f3, p4, a5];
-        let table = SubtypeTable::from_records(&recs);
-        let changes: Vec<AsmSlotChange> = recs
-            .iter()
-            .map(|r| AsmSlotChange::Upsert {
-                slot: i64::try_from(r.index).unwrap(),
-                record: SlotRecord::from_record(Arc::new(r.clone())),
-            })
-            .collect();
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut engine = AsmIncrementalEngine::new(F3D_FMT, None);
-        let out = engine
-            .apply_step(
-                &ctx,
-                &AsmStepInput {
-                    changes,
-                    bulletin_duplicates: Vec::new(),
-                    bytes: &bytes,
-                    header: None,
-                    token_table: &table,
-                    shared: None,
-                    stream: "framing-loss-parity",
-                    subtype_defs_mutated: false,
-                    force_whole_decode: None,
-                },
-                1,
-            )
-            .expect("step succeeds");
-
-        // Stage 2 (`Brep::from_asm`) collects the negative group_count loss.
-        let brep = crate::brep::Brep::from_asm(out.to_asm_brep()).unwrap();
-        let stage2_notes: Vec<Note> = brep
-            .framing_losses
-            .into_iter()
-            .map(|loss| Note::FramingLoss(Box::new(loss)))
-            .collect();
-        assert_eq!(
-            stage2_notes.len(),
-            1,
-            "expected one framing loss from Stage 2, got {stage2_notes:?}"
-        );
-        assert!(matches!(
-            &stage2_notes[0],
-            Note::FramingLoss(loss)
-                if loss.code == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()
-        ));
-
-        // Stage 1 (`retain_and_admit`) emits the exact same loss note.
-        let mut ret = F3dRetentionState::new(Tolerances::default());
-        let (snapshot, _) = ret
-            .retain_and_admit(&ctx, &out, &[], "", Tolerances::default(), false)
-            .unwrap()
-            .expect("stage 1 admits");
-        assert_eq!(
-            snapshot.target_meta.notes.as_ref(),
-            stage2_notes.as_slice(),
-            "Stage 1 and Stage 2 framing loss notes must agree"
-        );
     }
 }

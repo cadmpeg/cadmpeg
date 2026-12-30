@@ -812,6 +812,4 @@ fn malformed_generic_tag_group_records_framing_loss() {
         "Brep::from_asm should collect negative body group_count loss, got {:?}",
         brep.framing_losses
     );
-    let shared_loss = super::subentity_tag_framing_loss(&negative_body).unwrap();
-    assert!(shared_loss.is_none());
 }

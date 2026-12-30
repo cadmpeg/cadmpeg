@@ -439,9 +439,8 @@ pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
 }
 
 /// Checks fatal link/tag overflows on `attributes`. Non-fatal malformed tag
-/// groups are reported uniformly via [`generic_tag_framing_loss`] in
-/// `Brep::from_asm`, `model_graph`, `body_link_groups`, and stored-state
-/// decoding.
+/// groups are reported via `Brep::framing_losses` in `Brep::from_asm` and
+/// `model_graph`, and via the loss returned by [`body_link_groups`].
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
@@ -479,29 +478,6 @@ fn generic_tag_framing_loss_note(
         "generic_tag_attrib_def attribute {} has a malformed tag group payload; its tags were omitted",
         attribute_key(attribute)
     ))
-}
-
-/// Returns the non-fatal framing loss for a malformed or negative-count
-/// `generic_tag_attrib_def` attribute on a face or edge (the attribute targets
-/// emitted uniformly by `Purpose::Model`, `Purpose::State`, and `Purpose::Unit`).
-pub(crate) fn subentity_tag_framing_loss(
-    attribute: &SourceAttribute,
-) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let (_, malformed) = parse_persistent_subentity_tags(attribute)?;
-    Ok(malformed.then(|| generic_tag_framing_loss_note(attribute)))
-}
-
-/// Collects [`subentity_tag_framing_loss`] over `attributes` in order.
-pub(crate) fn subentity_tag_framing_losses(
-    attributes: &[SourceAttribute],
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    for attribute in attributes {
-        if let Some(loss) = subentity_tag_framing_loss(attribute)? {
-            losses.push(loss);
-        }
-    }
-    Ok(losses)
 }
 
 pub(crate) fn body_link_groups(
