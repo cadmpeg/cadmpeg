@@ -11,7 +11,7 @@ use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 
 const EPS_PITCH_RELATIVE: f64 = 1.0e-6;
 
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MILLIMETRES_PER_CENTIMETRE;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct HelicalPath {
