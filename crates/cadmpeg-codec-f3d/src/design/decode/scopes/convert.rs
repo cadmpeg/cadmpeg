@@ -20,23 +20,13 @@ use cadmpeg_f3d_native::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID}
 const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
 
-fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
-    types
-        .get(u64::from(index))
-        .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
-}
-
 fn recipe<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,
     selection: u32,
 ) -> Option<&'a [u8]> {
-    let (guid, version) = types.get(u64::from(selection))?;
-    if !guid.eq_ignore_ascii_case(SELECTION_TYPE) {
-        return None;
-    }
-    let zero_run = match version {
+    let zero_run = match types.version_of(selection, SELECTION_TYPE)? {
         2 => 10,
         3 => 11,
         _ => return None,
@@ -73,7 +63,7 @@ fn point_pick_repeats_first_face(
         return false;
     };
     let recipe = |selection| recipe(bytes, records, types, selection);
-    is_type(types, point, POINT_DATA_TYPE_GUID)
+    types.is(point, POINT_DATA_TYPE_GUID)
         && recipe(picked)
             .is_some_and(|picked| recipe(first) == Some(picked) && recipe(second) != Some(picked))
 }

@@ -58,11 +58,7 @@ pub(super) fn reference_group_parse(
 ) -> ConstructionOperandGroupParse {
     use crate::design::decode::placement_construction;
 
-    let registered = |expected: &str| {
-        stream_types
-            .get(u64::from(record_index))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
-    };
+    let registered = |expected: &str| stream_types.is(record_index, expected);
     if registered(POINT_DATA_TYPE_GUID) {
         return ConstructionOperandGroupParse::NotAGroup;
     }

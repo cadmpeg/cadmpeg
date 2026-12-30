@@ -682,10 +682,7 @@ fn operand_list_fields_hold(
         if !companions.insert(*record_index) {
             return Err("a companion repeats");
         }
-        if !stream_types
-            .get(u64::from(*record_index))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(REMOVE_BODY_TYPE_GUID))
-        {
+        if !stream_types.is(*record_index, REMOVE_BODY_TYPE_GUID) {
             return Err("a companion is not registered as a RemoveBody scope");
         }
         let [at, end] = records.offsets(*record_index) else {
@@ -941,10 +938,7 @@ fn browser_node(
     (bytes, records, stream_types): Stream<'_>,
     record_index: u32,
 ) -> Option<DesignCombineBodyNode> {
-    if stream_types
-        .get(u64::from(record_index))
-        .is_some_and(|(type_guid, _)| !type_guid.eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID))
-    {
+    if stream_types.is_other(record_index, BROWSER_NODE_TYPE_GUID) {
         return None;
     }
     let [node_at, node_end] = records.offsets(record_index) else {

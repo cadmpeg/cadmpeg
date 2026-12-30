@@ -12,12 +12,6 @@ use cadmpeg_f3d_native::records::sheet_metal_settings::{
 
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
-pub(super) fn typed(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> bool {
-    types
-        .get(u64::from(index))
-        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && v == version)
-}
-
 pub(super) fn local(
     view: &mut View<'_>,
     types: &StreamTypes<'_>,
@@ -33,11 +27,7 @@ pub(super) fn local(
         if inline.is_some_and(contradicts) || !types.admits_inline(u64::from(target), inline) {
             return None;
         }
-        if expected.is_some_and(|expected| {
-            types
-                .get(u64::from(target))
-                .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(expected))
-        }) {
+        if expected.is_some_and(|expected| types.is_other(target, expected)) {
             return None;
         }
         view.skip(at)?;
@@ -92,8 +82,8 @@ fn scanned_settings_rule(
     owner: u32,
     owner_guid: &str,
 ) -> Option<u32> {
-    let (guid, version) = types.get(u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
+    let version = types.version_of(index, SETTINGS_GUID)?;
+    if !SETTINGS_VERSIONS.contains(&version) {
         return None;
     }
     let mut result = None;
@@ -134,8 +124,8 @@ fn scanned_settings_rule(
                 continue;
             };
             if candidate.position() > owner_at
-                || !(typed(types, reference.value, RULE_GUID, 0)
-                    || typed(types, reference.value, RULE_GUID, 1))
+                || !(types.version_of(reference.value, RULE_GUID) == Some(0)
+                    || types.version_of(reference.value, RULE_GUID) == Some(1))
             {
                 continue;
             }
@@ -153,10 +143,7 @@ pub(in crate::design::decode) fn rule_values(
     types: &StreamTypes<'_>,
     index: u32,
 ) -> Option<RuleValues> {
-    let (guid, version) = types.get(u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(RULE_GUID) {
-        return None;
-    }
+    let version = types.version_of(index, RULE_GUID)?;
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
         let end = records

@@ -79,6 +79,24 @@ impl<'a> StreamTypes<'a> {
         }
     }
 
+    /// The version of `key` where the table gives it the type `guid`.
+    pub(crate) fn version_of(&self, key: impl Into<u64>, guid: &str) -> Option<u32> {
+        self.get(key.into())
+            .filter(|(stored, _)| stored.eq_ignore_ascii_case(guid))
+            .map(|(_, version)| version)
+    }
+
+    /// Whether the table gives `key` the type `guid`.
+    pub(crate) fn is(&self, key: impl Into<u64>, guid: &str) -> bool {
+        self.version_of(key, guid).is_some()
+    }
+
+    /// Whether the table gives `key` a type other than `guid`.
+    pub(crate) fn is_other(&self, key: impl Into<u64>, guid: &str) -> bool {
+        let key = key.into();
+        self.contains_key(key) && !self.is(key, guid)
+    }
+
     /// Whether a reference to `target` can state `inline`. A target without a
     /// sole registered type admits every inline type.
     pub(crate) fn admits_inline(&self, target: u64, inline: Option<&str>) -> bool {

@@ -5,7 +5,7 @@ use super::as_built_joint_code::flag;
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::rip::{closes, slot, word, REFERENCE_LEN};
 use super::shared_frames::{bind_typed_scope, zeros};
-use super::sheet_metal_rule::{local, typed};
+use super::sheet_metal_rule::local;
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -30,7 +30,7 @@ fn relief(
     types: &StreamTypes<'_>,
     record: u32,
 ) -> Option<DesignCornerRelief> {
-    if !typed(types, record, CORNER_GUID, 1) {
+    if types.version_of(record, CORNER_GUID) != Some(1) {
         return None;
     }
     let (start, end) = records.frames(record).next()?;
@@ -71,11 +71,10 @@ fn operation(
     if !closes(view)? {
         return None;
     }
-    let mut reliefs = scope.reference_members().values().filter(|record| {
-        types
-            .get(u64::from(**record))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(CORNER_GUID))
-    });
+    let mut reliefs = scope
+        .reference_members()
+        .values()
+        .filter(|record| types.is(**record, CORNER_GUID));
     let relief = match (reliefs.next(), reliefs.next()) {
         (None, _) => None,
         (Some(record), None) => Some(relief(bytes, records, scope, types, *record)?),

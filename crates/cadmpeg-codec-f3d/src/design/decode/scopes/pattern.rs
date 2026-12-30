@@ -1106,14 +1106,10 @@ fn exact_rectangular_pattern_distribution(
     let block_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     let mut untyped_body_references = 0_u32;
     for body in &bodies {
-        let is_browser_node =
-            stream_types
-                .get(u64::from(body.value))
-                .is_some_and(|(type_guid, _)| {
-                    type_guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                    )
-                });
+        let is_browser_node = stream_types.is(
+            body.value,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+        );
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }

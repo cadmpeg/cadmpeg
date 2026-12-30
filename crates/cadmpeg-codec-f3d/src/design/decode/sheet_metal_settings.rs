@@ -181,8 +181,7 @@ fn typed_local(
             inline_type_guid,
         } => {
             if let Some(inline) = inline_type_guid {
-                let (registered, _) = types.get(target)?;
-                registered.eq_ignore_ascii_case(inline).then_some(())?;
+                types.is(target, inline).then_some(())?;
             }
             (Some(target), inline_type_guid.is_some())
         }
@@ -430,15 +429,12 @@ fn parse_order(
     {
         return None;
     }
-    if !primary.contains(&rule) || !types.get(rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
+    if !primary.contains(&rule) || !types.is(rule, RULE_GUID) {
         return None;
     }
     let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
-        || !types
-            .get(presentation)?
-            .0
-            .eq_ignore_ascii_case(PRESENTATION_GUID)
+        || !types.is(presentation, PRESENTATION_GUID)
         || view.u8()? != 0
     {
         return None;

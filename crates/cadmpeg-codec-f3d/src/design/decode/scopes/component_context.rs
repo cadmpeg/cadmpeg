@@ -56,11 +56,7 @@ pub(super) fn context_owner(
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
-    let is = |record: u32, guid: &str| {
-        types
-            .get(u64::from(record))
-            .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
-    };
+    let is = |record: u32, guid: &str| types.is(record, guid);
     let (collection, tail) = [
         (
             PLAIN_REFERENCE_LEN,

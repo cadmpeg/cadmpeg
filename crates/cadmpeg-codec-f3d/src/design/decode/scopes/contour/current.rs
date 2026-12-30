@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
+    distance_owner, linked_rule, local, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::as_built_joint_code::flag;
@@ -54,7 +54,7 @@ fn record_body<'a>(
     (index, guid, version): (u32, &str, u32),
     zero_run: usize,
 ) -> Option<View<'a>> {
-    if !typed(types, index, guid, version) {
+    if types.version_of(index, guid) != Some(version) {
         return None;
     }
     let start = *records.offsets(index).first()?;
@@ -178,11 +178,10 @@ pub(super) fn operation(
     if !view.is_empty() {
         return None;
     }
-    let bend_radius_override = scope.reference_members().values().any(|index| {
-        types
-            .get(u64::from(*index))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(BEND_RADIUS_OVERRIDE_GUID))
-    });
+    let bend_radius_override = scope
+        .reference_members()
+        .values()
+        .any(|index| types.is(*index, BEND_RADIUS_OVERRIDE_GUID));
     let rule = linked_rule(bytes, records, types, settings.value, scope, sources);
     Some(DesignContourFlangeOperation {
         operation,

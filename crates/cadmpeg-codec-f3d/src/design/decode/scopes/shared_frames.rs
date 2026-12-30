@@ -4,7 +4,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::sheet_metal_rule::typed;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -327,10 +326,9 @@ pub(super) fn bind_typed_scope<T>(
     read: impl Fn(&DesignParameterScope) -> Option<T>,
     slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
 ) {
-    for scope in scopes
-        .iter_mut()
-        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, version))
-    {
+    for scope in scopes.iter_mut().filter(|scope| {
+        scope.kind() == kind && types.version_of(scope.record_index, guid) == Some(version)
+    }) {
         let value = read(scope);
         if let Some(slot) = slot(scope.payload_mut()) {
             *slot = value;

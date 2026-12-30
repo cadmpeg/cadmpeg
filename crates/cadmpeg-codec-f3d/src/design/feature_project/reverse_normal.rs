@@ -53,9 +53,9 @@ fn filter_records(
     members
         .into_iter()
         .filter(|member| {
-            let whole_body = types.get(u64::from(*member)).map(|(guid, version)| {
-                guid.eq_ignore_ascii_case(BODY_GUID) && version == WHOLE_BODY_VERSION
-            });
+            let whole_body = types
+                .contains_key(u64::from(*member))
+                .then(|| types.version_of(*member, BODY_GUID) == Some(WHOLE_BODY_VERSION));
             keep(whole_body)
         })
         .collect()

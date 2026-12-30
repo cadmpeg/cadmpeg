@@ -445,13 +445,9 @@ fn read_streams(
                 crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
             {
                 for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
-                    if stream_types
-                        .get(frame.entity_id)
-                        .is_some_and(|(registered, _)| {
-                            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
-                                .iter()
-                                .any(|(guid, _, _)| registered.eq_ignore_ascii_case(guid))
-                        })
+                    if cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
+                        .iter()
+                        .any(|(guid, _, _)| stream_types.is(frame.entity_id, guid))
                         && frame.member_end < frame.end
                     {
                         mesh_scope_ranges.insert(frame.entity_id, (frame.start, frame.member_end));

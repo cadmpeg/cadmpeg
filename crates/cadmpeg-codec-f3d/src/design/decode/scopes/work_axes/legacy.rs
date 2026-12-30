@@ -43,18 +43,13 @@ pub(super) fn decode(
     let registered = |index: u32| {
         registrations
             .entities
-            .get(u64::from(index))
-            .is_some_and(|(guid, version)| {
-                guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID)
-                    && PointDirectionVersion::new(version).is_some()
-            })
+            .version_of(index, POINT_DIRECTION_TYPE_GUID)
+            .is_some_and(|version| PointDirectionVersion::new(version).is_some())
     };
     let modern_version = |index: u32, start| {
         registrations
             .entities
-            .get(u64::from(index))
-            .filter(|(guid, _)| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
-            .map(|(_, version)| version)
+            .version_of(index, POINT_DIRECTION_TYPE_GUID)
             .or_else(|| registered_version(source, start, POINT_DIRECTION_TYPE_GUID, registrations))
             .map_or(ReadField::Absent, ReadField::Value)
     };

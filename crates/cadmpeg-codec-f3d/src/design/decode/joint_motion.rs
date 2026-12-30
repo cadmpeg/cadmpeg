@@ -871,14 +871,10 @@ fn as_built_motion_joint(
     as_built: &AsBuiltJoints<'_>,
 ) -> Option<u32> {
     const MIN_CODE_DELTA: usize = FREEDOM_ENTRY_PREFIX.len() + 4;
-    let is_type = |index, guid: &str, version| {
-        as_built
-            .types
-            .get(u64::from(index))
-            .is_some_and(|(actual, v)| v == version && actual.eq_ignore_ascii_case(guid))
-    };
-    let (guid, version) = as_built.types.get(u64::from(motion.index))?;
-    if !guid.eq_ignore_ascii_case(MOTION_TYPE_GUID) || !matches!(version, 2 | 3) {
+    let is_type =
+        |index: u32, guid: &str, version| as_built.types.version_of(index, guid) == Some(version);
+    let version = as_built.types.version_of(motion.index, MOTION_TYPE_GUID)?;
+    if !matches!(version, 2 | 3) {
         return None;
     }
     let record = bytes.get(motion.start..motion.end)?;

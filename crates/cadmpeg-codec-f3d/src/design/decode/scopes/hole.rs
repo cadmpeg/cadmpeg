@@ -62,12 +62,10 @@ pub(in crate::design::decode) fn exact_hole_construction(
     let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types, None);
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
+        let Some(version) = stream_types.version_of(*record_index, POINT_DIRECTION_TYPE_GUID)
+        else {
             continue;
         };
-        if !type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
-            continue;
-        }
         for (start, paired_at) in records.frames(*record_index) {
             let Some(carrier) = point_direction_carrier_at(
                 ctx,
@@ -198,8 +196,8 @@ fn hole_locations(
         .reference_members()
         .values()
         .filter_map(|record_index| {
-            let (type_guid, version) = stream_types.get(u64::from(*record_index))?;
-            (type_guid == POINT_DATA_TYPE_GUID).then_some((record_index, version))
+            let version = stream_types.version_of(*record_index, POINT_DATA_TYPE_GUID)?;
+            Some((record_index, version))
         })
         .map(|(record_index, version)| {
             let ExactPointData {

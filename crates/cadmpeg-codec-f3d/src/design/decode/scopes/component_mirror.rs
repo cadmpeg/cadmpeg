@@ -54,7 +54,7 @@ pub(super) fn step(
         types,
     };
     let mirror = construction.reference.target;
-    if !reader.registered(mirror, ITEM_TYPE_GUID) {
+    if !reader.types.is(mirror, ITEM_TYPE_GUID) {
         return Ok(None);
     }
     let primary = construction.primary_reference.target;
@@ -91,16 +91,10 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn registered(&self, record: u64, guid: &str) -> bool {
-        self.types
-            .get(record)
-            .is_some_and(|(stored, _)| stored.eq_ignore_ascii_case(guid))
-    }
-
     /// The one value that `parse` reads from a frame of `record`, where the
     /// type table lists the record under `guid`.
     fn read<T>(&self, record: u64, guid: &str, parse: impl Fn(&'a [u8]) -> Option<T>) -> Option<T> {
-        if !self.registered(record, guid) {
+        if !self.types.is(record, guid) {
             return None;
         }
         let mut found = None;

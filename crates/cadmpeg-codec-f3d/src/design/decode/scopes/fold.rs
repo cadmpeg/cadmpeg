@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, UNFOLD_GUID};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
 use crate::layout::sheet_metal_fold_scope_prefix as prefix;
@@ -56,7 +56,7 @@ fn bend_line_run<'a>(
         let mut view = frame;
         view.seek(*at).is_some()
             && local(&mut view, types, Some(BEND_LINE_GUID))
-                .is_some_and(|line| typed(types, line.value, BEND_LINE_GUID, 0))
+                .is_some_and(|line| types.version_of(line.value, BEND_LINE_GUID) == Some(0))
     })?;
     let mut view = frame;
     view.seek(first.checked_sub(COUNT_LEN)?)?;
@@ -143,7 +143,7 @@ fn bend(
     let mut lines = ctx.alloc_filled(count, unread, "bend-line records")?;
     for slot in &mut lines {
         let line = local(&mut view, types, Some(BEND_LINE_GUID))
-            .filter(|line| typed(types, line.value, BEND_LINE_GUID, 0))
+            .filter(|line| types.version_of(line.value, BEND_LINE_GUID) == Some(0))
             .and_then(|line| bend_line(bytes, records, types, line));
         let Some(line) = line else {
             return Ok(None);
@@ -161,7 +161,7 @@ fn unfold(
     types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignUnfoldOperation> {
-    if !typed(types, scope.record_index, UNFOLD_GUID, 0) {
+    if types.version_of(scope.record_index, UNFOLD_GUID) != Some(0) {
         return None;
     }
     let mut view = scope_prefix(bytes, scope, scope.paired_byte_offset())?;
@@ -305,7 +305,7 @@ pub(super) fn bind(
             if let DesignScopePayloadMut::Unfold(slot) = scope.payload_mut() {
                 *slot = value;
             }
-        } else if typed(types, scope.record_index, REFOLD_GUID, 1) {
+        } else if types.version_of(scope.record_index, REFOLD_GUID) == Some(1) {
             let mut candidates = groups.iter().filter(|group| {
                 group
                     .members
@@ -330,7 +330,7 @@ pub(super) fn bind(
                     .iter()
                     .map(|member| member.value)
                     .take_while(|index| *index != scope.record_index)
-                    .filter(|index| typed(types, *index, UNFOLD_GUID, 0))
+                    .filter(|index| types.version_of(*index, UNFOLD_GUID) == Some(0))
                     .collect();
                 group
             });
