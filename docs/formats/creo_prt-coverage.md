@@ -572,7 +572,8 @@ that gate.
   Additional tag text transfers separately. Unread rows keep the label roster
   incomplete and do not discard later readable labels.
 - The counted `Notes.notes` rows supply full multiline note text,
-  geometric-characteristic symbols (`0x845`), displayed
+  `0x81` parameter-note runs, geometric-characteristic symbols (`0x845`),
+  inline `00 0c 98`/`9a` height scalars after `txt_attrib`, displayed
   dimension slots, and single edge or surface leaders; empty `Sld_Notes`
   sections and `f2`-closed `notes` arrays read cleanly. Attribute-only text
   remains readable with losses for incomplete content and leaders. Prefix and
