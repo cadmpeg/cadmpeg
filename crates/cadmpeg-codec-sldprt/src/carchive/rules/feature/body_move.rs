@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The transform block of a move or copy of bodies (`moMoveCopyBodyData_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::carchive::reader::{BodyMotion, Reader, TurnReference, WalkedBodyMove, WalkedMate, V};
 use crate::layout::body_move_transform as block;
@@ -43,10 +44,13 @@ fn mates(reader: &Reader<'_>, data: usize) -> Vec<WalkedMate> {
     let Some((_, owner)) = open.find(|(class, _)| &**class == "moMoveCopyBody_c") else {
         return Vec::new();
     };
+    let Some(after_owner) = owner.checked_add(1) else {
+        return Vec::new();
+    };
     let mut mates = Vec::<WalkedMate>::new();
     let mut inside = *owner;
     let held = reader.trace.iter();
-    for object in held.filter(|object| (*owner + 1..data).contains(&object.at)) {
+    for object in held.filter(|object| (after_owner..data).contains(&object.at)) {
         if object.at < inside {
             continue;
         }
@@ -81,15 +85,17 @@ fn mates(reader: &Reader<'_>, data: usize) -> Vec<WalkedMate> {
 fn motion(reader: &Reader<'_>, at: usize, reference: Option<TurnReference>) -> Option<BodyMotion> {
     let triple = |offset: usize| {
         let value = |index: usize| {
-            let value = reader.pf64(at + offset + 8 * index).ok()?;
+            let byte_off = 8_usize.checked_mul(index)?;
+            let pos = at.checked_add(offset)?.checked_add(byte_off)?;
+            let value = reader.pf64(pos).ok()?;
             value.is_finite().then_some(value)
         };
         Some([value(0)?, value(1)?, value(2)?])
     };
     let rotation = [
         triple(block::ROTATION)?,
-        triple(block::ROTATION + 24)?,
-        triple(block::ROTATION + 48)?,
+        triple(block::ROTATION.checked_add(24)?)?,
+        triple(block::ROTATION.checked_add(48)?)?,
     ];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let square = (0..3).all(|row| {
@@ -98,14 +104,14 @@ fn motion(reader: &Reader<'_>, at: usize, reference: Option<TurnReference>) -> O
             (dot(rotation[row], rotation[other]) - unit).abs() <= EPS_ROTATION
         })
     });
-    let fixed = reader.pf64(at + block::UNIT).ok()? == block::UNIT_VALUE
-        && reader.eq(at + block::ZEROS, &block::ZEROS_VALUE)
-        && reader.eq(at + block::ZERO, &block::ZERO_VALUE);
+    let fixed = reader.pf64(at.checked_add(block::UNIT)?).ok()? == block::UNIT_VALUE
+        && reader.eq(at.checked_add(block::ZEROS)?, &block::ZEROS_VALUE)
+        && reader.eq(at.checked_add(block::ZERO)?, &block::ZERO_VALUE);
     if !square || !fixed {
         return None;
     }
-    let count = reader.pu32(at + block::COPIES).ok()?;
-    let copies = match reader.pu32(at + block::COPY).ok()? {
+    let count = reader.pu32(at.checked_add(block::COPIES)?).ok()?;
+    let copies = match reader.pu32(at.checked_add(block::COPY)?).ok()? {
         0 => None,
         1 => Some(count),
         _ => return None,

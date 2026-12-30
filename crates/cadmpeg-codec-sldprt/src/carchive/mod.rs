@@ -388,7 +388,10 @@ fn read<'b>(
     #[cfg(test)]
     let mut tops = 0;
     let status = loop {
-        if r.p + 1 >= resolved.len() {
+        if r.p
+            .checked_add(1_usize)
+            .is_none_or(|next| next >= resolved.len())
+        {
             break Status::End;
         }
         let at = r.p;
@@ -808,7 +811,9 @@ fn pin(
     if last >= PROBE_COUNTER {
         return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
     }
-    let first = i64::from(last) + crate::archive::DECLARATION_INDICES;
+    let Some(first) = i64::from(last).checked_add(crate::archive::DECLARATION_INDICES) else {
+        return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
+    };
     let (probe, rest) = read(ctx, map, resolved, Opening::probe(PROBE_COUNTER), ver, &[]);
     let probe = refusal_as_error(probe)?;
     if probe.status == Status::End {
@@ -820,7 +825,7 @@ fn pin(
     let index = u32::from(word & 0x7fff);
     if word == 0xffff
         || word & 0x8000 == 0
-        || probe.stop_at != at + 2
+        || Some(probe.stop_at) != at.checked_add(2_usize)
         || rest.known.contains_key(&index)
     {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
@@ -951,7 +956,9 @@ pub(crate) fn recover_base_body(
         }) else {
             continue;
         };
-        let marker = name_offset + relative;
+        let Some(marker) = name_offset.checked_add(relative) else {
+            continue;
+        };
         for (length, compact) in [(short::LEN, false), (compact::LEN, true)] {
             if !compact
                 && marker
@@ -1042,7 +1049,11 @@ fn read_base_body(
             return Ok(None);
         }
         if let Some(frame) = body_offset {
-            let bytes = r.copy_bytes(frame.tail, frame.head - frame.tail)?;
+            let len = frame
+                .head
+                .checked_sub(frame.tail)
+                .ok_or_else(|| reader::bad("base body frame tail past head"))?;
+            let bytes = r.copy_bytes(frame.tail, len)?;
             properties.insert("BaseBodyBlockTailData".into(), r.hex_bytes(&bytes)?);
         }
         let tail = expected_field_class(&mut r, "moPMarkRecord_c")

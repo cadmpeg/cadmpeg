@@ -572,6 +572,15 @@ impl<'r, 'a> Reader<'r, 'a> {
                 target.selected = Some(Box::new(selected));
             }
         }
+        if let Some(crate::operation::shape::Shape::Transform {
+            motion: crate::operation::shape::Motion::Translate { direction, .. },
+            ..
+        }) = operands.shape.as_ref().and_then(|s| s.shape.as_ref())
+        {
+            if !self.settled_direction(direction) {
+                self.open.senses.push(record.object.id.clone());
+            }
+        }
         if let Some(sketch) = self.withheld(record, class)? {
             self.withhold(record, &sketch, &mut operands)?;
         }

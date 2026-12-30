@@ -19,6 +19,8 @@ use crate::test_support::{
 };
 use crate::IfcCodec;
 
+mod projection;
+
 #[test]
 fn detects_ifc_and_rejects_step_and_arbitrary_bytes() {
     let codec = IfcCodec;
@@ -107,16 +109,16 @@ fn decodes_header_escapes_units_spatial_and_inventory_attributes() {
     assert!(attrs["ifc.si_units"].contains("LENGTHUNIT:MILLI_METRE"));
     assert_eq!(attrs["ifc.conversion_units"], "DEGREE");
 
+    // Spatial hierarchy and product definitions are now projected into CADIR.
+    let ir = decoded.ir();
+    assert!(ir.model.product_definitions.len() >= 6);
+    assert!(ir.model.occurrences.len() >= 5);
+    assert_eq!(ir.up_axis, Some(cadmpeg_ir::up_axis::UpAxis::Z));
     let losses = &decoded.report().losses;
+    // rich_ifc's stubbed IFCEXTRUDEDAREASOLID references omitted #17/#18/#19, reported honestly.
     assert!(losses
         .iter()
-        .any(|l| IfcLossCode::GeometryPending.matches(l)));
-    assert!(losses
-        .iter()
-        .any(|l| IfcLossCode::PropertiesPending.matches(l)));
-    assert!(losses
-        .iter()
-        .any(|l| IfcLossCode::SpatialPending.matches(l)));
+        .any(|l| IfcLossCode::GeometryInvalid.matches(l)));
 
     // Verify Unicode Part 21 escape decoding in FILE_NAME and string escapes in DATA.
     let escaped = "ISO-10303-21;\n\

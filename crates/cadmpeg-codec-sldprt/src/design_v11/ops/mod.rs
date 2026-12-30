@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod agreement;
 mod body;
 mod body_move;
@@ -924,7 +926,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
         body |= changes_body(feature, context.read)
             && (modeled_thread
-                || (!record.is_some_and(is_sheet_record)
+                || (record.is_none_or(|record| !is_sheet_record(record))
                     && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);

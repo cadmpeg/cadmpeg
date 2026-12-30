@@ -518,7 +518,15 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         } else {
             available
         };
-        let chunk_len = partition_size(owned.len(), workers);
+        let chunk_len = if single_scope {
+            workers
+                .checked_mul(4_usize)
+                .and_then(|d| owned.len().checked_div(d))
+                .unwrap_or(1_usize)
+                .clamp(1_usize, 8_usize)
+        } else {
+            partition_size(owned.len(), workers)
+        };
         let chunks =
             Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
                 let mut walked = Walked::default();

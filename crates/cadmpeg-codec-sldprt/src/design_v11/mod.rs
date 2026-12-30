@@ -14,6 +14,7 @@
 //! or that has no history the decoder reads, states a scope only where it
 //! holds a sketch: that `Group` is its one root, its bodies are unproduced,
 //! and no configuration has a stated state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod base_flange;
 mod body_targets;
@@ -88,7 +89,9 @@ use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use configurations::values::state_samples;
-pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
+pub(crate) use equations::{
+    active_slot, managers as equation_managers, Managers as EquationManagers,
+};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_settings, length_unit};
@@ -1180,23 +1183,33 @@ pub(crate) fn project(
     let spatial = sketches
         .spatial
         .iter()
-        .map(|restated| 1 + restated.entities.len() + restated.constraints.len())
-        .sum::<usize>();
-    let added = 2
-        + containers.len()
-        + features.len()
-        + sketches.records.len()
-        + sketches.entities.len()
-        + sketches.constraints.len()
-        + spatial
-        + parameters.len()
-        + sheet_metal_rules.len()
-        + configurations.records.len()
-        + table.len()
-        + states.evaluations.len()
-        + states.records
-        + between.evaluations.len()
-        + between.records;
+        .try_fold(0_usize, |total, restated| {
+            total
+                .checked_add(1_usize)?
+                .checked_add(restated.entities.len())?
+                .checked_add(restated.constraints.len())
+        })
+        .ok_or_else(|| CodecError::malformed("SLDPRT spatial sketch entity count overflow"))?;
+    let added = [
+        2_usize,
+        containers.len(),
+        features.len(),
+        sketches.records.len(),
+        sketches.entities.len(),
+        sketches.constraints.len(),
+        spatial,
+        parameters.len(),
+        sheet_metal_rules.len(),
+        configurations.records.len(),
+        table.len(),
+        states.evaluations.len(),
+        states.records,
+        between.evaluations.len(),
+        between.records,
+    ]
+    .into_iter()
+    .try_fold(0_usize, usize::checked_add)
+    .ok_or_else(|| CodecError::malformed("SLDPRT design entity count overflow"))?;
     let tips = states.evaluations.len();
     let mut design = Design::default();
     let root = root(definition.clone(), length, bodies);
@@ -1304,9 +1317,13 @@ pub(crate) fn project(
             .collect::<Vec<_>>(),
     ));
     losses.extend(sketch_notes.finish(&gone));
-    let stated_names = states::name_order::entry_count(&design);
+    let stated_names = states::name_order::entry_count(&design)
+        .ok_or_else(|| CodecError::malformed("SLDPRT design entity count overflow"))?;
     let withheld = states::name_order::settle(ctx, &mut design)?;
-    let added = added - stated_names + states::name_order::entry_count(&design);
+    let added = added
+        .checked_sub(stated_names)
+        .and_then(|base| base.checked_add(states::name_order::entry_count(&design)?))
+        .ok_or_else(|| CodecError::malformed("SLDPRT design entity count overflow"))?;
     if !withheld.is_empty() {
         losses.extend(withheld);
         if let Some(noted) = modifiers_noted {
@@ -1475,10 +1492,12 @@ pub(crate) fn state_current_model(
             },
         );
         if !parameters.is_empty() || !configurations.records.is_empty() {
+            let active_count = 1_usize
+                .checked_add(configurations.records.len())
+                .and_then(|n| n.checked_add(parameters.len()))
+                .ok_or_else(|| CodecError::malformed("active design entity count overflow"))?;
             ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(
-                    1 + configurations.records.len() + parameters.len(),
-                ),
+                cadmpeg_core::decode::u64_from_index(active_count),
                 "state SolidWorks active design",
             )?;
             ir.design.parameters = parameters;
@@ -1544,12 +1563,15 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
             bar = bar.min(position);
         }
     }
+    let Some(next) = at.checked_add(1) else {
+        return Ok((features.len(), None));
+    };
     let built = if bar < features.len() {
-        at + 1
+        next
     } else {
         features.len()
     };
-    let unrecorded = features[at + 1..bar]
+    let unrecorded = features[next..bar]
         .iter()
         .filter(|feature| !suppressed(feature))
         .find(|feature| {

@@ -1,4 +1,5 @@
 //! Boolean operation codes for extrusion, revolution and sweep.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
@@ -47,10 +48,13 @@ fn feature_operation_code(
     form_padding: Option<usize>,
 ) -> Option<u32> {
     let name_offset = usize::try_from(name.offset).ok()?;
-    let direct_class = lane
-        .classes
-        .iter()
-        .find(|class| class.offset + 6 + u64_from_index(class.name.len()) == name.offset);
+    let direct_class = lane.classes.iter().find(|class| {
+        class
+            .offset
+            .checked_add(6)
+            .and_then(|offset| offset.checked_add(u64_from_index(class.name.len())))
+            == Some(name.offset)
+    });
     if let Some(class) = direct_class {
         let class_offset = usize::try_from(class.offset).ok()?;
         if lane
@@ -64,10 +68,10 @@ fn feature_operation_code(
             .into_iter()
             .filter(|padding| form_padding.is_none_or(|expected| expected == *padding))
             .filter_map(|padding| {
-                let code_offset = class_offset.checked_sub(4 + padding)?;
+                let code_offset = class_offset.checked_sub(4_usize.checked_add(padding)?)?;
                 if !lane
                     .native_payload
-                    .get(code_offset + 4..class_offset)?
+                    .get(code_offset.checked_add(4)?..class_offset)?
                     .iter()
                     .all(|byte| *byte == 0)
                 {
@@ -84,7 +88,11 @@ fn feature_operation_code(
     }
     if let Some(code_offset) = name_offset.checked_sub(14).filter(|code_offset| {
         repeated_token == 0x8000
-            && lane.native_payload.get(code_offset + 4..code_offset + 8) == Some(&[0; 4])
+            && code_offset
+                .checked_add(4)
+                .zip(code_offset.checked_add(8))
+                .and_then(|(start, end)| lane.native_payload.get(start..end))
+                == Some(&[0; 4])
     }) {
         return View::u32_le_at(&lane.native_payload, code_offset);
     }
@@ -98,10 +106,10 @@ fn feature_operation_code(
         if padding != 0 && form_padding.is_some_and(|expected| expected != padding) {
             return None;
         }
-        let code_offset = name_offset.checked_sub(6 + padding)?;
+        let code_offset = name_offset.checked_sub(6_usize.checked_add(padding)?)?;
         if !lane
             .native_payload
-            .get(code_offset + 4..name_offset - 2)?
+            .get(code_offset.checked_add(4)?..name_offset.checked_sub(2)?)?
             .iter()
             .all(|byte| *byte == 0)
         {
@@ -201,8 +209,9 @@ fn complete_compact_operation_trailer(payload: &[u8], trailer: usize) -> bool {
 }
 
 fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
-    payload
-        .get(trailer..trailer + compact_tr::LEN)
+    trailer
+        .checked_add(compact_tr::LEN)
+        .and_then(|end| payload.get(trailer..end))
         .is_some_and(|frame| {
             View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
                 && View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
@@ -215,13 +224,24 @@ fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
 }
 
 fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize) -> bool {
-    let Some(name_token) = payload.get(name_offset..name_offset + 2) else {
+    let Some(name_token) = name_offset
+        .checked_add(2)
+        .and_then(|end| payload.get(name_offset..end))
+    else {
         return false;
     };
     let next_object_at = |start: usize| {
         View::u16_le_at(payload, start).is_some_and(is_class_token)
-            && payload.get(start + 2..start + 4) == Some(name_token)
-            && payload.get(start + 4..start + 7) == Some(&STRING_MARKER)
+            && start
+                .checked_add(2)
+                .zip(start.checked_add(4))
+                .and_then(|(s, e)| payload.get(s..e))
+                == Some(name_token)
+            && start
+                .checked_add(4)
+                .zip(start.checked_add(7))
+                .and_then(|(s, e)| payload.get(s..e))
+                == Some(&STRING_MARKER)
     };
     let wide = |frame: &[u8]| {
         frame[boundary_tr::ZERO_PREFIX..boundary_tr::MARKER] == [0; 6]
@@ -231,12 +251,14 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
         frame[narrow_boundary_tr::ZERO_PREFIX..narrow_boundary_tr::MARKER] == [0; 2]
             && View::u16_le_at(frame, narrow_boundary_tr::MARKER) == Some(1)
     };
-    payload
-        .get(trailer..trailer + boundary_tr::LEN)
-        .is_some_and(|frame| wide(frame) && next_object_at(trailer + boundary_tr::LEN))
-        || payload
-            .get(trailer..trailer + narrow_boundary_tr::LEN)
-            .is_some_and(|frame| narrow(frame) && next_object_at(trailer + narrow_boundary_tr::LEN))
+    trailer
+        .checked_add(boundary_tr::LEN)
+        .and_then(|end| payload.get(trailer..end).map(|frame| (end, frame)))
+        .is_some_and(|(end, frame)| wide(frame) && next_object_at(end))
+        || trailer
+            .checked_add(narrow_boundary_tr::LEN)
+            .and_then(|end| payload.get(trailer..end).map(|frame| (end, frame)))
+            .is_some_and(|(end, frame)| narrow(frame) && next_object_at(end))
 }
 
 pub(super) fn feature_inline_operation_fields(
@@ -253,11 +275,12 @@ fn inline_operation_fields(
 ) -> Option<(u16, u8)> {
     let name_offset = usize::try_from(name.offset).ok()?;
     let trailer = name.end()?;
-    let bytes = lane.native_payload.get(trailer..trailer + 19)?;
+    let bytes = lane.native_payload.get(trailer..trailer.checked_add(19)?)?;
     let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
-        || lane
-            .native_payload
-            .get(trailer + sparse_tr::SPARSE_ZERO_PREFIX..trailer + sparse_tr::LEN)
+        || trailer
+            .checked_add(sparse_tr::SPARSE_ZERO_PREFIX)
+            .zip(trailer.checked_add(sparse_tr::LEN))
+            .and_then(|(start, end)| lane.native_payload.get(start..end))
             .is_some_and(|suffix| {
                 (suffix[..sparse_tr::SPARSE_MARKER - sparse_tr::SPARSE_ZERO_PREFIX] == [0; 6]
                     && suffix[sparse_tr::SPARSE_MARKER - sparse_tr::SPARSE_ZERO_PREFIX
@@ -345,10 +368,10 @@ fn inline_join_has_class_scope(
         return false;
     };
     !complete_compact_operation_trailer(&lane.native_payload, trailer)
-        || View::u16_le_at(
-            &lane.native_payload,
-            trailer + compact_tr::CONTINUATION_WORD,
-        ) == Some(0)
+        || trailer
+            .checked_add(compact_tr::CONTINUATION_WORD)
+            .and_then(|at| View::u16_le_at(&lane.native_payload, at))
+            == Some(0)
 }
 
 pub(crate) fn ambiguous_thin_join_operation(
