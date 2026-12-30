@@ -288,12 +288,14 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
         .expect("edge");
     edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
     edge.ends = Some(EdgeEnds::new(v0, v1));
+    let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#shifted").expect("id");
     let coedge = Coedge {
         pcurves: vec![PcurveUse::new(pcurve_id.clone())],
         ..Coedge::new(
-            cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#shifted").expect("id"),
+            coedge_id.clone(),
             loop_id,
             edge_id,
+            coedge_id,
             Sense::Forward,
         )
     };

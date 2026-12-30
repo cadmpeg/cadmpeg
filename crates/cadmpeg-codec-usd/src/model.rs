@@ -1531,9 +1531,9 @@ impl Builder<'_, '_, '_, '_> {
                         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                         Err(error) => {
                             self.tallies.given_up.push(GivenUpRecord::new(
-                                identity.clone(),
+                                &asset,
                                 Cause::Unreadable,
-                                error.to_string(),
+                                format!("{member}: {error}"),
                             ));
                             None
                         }
