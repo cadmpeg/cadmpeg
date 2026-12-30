@@ -1,8 +1,7 @@
 //! Design parameter enrichment and scalar synchronisation.
 
-use super::scalars::{stating, value_only_value_offset, FeatureObjects};
+use super::scalars::{stating, value_only_header_end_at, value_only_value_offset, FeatureObjects};
 use super::stream_votes::{Reading, StreamVotes};
-use super::VALUE_ONLY_SCALAR_HEADER;
 use crate::classification::FeatureInputRelationFamily;
 use crate::records::{
     indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
@@ -450,10 +449,8 @@ pub(super) fn value_only_scalar_offset(
     name: &FeatureInputName,
     padded: bool,
 ) -> Option<usize> {
-    let header_offset = name.end()?;
-    let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
-    (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, header_end, padded))
+    let header_end = value_only_header_end_at(payload, name.end()?)?;
+    Some(value_only_value_offset(payload, header_end, padded))
 }
 
 fn native_scalar_matches_discrete_parameter(

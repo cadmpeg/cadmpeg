@@ -149,6 +149,9 @@ pub(crate) enum SldprtLossCode {
     /// gives it the family and the two sketch points of a kept relation
     /// forms no second relation instance (open item EV-05).
     SketchDimensionRepeated,
+    /// A spatial sketch whose configuration lanes state different points, vertex
+    /// lines, or framed curves leaves the disagreeing reading out.
+    SketchSpatialLaneDisagreement,
     FeatureNativeKindRetained,
     FeatureSplitOperandsUnread,
     FeatureSplitSurfacePrefixAssumed,
@@ -760,6 +763,7 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::SketchSpatialLaneDisagreement => "sketch.spatial-lane-disagreement",
             Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
             Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
             Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
@@ -1638,6 +1642,7 @@ impl SldprtLossCode {
             | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
+            | Self::SketchSpatialLaneDisagreement
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveProfileUnchecked
@@ -2035,6 +2040,7 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
+            | Self::SketchSpatialLaneDisagreement
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureSplitSurfacePrefixAssumed
             | Self::FeatureSplitSurfacePrefixConflict

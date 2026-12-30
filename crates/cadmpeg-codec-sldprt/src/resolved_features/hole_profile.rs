@@ -287,6 +287,22 @@ impl<'a> ProfileSizes<'a> {
                     ..HoleProfile::plain(*diameter)
                 })
             }
+            ([diameter, entry_diameter], [entry_depth, depth], [])
+                if self.flat_bottom
+                    && self.order == [Length, Diameter, Length, Diameter]
+                    && diameter.get() < entry_diameter.get()
+                    && entry_depth.get() < depth.get() =>
+            {
+                Some(HoleProfile {
+                    depth: Some(*depth),
+                    tip: Some(HoleTip::Flat),
+                    head: HoleHead::Counterbore {
+                        diameter: *entry_diameter,
+                        depth: *entry_depth,
+                    },
+                    ..HoleProfile::plain(*diameter)
+                })
+            }
             ([diameter, entry_diameter], [entry_depth, depth], [drill_point_angle])
                 if self.order.last() == Some(&Diameter)
                     && diameter.get() < entry_diameter.get()

@@ -364,7 +364,12 @@ fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
     };
     let join = lane_with_code("join", 6);
     let other = lane_with_code("other", 9);
-    let names = |lanes: &[FeatureInputLane]| {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
         lanes
             .iter()
             .map(|lane| {
@@ -373,8 +378,8 @@ fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
                     crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
                 )
             })
-            .collect::<Vec<_>>()
-    };
+            .collect()
+    }
     assert_eq!(
         super::revolution_operation_of(&record, &names(std::slice::from_ref(&join)), Some(8)),
         Some(Stated::Join)

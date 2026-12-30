@@ -34,9 +34,7 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
         && r.pu16(zero_tail).ok() == Some(header::ZERO_TAIL_VALUE)
 }
 
-pub(crate) fn is_id_rep_class(class: &str) -> bool {
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
-}
+use crate::word::is_id_rep_class;
 
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
     class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])

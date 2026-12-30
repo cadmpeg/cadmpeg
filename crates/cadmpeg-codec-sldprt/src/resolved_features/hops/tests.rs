@@ -241,3 +241,10 @@ fn idrep2_declarations_keep_their_tag_order() {
     assert_eq!(read.classes.get(&0x140), Some(&DERIVED2));
     assert_eq!(read.classes.get(&0x150), Some(&SIDE));
 }
+
+#[test]
+fn a_vector_of_more_than_64_hops_is_read() {
+    let entries = vec![Some((Declared(SIDE), [9, 100], &[4][..])); 65];
+    let expected = vec![vec![74, 9, 100, 0, 4]; 65];
+    assert_eq!(hops(&lane(&[&entries]), &[], &[]), [Some(expected)]);
+}

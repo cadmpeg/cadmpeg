@@ -20,8 +20,8 @@ use super::curves::{
 use super::endpoints::{
     auxiliary_profile_record, compact_legacy_code_one_line_endpoint_indices,
     compact_legacy_curve_endpoint_indices, compact_legacy_profile_full_circle,
-    compact_legacy_terminal_diameter_circle, compact_profile_full_circle, coordinate_circle_radius,
-    coordinate_ellipse_axes, coordinate_roster_arc_center, current_compact_roster_selected_axis,
+    compact_legacy_terminal_diameter_circle, coordinate_circle_radius, coordinate_ellipse_axes,
+    coordinate_roster_arc_center, current_compact_roster_selected_axis,
     current_indexed_arc_reverses_center_sweep, current_long_full_circle,
     extended_declared_inline_line_endpoints, extended_dimensioned_full_circle,
     extended_identity_inline_line_endpoints, extended_linked_inline_line_endpoints,
@@ -4085,20 +4085,18 @@ fn read_circle(
 
 type CircleReader = fn(&[u8], &SketchInputEntity, &[&SketchInputEntity]) -> Option<([f64; 2], f64)>;
 
-const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
+const LINE_OR_CIRCLE_READERS: [CircleReader; 6] = [
     indexed_full_circle,
     legacy_profile_radial_circle,
-    compact_profile_full_circle,
     compact_legacy_terminal_diameter_circle,
     compact_legacy_profile_full_circle,
     current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
 
-const ARC_READERS: [CircleReader; 5] = [
+const ARC_READERS: [CircleReader; 4] = [
     indexed_full_circle,
     extended_dimensioned_full_circle,
-    compact_profile_full_circle,
     current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];

@@ -2001,7 +2001,7 @@ pub(crate) fn generated_surface_identities(
     let prefixes = lane
         .classes
         .iter()
-        .filter(|class| class.name.ends_with("SurfIdRep_c"))
+        .filter(|class| crate::word::is_surf_id_rep_class(&class.name))
         .filter_map(|class| {
             let class_len = 6_usize.checked_add(class.name.len())?;
             let body = usize::try_from(class.offset).ok()?.checked_add(class_len)?;

@@ -10,7 +10,7 @@ use crate::layout::identity_reference_header as header;
 use crate::sole::sole;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
 
-const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
+use crate::resolved_features::hops;
 const FEATURE_RECORD_CLASS: &str = "moFR_c";
 const DOCUMENT_CLASS: &str = "moExtObject_c";
 const STRING_HANDLE_CLASS: &str = "moCStringHandle_c";
@@ -72,22 +72,6 @@ impl DocumentLayout {
 struct DocumentReading {
     end: usize,
     strings: Option<usize>,
-}
-
-fn own_words(class: &str) -> Option<usize> {
-    Some(match class {
-        "moSimpleSurfIdRep_c"
-        | "moFromSktEntSurfIdRep_c"
-        | "moFilletSurfIdRep_c"
-        | "moThinOffsetSurfIdRep_c" => 1,
-        "moEndFaceSurfIdRep_c"
-        | "moThinClosingSurfIdRep_c"
-        | "moUnBendSurfIdRep_c"
-        | "moBendEndSurfIdRep_c"
-        | "moWzdHoleSurfIdRep_c" => 2,
-        "moFromSktEnt3IntSurfIdRep_c" | "moEndFace3IntSurfIdRep_c" => 3,
-        _ => return None,
-    })
 }
 
 pub(super) fn identity_references(archive: &[u8]) -> Vec<IdentityReference> {
@@ -248,7 +232,7 @@ impl<'a> Reader<'a> {
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {
         self.declarations
             .iter()
-            .filter(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX))
+            .filter(|declared| crate::word::is_id_rep_class(declared.name))
     }
 
     fn face_reference_tags(&self, headers: &[usize]) -> BTreeSet<u16> {
@@ -343,7 +327,7 @@ impl<'a> Reader<'a> {
             tag if Self::is_tag(tag) => (*self.hop_classes.get(&tag)?, entry.checked_add(2)?),
             _ => return None,
         };
-        let words = own_words(class)?;
+        let words = hops::own_words(class)?;
         if self.u16_at(body)? != 0 {
             return None;
         }
@@ -406,7 +390,7 @@ impl<'a> Reader<'a> {
         match self.u16_at(offset) {
             Some(0) => true,
             Some(u16::MAX) => declaration_at(self.archive, offset)
-                .is_some_and(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX)),
+                .is_some_and(|declared| crate::word::is_id_rep_class(declared.name)),
             Some(value) if value & CLASS_TAG_BIT == 0 => true,
             Some(_) => self.hop_tag_at(offset).is_some(),
             None => false,

@@ -169,14 +169,7 @@ pub(crate) fn hole_profiles<'a>(
         let Some(source) = feature.source_value() else {
             continue;
         };
-        let Some(upper) = history
-            .features
-            .iter()
-            .filter(|candidate| classify(candidate) == Some(FeatureClass::Hole))
-            .filter_map(crate::records::Feature::source_value)
-            .filter(|candidate| *candidate > source)
-            .min()
-        else {
+        let Some(upper) = next_hole(history, source) else {
             continue;
         };
         let mut first = None;
@@ -201,17 +194,31 @@ pub(crate) fn hole_profiles<'a>(
             interval.push((feature_index, profile));
         }
     }
-    let claimed_once =
-        cadmpeg_core::decode::unique_keys(interval.iter().map(|(_, profile)| profile.id.as_str()));
-    profiles.extend(
-        interval
-            .iter()
-            .filter(|(_, profile)| claimed_once.contains(profile.id.as_str())),
-    );
+    profiles.extend(claimed_once(interval));
     profiles
 }
 
 fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String> {
+    fn next_hole(history: &crate::records::FeatureHistory, source: u32) -> Option<u32> {
+        history
+            .features
+            .iter()
+            .filter(|other| classify(other) == Some(FeatureClass::Hole))
+            .filter_map(crate::records::Feature::source_value)
+            .filter(|other| *other > source)
+            .min()
+    }
+
+    fn claimed_once<'a, H>(
+        pairs: Vec<(H, &'a crate::records::Feature)>,
+    ) -> Vec<(H, &'a crate::records::Feature)> {
+        let once =
+            cadmpeg_core::decode::unique_keys(pairs.iter().map(|(_, profile)| profile.id.as_str()));
+        pairs
+            .into_iter()
+            .filter(|(_, profile)| once.contains(profile.id.as_str()))
+            .collect()
+    }
     features
         .iter()
         .filter_map(|feature| feature.properties.get("DissectableChildren"))
@@ -243,15 +250,7 @@ fn hole_profile_from_position_source<'a>(
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
         let hole_source = feature.source_value();
-        let next_hole = hole_source.and_then(|source| {
-            history
-                .features
-                .iter()
-                .filter(|other| classify(other) == Some(FeatureClass::Hole))
-                .filter_map(crate::records::Feature::source_value)
-                .filter(|other| *other > source)
-                .min()
-        });
+        let next_hole = hole_source.and_then(|source| next_hole(history, source));
         let mut profile: Option<(&crate::records::Feature, u8)> = None;
         for lane in lanes {
             if hole_position_sketch_source(feature, lane) != Some(source) {
@@ -426,13 +425,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
         .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
         .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
-    let claimed_once = cadmpeg_core::decode::unique_keys(
-        candidates.iter().map(|(_, profile)| profile.id.as_str()),
-    );
-    candidates
-        .into_iter()
-        .filter(|(_, profile)| claimed_once.contains(profile.id.as_str()))
-        .collect()
+    claimed_once(candidates)
 }
 
 fn hole_profile_from_child_order<'a>(

@@ -2472,7 +2472,7 @@ impl<'b> Reader<'b> {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
-                        && super::rules::refs::is_id_rep_class(class)
+                        && crate::word::is_id_rep_class(class)
                         && at
                             .checked_add(TWO_TAGS)
                             .and_then(|pos| self.tagged_class_at(pos))

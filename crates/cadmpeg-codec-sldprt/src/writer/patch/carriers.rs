@@ -63,7 +63,14 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
         .map(|node| (&node.id, node.native_ref.as_str()))
         .collect::<HashMap<_, _>>();
     let of_lane = |lane: &FeatureInputLane| {
+        let padded =
+            crate::resolved_features::scalars::padded_header(&lane.native_payload, &lane.names);
         let names = crate::resolved_features::scalars::name_values(lane);
+        let names_by_id = lane
+            .names
+            .iter()
+            .map(|name| (name.id.as_str(), name))
+            .collect::<HashMap<_, _>>();
         let objects = FeatureObjects::new(&native.feature_histories, lane);
         let mut named = HashMap::<_, Vec<_>>::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
@@ -73,7 +80,17 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
                     .last()?;
                 Some(feature.id.as_str())
             });
-            if let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) {
+            let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) else {
+                continue;
+            };
+            let value_only = names_by_id.get(scalar.name.as_str()).is_some_and(|entry| {
+                crate::resolved_features::parameters::value_only_scalar_offset(
+                    &lane.native_payload,
+                    entry,
+                    padded,
+                ) == usize::try_from(scalar.offset).ok()
+            });
+            if !value_only {
                 named.entry((feature, name)).or_default().push(at);
             }
         }

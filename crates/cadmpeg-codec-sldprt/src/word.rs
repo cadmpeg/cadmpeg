@@ -86,6 +86,14 @@ pub(crate) fn tagword(w: u16) -> bool {
     w == LONG_TAG_WORD || w & CLASS_TAG_BIT != 0
 }
 
+pub(crate) fn is_id_rep_class(class: &str) -> bool {
+    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+}
+
+pub(crate) fn is_surf_id_rep_class(class: &str) -> bool {
+    class.ends_with("SurfIdRep_c") || class.ends_with("SurfIdRep2_c")
+}
+
 /// A word at or above this value, without bit 15, is data inside a body.
 const DATA_WORD_FLOOR: u16 = 0x1000;
 

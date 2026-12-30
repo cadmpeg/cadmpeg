@@ -234,14 +234,30 @@ fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
             .iter()
             .enumerate()
             .map(|(number, end)| lane(number, *end));
-        let (sketches, entities) =
-            spatial_sketches(&mut nodes, &[history], &lanes.collect::<Vec<_>>(), None);
+        let mut losses = Vec::new();
+        let (sketches, entities) = spatial_sketches(
+            &mut nodes,
+            &[history],
+            &lanes.collect::<Vec<_>>(),
+            None,
+            &mut losses,
+        );
         let configurations = sketches.into_iter().map(|sketch| sketch.configuration);
-        (configurations.collect::<Vec<_>>(), entities.len())
+        (configurations.collect::<Vec<_>>(), entities.len(), losses)
     };
-    assert_eq!(read(&[1.0]), (vec![Some("0".to_owned())], 1));
-    assert_eq!(read(&[1.0, 1.0]), (vec![None], 1));
-    assert_eq!(read(&[1.0, 1.5]), (vec![], 0));
+    let (single, single_len, single_losses) = read(&[1.0]);
+    assert_eq!((single, single_len), (vec![Some("0".to_owned())], 1));
+    assert!(single_losses.is_empty());
+    let (agree, agree_len, agree_losses) = read(&[1.0, 1.0]);
+    assert_eq!((agree, agree_len), (vec![None], 1));
+    assert!(agree_losses.is_empty());
+    let (disagree, disagree_len, disagree_losses) = read(&[1.0, 1.5]);
+    assert_eq!((disagree, disagree_len), (vec![], 0));
+    assert_eq!(disagree_losses.len(), 1);
+    assert_eq!(
+        disagree_losses[0].code,
+        crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()
+    );
 }
 
 #[test]

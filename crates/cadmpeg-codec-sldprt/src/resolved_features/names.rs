@@ -133,25 +133,42 @@ fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId
     })
 }
 
+fn records_match_expected<A, E>(
+    parent: &str,
+    family: &str,
+    actual: &[A],
+    mut expected: impl Iterator<Item = E>,
+    meta: impl Fn(&A) -> (&str, &str, u32, u64),
+    matches_extra: impl Fn(&A, E) -> (usize, bool),
+) -> bool {
+    let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
+    let matches = actual.iter().enumerate().all(|(ordinal, record)| {
+        expected.next().is_some_and(|item| {
+            let (id, record_parent, record_ordinal, record_offset) = meta(record);
+            let (offset, extra_ok) = matches_extra(record, item);
+            native_id_matches(id, family, lane_key, offset)
+                && record_parent == parent
+                && u32::try_from(ordinal) == Ok(record_ordinal)
+                && u64::try_from(offset) == Ok(record_offset)
+                && extra_ok
+        })
+    });
+    matches && expected.next().is_none()
+}
+
 pub(crate) fn class_declarations_match(
     payload: &[u8],
     parent: &str,
     classes: &[FeatureInputClass],
 ) -> bool {
-    let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    let mut expected = schema_one_declarations(payload);
-    let matches = classes.iter().enumerate().all(|(ordinal, actual)| {
-        expected
-            .next()
-            .is_some_and(|Declaration { offset, name, .. }| {
-                native_id_matches(&actual.id, "sldprt:feature-input:class#", lane_key, offset)
-                    && actual.parent == parent
-                    && u32::try_from(ordinal) == Ok(actual.ordinal)
-                    && u64::try_from(offset) == Ok(actual.offset)
-                    && actual.name == name
-            })
-    });
-    matches && expected.next().is_none()
+    records_match_expected(
+        parent,
+        "sldprt:feature-input:class#",
+        classes,
+        schema_one_declarations(payload),
+        |actual| (&actual.id, &actual.parent, actual.ordinal, actual.offset),
+        |actual, Declaration { offset, name, .. }| (offset, actual.name == name),
+    )
 }
 
 pub(crate) fn object_names_structure_match(
@@ -159,21 +176,14 @@ pub(crate) fn object_names_structure_match(
     parent: &str,
     names: &[FeatureInputName],
 ) -> bool {
-    let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    let mut expected = payload_names(payload).enumerate();
-    let matches = names.iter().enumerate().all(|(ordinal, actual)| {
-        expected
-            .next()
-            .is_some_and(|(index, (offset, object_id, _))| {
-                index == ordinal
-                    && native_id_matches(&actual.id, "sldprt:feature-input:name#", lane_key, offset)
-                    && actual.parent == parent
-                    && u32::try_from(ordinal) == Ok(actual.ordinal)
-                    && u64::try_from(offset) == Ok(actual.offset)
-                    && actual.object_id == object_id
-            })
-    });
-    matches && expected.next().is_none()
+    records_match_expected(
+        parent,
+        "sldprt:feature-input:name#",
+        names,
+        payload_names(payload),
+        |actual| (&actual.id, &actual.parent, actual.ordinal, actual.offset),
+        |actual, (offset, object_id, _)| (offset, actual.object_id == object_id),
+    )
 }
 
 pub(crate) fn first_object_name_value_mismatch<'a>(

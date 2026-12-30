@@ -1490,7 +1490,10 @@ impl<'a> RelationOperandIndex<'a> {
         }
         for entities in feature_entities.values_mut() {
             entities.sort_unstable_by(|left, right| {
-                (left.offset(), left.ordinal()).cmp(&(right.offset(), right.ordinal()))
+                left.offset()
+                    .cmp(&right.offset())
+                    .then_with(|| left.ordinal().cmp(&right.ordinal()))
+                    .then_with(|| left.id().cmp(right.id()))
             });
         }
         Self {
@@ -1901,19 +1904,16 @@ fn shifted_value_only_scalar_layout(payload: &[u8], trailer_offset: usize) -> bo
 pub(super) fn compact_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     !shifted_value_only_scalar_layout(payload, trailer_offset)
         && slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
-        && slice_at(payload, trailer_offset, 7, 21)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 7, 21) == Some(&[0; 14])
         && slice_at(payload, trailer_offset, 21, 27) == Some(&[1, 0, 0, 0, 2, 0])
-        && slice_at(payload, trailer_offset, 28, 35)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 28, 35) == Some(&[0; 7])
         && slice_at(payload, trailer_offset, 39, 43) == Some(&[0xff; 4])
         && slice_at(payload, trailer_offset, 47, 51) == Some(&[0xff; 4])
 }
 
 pub(super) fn legacy_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
-        && slice_at(payload, trailer_offset, 7, 24)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 7, 24) == Some(&[0; 17])
         && slice_at(payload, trailer_offset, 24, 30) == Some(&[0x0f, 0, 0, 0, 2, 0])
 }
 

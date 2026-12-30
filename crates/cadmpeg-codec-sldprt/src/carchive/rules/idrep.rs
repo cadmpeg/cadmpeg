@@ -327,26 +327,42 @@ pub(crate) const KEEPER_GROUPS_LEAD: usize = 4;
 const KEEPER_GROUP_ITEMS: u32 = 64;
 
 /// Where an identifier keeper's groups written in place at `at` end: two groups of a u32 count
-/// and that many lists (a u16 count and that many u16 identifiers), u16 `0`, a u32 count and that
-/// many u32 identifiers.
-pub(crate) fn keeper_groups_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let mut q = at;
-    for _ in 0..2 {
+/// Walks the two groups of counted u16 identifier lists at `at`, returning the offset after them.
+pub(crate) fn walk_keeper_groups(
+    r: &Reader<'_>,
+    mut q: usize,
+    counts: std::ops::RangeInclusive<u32>,
+    items: std::ops::RangeInclusive<u32>,
+    mut list: impl FnMut(usize, std::ops::Range<usize>),
+) -> Option<usize> {
+    for group in 0..2 {
         let g = r.pu32(q).ok()?;
-        if !(1..=KEEPER_GROUP_ITEMS).contains(&g) {
+        if !counts.contains(&g) {
             return None;
         }
         q = q.checked_add(4)?;
         for _ in 0..g {
             let n = r.pu16(q).ok()?;
-            if !(1..=KEEPER_GROUP_ITEMS).contains(&u32::from(n)) {
+            if !items.contains(&u32::from(n)) {
                 return None;
             }
-            q = q
-                .checked_add(2)?
-                .checked_add(2_usize.checked_mul(usize::from(n))?)?;
+            let start = q.checked_add(2)?;
+            let end = start.checked_add(2_usize.checked_mul(usize::from(n))?)?;
+            if end > r.len() {
+                return None;
+            }
+            list(group, start..end);
+            q = end;
         }
     }
+    Some(q)
+}
+
+/// and that many lists (a u16 count and that many u16 identifiers), u16 `0`, a u32 count and that
+/// many u32 identifiers.
+pub(crate) fn keeper_groups_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let range = 1..=KEEPER_GROUP_ITEMS;
+    let q = walk_keeper_groups(r, at, range.clone(), range, |_, _| {})?;
     if !r.zeros(q, 2) {
         return None;
     }

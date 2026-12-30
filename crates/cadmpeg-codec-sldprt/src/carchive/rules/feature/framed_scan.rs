@@ -205,7 +205,7 @@ pub(super) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
             super::super::rule(c).is_some()
                 && (!c.ends_with("Handle") || handle_body_at(r, body))
                 && (!sketch_dimension_class(c) || r.zeros(body, 4))
-                && (!super::super::refs::is_id_rep_class(c) || id_rep_body_at(r, body))
+                && (!crate::word::is_id_rep_class(c) || id_rep_body_at(r, body))
                 && (!COMPONENT_BODIES.contains(&&**c) || objat(r, body))
                 && !c.ends_with("Units_c")
                 && (!c.ends_with("Folder_c") || objat(r, body))
@@ -276,7 +276,7 @@ fn hop_count_at(r: &Reader<'_>, at: usize) -> bool {
     };
     r.pu16(at).is_ok_and(|n| n != 0 && !tagword(n))
         && r.tagged_class_at(at2)
-            .is_some_and(|c| super::super::refs::is_id_rep_class(c))
+            .is_some_and(crate::word::is_id_rep_class)
         && id_rep_body_at(r, r.tag_end(at2))
 }
 

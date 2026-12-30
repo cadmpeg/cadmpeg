@@ -1028,11 +1028,12 @@ fn relation_holds(
     definition: &SketchConstraintDefinitionInput,
     sketch_entities: &[SketchEntity],
 ) -> bool {
-    let (_, relation) = definition.stated();
-    let entity = |id: &SketchEntityId| find_profile_entity(sketch_entities, id);
-    let reach = measure::reach(&relation, entity);
-    measure::residual(&relation, None, entity, &MarkerRounding { reach })
-        .is_some_and(Residual::holds)
+    measure::definition_residual(
+        definition,
+        |id| find_profile_entity(sketch_entities, id),
+        |reach| MarkerRounding { reach },
+    )
+    .is_some_and(Residual::holds)
 }
 
 pub(super) fn unique_axis_aligned_linked_loci(
@@ -1338,10 +1339,11 @@ pub(super) fn marker_relation_contradicts_geometry(
     definition: &SketchConstraintDefinitionInput,
     sketch_entities: &[SketchEntity],
 ) -> bool {
-    let (_, relation) = definition.stated();
-    let entity = |id: &SketchEntityId| find_profile_entity(sketch_entities, id);
-    let reach = measure::reach(&relation, entity);
-    measure::contradicts(&relation, None, entity, &MarkerRounding { reach })
+    measure::definition_contradicts(
+        definition,
+        |id| find_profile_entity(sketch_entities, id),
+        |reach| MarkerRounding { reach },
+    )
 }
 
 fn relation_owner_curve_entities(
@@ -1636,7 +1638,7 @@ pub(super) fn distinct_endpoints(
         .then_some(endpoints)
 }
 
-fn resolve_object_index_endpoints<'a>(
+pub(super) fn resolve_object_index_endpoints<'a>(
     curve: &SketchInputEntity,
     markers: &[&'a SketchInputEntity],
     endpoint_ids: [u32; 2],
@@ -1757,21 +1759,13 @@ pub(super) fn legacy_marker104_arc_endpoints<'a>(
         {
             return None;
         }
-        let endpoint_id = |relative: usize| {
-            let id = View::u16_le_at(payload, offset.checked_add(relative)?)?;
-            (!matches!(id, 0 | u16::MAX)).then_some(u32::from(id))
-        };
-        let endpoint_ids = [endpoint_id(56)?, endpoint_id(58)?];
-        if endpoint_ids[0] == endpoint_ids[1] {
-            return None;
-        }
+        let endpoint_ids =
+            super::endpoints::distinct_u16_endpoints(payload, offset, [56, 58], |id| {
+                !matches!(id, 0 | u16::MAX)
+            })?;
         Some(endpoint_ids)
     })();
-    let endpoint_ids = endpoint_ids?;
-    let resolve =
-        |id| sole_point_marker(markers, curve, |marker| marker.object_index() == Some(id));
-    let endpoints = [resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?];
-    (endpoints[0].coordinates_m != endpoints[1].coordinates_m).then_some(endpoints)
+    resolve_object_index_endpoints(curve, markers, endpoint_ids?, false)
 }
 
 fn one_based_point_roster_line_endpoint_markers<'a>(

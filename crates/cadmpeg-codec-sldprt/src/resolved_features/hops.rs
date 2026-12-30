@@ -8,18 +8,13 @@ use crate::word::CLASS_TAG_BIT;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, View};
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
 use super::selections::component_vector_markers;
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
-
-const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
-
-// resource-cap: MAX_VECTOR_HOPS = 1
-const MAX_VECTOR_HOPS: u32 = 64;
 
 // resource-cap: MAX_HOP_GAP = N
 const MAX_HOP_GAP: usize = 20;
@@ -397,12 +392,19 @@ impl<'a> Vectors<'a> {
         })
     }
 
-    fn count(&self, marker: usize) -> Option<u32> {
+    fn count(&self, marker: usize) -> Option<usize> {
         let start = marker.checked_sub(header::MARKER)?;
         (self.u16_at(start.checked_add(header::ZERO_TAIL)?)? == header::ZERO_TAIL_VALUE)
             .then_some(())?;
-        self.u32_at(start.checked_add(header::HOP_COUNT)?)
-            .filter(|count| (1..=MAX_VECTOR_HOPS).contains(count))
+        let count = self
+            .u32_at(start.checked_add(header::HOP_COUNT)?)
+            .filter(|count| *count != 0)?;
+        let cells = start.checked_add(header::LEN)?;
+        bounded_len(
+            u64::from(count),
+            body::LEN,
+            self.lane.native_payload.len().checked_sub(cells)?,
+        )
     }
 
     fn hops(&self) -> BTreeMap<usize, Hop<'a>> {
@@ -459,7 +461,7 @@ impl<'a> Vectors<'a> {
                     .iter()
                     .map(|(&at, &(name, _))| (Some(at), name)),
             )
-            .filter(|(_, name)| name.ends_with(IDENTITY_CLASS_SUFFIX))
+            .filter(|(_, name)| crate::word::is_id_rep_class(name))
             .filter(|(_, name)| seen.insert(*name))
             .collect::<Vec<_>>();
         let (mut joined, contested) = self.joined(&hops, faces);

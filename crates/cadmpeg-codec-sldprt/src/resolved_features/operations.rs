@@ -148,13 +148,19 @@ pub(crate) fn revolution_operation_of(
     if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
-    unanimous(lane_names.iter().filter_map(|(lane, names)| {
-        let name = names.of(record)?;
-        revolution_operation(
-            class,
-            feature_operation_code(lane, name, class, form_padding)?,
-        )
-    }))
+    unanimous(
+        lane_names
+            .iter()
+            .filter(|(_, names)| names.has_candidate(record))
+            .map(|(lane, names)| {
+                let name = names.of(record)?;
+                revolution_operation(
+                    class,
+                    feature_operation_code(lane, name, class, form_padding)?,
+                )
+            }),
+    )
+    .flatten()
 }
 
 pub(crate) fn sweep_joins(
@@ -194,29 +200,21 @@ fn complete_long_zero_operation_trailer(payload: &[u8], trailer: usize) -> bool 
         })
 }
 
-fn complete_compact_operation_trailer(payload: &[u8], trailer: usize) -> bool {
+fn compact_operation_trailer(payload: &[u8], trailer: usize, zero_continuation: bool) -> bool {
     trailer
         .checked_add(compact_tr::LEN)
         .and_then(|end| payload.get(trailer..end))
         .is_some_and(|frame| {
-            View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
-                && View::u16_le_at(frame, compact_tr::REFERENCE)
+            let continuation_and_ref = if zero_continuation {
+                View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
+                    && View::u16_le_at(frame, compact_tr::REFERENCE)
+                        .is_some_and(|reference| reference != 0)
+            } else {
+                View::u16_le_at(frame, compact_tr::REFERENCE)
                     .is_some_and(|reference| (1..0x7fff).contains(&reference))
-                && frame[compact_tr::ZERO_AFTER_REFERENCE..compact_tr::FINAL_TOKEN] == [0; 12]
-                && View::u16_le_at(frame, compact_tr::FINAL_TOKEN).is_some_and(|token| token != 0)
-                && frame[compact_tr::ZERO_TAIL..compact_tr::LEN] == [0; 4]
-        })
-}
-
-fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
-    trailer
-        .checked_add(compact_tr::LEN)
-        .and_then(|end| payload.get(trailer..end))
-        .is_some_and(|frame| {
-            View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
+            };
+            continuation_and_ref
                 && View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
-                && View::u16_le_at(frame, compact_tr::REFERENCE)
-                    .is_some_and(|reference| reference != 0)
                 && frame[compact_tr::ZERO_AFTER_REFERENCE..compact_tr::FINAL_TOKEN] == [0; 12]
                 && View::u16_le_at(frame, compact_tr::FINAL_TOKEN).is_some_and(|token| token != 0)
                 && frame[compact_tr::ZERO_TAIL..compact_tr::LEN] == [0; 4]
@@ -319,8 +317,8 @@ fn inline_operation_fields(
                         && suffix[22..24] != [0, 0])
             });
     let terminated = terminated
-        || (include_compact && complete_compact_operation_trailer(&lane.native_payload, trailer))
-        || zero_continuation_compact_trailer(&lane.native_payload, trailer)
+        || (include_compact && compact_operation_trailer(&lane.native_payload, trailer, false))
+        || compact_operation_trailer(&lane.native_payload, trailer, true)
         || complete_long_zero_operation_trailer(&lane.native_payload, trailer)
         || boundary_operation_trailer(&lane.native_payload, name_offset, trailer);
     if bytes[sparse_tr::ZERO_HEADER..sparse_tr::FAMILY] != [0; 4]
@@ -367,7 +365,7 @@ fn inline_join_has_class_scope(
     let Some(trailer) = name.end() else {
         return false;
     };
-    !complete_compact_operation_trailer(&lane.native_payload, trailer)
+    !compact_operation_trailer(&lane.native_payload, trailer, false)
         || trailer
             .checked_add(compact_tr::CONTINUATION_WORD)
             .and_then(|at| View::u16_le_at(&lane.native_payload, at))

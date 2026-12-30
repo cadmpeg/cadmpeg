@@ -29,7 +29,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::stored::NATIVE_TO_IR;
 use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -637,48 +636,29 @@ fn tag_kinds_with_declarations<'a>(
         .into_iter()
         .map(|(_, _, name)| name)
         .collect::<Vec<_>>();
-    let mut anchors = kinds
-        .iter()
-        .filter_map(|(tag, kind)| match tag {
-            HandleTag::Class(tag) => order
-                .iter()
-                .position(|name| class_kind(name) == Some(*kind))
-                .map(|position| (*tag, position)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    anchors.sort_unstable();
-    if anchors.windows(2).any(|pair| pair[0].1 >= pair[1].1) {
-        return kinds;
-    }
-    let mut bounds = vec![(None, None)];
-    bounds.extend(
-        anchors
-            .iter()
-            .map(|&(tag, position)| (Some(tag), Some(position))),
-    );
-    bounds.push((None, None));
-    for gap in bounds.windows(2) {
-        let (low_tag, low_position) = gap[0];
-        let (high_tag, high_position) = gap[1];
-        let tags = unknown
-            .iter()
-            .copied()
-            .filter(|&tag| {
-                low_tag.is_none_or(|low| tag > low) && high_tag.is_none_or(|high| tag < high)
-            })
-            .collect::<Vec<_>>();
-        let Some(first) = low_position.map_or(Some(0), |position| position.checked_add(1)) else {
-            continue;
+    let mut tokens = unknown;
+    tokens.extend(kinds.iter().filter_map(|(tag, kind)| {
+        let HandleTag::Class(tag) = tag else {
+            return None;
         };
-        let last = high_position.unwrap_or(order.len());
-        let classes = order.get(first..last).unwrap_or_default();
-        if !tags.is_empty() && tags.len() == classes.len() {
-            for (tag, class) in tags.into_iter().zip(classes) {
-                if let Some(kind) = class_kind(class) {
-                    kinds.insert(HandleTag::Class(tag), kind);
-                }
-            }
+        order
+            .iter()
+            .any(|name| class_kind(name) == Some(*kind))
+            .then_some(*tag)
+    }));
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    let assigned = super::parameter_classes::only_assignments(tokens.len(), order.len(), |t, d| {
+        match kinds.get(&HandleTag::Class(tokens[t])) {
+            Some(kind) => class_kind(&order[d]) == Some(*kind),
+            None => true,
+        }
+    });
+    for (tag, declaration) in tokens.into_iter().zip(assigned) {
+        if let Some(kind) = declaration
+            .and_then(|d| order.get(d))
+            .and_then(|c| class_kind(c))
+        {
+            kinds.entry(HandleTag::Class(tag)).or_insert(kind);
         }
     }
     kinds
@@ -871,15 +851,14 @@ fn point_locus_on_curves(
     records: &RecordEntities<'_>,
 ) -> Option<SketchLocus> {
     let record = sketch.record(ArrayKind::Point, slot)?;
-    let [u, v] = point_coordinates(payload, record)?;
-    let target = [u * NATIVE_TO_IR, v * NATIVE_TO_IR];
-    let tolerance = RELATIVE_TOLERANCE * target[0].abs().max(target[1].abs()).max(1.0);
+    let target = super::grid::native_millimetres(point_coordinates(payload, record)?)?;
+    let tolerance = RELATIVE_TOLERANCE * target.u.abs().max(target.v.abs()).max(1.0);
     for &curve in curves.by_slot.get(&slot)? {
         let Some(entity) = records.entity(curve) else {
             continue;
         };
         for (at, role) in sketch_entity_locus_points(entity).into_iter().flatten() {
-            if (at.u - target[0]).abs() <= tolerance && (at.v - target[1]).abs() <= tolerance {
+            if (at.u - target.u).abs() <= tolerance && (at.v - target.v).abs() <= tolerance {
                 return Some(SketchLocus::from((entity.id(), role)));
             }
         }
@@ -1184,13 +1163,12 @@ fn holds(
     definition: &SketchConstraintDefinitionInput,
     entities: &HashMap<&SketchEntityId, &SketchEntity>,
 ) -> bool {
-    let (_, relation) = definition.stated();
     let entity = |id: &SketchEntityId| entities.get(id).copied();
-    let reach = measure::reach(&relation, entity);
     if let Some(mirrored) = splines_mirror(definition, entity) {
         return mirrored;
     }
-    measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
+    measure::definition_residual(definition, entity, |reach| SolvedRow { reach })
+        .is_some_and(Residual::holds)
 }
 
 /// Whether the line of a symmetry of two splines maps each control point of one onto that of the
