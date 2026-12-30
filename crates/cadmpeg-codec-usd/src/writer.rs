@@ -3378,8 +3378,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joint_properties > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joint properties, such as the ratio of a rack and pinion stated only by \
-                 its radii, have no attribute and were not written",
+                "{} joint properties, such as the ratio of a coupling that a parameter holds, \
+                 have no attribute and were not written",
                 unwritten.joint_properties
             )));
         }

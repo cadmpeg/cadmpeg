@@ -27,10 +27,12 @@ A component moves with the component that holds it where the source says so. A c
 | Rigid joint | One grounded part of each group that joints connect | From the world to the part, at the place of the part. That part is the base of the group. |
 | Rigid joint | Each other grounded part of the group | From the base to the part, at its place. |
 | Rigid joint | Each member of a rigid group after the first, and each pair of components of a rigid joint without frames | From the first member to the member, at its place. |
-| Articulation | Each group of parts that joints connect, where the document states no articulation | The base of the group as `root`. The joint that holds the base to the world as `joint`. |
+| Articulation | Each group of parts that joints connect, where the document states no articulation | The base of the group as `root`. The rigid joint that holds the base to the world as `joint`: PhysX fixes the base where another joint is the root. |
 | Physics scene | A document without one | Gravity of the simulator's default: standard gravity against the up axis. |
 
 A rigid group that holds its own definition grounds its other members.
+
+A coupling, such as a gear or a screw, connects the parts of the two joints that it couples. Grounded parts on its two sides thus have one base, and one articulation holds both joints.
 
 A grounded component of a subassembly is fixed to the world where each component above it is also fixed. A component above it is fixed where it is grounded, or where no joint names it, it is not stated to be free, and nothing beside it is grounded. Otherwise, the grounded component is held to the component above it that moves, or, where that component is no part, to the other grounded components in it.
 
@@ -46,6 +48,16 @@ An assembly without a grounded component falls. Ground a component in the CAD sy
 - Among equal joints, the joint nearer to the base is in the tree.
 - A joint that the source keeps out of an articulation closes a loop.
 - A joint whose first frame carries a motion of its own, or a limit or a drive off its free axis, holds its second component only. Where its first component is the one that it must hold, the joint closes no loop but stays outside the articulation. PhysX enforces it there. The MuJoCo solver of Newton does not, and that component falls.
+
+## Couplings
+
+`cadmpeg_ir::queries::followers` states the couplings of a document as coordinates that follow others: `follower = rate · leader + offset`, in radians and millimetres.
+
+- A leader follows nothing. Joints that couplings connect in a row all follow one joint: the one with a drive, or else the first.
+- A coupling keeps the coordinates that its joints have where the document places their components. A linear relation states its own offset.
+- These couplings give no follower: a cam, a coupling without a ratio or with a ratio that a parameter holds, a coupling that names no joints, and one that closes a loop of couplings.
+
+[USD §16.4](formats/usd.md) states what PhysX and Newton read.
 
 ## Mass
 
@@ -74,4 +86,10 @@ A target that holds no rigid bodies refuses `--simulation`. USD and CADIR hold t
 
 ## Check in a simulator
 
-[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX or in Newton with the MuJoCo solver, and verifies the motion that their joints leave.
+[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX or in Newton with the MuJoCo solver, and verifies the motion that their joints leave. It also turns the leader of each kind of coupling and verifies the joint that follows.
+
+The script shows the setup that a simulation needs:
+
+- Newton takes `schema_resolvers=[SchemaResolverNewton(), SchemaResolverPhysx()]` and `SolverMuJoCo.register_custom_attributes(builder)`.
+- Newton leaves a part outside its articulations where all joints of the part lead to the world. It then computes the joint and not the place of the part, and it counts the start of the joint twice. The function `hold_lone_joints` of the script corrects both. PhysX needs no correction.
+- PhysX takes the USD schemas of the package `newton-usd-schemas`.

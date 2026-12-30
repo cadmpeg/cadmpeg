@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use crate::test_support::{decode, encode, solver_value};
 
 mod articulations;
+mod couplings;
 mod joint_frames;
 
 const FLOAT_TOLERANCE: f64 = 1e-6;
