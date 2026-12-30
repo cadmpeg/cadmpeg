@@ -6,7 +6,8 @@
 use crate::families::chart_curve::{ChartLine, LineRecord};
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{
-    records_are_contiguous, ConsolidatedFamily, ConsolidatedRecord, WidthCodedToken,
+    records_are_contiguous, ConsolidatedFamily, ConsolidatedFrameWidth, ConsolidatedRecord,
+    WidthCodedToken,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,50 +41,70 @@ pub(crate) struct A5ChartBoundary {
     pub(crate) sides: [ChartSide; 4],
 }
 
+/// The charts, and the number of carriers with four chart sides that do not
+/// read as a bounded rectangle.
 pub(crate) fn a5_chart_boundaries(
     data: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<A5ChartBoundary> {
-    records
-        .windows(5)
-        .filter_map(|window| {
-            let [carrier, a, b, c, d] = window else {
-                return None;
-            };
-            if carrier.family() != ConsolidatedFamily::A
-                || carrier.class() != 0x34
-                || !records_are_contiguous(window)
-            {
-                return None;
-            }
-            let sides = [a, b, c, d];
-            let mut parsed = Vec::new();
-            let mut operand = 0u32;
-            for record in sides {
-                if record.family() != ConsolidatedFamily::B || record.class() != 0x18 {
-                    return None;
-                }
-                let increment = WidthCodedToken::new(record.width(), record.header_token())
-                    .ok()?
-                    .compact_operand()?
-                    .value();
-                if increment == 0 {
-                    return None;
-                }
-                operand = operand.checked_add(increment)?;
-                parsed.push(chart_side(data, record, operand)?);
-            }
-            let sides: [ChartSide; 4] = parsed.try_into().ok()?;
-            let bounds = chart_bounds(&sides)?;
-            Some(A5ChartBoundary {
-                carrier_pos: carrier.byte_offset(),
-                source_index: carrier.source_index(),
-                source_offset: carrier.source_range().start,
-                bounds,
-                sides,
-            })
-        })
-        .collect()
+) -> (Vec<A5ChartBoundary>, usize) {
+    let mut charts = Vec::new();
+    let mut unread = 0_usize;
+    for window in records.windows(5) {
+        let [carrier, a, b, c, d] = window else {
+            continue;
+        };
+        let sides = [a, b, c, d];
+        if carrier.family() != ConsolidatedFamily::A
+            || carrier.class() != 0x34
+            || sides
+                .iter()
+                .any(|side| side.family() != ConsolidatedFamily::B || side.class() != 0x18)
+            || !records_are_contiguous(window)
+        {
+            continue;
+        }
+        match chart(data, carrier, sides) {
+            Some(chart) => charts.push(chart),
+            None => unread = unread.saturating_add(1),
+        }
+    }
+    (charts, unread)
+}
+
+fn chart(
+    data: &[u8],
+    carrier: &ConsolidatedRecord,
+    records: [&ConsolidatedRecord; 4],
+) -> Option<A5ChartBoundary> {
+    let mut parsed = Vec::new();
+    let mut operand = 0;
+    for record in records {
+        operand = side_operand(operand, record.width(), record.header_token())?;
+        parsed.push(chart_side(data, record, operand)?);
+    }
+    let sides: [ChartSide; 4] = parsed.try_into().ok()?;
+    let bounds = chart_bounds(&sides)?;
+    Some(A5ChartBoundary {
+        carrier_pos: carrier.byte_offset(),
+        source_index: carrier.source_index(),
+        source_offset: carrier.source_range().start,
+        bounds,
+        sides,
+    })
+}
+
+/// The operand of a chart side: the operand of the side before it plus the
+/// positive compact increment in the header of this side.
+pub(crate) fn side_operand(
+    previous: u32,
+    width: ConsolidatedFrameWidth,
+    header_token: u32,
+) -> Option<u32> {
+    let increment = WidthCodedToken::new(width, header_token)
+        .ok()?
+        .compact_operand()?
+        .value();
+    previous.checked_add(increment).filter(|_| increment != 0)
 }
 
 fn chart_side(data: &[u8], record: &ConsolidatedRecord, expected: u32) -> Option<ChartSide> {
@@ -207,18 +228,32 @@ mod tests {
             bytes[start + 5] = operand * 4 + 1;
         }
         let records = consolidated_records(&bytes);
-        assert_eq!(a5_chart_boundaries(&bytes, &records).len(), 1);
+        assert_eq!(a5_chart_boundaries(&bytes, &records).0.len(), 1);
         bytes[split + 4] = 1;
-        assert!(a5_chart_boundaries(&bytes, &consolidated_records(&bytes)).is_empty());
+        let (charts, unread) = a5_chart_boundaries(&bytes, &consolidated_records(&bytes));
+        assert!(charts.is_empty());
+        assert_eq!(unread, 1);
+    }
+
+    #[test]
+    fn a_side_with_an_unknown_control_byte_counts_the_chart_as_unread() {
+        let (mut bytes, split) = chart();
+        // The frame header takes five bytes and the operand one.
+        bytes[split + 6] = 0x7f;
+        let (charts, unread) = a5_chart_boundaries(&bytes, &consolidated_records(&bytes));
+        assert!(charts.is_empty());
+        assert_eq!(unread, 1);
     }
 
     #[test]
     fn a_chart_cannot_cross_a_source_boundary_or_a_frame_gap() {
         let (bytes, split) = chart();
         let records = consolidated_records_in_ranges(&bytes, [0..split, split..bytes.len()]);
-        assert!(a5_chart_boundaries(&bytes, &records).is_empty());
+        assert!(a5_chart_boundaries(&bytes, &records).0.is_empty());
         let mut gap = bytes;
         gap.insert(split, 0xff);
-        assert!(a5_chart_boundaries(&gap, &consolidated_records(&gap)).is_empty());
+        assert!(a5_chart_boundaries(&gap, &consolidated_records(&gap))
+            .0
+            .is_empty());
     }
 }

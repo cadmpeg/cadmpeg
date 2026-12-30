@@ -383,15 +383,12 @@ fn last_id(
 
 pub(in crate::families) fn canonical_surface_id(
     aliases: &BTreeMap<u32, u32>,
-    mut object_id: u32,
+    object_id: u32,
 ) -> Option<u32> {
-    for _ in 0..=aliases.len() {
-        match aliases.get(&object_id) {
-            Some(&target) => object_id = target,
-            None => return Some(object_id),
-        }
+    if !aliases.contains_key(&object_id) {
+        return Some(object_id);
     }
-    None
+    canonical_surface_id_cached(aliases, object_id, &mut HashMap::new())
 }
 
 fn canonical_surface_id_cached(

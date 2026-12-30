@@ -128,6 +128,22 @@ pub(crate) struct AllocationReference {
     pub(crate) encoding: AllocationReferenceEncoding,
 }
 
+impl AllocationReference {
+    /// The place that this reference names, counted from the place of its own record.
+    pub(crate) fn from_place(self, place: usize) -> Option<usize> {
+        let value = usize::try_from(self.value).ok()?;
+        match self.encoding {
+            AllocationReferenceEncoding::BackwardDistance => place.checked_sub(value),
+            AllocationReferenceEncoding::OwnedChild => place.checked_add(1)?.checked_add(value),
+            AllocationReferenceEncoding::WidthCoded
+            | AllocationReferenceEncoding::Selector2
+            | AllocationReferenceEncoding::TaggedU8
+            | AllocationReferenceEncoding::TaggedU16
+            | AllocationReferenceEncoding::TaggedU24 => None,
+        }
+    }
+}
+
 pub(crate) fn allocation_reference(bytes: &[u8], at: &mut usize) -> Option<AllocationReference> {
     match *bytes.get(*at)? {
         0x06 => {

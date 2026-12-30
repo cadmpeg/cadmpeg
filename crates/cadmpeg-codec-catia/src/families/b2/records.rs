@@ -27,8 +27,10 @@ use crate::checked::{
 };
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::chart_curve::LineRecord;
+use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
+use crate::solve::closed_walk::is_simple_cycle;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, finite_f64_lane, read_f64_array,
@@ -928,45 +930,11 @@ pub(in crate::families) fn b2_closed_owner_boundary_edges(
     };
     let mut edges = [first, second, third, fourth];
     edges.sort_unstable_by_key(|left| left.slot);
-    if edges.windows(2).any(|pair| pair[0].slot == pair[1].slot)
-        || edges
-            .iter()
-            .any(|edge| edge.endpoint_records[0] == edge.endpoint_records[1])
-    {
+    if edges.windows(2).any(|pair| pair[0].slot == pair[1].slot) {
         return None;
     }
 
-    let mut edge_keys = edges.map(|edge| {
-        let [start, end] = edge.endpoint_records;
-        if start < end {
-            [start, end]
-        } else {
-            [end, start]
-        }
-    });
-    edge_keys.sort_unstable_by(Ord::cmp);
-    if edge_keys.windows(2).any(|pair| pair[0] == pair[1]) {
-        return None;
-    }
-    let mut vertices = [
-        edges[0].endpoint_records[0],
-        edges[0].endpoint_records[1],
-        edges[1].endpoint_records[0],
-        edges[1].endpoint_records[1],
-        edges[2].endpoint_records[0],
-        edges[2].endpoint_records[1],
-        edges[3].endpoint_records[0],
-        edges[3].endpoint_records[1],
-    ];
-    vertices.sort_unstable_by(Ord::cmp);
-    (vertices[0] == vertices[1]
-        && vertices[1] != vertices[2]
-        && vertices[2] == vertices[3]
-        && vertices[3] != vertices[4]
-        && vertices[4] == vertices[5]
-        && vertices[5] != vertices[6]
-        && vertices[6] == vertices[7])
-        .then_some(edges)
+    is_simple_cycle(&edges.map(|edge| edge.endpoint_records)).then_some(edges)
 }
 
 pub(crate) fn b2_owner_charts_from_records(
@@ -1512,6 +1480,16 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             owners.insert((value.source_index, value.pos), (record_index, value));
         }
     }
+    let journal = AllocationJournal::with_sources(data, &[], records);
+    let owned_child = |face_index: usize, value: u32| {
+        journal.resolve_index(
+            face_index,
+            AllocationReference {
+                value,
+                encoding: AllocationReferenceEncoding::OwnedChild,
+            },
+        )
+    };
     let mut adjacent = Vec::new();
     for (&(source_index, _), &(face_index, face_node)) in &nodes {
         if let Some((next_index, next_record)) = face_index
@@ -1544,10 +1522,8 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             && face_node.terminal[0] % 4 == 3
             && face_node.terminal[1] == 0x03
         {
-            let loop_ordinal = usize::from(face_node.terminal[0] >> 2);
-            if let Some(target_loop_idx) = loop_ordinal
-                .checked_add(1_usize)
-                .and_then(|offset| face_index.checked_add(offset))
+            if let Some(target_loop_idx) =
+                owned_child(face_index, u32::from(face_node.terminal[0] >> 2))
             {
                 if let Some(target_record) = records.get(target_loop_idx) {
                     let owner_pos = (source_index, target_record.byte_offset());
@@ -1564,19 +1540,16 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
                         {
                             continue;
                         }
-                        let surf_ordinal = usize::try_from(face_node.target).ok();
-                        let target_surf_idx = surf_ordinal.and_then(|ordinal| {
-                            ordinal
-                                .checked_add(1_usize)
-                                .and_then(|offset| face_index.checked_add(offset))
+                        let target_surf_idx = owned_child(face_index, face_node.target);
+                        let owner_surf_idx = owner.references.last().and_then(|&value| {
+                            journal.resolve_index(
+                                target_loop_idx,
+                                AllocationReference {
+                                    value,
+                                    encoding: AllocationReferenceEncoding::BackwardDistance,
+                                },
+                            )
                         });
-                        let owner_surf_dist = owner
-                            .references
-                            .last()
-                            .copied()
-                            .and_then(|dist| usize::try_from(dist).ok());
-                        let owner_surf_idx =
-                            owner_surf_dist.and_then(|dist| target_loop_idx.checked_sub(dist));
                         if target_surf_idx.is_some()
                             && target_surf_idx == owner_surf_idx
                             && target_surf_idx.is_some_and(|index| {

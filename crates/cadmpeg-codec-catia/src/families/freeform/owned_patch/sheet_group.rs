@@ -50,7 +50,7 @@ fn identity_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
-    if record.family() != Family::B || !record.is_body_group() || !header_ok {
+    if !record.is_sheet_group() || !header_ok {
         return false;
     }
     let Some(body) = payload(bytes, record).filter(|p| shell_slots(p).is_some()) else {
@@ -86,8 +86,7 @@ pub(super) fn backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 fn distant_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
-    record.family() == Family::B
-        && record.is_body_group()
+    record.is_sheet_group()
         && allocation_width(record).is_some()
         && payload(bytes, record)
             .and_then(|body| domain_slots(body, false))
@@ -276,8 +275,7 @@ fn identity_backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 fn backward_root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
-    record.family() == Family::B
-        && record.is_body_group()
+    record.is_sheet_group()
         && payload(bytes, record)
             .and_then(backward_shell_distance)
             .is_some()
@@ -707,10 +705,7 @@ impl Allocations {
             .iter()
             .enumerate()
             .skip(group_index.checked_add(1)?)
-            .find(|(_, frame)| {
-                (frame.family() == Family::B && frame.is_body_group())
-                    || is_group_separator(bytes, frame)
-            })
+            .find(|(_, frame)| frame.is_sheet_group() || is_group_separator(bytes, frame))
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_and_containers_in_range(bytes, &shells, base, group_limit, governing)
     }
@@ -1106,7 +1101,7 @@ fn selected_groups_in_journal(
             alloc
                 .records
                 .iter()
-                .filter(|frame| frame.family() == Family::B && frame.is_body_group())
+                .filter(|frame| frame.is_sheet_group())
                 .map(|frame| frame.source_range().start)
                 .collect::<BTreeSet<_>>()
         } else {
@@ -1409,7 +1404,7 @@ fn sheet_group_positions(
 ) -> Result<BTreeMap<(usize, usize), usize>, cadmpeg_core::CodecError> {
     let mut groups = records
         .iter()
-        .filter(|frame| frame.family() == Family::B && frame.is_body_group())
+        .filter(|frame| frame.is_sheet_group())
         .map(|frame| {
             (
                 (frame.source_index(), frame.source_range().start),

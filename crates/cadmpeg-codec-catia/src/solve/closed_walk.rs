@@ -1,4 +1,4 @@
-//! Closed walks over links in a fixed cyclic order.
+//! Closed walks over links.
 //!
 //! A link is an edge of a face loop, given by its two end nodes.
 
@@ -9,6 +9,39 @@ pub(crate) fn closes<T: Copy + PartialEq>(links: &[[T; 2]]) -> bool {
     links
         .iter()
         .all(|&[start, end]| std::mem::replace(&mut at, end) == start)
+}
+
+/// Whether the edges, in any order, form one closed loop of at least three
+/// edges with no edge that returns to its own node.
+pub(crate) fn is_simple_cycle<T: Copy + PartialEq>(edges: &[[T; 2]]) -> bool {
+    let twice = |node: T| {
+        edges
+            .iter()
+            .flatten()
+            .filter(|&&other| other == node)
+            .count()
+            == 2
+    };
+    if edges.len() < 3 || !edges.iter().all(|&[a, b]| a != b && twice(a) && twice(b)) {
+        return false;
+    }
+    let [start, mut at] = edges[0];
+    let mut last = 0;
+    for _ in 1..edges.len() {
+        if at == start {
+            return false;
+        }
+        let Some((index, &[a, b])) = edges
+            .iter()
+            .enumerate()
+            .find(|&(index, edge)| index != last && edge.contains(&at))
+        else {
+            return false;
+        };
+        at = if a == at { b } else { a };
+        last = index;
+    }
+    at == start
 }
 
 /// The direction of each link along the closed walk. A link that returns to
@@ -45,7 +78,25 @@ pub(crate) fn link_directions<T: Copy + PartialEq>(links: &[[T; 2]]) -> Option<V
 
 #[cfg(test)]
 mod tests {
-    use super::{closes, link_directions};
+    use super::{closes, is_simple_cycle, link_directions};
+
+    #[test]
+    fn a_simple_cycle_is_connected_and_meets_each_node_twice() {
+        assert!(is_simple_cycle(&[[0, 1], [1, 2], [2, 0]]));
+        assert!(is_simple_cycle(&[[2, 3], [1, 0], [3, 0], [2, 1]]));
+        assert!(!is_simple_cycle(&[
+            [0, 1],
+            [1, 2],
+            [2, 0],
+            [3, 4],
+            [4, 5],
+            [5, 3],
+        ]));
+        assert!(!is_simple_cycle(&[[0, 1], [1, 0], [2, 3], [3, 2]]));
+        assert!(!is_simple_cycle(&[[0, 1], [1, 0]]));
+        assert!(!is_simple_cycle(&[[0, 0], [1, 2], [2, 1]]));
+        assert!(!is_simple_cycle(&[[0, 1], [1, 2], [2, 3]]));
+    }
 
     #[test]
     fn a_walk_closes_when_each_link_starts_at_the_end_of_the_one_before() {

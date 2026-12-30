@@ -10,7 +10,7 @@ use cadmpeg_ir::scalar::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 use crate::families::consolidated::a5_chart::{
-    a5_chart_boundaries, chart_bounds, chart_side_payload, ChartAxis,
+    a5_chart_boundaries, chart_bounds, chart_side_payload, side_operand, ChartAxis,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{
@@ -74,15 +74,8 @@ impl TryFrom<ChartBoundaryWire> for CatiaConsolidatedA5Chart {
             if wire.carrier_source_len == 0 || next != side.source_offset {
                 return Err("chart sides do not follow the carrier in source order");
             }
-            let increment = WidthCodedToken::new(side.frame.width(), side.frame.header_token())
-                .ok()
-                .and_then(WidthCodedToken::compact_operand)
-                .map(CompactUnsigned::value)
-                .filter(|value| *value != 0)
-                .ok_or("chart header is not a positive compact increment")?;
-            expected = expected
-                .checked_add(increment)
-                .ok_or("chart operand overflow")?;
+            expected = side_operand(expected, side.frame.width(), side.frame.header_token())
+                .ok_or("chart header is not a positive compact increment of the side operand")?;
             let parsed_side = chart_side_payload(side.frame.payload.as_ref(), 0, expected)
                 .ok_or("invalid chart side payload")?;
             if parsed_side.operand != side.operand
@@ -147,7 +140,7 @@ pub(super) fn derive(
         .map(|record| ((record.source_index(), record.source_range().start), record))
         .collect::<HashMap<_, _>>();
     let mut result = Vec::new();
-    for chart in a5_chart_boundaries(bytes, records) {
+    for chart in a5_chart_boundaries(bytes, records).0 {
         let carrier = by_position
             .get(&(chart.source_index, chart.source_offset))
             .ok_or_else(|| CodecError::malformed("chart carrier has no source frame"))?;

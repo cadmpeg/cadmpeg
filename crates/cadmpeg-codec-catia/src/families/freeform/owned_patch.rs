@@ -145,12 +145,10 @@ fn resolve(
     family: Family,
     class: u8,
 ) -> Option<usize> {
-    let value = usize::try_from(reference.value).ok()?;
-    let target = match reference.encoding {
-        AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value)?,
-        AllocationReferenceEncoding::BackwardDistance if value != 0 => index.checked_sub(value)?,
-        _ => return None,
-    };
+    if reference.encoding == AllocationReferenceEncoding::BackwardDistance && reference.value == 0 {
+        return None;
+    }
+    let target = reference.from_place(index)?;
     let frame = records.get(target)?;
     (frame.family() == family
         && frame.class() == class

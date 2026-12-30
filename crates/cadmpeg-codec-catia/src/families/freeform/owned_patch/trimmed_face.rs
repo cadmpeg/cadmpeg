@@ -3246,14 +3246,7 @@ mod tests {
         use crate::wire::records::consolidated_records;
 
         let records = consolidated_records(bytes);
-        let resolve = |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        };
+        let resolve = |index, reference: AllocationReference| reference.from_place(index);
         let source = Source {
             bytes,
             records: &records,
@@ -3292,14 +3285,7 @@ mod tests {
 
         let bytes = include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-trim.bin");
         let records = consolidated_records(bytes);
-        let resolve = |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        };
+        let resolve = |index, reference: AllocationReference| reference.from_place(index);
         let source = Source {
             bytes,
             records: &records,

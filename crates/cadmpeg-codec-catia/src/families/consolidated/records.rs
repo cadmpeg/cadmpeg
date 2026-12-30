@@ -36,9 +36,11 @@ use crate::families::b2::records::{
     B2Circle, B2Class25Descriptor, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
     B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
+use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::parameter_map::AffineMap;
+use crate::solve::closed_walk::is_simple_cycle;
 use crate::wire::bytes::{
-    compact_int, persistent_ref, read_f64_array, AllocationReferenceEncoding,
+    compact_int, persistent_ref, read_f64_array, AllocationReference, AllocationReferenceEncoding,
 };
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
@@ -869,6 +871,7 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
     for node in b2_edge_nodes_from_records(data, records) {
         nodes.insert(node.pos, node);
     }
+    let journal = AllocationJournal::with_sources(data, &[], records);
     let mut owned = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
         let Some(owner_index) = places.in_source(relation.owner.source_index, relation.owner.pos)
@@ -892,10 +895,13 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
             {
                 continue;
             }
-            let Some(target_index) = usize::try_from(allocation_ordinal)
-                .ok()
-                .and_then(|ordinal| first_child.checked_add(ordinal))
-                .filter(|target| *target < records.len())
+            let child = AllocationReference {
+                value: allocation_ordinal,
+                encoding,
+            };
+            let Some(target_index) = journal
+                .resolve_index(owner_index, child)
+                .filter(|target| *target >= first_child)
             else {
                 continue;
             };
@@ -982,14 +988,13 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
             .copied()?;
             let &(scope, allocation_ordinal) = self.allocation_locations.get(&record_index)?;
             let target = match encoding {
-                AllocationReferenceEncoding::OwnedChild => allocation_ordinal
-                    .checked_add(1)?
-                    .checked_add(usize::try_from(reference).ok()?)
-                    .and_then(|target| self.allocation_scopes.get(scope)?.get(target))
-                    .copied()?,
-                AllocationReferenceEncoding::BackwardDistance => {
-                    let target =
-                        allocation_ordinal.checked_sub(usize::try_from(reference).ok()?)?;
+                AllocationReferenceEncoding::OwnedChild
+                | AllocationReferenceEncoding::BackwardDistance => {
+                    let target = AllocationReference {
+                        value: reference,
+                        encoding,
+                    }
+                    .from_place(allocation_ordinal)?;
                     *self.allocation_scopes.get(scope)?.get(target)?
                 }
                 AllocationReferenceEncoding::WidthCoded => {
@@ -1082,7 +1087,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
             .map(|(index, _)| old_resolved.get(index).copied())
             .collect::<Option<Vec<_>>>();
         let conflict = old.as_ref().is_some_and(|old| {
-            is_simple_endpoint_cycle(old) && old.iter().zip(&cycle).any(|(a, (_, b))| a != b)
+            is_simple_cycle(old) && old.iter().zip(&cycle).any(|(a, (_, b))| a != b)
         });
         for (index, vertices) in cycle {
             if conflict || !claimed.insert(index) {
@@ -1104,31 +1109,6 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     }
     endpoints.sort_by_key(|left| left.node.pos);
     endpoints
-}
-
-fn is_simple_endpoint_cycle(edges: &[[usize; 2]]) -> bool {
-    if edges.len() < 3 {
-        return false;
-    }
-    let mut adjacency = HashMap::<usize, Vec<usize>>::new();
-    for &[a, b] in edges {
-        if a == b {
-            return false;
-        }
-        adjacency.entry(a).or_default().push(b);
-        adjacency.entry(b).or_default().push(a);
-    }
-    if adjacency.len() != edges.len() || adjacency.values().any(|neighbors| neighbors.len() != 2) {
-        return false;
-    }
-    let mut visited = HashSet::new();
-    let mut pending = vec![edges[0][0]];
-    while let Some(vertex) = pending.pop() {
-        if visited.insert(vertex) {
-            pending.extend(adjacency[&vertex].iter().copied());
-        }
-    }
-    visited.len() == adjacency.len()
 }
 
 struct CountedOwnerEndpointCycle {
@@ -1164,6 +1144,16 @@ fn counted_owner_endpoint_cycles(
         }
         scopes.push(scope);
     }
+    let journal = AllocationJournal::with_sources(data, &[], records);
+    let child = |owner_index: usize, value: u32| {
+        journal.resolve_index(
+            owner_index,
+            AllocationReference {
+                value,
+                encoding: AllocationReferenceEncoding::OwnedChild,
+            },
+        )
+    };
     let mut owned_nodes = HashSet::new();
     let mut cycles = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
@@ -1192,9 +1182,7 @@ fn counted_owner_endpoint_cycles(
         };
         for (pair, encodings) in ref_prefix.chunks_exact(2).zip(enc_prefix.chunks_exact(2)) {
             if encodings[1] == AllocationReferenceEncoding::OwnedChild {
-                if let Some(index) = usize::try_from(pair[1])
-                    .ok()
-                    .and_then(|ordinal| first.checked_add(ordinal))
+                if let Some(index) = child(owner_index, pair[1])
                     .filter(|index| scopes.get(*index) == Some(&allocation_scope))
                     .filter(|index| {
                         nodes.get(index).is_some_and(|node| {
@@ -1219,7 +1207,7 @@ fn counted_owner_endpoint_cycles(
                 if encodings[1] != AllocationReferenceEncoding::OwnedChild {
                     return None;
                 }
-                let index = first.checked_add(usize::try_from(pair[1]).ok()?)?;
+                let index = child(owner_index, pair[1])?;
                 if *scopes.get(index)? != allocation_scope {
                     return None;
                 }
@@ -1229,16 +1217,15 @@ fn counted_owner_endpoint_cycles(
                     (node.start_vertex_ref, node.reference_encodings[1]),
                     (node.end_vertex_ref, node.reference_encodings[2]),
                 ]) {
-                    let distance = usize::try_from(value).ok()?;
-                    let target = match encoding {
-                        AllocationReferenceEncoding::OwnedChild => {
-                            index.checked_add(1)?.checked_add(distance)?
-                        }
-                        AllocationReferenceEncoding::BackwardDistance => {
-                            index.checked_sub(distance)?
-                        }
-                        _ => return None,
-                    };
+                    let target = journal
+                        .resolve_index(index, AllocationReference { value, encoding })
+                        .filter(|_| {
+                            matches!(
+                                encoding,
+                                AllocationReferenceEncoding::OwnedChild
+                                    | AllocationReferenceEncoding::BackwardDistance
+                            )
+                        })?;
                     let target_record = records.get(target)?;
                     if target < first
                         || scopes[target] != allocation_scope
@@ -1260,7 +1247,7 @@ fn counted_owner_endpoint_cycles(
             .map(|(index, _)| *index)
             .collect::<HashSet<_>>();
         let edges = candidate.iter().map(|(_, edge)| *edge).collect::<Vec<_>>();
-        if unique.len() == candidate.len() && is_simple_endpoint_cycle(&edges) {
+        if unique.len() == candidate.len() && is_simple_cycle(&edges) {
             cycles.push(CountedOwnerEndpointCycle { edges: candidate });
         }
     }

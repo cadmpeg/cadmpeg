@@ -195,17 +195,17 @@ impl<'a> AllocationJournal<'a> {
         origin: usize,
         reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        let value = usize::try_from(reference.value).ok()?;
-        let target = match reference.encoding {
-            AllocationReferenceEncoding::BackwardDistance => origin.checked_sub(value)?,
-            AllocationReferenceEncoding::OwnedChild => origin.checked_add(1)?.checked_add(value)?,
-            AllocationReferenceEncoding::WidthCoded
-            | AllocationReferenceEncoding::Selector2
-            | AllocationReferenceEncoding::TaggedU8
-            | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => return None,
-        };
-        self.record_in_scope(origin, target)
+        self.record_in_scope(origin, reference.from_place(origin)?)
+    }
+
+    /// The record index that `reference` in the record `origin` names.
+    pub(crate) fn resolve_index(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+    ) -> Option<usize> {
+        let target = self.resolve_reference(origin, reference)?;
+        self.index(target.source_index(), target.source_range().start)
     }
 
     pub(crate) fn prev_contiguous(

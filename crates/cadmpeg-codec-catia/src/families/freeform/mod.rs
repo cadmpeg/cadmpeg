@@ -391,7 +391,7 @@ fn consolidated_face_count(
     let mut axis_faces = HashSet::new();
     let mut checked_sheets = HashSet::new();
     for (group, record) in records.iter().enumerate() {
-        if record.family() != Family::B || !record.is_body_group() {
+        if !record.is_sheet_group() {
             continue;
         }
         let Some(carrier_start) = axis_system_carrier_start(records, group) else {

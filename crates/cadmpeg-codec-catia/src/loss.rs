@@ -115,6 +115,8 @@ pub(crate) enum CatiaLossCode {
     /// A freeform roster core stores `ff ff` after the tag and is read with the `00 00` layout.
     GeometryFreeformCoreMidBytesAssumed,
     GeometryRevolutionProfileUnbound,
+    /// An A5 surface carrier with four chart sides does not give a bounded chart.
+    GeometryA5ChartUnread,
     /// An offset record's parameter box does not select one spline support.
     GeometryOffsetSupportUnbound,
     GeometryRevolutionWindingPcurvesDropped,
@@ -598,6 +600,7 @@ impl CatiaLossCode {
                 "topology.surface-roster-signature-assumed"
             }
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
+            Self::GeometryA5ChartUnread => "geometry.a5-chart-unread",
             Self::GeometryOffsetSupportUnbound => "geometry.offset-support-unbound",
             Self::GeometryRevolutionWindingPcurvesDropped => {
                 "geometry.revolution-winding-pcurves-dropped"
@@ -928,6 +931,7 @@ impl CatiaLossCode {
             | Self::GeometryB5ConeOffsetNotTransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
+            | Self::GeometryA5ChartUnread
             | Self::GeometryOffsetSupportUnbound
             | Self::GeometrySurfaceCopyUnresolved
             | Self::TopologyFaceRosterUnresolved
@@ -1155,6 +1159,7 @@ mod tests {
                 "geometry.face-local-freeform-not-transferred",
                 "geometry.freeform-core-mid-bytes-assumed",
                 "geometry.revolution-profile-unbound",
+                "geometry.a5-chart-unread",
                 "geometry.offset-support-unbound",
                 "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",

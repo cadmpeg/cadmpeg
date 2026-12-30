@@ -859,6 +859,20 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_a5_charts_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.push_counted(
+            crate::loss::CatiaLossCode::GeometryA5ChartUnread,
+            unread,
+            format!(
+                "{unread} A5 surface chart(s) have a side that does not read; the faces on \
+                 those surfaces cannot take the carrier from the chart bounds.",
+            ),
+        );
+    }
+
     /// One report for each class-`30` record.
     pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
         let object = cadmpeg_core::decode::index_from_u32(surface_object_id);

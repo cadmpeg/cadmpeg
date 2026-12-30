@@ -738,6 +738,10 @@ impl ConsolidatedRecord {
             && self.class == 0x5b
             && self.flag == ConsolidatedFrameFlag::Flag13
     }
+    /// A sheet group is a body group of the B family.
+    pub(crate) fn is_sheet_group(&self) -> bool {
+        self.family == ConsolidatedFamily::B && self.is_body_group()
+    }
     pub(crate) fn payload_bytes<'a>(
         &self,
         data: &'a [u8],
