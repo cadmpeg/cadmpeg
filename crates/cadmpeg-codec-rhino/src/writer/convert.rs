@@ -360,7 +360,6 @@ impl<'a> CompoundIndex<'a> {
         }
         if parameters.windows(2).any(|pair| {
             cadmpeg_ir::scalar::FiniteVector::new([pair[0], pair[1]])
-                .ok()
                 .and_then(|pair| crate::wire::increasing_interval(pair, 0, "interval").ok())
                 .is_none()
         }) {
@@ -388,7 +387,6 @@ impl<'a> CompoundIndex<'a> {
             let [start, end] = [parameters[index], parameters[index + 1]];
             let span = [lo.max(start), hi.min(end)];
             if cadmpeg_ir::scalar::FiniteVector::new(span)
-                .ok()
                 .and_then(|span| crate::wire::increasing_interval(span, 0, "span").ok())
                 .is_none()
             {
@@ -765,7 +763,6 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
         return false;
     };
     if cadmpeg_ir::scalar::FiniteVector::new(interval)
-        .ok()
         .and_then(|interval| crate::wire::increasing_interval(interval, 0, "interval").ok())
         .is_none()
         || stated.is_some_and(|stated| stated != interval)
