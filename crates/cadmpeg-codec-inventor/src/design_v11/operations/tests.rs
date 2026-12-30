@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::{
     shared::{Limit, LinearLayout, PatternLayout, Spacing, Span},
     sheet_metal::{NormalSide, SheetMetalKind},
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, Targets};
 use cadmpeg_ir::design::selection::{Picks, Selection};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use std::collections::BTreeMap;
@@ -660,6 +660,35 @@ fn combine_of_an_empty_tool_collection_states_no_tool() {
         panic!("picks");
     };
     assert!(picks.as_slice().is_empty());
+}
+
+#[test]
+fn a_thread_without_a_standard_keeps_its_designation_and_class() {
+    let mut record = hole_record();
+    let operation::Operation::Hole(hole) = &mut record else {
+        panic!("hole");
+    };
+    hole.thread = Some(operands::HoleThreadFields {
+        standard: None,
+        designation: Some(cadmpeg_core::nonblank_literal!("M4")),
+        class: Some(cadmpeg_core::nonblank_literal!("6H")),
+        minor_diameter: None,
+        pitch: None,
+    });
+    let FeatureOperation::Hole(value) = admit(&record) else {
+        panic!("hole");
+    };
+    for (key, text) in [
+        (cadmpeg_ir::codec_name!("inventor:thread_designation"), "M4"),
+        (cadmpeg_ir::codec_name!("inventor:thread_class"), "6H"),
+    ] {
+        assert_eq!(
+            value.native_options.get(&key),
+            Some(&NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(text).expect("text")
+            )))
+        );
+    }
 }
 
 #[test]

@@ -672,6 +672,65 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_without_a_standard_name_keeps_its_designation_outside_standard_size() {
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            6.0,
+            4.917,
+            4.773,
+            "M6",
+            "",
+        );
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: thread_part(11, 12, 0, 0, 0),
+            },
+            TestObject {
+                id: 11,
+                form: 1,
+                flags: 0,
+                body: prop[8..].to_vec(),
+            },
+            TestObject {
+                id: 12,
+                form: 2,
+                flags: 0,
+                body: cylinder_proxy(),
+            },
+        ];
+        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
+        project(&cluster, &types, &listed, &mut ir, &mut Vec::new());
+        let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
+            panic!("expected Thread");
+        };
+        assert_eq!(thread.spec.standard, None);
+        assert_eq!(
+            thread.native_options.get(
+                &CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "thread-designation").unwrap()
+            ),
+            Some(&NativeOption::Text(Dimension::Literal(
+                NonBlankString::new("M6").unwrap()
+            )))
+        );
+    }
+
+    #[test]
     fn inch_standard_scales_inline_thread_diameters() {
         let prop = prop_object(
             DEPTH_MODE_BLIND,
