@@ -322,16 +322,7 @@ fn triangulate_monotone(
     let last_idx = k.checked_sub(1)?;
     for &(u, u_left) in &sorted[2..last_idx] {
         let &(_, top_left) = stack.last()?;
-        if u_left != top_left {
-            let mut prev_v = stack.pop()?.0;
-            let saved_top = prev_v;
-            while let Some((v, _)) = stack.pop() {
-                push_ccw(points, out, ring[u], ring[prev_v], ring[v]);
-                prev_v = v;
-            }
-            stack.push((saved_top, top_left));
-            stack.push((u, u_left));
-        } else {
+        if u_left == top_left {
             let mut last = stack.pop()?.0;
             while let Some(&(v, _)) = stack.last() {
                 let turn = cross2(points[ring[last]], points[ring[u]], points[ring[v]]);
@@ -343,6 +334,15 @@ fn triangulate_monotone(
                 last = stack.pop()?.0;
             }
             stack.push((last, u_left));
+            stack.push((u, u_left));
+        } else {
+            let mut prev_v = stack.pop()?.0;
+            let saved_top = prev_v;
+            while let Some((v, _)) = stack.pop() {
+                push_ccw(points, out, ring[u], ring[prev_v], ring[v]);
+                prev_v = v;
+            }
+            stack.push((saved_top, top_left));
             stack.push((u, u_left));
         }
     }
