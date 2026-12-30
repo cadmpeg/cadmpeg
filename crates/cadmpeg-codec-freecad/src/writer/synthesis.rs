@@ -209,7 +209,7 @@ pub(super) fn plan_without_history(
     input: EncodeInput<'_>,
     reason: &str,
 ) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let mut body = plan(ctx, input)?;
     let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
         "FCStd export leaves out the design history: {reason}"
@@ -234,7 +234,7 @@ struct Synthesis {
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
 fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
     let absent = presence.absent_parts();

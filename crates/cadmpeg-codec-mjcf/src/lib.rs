@@ -82,7 +82,7 @@ impl EncoderBackend for MjcfCodec {
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(ctx, input.ir)
+        writer::plan(ctx, input.ir())
     }
 }
 

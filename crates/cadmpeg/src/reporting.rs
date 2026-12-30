@@ -1054,7 +1054,7 @@ mod tests {
             (): (),
         ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
             let root = input
-                .ir
+                .ir()
                 .model
                 .product_definitions
                 .iter()
@@ -1064,7 +1064,7 @@ mod tests {
             }
             Ok(cadmpeg_ir::codec::write::ExportBody::synthesized(
                 b"part".to_vec(),
-                input.ir,
+                input.ir(),
                 cadmpeg_ir::codec::write::ArenaCoverage::Complete,
                 cadmpeg_ir::codec::write::NativeDispositions::written(),
             ))

@@ -127,17 +127,34 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     );
 }
 
+struct NeutralCheck<'a> {
+    ir: &'a cadmpeg_ir::CadIr,
+    report: cadmpeg_ir::report::check::ValidationReport,
+}
+
+impl<'a> NeutralCheck<'a> {
+    fn of(ir: &'a cadmpeg_ir::CadIr) -> Self {
+        Self {
+            ir,
+            report: cadmpeg_check::validate::validate_neutral(ir).unwrap(),
+        }
+    }
+}
+
+impl cadmpeg_ir::codec::write::CheckedDocument for NeutralCheck<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        EncodeInput::new(self.ir, None)
+    }
+
+    fn report(&self) -> &cadmpeg_ir::report::check::ValidationReport {
+        &self.report
+    }
+}
+
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
-    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(ir, None).with_validation(&validation))
-        .unwrap();
-    let errors = validation
-        .findings
-        .iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .count();
-    (plan.report().losses.clone(), errors)
+    let checked = NeutralCheck::of(ir);
+    let plan = SldprtCodec.plan(EncodeInput::checked(&checked)).unwrap();
+    (plan.report().losses.clone(), checked.report.error_count())
 }
 
 fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
@@ -222,10 +239,8 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
             ParameterDefinition::Unset,
         )
     });
-    let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
-        .unwrap();
+    let checked = NeutralCheck::of(&ir);
+    let plan = SldprtCodec.plan(EncodeInput::checked(&checked)).unwrap();
     let losses = &plan.report().losses;
     assert!(
         invalid_records(losses)
