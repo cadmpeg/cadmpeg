@@ -5352,17 +5352,6 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
-    let mut set_directed_range = |row: usize, range: [f64; 2]| -> Result<(), CodecError> {
-        let want_reversed = range[0] > range[1];
-        apply_edge_range(
-            &mut ir.geometry.edges[row],
-            annotations,
-            ordered_range(range),
-            want_reversed != edge_reversed[row],
-        )?;
-        edge_reversed[row] = want_reversed;
-        Ok(())
-    };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             let edge = &mut ir.geometry.edges[row];
@@ -5378,7 +5367,14 @@ fn emit_standard_topology(
         if arc.antipodal_inferred {
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
-        set_directed_range(row, arc.range)?;
+        let want_reversed = arc.range[0] > arc.range[1];
+        apply_edge_range(
+            &mut ir.geometry.edges[row],
+            annotations,
+            ordered_range(arc.range),
+            want_reversed != edge_reversed[row],
+        )?;
+        edge_reversed[row] = want_reversed;
     }
     for (row, fallback) in deferred_conics {
         if ir.geometry.edges[row].param_range().is_some() {
@@ -5389,7 +5385,14 @@ fn emit_standard_topology(
             ir.geometry.curves[curve_idx].geometry =
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
-        set_directed_range(row, fallback.range)?;
+        let want_reversed = fallback.range[0] > fallback.range[1];
+        apply_edge_range(
+            &mut ir.geometry.edges[row],
+            annotations,
+            ordered_range(fallback.range),
+            want_reversed != edge_reversed[row],
+        )?;
+        edge_reversed[row] = want_reversed;
     }
     let recharted = {
         let provenance = &annotations.annotations().provenance;

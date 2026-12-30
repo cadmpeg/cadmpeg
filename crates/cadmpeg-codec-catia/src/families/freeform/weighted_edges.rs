@@ -915,6 +915,9 @@ fn line_curve(
         ChartAxis::U => SurfaceParameterAxis::U,
         ChartAxis::V => SurfaceParameterAxis::V,
     };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = geometry else {
+        return Ok(None);
+    };
     let Some(mut cache) = cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, axis, side.fixed)?
     else {
         return Ok(None);

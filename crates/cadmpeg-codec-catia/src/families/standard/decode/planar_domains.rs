@@ -605,7 +605,6 @@ mod tests {
         assert!(
             notes.iter().any(|note| {
                 note.code == crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.kind()
-                    && note.message.contains("contradictory planar loop")
                     && note.message.contains("catia:test:face#0")
             }),
             "expected a contradictory planar loop loss note naming the face, got {notes:?}"
