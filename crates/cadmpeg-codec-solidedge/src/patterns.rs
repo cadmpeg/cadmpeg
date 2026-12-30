@@ -690,8 +690,7 @@ fn check_curve_station_vectors(
         .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
     let tz = View::f64_le_at(bytes, tz_at)
         .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
-    let len = tx.hypot(ty).hypot(tz);
-    if !len.is_finite() || (len - 1.0).abs() > CURVE_PATTERN_UNIT_TOL {
+    if !Vector3::new(tx, ty, tz).is_unit_within(CURVE_PATTERN_UNIT_TOL) {
         return Err("a curve-pattern station tangent is not a unit vector".to_owned());
     }
     Ok(())
