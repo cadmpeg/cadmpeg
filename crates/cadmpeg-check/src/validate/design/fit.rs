@@ -16,7 +16,6 @@
 //! straight edge.
 
 use cadmpeg_ir::design::construction::{InputReference, Kind, Relation};
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{DatumPart, PickTarget, Picked, PrincipalEntity};

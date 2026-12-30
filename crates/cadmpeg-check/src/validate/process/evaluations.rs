@@ -21,7 +21,6 @@ use cadmpeg_ir::process::state::{ProcessBase, ProcessState, ProcessStateOf};
 use cadmpeg_ir::queries::design::MemberKey;
 use cadmpeg_ir::queries::process::{setup_of_state, ProcessRecords};
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::rule_name;
 
 pub(super) fn check_evaluations(

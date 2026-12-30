@@ -158,7 +158,7 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
         .any(|a| second.iter().any(|b| a.key() == b.key()))
 }
 
-pub(super) const fn is_body(class: Class) -> bool {
+pub(in crate::validate) const fn is_body(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Body) | Class::FeatureResult | Class::ContainerResult
@@ -216,7 +216,7 @@ pub(in crate::validate) const fn is_plane(class: Class) -> bool {
     )
 }
 
-pub(super) const fn is_point(class: Class) -> bool {
+pub(in crate::validate) const fn is_point(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Vertex)

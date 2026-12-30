@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::index::identities::BorrowedIdentities;
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::physics::solver::SolverTarget;
-use cadmpeg_ir::physics::{ColliderShape, PhysicsTarget};
+use cadmpeg_ir::physics::ColliderShape;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
@@ -141,7 +141,7 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     for record in &model.articulations {
         if let Some(gap) = record
             .joint
-            .as_deref()
+            .as_ref()
             .and_then(|joint| arenas.missing_joint(joint.as_str()))
         {
             missing(findings, record.id.as_str(), gap);

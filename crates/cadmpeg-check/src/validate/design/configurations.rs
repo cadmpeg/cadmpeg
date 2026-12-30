@@ -28,11 +28,10 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName, Ruled};
 use cadmpeg_ir::report::Severity;
-use std::collections::HashMap;
 
 /// Whether `configuration` belongs to `scope` (`None` accepts any scope).
 pub(in crate::validate) fn configuration_in_scope(
-    configurations: &HashMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
+    configurations: &BTreeMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
     configuration: &str,
     scope: Option<&str>,
 ) -> bool {
@@ -83,7 +82,7 @@ impl<'a, K: Ord, O: Ord> ConfigurationKeys<'a, K, O> {
 
     pub(in crate::validate) fn record(
         &mut self,
-        configurations: &HashMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
+        configurations: &BTreeMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
         (id, configuration, scope): (&'a str, Option<&'a str>, Option<&str>),
         (key, owner, report_mixed_on): (K, O, &'a str),
         (noun, repeat_what): (&str, &str),

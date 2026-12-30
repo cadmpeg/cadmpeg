@@ -401,7 +401,7 @@ impl<A> ModelDraft<A> {
             };
         }
         cadmpeg_ir::document::arena_registry!(check_external_identities);
-        let mut seen = crate::validate::SeenPairs::default();
+        let mut seen = crate::validate::referential_integrity::SeenPairs::default();
         let resolves =
             |_: &str, target: &str, kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind| {
                 let hash = identity_hash(target);
@@ -412,7 +412,7 @@ impl<A> ModelDraft<A> {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for entity in &self.staged.$home.$field {
                     let mut missing = None;
-                    crate::validate::check_entity(
+                    crate::validate::referential_integrity::check_entity(
                         ctx,
                         entity,
                         &resolves,
@@ -1141,7 +1141,7 @@ fn committed_hash_contains_target(
                         if identity_hash(name.as_str()) != *arena_hash {
                             continue;
                         }
-                        if let Some(candidate) = records.records().nth(*record) {
+                        if let Some(candidate) = records.get(*record) {
                             found = Some(candidate.id());
                             break;
                         }

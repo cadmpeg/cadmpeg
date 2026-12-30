@@ -12,7 +12,7 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
 use cadmpeg_ir::schema::{ArenaRecord, EntityKind, EntitySchema};
 
-pub(in crate::validate) type SeenPairs =
+pub(crate) type SeenPairs =
     std::collections::HashSet<(String, String, ReferenceKind), FastBuildHasher>;
 type ResolvedMap = std::collections::HashMap<
     String,
@@ -78,10 +78,10 @@ const fn is_topology_owner(kind: EntityKind) -> bool {
     )
 }
 
-pub(super) fn check_typed_references(
+pub(super) fn check_typed_references<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-    index: &ModelIndex<'_>,
+    ir: &'a CadIr,
+    index: &ModelIndex<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let states = std::cell::OnceCell::new();
@@ -223,14 +223,14 @@ fn check_typed_references_impl<'s, 'a: 's>(
     Ok(())
 }
 
-struct ReferenceTargets<'a> {
-    design: &'a DesignSet<'a>,
-    resolved: &'a ResolvedMap,
-    index: &'a ModelIndex<'a>,
+struct ReferenceTargets<'t, 'a> {
+    design: &'t DesignSet<'a>,
+    resolved: &'t ResolvedMap,
+    index: &'t ModelIndex<'a>,
     allow_parallel: bool,
 }
 
-impl ReferenceTargets<'_> {
+impl ReferenceTargets<'_, '_> {
     fn resolves(&self, owner: &str, target: &str, kind: ReferenceKind) -> bool {
         self.design.contains(target, kind)
             || self
@@ -282,7 +282,7 @@ fn emit_missing(
     }
 }
 
-pub(in crate::validate) fn check_entity<T: EntitySchema>(
+pub(crate) fn check_entity<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &T,
     resolves: &impl Fn(&str, &str, ReferenceKind) -> bool,
@@ -292,7 +292,7 @@ pub(in crate::validate) fn check_entity<T: EntitySchema>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let owner = entity.identity();
     let mut local = Vec::new();
-    let walk = entity.visit_typed_references(ctx, &mut |target, kind| {
+    let walk = EntitySchema::visit_typed_references(entity, ctx, &mut |target, kind| {
         if resolves(owner, target, kind) {
             return Ok(());
         }
@@ -330,7 +330,7 @@ pub(in crate::validate) fn check_entity<T: EntitySchema>(
 fn check_entity_slice<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
-    targets: &ReferenceTargets<'_>,
+    targets: &ReferenceTargets<'_, '_>,
     seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -353,7 +353,7 @@ fn check_entity_slice<T: EntitySchema>(
 fn check_arena<T: EntitySchema + Sync>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
-    targets: &ReferenceTargets<'_>,
+    targets: &ReferenceTargets<'_, '_>,
     seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -370,7 +370,7 @@ fn check_arena<T: EntitySchema + Sync>(
 fn check_arena_threshold<T: EntitySchema + Sync>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
-    targets: &ReferenceTargets<'_>,
+    targets: &ReferenceTargets<'_, '_>,
     seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
     (parallel_threshold, chunk_records): (usize, usize),
@@ -976,22 +976,21 @@ mod tests {
     #[test]
     fn procedural_curve_naming_unusual_missing_curve_id_reports_curve() {
         use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-        use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralCurveProvenance};
+        use cadmpeg_ir::geometry::ProceduralCurve;
         use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 
         let mut ir = unit_cube().expect("valid unit cube fixture");
         let missing = CurveId::mint("catia:consolidated:line-profile-curve#1").unwrap();
         let owner = ProceduralCurveId::mint("catia:consolidated:offset-curve#1").unwrap();
+        let offset = serde_json::from_value(serde_json::json!({
+            "source": missing.as_str(),
+            "distance": 1.0,
+            "side": { "kind": "plane_normal", "normal": [0.0, 0.0, 1.0] }
+        }))
+        .expect("valid offset curve construction");
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             owner.clone(),
-            ProceduralCurveProvenance::default(),
-            ProceduralCurveDefinition::Offset {
-                base_curve: missing.clone(),
-                reference_surface: ir.geometry.surfaces[0].id.clone(),
-                distance: 1.0,
-                distance_sense: 1,
-                solved_curve: None,
-            },
+            ProceduralCurveDefinition::Offset(offset),
         ));
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut findings = Vec::new();
@@ -1061,7 +1060,7 @@ mod tests {
             ir.geometry.regions[0].body = BodyId::mint(v).unwrap();
         });
         mutate_field!("region.shells", "shell", &r_owner, wrong_body, |ir, v| {
-            ir.geometry.regions[0].shells = vec![ShellId::mint(v).unwrap()];
+            ir.geometry.regions[0].set_shells(vec![ShellId::mint(v).unwrap()]);
         });
         // Shell
         let s_owner = base.geometry.shells[0].id.to_string();
@@ -1090,7 +1089,7 @@ mod tests {
         });
         mutate_field!("face.loops", "loop", &f_owner, wrong_body, |ir, v| {
             ir.geometry.faces[0].loops =
-                cadmpeg_ir::topology::FaceLoops::Stated(vec![LoopId::mint(v).unwrap()]);
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![LoopId::mint(v).unwrap()]);
         });
         // Loop
         let l_owner = base.geometry.loops[0].id.to_string();
@@ -1101,7 +1100,7 @@ mod tests {
             if let LoopBoundary::Ring(ring) = &mut ir.geometry.loops[0].boundary {
                 let mut coedges = ring.coedges().to_vec();
                 coedges[0] = CoedgeId::mint(v).unwrap();
-                *ring = cadmpeg_ir::topology::LoopRing::new(coedges).unwrap();
+                *ring = cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).unwrap();
             }
         });
         // Coedge
@@ -1153,10 +1152,7 @@ mod tests {
         });
         mutate_field!("edge.curve", "curve", &e_owner, wrong_body, |ir, v| {
             let curve_id = CurveId::mint(v).unwrap();
-            ir.geometry.edges[0].geometry = cadmpeg_ir::topology::EdgeGeometry::Curve {
-                curve: curve_id,
-                parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
-            };
+            ir.geometry.edges[0].set_curve(Some(curve_id)).unwrap();
         });
         // Vertex
         let v_owner = base.geometry.vertices[0].id.to_string();

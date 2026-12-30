@@ -660,7 +660,7 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         index,
         pick,
         |element| matches!(element, DatumElement::Plane(_)),
-        |entity| super::ops::picks::is_plane(super::ops::picks::Class::Principal(entity)),
+        |entity| super::ops::picks::is_plane(super::ops::picks::Class::Principal(*entity)),
     )
 }
 
