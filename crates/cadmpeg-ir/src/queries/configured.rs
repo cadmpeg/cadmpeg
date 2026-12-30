@@ -285,10 +285,6 @@ impl CadIr {
                         design.occurrence_configuration_under(levels.overrides(), id)
                     })
                     .cloned(),
-                prototype: entries
-                    .iter()
-                    .find_map(|entry| entry.prototype.clone())
-                    .unwrap_or_else(|| record.prototype.clone()),
                 grounded: entries
                     .iter()
                     .find_map(|entry| entry.grounded)
@@ -301,6 +297,12 @@ impl CadIr {
                     entries.iter().flat_map(|entry| entry.nested.iter()),
                     record,
                 ),
+                ..ConfiguredOccurrence::new(
+                    entries
+                        .iter()
+                        .find_map(|entry| entry.prototype.clone())
+                        .unwrap_or_else(|| record.prototype.clone()),
+                )
             };
             states.insert(id.clone(), state);
         }
