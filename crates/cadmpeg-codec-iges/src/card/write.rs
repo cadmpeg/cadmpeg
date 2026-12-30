@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writing of Fixed ASCII cards.
 
-use super::{counted_string, CountedStringFault, CARD_WIDTH};
+use super::{counted_string, CardWidth, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
 use cadmpeg_core::CodecError;
 
-pub(crate) const CARD_DATA_WIDTH: usize = 72;
-pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
+pub(crate) const CARD_DATA_WIDTH: usize = CardWidth::GLOBAL.columns();
+pub(crate) const PARAMETER_DATA_WIDTH: usize = CardWidth::PARAMETER.columns();
 
 pub(crate) struct CardWriter {
     leading: Vec<u8>,
@@ -185,9 +185,10 @@ pub(crate) enum FreeFormat {
 impl FreeFormat {
     const fn width(self) -> usize {
         match self {
-            Self::Global => CARD_DATA_WIDTH,
-            Self::Parameter => PARAMETER_DATA_WIDTH,
+            Self::Global => CardWidth::GLOBAL,
+            Self::Parameter => CardWidth::PARAMETER,
         }
+        .columns()
     }
 
     const fn name(self) -> &'static str {

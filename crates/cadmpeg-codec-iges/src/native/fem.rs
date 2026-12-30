@@ -3,13 +3,13 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{directory_entity, OverdeclaredCounts};
+use super::{directory_entity, resolve_named, OverdeclaredCounts};
 
 use crate::directory::DirectoryEntry;
-use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
+use crate::graph::expectation::ExpectationLabel;
 use crate::graph::ParameterResolver;
 use crate::parameter::{CountedList, OverdeclaredCount, ParameterRecord};
-use crate::profile::general_note_form_admitted;
+use crate::profile::general_note_type;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -173,38 +173,20 @@ fn resolve_type(
     resolved_id(resolver.resolve_type(source, index, raw_pointer, entity_type, forms))
 }
 
-fn resolve_named(
-    resolver: &ParameterResolver<'_>,
-    source: u32,
-    index: usize,
-    raw_pointer: Option<i64>,
-    label: ExpectationLabel,
-    accepts: impl FnOnce(&DirectoryEntry) -> bool,
-) -> Option<String> {
-    let raw_pointer = raw_pointer?;
-    resolved_id(resolver.resolve(
-        source,
-        index,
-        raw_pointer,
-        ReferenceExpectation::Named(label),
-        accepts,
-    ))
-}
-
 fn resolve_note(
     resolver: &ParameterResolver<'_>,
     source: u32,
     index: usize,
     raw_pointer: Option<i64>,
 ) -> Option<String> {
-    resolve_named(
+    resolved_id(resolve_named(
         resolver,
         source,
         index,
         raw_pointer,
         ExpectationLabel::Type212GeneralNote,
-        |target| target.entity_type == 212 && general_note_form_admitted(target.form),
-    )
+        |target| general_note_type(target.entity_type, target.form),
+    ))
 }
 
 fn resolve_transformation(
@@ -213,14 +195,14 @@ fn resolve_transformation(
     index: usize,
     raw_pointer: i64,
 ) -> Option<String> {
-    resolve_named(
+    resolved_id(resolve_named(
         resolver,
         source,
         index,
         Some(raw_pointer),
         ExpectationLabel::Type124Transformation,
         |target| target.entity_type == 124,
-    )
+    ))
 }
 
 fn node(
@@ -622,7 +604,7 @@ fn nodal_load_constraint(
         (0..count)
             .map(|offset| -> Result<Option<String>, CodecError> {
                 let index = 4 + offset;
-                Ok(resolve_named(
+                Ok(resolved_id(resolve_named(
                     resolver,
                     sequence,
                     index,
@@ -630,10 +612,9 @@ fn nodal_load_constraint(
                     ExpectationLabel::Type406Form11OrType212GeneralNote,
                     |target| {
                         (target.entity_type == 406 && target.form == 11)
-                            || (target.entity_type == 212
-                                && general_note_form_admitted(target.form))
+                            || general_note_type(target.entity_type, target.form)
                     },
-                ))
+                )))
             })
             .collect::<Result<Vec<_>, CodecError>>()?
     } else {

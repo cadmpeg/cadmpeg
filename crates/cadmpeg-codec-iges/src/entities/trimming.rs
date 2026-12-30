@@ -105,6 +105,7 @@ struct ResolvedBoundarySegment {
     sense: Sense,
     preference: Preference,
     reversal: PairedSegmentReversal,
+    dropped_alternate_pcurve: bool,
 }
 
 struct BoundaryItem {
@@ -3210,16 +3211,22 @@ fn push_child_segments(
     children: impl Iterator<Item = (Sense, CurveId, Option<CurveId>)>,
     preference: Preference,
     reversal: PairedSegmentReversal,
+    dropped_alternate_pcurve: bool,
 ) {
     let start = expanded.len();
     expanded.extend(
-        children.map(|(sense, model_curve, pcurve)| ResolvedBoundarySegment {
-            model_curve: Some(model_curve),
-            pcurves: pcurve.into_iter().collect(),
-            sense,
-            preference,
-            reversal,
-        }),
+        children
+            .enumerate()
+            .map(
+                |(offset, (sense, model_curve, pcurve))| ResolvedBoundarySegment {
+                    model_curve: Some(model_curve),
+                    pcurves: pcurve.into_iter().collect(),
+                    sense,
+                    preference,
+                    reversal,
+                    dropped_alternate_pcurve: dropped_alternate_pcurve && offset == 0,
+                },
+            ),
     );
     if segment.sense == Sense::Reversed {
         expanded[start..].reverse();
@@ -3288,6 +3295,7 @@ fn expand_degraded_boundary_segments(
                                 }),
                                 segment.preference,
                                 PairedSegmentReversal::ReversePcurve,
+                                false,
                             );
                             continue;
                         }
@@ -3322,11 +3330,13 @@ fn expand_degraded_boundary_segments(
                                         .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), Some(pc))),
                                     segment.preference,
                                     PairedSegmentReversal::ReverseModelCurve,
+                                    false,
                                 );
                                 continue;
                             }
                         }
                         if pcurve_ids.is_empty() || !segment.preference.needs_parameter_curves() {
+                            let dropped_alternate_pcurve = !pcurve_ids.is_empty();
                             push_child_segments(
                                 &mut expanded,
                                 segment,
@@ -3335,6 +3345,7 @@ fn expand_degraded_boundary_segments(
                                     .map(|mc| (sense_of(mc), mc.curve.clone(), None)),
                                 Preference::ModelCurve,
                                 PairedSegmentReversal::None,
+                                dropped_alternate_pcurve,
                             );
                             continue;
                         }
@@ -3356,6 +3367,7 @@ fn expand_degraded_boundary_segments(
                             .map(|(mc, pc)| (segment.sense, mc, Some(pc.curve.clone()))),
                         segment.preference,
                         PairedSegmentReversal::ReversePcurve,
+                        false,
                     );
                     continue;
                 }
@@ -3367,6 +3379,7 @@ fn expand_degraded_boundary_segments(
             sense: segment.sense,
             preference: segment.preference,
             reversal: PairedSegmentReversal::None,
+            dropped_alternate_pcurve: false,
         });
     }
     expanded
@@ -3955,6 +3968,17 @@ fn stage_trimmed_entry_reading<'entry>(
                     boundary_valid = false;
                     break;
                 }
+                if segment.dropped_alternate_pcurve {
+                    super::push_attributed_loss(
+                        &mut losses,
+                        entry,
+                        IgesLossCode::GeometryNotProjected,
+                        format_args!(
+                            "alternate boundary parameter curve has no readable NURBS carrier; \
+                             model-space curve retained"
+                        ),
+                    );
+                }
                 let mut pcurves = match pcurves {
                     Some(pcurves) => pcurves,
                     None if segment.preference.needs_parameter_curves() => {
@@ -4473,18 +4497,14 @@ fn stage_trimmed_entry_reading<'entry>(
             );
             false
         });
-        let use_ranges = match use_ranges(&items, runs_backward) {
-            Ok(use_ranges) => use_ranges,
-            Err(reason) => {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("{reason}"),
-                );
-                valid = false;
-                break;
-            }
+        let Some(use_ranges) = super::admit_value(
+            use_ranges(&items, runs_backward),
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+        ) else {
+            valid = false;
+            break;
         };
         let loop_id = crate::ids::r#loop(&stem.slot(boundary_index));
         let mut coedge_ids = Vec::new();

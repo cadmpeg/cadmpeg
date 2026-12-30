@@ -120,28 +120,24 @@ impl VersionFlag {
         }
     }
 
-    const fn metadata(self) -> (i64, &'static str) {
-        match self {
-            Self::V1_0 => (1, "1.0"),
-            Self::AnsiY1426M1981 => (2, "ANSI-Y14.26M-1981"),
-            Self::V2_0 => (3, "2.0"),
-            Self::V3_0 => (4, "3.0"),
-            Self::AsmeAnsiY1426M1987 => (5, "ASME-ANSI-Y14.26M-1987"),
-            Self::V4_0 => (6, "4.0"),
-            Self::AsmeY1426M1989 => (7, "ASME-Y14.26M-1989"),
-            Self::V5_0 => (8, "5.0"),
-            Self::V5_1 => (9, "5.1"),
-            Self::V5_2 => (10, "5.2"),
-            Self::V5_3 => (11, "5.3"),
-        }
-    }
-
     pub(crate) const fn value(self) -> i64 {
-        self.metadata().0
+        self as i64
     }
 
     pub(crate) const fn name(self) -> &'static str {
-        self.metadata().1
+        match self {
+            Self::V1_0 => "1.0",
+            Self::AnsiY1426M1981 => "ANSI-Y14.26M-1981",
+            Self::V2_0 => "2.0",
+            Self::V3_0 => "3.0",
+            Self::AsmeAnsiY1426M1987 => "ASME-ANSI-Y14.26M-1987",
+            Self::V4_0 => "4.0",
+            Self::AsmeY1426M1989 => "ASME-Y14.26M-1989",
+            Self::V5_0 => "5.0",
+            Self::V5_1 => "5.1",
+            Self::V5_2 => "5.2",
+            Self::V5_3 => "5.3",
+        }
     }
 
     pub(crate) const fn verified_version(self) -> Option<IgesVersion> {

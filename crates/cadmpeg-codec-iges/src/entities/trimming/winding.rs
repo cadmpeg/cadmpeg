@@ -341,7 +341,7 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
 }
 
 /// The spline under every placement of `geometry`.
-fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+pub(super) fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
     match geometry.unplaced() {
         SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,

@@ -25,6 +25,10 @@ impl CardWidth {
     pub(crate) const GLOBAL: Self = Self(72);
     pub(crate) const PARAMETER: Self = Self(64);
 
+    pub(crate) const fn columns(self) -> usize {
+        self.0
+    }
+
     pub(crate) const fn crosses(self, span: Range<usize>) -> bool {
         span.end > span.start && span.start / self.0 != (span.end - 1) / self.0
     }

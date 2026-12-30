@@ -708,6 +708,24 @@ fn push_domain_loss_needing(
     );
 }
 
+fn push_surface(
+    ir: &mut cadmpeg_ir::CadIr,
+    sequences: &mut geometry::SourceSequences,
+    ctx: &DecodeContext<'_>,
+    entry: &DirectoryEntry,
+    geometry: cadmpeg_ir::geometry::SurfaceGeometry,
+    charge: &'static str,
+) -> Result<cadmpeg_ir::ids::SurfaceId, CodecError> {
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
+    sequences.record_surface(&surface_id, entry.sequence);
+    ctx.charge_entities(1, charge)?;
+    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+        source_object: Some(geometry::source_object(entry)?),
+        ..cadmpeg_ir::geometry::Surface::new(surface_id.clone(), geometry)
+    });
+    Ok(surface_id)
+}
+
 fn admit_value<T>(
     result: Result<T, &str>,
     entry: &DirectoryEntry,

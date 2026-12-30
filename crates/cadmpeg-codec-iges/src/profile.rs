@@ -161,15 +161,23 @@ pub(crate) fn general_note_form_admitted(form: i64) -> bool {
     matches!(form, 0..=8 | 100..=102 | 105)
 }
 
+/// Whether the entity is an admitted Type 212 General Note.
+pub(crate) fn general_note_type(entity_type: i64, form: i64) -> bool {
+    entity_type == 212 && general_note_form_admitted(form)
+}
+
 #[cfg(test)]
 mod tests;
 
+pub(crate) const COLOR_DEFINITION: (i64, &[i64]) = (314, &[0]);
+pub(crate) const LINE_FONT_DEFINITION: (i64, &[i64]) = (304, &[1, 2]);
+
 /// A Color Definition, which a color field can name.
 pub(crate) const fn color_definition_type(entity_type: i64, form: i64) -> bool {
-    matches!((entity_type, form), (314, 0))
+    entity_type == COLOR_DEFINITION.0 && form == 0
 }
 
 /// A Line Font Definition, which a line font field can name.
 pub(crate) const fn line_font_definition_type(entity_type: i64, form: i64) -> bool {
-    matches!((entity_type, form), (304, 1 | 2))
+    entity_type == LINE_FONT_DEFINITION.0 && matches!(form, 1 | 2)
 }

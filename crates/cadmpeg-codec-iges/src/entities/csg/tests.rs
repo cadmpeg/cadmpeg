@@ -231,12 +231,7 @@ fn decode_validates_selected_component_parameter_pointer() {
     }
 
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == IgesLossCode::PointerUnresolved.kind())
-            .count(),
+        crate::test_support::code_count(result.report(), IgesLossCode::PointerUnresolved),
         4
     );
     let even_loss = result

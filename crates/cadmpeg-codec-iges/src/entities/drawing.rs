@@ -126,10 +126,8 @@ fn view_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
 
 fn views_visible_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
     entry.entity_type == 402
-        && match global_table {
-            GlobalTable::V4_0 => matches!(entry.form, 3 | 4),
-            _ => matches!(entry.form, 3 | 4 | 19),
-        }
+        && matches!(entry.form, 3 | 4 | 19)
+        && crate::profile::envelope_a_admits(entry.entity_type, entry.form, global_table)
         && entry.status.subordinate() == Some(Subordinate::Independent)
         && (!matches!(global_table, GlobalTable::V5_0 | GlobalTable::V5Later)
             || entry.status.use_flag(global_table) == Some(UseFlag::Annotation))

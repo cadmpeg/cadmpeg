@@ -91,12 +91,10 @@ fn inspect_recovers_a_terminate_count_from_the_card_census() {
 
     let result = decode(bytes);
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::IgesLossCode::CardFramingRecovered.kind())
-            .count(),
+        crate::test_support::code_count(
+            result.report(),
+            crate::loss::IgesLossCode::CardFramingRecovered
+        ),
         1,
         "{:#?}",
         result.report().losses
@@ -140,9 +138,5 @@ fn decode_accepts_carriage_return_only_line_endings() {
 
     let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }

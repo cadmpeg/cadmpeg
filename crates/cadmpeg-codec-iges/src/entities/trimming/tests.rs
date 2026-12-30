@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::{coedge_by_id, face_by_id};
+use crate::test_support::test_lookups::{coedge_by_id, face_by_id, first_loop};
 use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
@@ -406,6 +406,40 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 }
 
 #[test]
+fn decode_reports_dropped_alternate_pcurve_for_composite_model_curve() {
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURFACE",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,-1,-1,1,1,1,1,1,1,0,-1,0,1,-1,0,0,1,0,1,1,0,0,1,-1,1;",
+        ),
+        OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "L2", "00010000", "110,1,0,0,1,1,0;"),
+        OwnedTestEntity::new(110, 0, "L3", "00010000", "110,1,1,0,0,1,0;"),
+        OwnedTestEntity::new(110, 0, "L4", "00010000", "110,0,1,0,0,0,0;"),
+        OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,3,5,7,9;"),
+        OwnedTestEntity::new(
+            126,
+            2,
+            "BADPC",
+            "00010500",
+            "126,1,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0;",
+        ),
+        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,13,11,2;"),
+        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,1,0,15;"),
+    ]);
+    let result = decode(bytes);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(
+        code_count(result.report(), IgesLossCode::GeometryNotProjected) > 0,
+        "expected GeometryNotProjected for dropped alternate pcurve, got losses: {:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
     for preference in [0, 1, 3] {
         let result = decode(subrange_nurbs_surface_boundary_file(preference));
@@ -794,18 +828,7 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
 fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
     for parameters in ["144,1,0,0,0;", "144,1,0,0,;", "144,1,0,0;"] {
         let result = decode(parameter_domain_trimmed_surface_file(parameters));
-        let face = result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .find(|face| face.id.as_str() == "iges:model:face#D3")
-            .unwrap_or_else(|| {
-                panic!(
-                    "parameters={parameters} losses={:#?}",
-                    result.report().losses
-                )
-            });
+        let face = face_by_id(result.ir(), "iges:model:face#D3");
         assert!(face.loops.stated().next().is_none());
         assert!(matches!(
             face.loops,
@@ -831,13 +854,7 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
         OwnedTestEntity::new(144, 0, "DOMAIN", "00000000", "144,5,0,0,0;"),
     ]);
     let result = decode(bytes);
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D7")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = face_by_id(result.ir(), "iges:model:face#D7");
     assert_eq!(
         face.loops,
         cadmpeg_ir::topology::FaceLoops::PartialUnspecified { loops: Vec::new() }
@@ -881,13 +898,7 @@ fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
         "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
         "144,1,0,1,,13;",
     ));
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D15")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = face_by_id(result.ir(), "iges:model:face#D15");
     assert_eq!(face.loops.stated().count(), 1);
     let loop_ = result
         .ir()
@@ -1100,20 +1111,8 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
     bytes[start + original.len() - 2] = b'2';
     let result = decode(bytes);
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D15")
-        .expect("model-preferred trimmed face");
-    let outer_loop = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-        .expect("outer loop");
+    let face = face_by_id(result.ir(), "iges:model:face#D15");
+    let outer_loop = first_loop(result.ir(), face);
     assert!(outer_loop.coedges().iter().all(|id| result
         .ir()
         .geometry

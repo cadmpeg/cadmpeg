@@ -491,16 +491,17 @@ impl<'a> Children<'a> {
         };
         let record = self.record(index);
         let note = || {
-            crate::profile::general_note_form_admitted(entry.form)
-                && record.is_some_and(|record| {
-                    general_note_valid_for_global_table(record, self.entries, table, entry.form)
-                })
+            record.is_some_and(|record| {
+                general_note_valid_for_global_table(record, self.entries, table, entry.form)
+            })
         };
         let leader =
             || record.is_some_and(|record| leader_valid_for_global_table(entry, record, table));
         let witness = || is_witness_line(entry) && record.is_some_and(witness_valid);
         match child {
-            Child::Note => entry.entity_type == 212 && note(),
+            Child::Note => {
+                crate::profile::general_note_type(entry.entity_type, entry.form) && note()
+            }
             Child::Leader => is_leader(entry) && leader(),
             Child::CenterLeader => {
                 entry.entity_type == 214

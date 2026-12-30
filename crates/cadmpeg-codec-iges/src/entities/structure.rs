@@ -230,15 +230,11 @@ pub(crate) fn flow_join_target_valid(target: &DirectoryEntry, global_table: Glob
 }
 
 fn flow_associativity_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    if entry.entity_type != 402 {
-        return false;
-    }
-    match global_table {
-        GlobalTable::V4_0 => {
-            entry.form == 18 && entry.status.use_flag(global_table) == Some(UseFlag::Other)
-        }
-        _ => matches!(entry.form, 18 | 20),
-    }
+    entry.entity_type == 402
+        && matches!(entry.form, 18 | 20)
+        && crate::profile::envelope_a_admits(entry.entity_type, entry.form, global_table)
+        && (global_table != GlobalTable::V4_0
+            || entry.status.use_flag(global_table) == Some(UseFlag::Other))
 }
 
 fn flow_connection_target_valid(
@@ -406,7 +402,7 @@ fn legacy_associativity_valid(
     };
     match entry.form {
         8 => {
-            let Some(layout) = signal_string_layout(record) else {
+            let Some(layout) = signal_string_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let names_valid = layout.signal_names().all(|index| {
@@ -437,7 +433,7 @@ fn legacy_associativity_valid(
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         10 => {
-            let Some(layout) = text_node_layout(record) else {
+            let Some(layout) = text_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let description = layout.description_start();
@@ -465,7 +461,7 @@ fn legacy_associativity_valid(
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         11 => {
-            let Some(layout) = connect_node_layout(record) else {
+            let Some(layout) = connect_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let data_valid = layout.data().all(|index| record.value(index).is_some());

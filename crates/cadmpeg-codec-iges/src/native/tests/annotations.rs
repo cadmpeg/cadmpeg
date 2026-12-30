@@ -435,3 +435,28 @@ fn decode_new_general_note_resolves_only_the_text_font_pointer_that_names_a_type
     assert_eq!(pointers[1]["parameter_index"], 44);
     assert_eq!(pointers[1]["resolution"], "dangling");
 }
+
+#[test]
+fn decode_radius_dimension_center_leader_requires_form_4_in_v5() {
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            "00010100",
+            "212,1,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HR;",
+        ),
+        OwnedTestEntity::new(214, 1, "LEAD1", "00010100", "214,1,0.5,0.2,0,1,1,0,0,2,0;"),
+        OwnedTestEntity::new(214, 1, "LEAD2", "00010100", "214,1,0.5,0.2,0,2,2,0,0,3,0;"),
+        OwnedTestEntity::new(222, 1, "RAD", "00000100", "222,1,3,0,0,5;"),
+    ]);
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
+    let fields = annotation.fields().unwrap();
+    assert_eq!(fields["kind"], "radius_dimension");
+    assert_eq!(fields["leaders"][0], "iges:annotation#D3");
+    assert!(
+        fields["leaders"][1].is_null(),
+        "expected non-form-4 center leader to be rejected in V5, got: {fields:#}"
+    );
+}

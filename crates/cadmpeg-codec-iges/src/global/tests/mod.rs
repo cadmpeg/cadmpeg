@@ -59,19 +59,7 @@ fn resolve_global_fields(fields: &[String]) -> ParsedGlobal {
     crate::test_support::parse_global(&crate::card::scan(&bytes).unwrap()).unwrap()
 }
 
-fn code_count(losses: &[cadmpeg_ir::report::loss::LossNote], code: IgesLossCode) -> usize {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
-}
-
-fn report_code_count(
-    report: &cadmpeg_ir::report::decode::DecodeReport,
-    code: IgesLossCode,
-) -> usize {
-    code_count(&report.losses, code)
-}
+use crate::test_support::{code_count as report_code_count, loss_count as code_count};
 
 fn point_file_with_version_flag(flag: &str) -> Vec<u8> {
     let mut fields = valid_global_fields();

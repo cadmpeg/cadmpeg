@@ -421,14 +421,8 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
     assert_eq!(flashes[2].fields().unwrap()["dimension_1"], 10.0);
     assert_eq!(flashes[2].fields().unwrap()["dimension_2"], 20.0);
     assert_eq!(flashes[2].fields().unwrap()["rotation"], 0.5);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:?}",
-        result.report().losses
-    );
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -549,10 +543,8 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
         point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
         "{point:?}"
     );
-    assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 }
 
 #[test]
@@ -905,15 +897,14 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
                 .object_id,
             "D1"
         );
-        assert!(result.report().losses.is_empty());
-        let native = result.ir().native.namespace_any("iges").unwrap();
+        crate::test_support::assert_lossless(&result);
         assert_eq!(
-            native.arenas()["entities"][0].fields().unwrap()["form"],
+            crate::test_support::iges_arena(&result, "entities")[0]
+                .fields()
+                .unwrap()["form"],
             form
         );
-        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
-            .expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        crate::test_support::assert_valid_model(result.ir());
     }
 }
 

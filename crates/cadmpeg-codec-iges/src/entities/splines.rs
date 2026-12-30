@@ -906,19 +906,14 @@ pub(super) fn project(
                 continue;
             }
         };
-        sequences.record_surface(
-            &crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            entry.sequence,
-        );
-
-        ctx.charge_entities(1, "iges_geometry_splines")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            )
-        });
+        super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            "iges_geometry_splines",
+        )?;
         if placeholders_truncated {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::SplineClaimRecovered,
                 format_args!("unused trailing spline-surface placeholders are missing; retained the coefficient-defined patches"));

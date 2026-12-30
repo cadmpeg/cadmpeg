@@ -267,6 +267,20 @@ pub(super) fn project(
     let mut operands = BTreeSet::new();
     let mut losses = Vec::new();
 
+    let transform_ok = |entry: &DirectoryEntry,
+                        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+                        reason: &'static str|
+     -> Result<bool, CodecError> {
+        match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                error.non_resource()?;
+                super::push_retained_geometry_loss(losses, entry, format_args!("{reason}"));
+                Ok(false)
+            }
+        }
+    };
+
     for entry in directory
         .iter()
         .filter(|entry| primitive_solid_type(entry.entity_type) && entry.form == 0)
@@ -275,14 +289,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("primitive placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "primitive placement is invalid")? {
             continue;
         }
         let Some(layout) = primitive_layout(entry.entity_type) else {
@@ -504,14 +511,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("solid sweep placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "solid sweep placement is invalid")? {
             continue;
         }
         decoded.insert(entry.sequence);
@@ -613,14 +613,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Boolean result placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "Boolean result placement is invalid")? {
             continue;
         }
         decoded.insert(*sequence);
@@ -664,14 +657,11 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("selected-component placement is invalid"),
-            );
+        if !transform_ok(
+            entry,
+            &mut losses,
+            "selected-component placement is invalid",
+        )? {
             continue;
         }
         decoded.insert(entry.sequence);

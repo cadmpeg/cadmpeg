@@ -442,13 +442,8 @@ impl<'a> PhysicalParse<'a> {
         let entries = OnceCell::new();
         let owner = |sequence: u32| {
             entries
-                .get_or_init(|| {
-                    self.directory
-                        .iter()
-                        .map(|entry| (entry.sequence, entry))
-                        .collect::<BTreeMap<_, _>>()
-                })
-                .get(&sequence)
+                .get_or_init(|| directory::seq_index(&self.directory))
+                .get(sequence)
                 .copied()
                 .ok_or_else(|| CodecError::malformed("IGES parameter field has no Directory owner"))
         };

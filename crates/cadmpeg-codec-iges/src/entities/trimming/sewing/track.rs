@@ -214,12 +214,10 @@ impl EdgeTrack<'_, '_> {
 
     fn turns(&self) -> Cow<'_, [f64]> {
         match self {
-            Self::Curve { geometry, .. } => {
-                match geometry.solved().map(SolvedCurveGeometry::unplaced) {
-                    Some(SolvedCurveGeometry::Nurbs(nurbs)) => Cow::Borrowed(nurbs.knots()),
-                    _ => Cow::Borrowed(&[]),
-                }
-            }
+            Self::Curve { geometry, .. } => geometry
+                .solved()
+                .and_then(super::super::winding::underlying_nurbs)
+                .map_or(Cow::Borrowed(&[]), |nurbs| Cow::Borrowed(nurbs.knots())),
             Self::Lifted {
                 parts,
                 count,

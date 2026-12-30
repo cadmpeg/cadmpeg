@@ -119,12 +119,8 @@ fn decode_native_counted_lists_do_not_expose_partial_prefixes() {
         .unwrap()
         .is_empty());
 
-    let property = |form| {
-        native.arenas()["properties"]
-            .iter()
-            .find(|property| property.fields().unwrap()["form"] == form)
-            .unwrap()
-    };
+    let property =
+        |form| crate::test_support::record_where(&native.arenas()["properties"], "form", form);
     assert!(property(11).fields().unwrap()["independent_variables"]
         .as_array()
         .unwrap()
@@ -638,6 +634,22 @@ fn decode_array_positions_stop_at_the_do_dont_flag() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn decode_charges_overdeclared_counts_for_legacy_associativities() {
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(402, 8, "SIGNAL", "00000200", "402,5,0,0,0,1HS;"),
+        OwnedTestEntity::new(402, 10, "TEXTND", "00000200", "402,5,1,1;"),
+        OwnedTestEntity::new(402, 11, "CONNND", "00000200", "402,5,0,1;"),
+    ]);
+    let result = decode(bytes);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
+        3,
+        "losses: {:#?}",
+        result.report().losses
+    );
 }
 
 mod retained_counts;

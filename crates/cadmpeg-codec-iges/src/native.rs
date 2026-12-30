@@ -1362,6 +1362,23 @@ fn attribute_table_rows<'a>(
     }))
 }
 
+fn resolve_named(
+    resolver: &ParameterResolver<'_>,
+    source: u32,
+    index: usize,
+    raw_pointer: Option<i64>,
+    label: ExpectationLabel,
+    accepts: impl FnOnce(&DirectoryEntry) -> bool,
+) -> Option<u32> {
+    resolver.resolve(
+        source,
+        index,
+        raw_pointer?,
+        ReferenceExpectation::Named(label),
+        accepts,
+    )
+}
+
 #[derive(Default)]
 struct OverdeclaredCounts(BTreeMap<u32, OverdeclaredCount>);
 
@@ -1424,6 +1441,10 @@ impl OverdeclaredCounts {
 
     fn charge(&mut self, sequence: u32, count: OverdeclaredCount) {
         self.0.entry(sequence).or_insert(count);
+    }
+
+    fn charge_short(&mut self, sequence: u32) -> impl FnMut(usize, usize) + '_ {
+        move |declared, present| self.charge(sequence, OverdeclaredCount { declared, present })
     }
 }
 
@@ -3724,7 +3745,8 @@ pub(crate) fn store(
                 }
                 8 => {
                     let fields = record.and_then(|record| {
-                        signal_string_layout(record).map(|layout| (record, layout))
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        signal_string_layout(record, &mut on_short).map(|layout| (record, layout))
                     });
                     let (signal_names, connections, schematic_entities, physical_entities) =
                         match fields {
@@ -3802,7 +3824,10 @@ pub(crate) fn store(
                     }
                 }
                 10 => {
-                    let layout = record.and_then(text_node_layout);
+                    let layout = record.and_then(|record| {
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        text_node_layout(record, &mut on_short)
+                    });
                     let description_start = layout.as_ref().map(TextNodeLayout::description_start);
                     let font_characteristic = description_start.and_then(|index| {
                         record.and_then(|record| record.integer_or(index + 2, 1))
@@ -3874,7 +3899,8 @@ pub(crate) fn store(
                 }
                 11 => {
                     let fields = record.and_then(|record| {
-                        connect_node_layout(record).map(|layout| (record, layout))
+                        let mut on_short = overdeclared_counts.charge_short(entry.sequence);
+                        connect_node_layout(record, &mut on_short).map(|layout| (record, layout))
                     });
                     let (points, data) = match fields {
                         Some((record, layout)) => {
@@ -4737,8 +4763,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 start + 3,
                                 Pointer::Negated(color),
-                                314,
-                                &[0],
+                                crate::profile::COLOR_DEFINITION.0,
+                                crate::profile::COLOR_DEFINITION.1,
                             );
                         }
                         Ok(NativeViewDisplay {
@@ -4765,8 +4791,8 @@ pub(crate) fn store(
                                                 entry.sequence,
                                                 start + 2,
                                                 sequence,
-                                                304,
-                                                &[1, 2],
+                                                crate::profile::LINE_FONT_DEFINITION.0,
+                                                crate::profile::LINE_FONT_DEFINITION.1,
                                             )
                                         })
                                         .map(|sequence| {
@@ -4829,8 +4855,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 start + 3,
                                 Pointer::Negated(color),
-                                314,
-                                &[0],
+                                crate::profile::COLOR_DEFINITION.0,
+                                crate::profile::COLOR_DEFINITION.1,
                             );
                         }
                         if let Some(line_font) = record
@@ -4841,8 +4867,8 @@ pub(crate) fn store(
                                 entry.sequence,
                                 start + 4,
                                 Pointer::Negated(line_font),
-                                304,
-                                &[1, 2],
+                                crate::profile::LINE_FONT_DEFINITION.0,
+                                crate::profile::LINE_FONT_DEFINITION.1,
                             );
                         }
                         Ok(NativeSegmentDisplay {

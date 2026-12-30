@@ -268,7 +268,7 @@ fn trailing_pointer_boundary_search_stays_linear_for_ambiguous_suffixes() {
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
-        &BTreeMap::new(),
+        &crate::directory::seq_index([]),
         crate::global::GlobalTable::V5Later,
     );
     assert!(analysis.pointer_groups().is_none());
@@ -301,11 +301,14 @@ fn unique_invalid_trailing_pointer_group_remains_visible() {
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
-        &BTreeMap::new(),
+        &crate::directory::seq_index([]),
         crate::global::GlobalTable::V5Later,
     );
     assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &BTreeMap::new())),
+        analysis.candidate_count(
+            &record,
+            entity_primary_end(&record, &crate::directory::seq_index([]))
+        ),
         1
     );
     let groups = analysis.pointer_groups().expect("unique structural group");

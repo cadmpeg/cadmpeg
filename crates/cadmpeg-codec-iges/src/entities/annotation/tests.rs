@@ -163,11 +163,7 @@ fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
         ),
         33
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]

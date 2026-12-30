@@ -271,7 +271,7 @@ fn decode_admits_v4_region_fill_property() {
     assert_eq!(property.fields().unwrap()["property_kind"], "region_fill");
     assert_eq!(property.fields().unwrap()["fill_code"], 1);
     assert_eq!(property.fields().unwrap()["obsolete_pointer"], 0);
-    assert!(result.report().losses.is_empty(), "{:#?}", result.report());
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn decode_types_grid_group_and_lep_property_forms() {
         property(26).fields().unwrap()["owners"][0],
         "iges:entity:directory#5"
     );
-    assert!(lep.report().losses.is_empty(), "{:#?}", lep.report().losses);
+    crate::test_support::assert_lossless(&lep);
 }
 
 #[test]
