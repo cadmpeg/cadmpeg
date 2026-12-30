@@ -493,11 +493,9 @@ fn repeated_dimension_keeps_first_record_and_reports_loss() {
         Some("first")
     );
     assert!(
-        decoded
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("D1")),
-        "expected a loss naming repeated dimension D1, got: {:?}",
+        decoded.losses.iter().any(|loss| loss.message.contains("D1")
+            && loss.code != crate::loss::SldprtLossCode::SourcePropertyKeyBlank.kind()),
+        "expected a non-blank-key loss naming repeated dimension D1, got: {:?}",
         decoded.losses
     );
 }

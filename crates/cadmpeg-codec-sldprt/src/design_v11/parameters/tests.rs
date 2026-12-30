@@ -76,3 +76,12 @@ fn a_dimension_the_node_lists_is_named() {
     assert!(named[0].ends_with(":0"), "{named:?}");
     assert!(entries.list.is_empty(), "{}", entries.list.len());
 }
+
+#[test]
+fn one_text_rejects_unparsed_diameter_sign() {
+    assert!(!one_text("Øfoo", "foo"));
+    assert!(!one_text("foo", "Øfoo"));
+    assert!(one_text("Ø10", "10"));
+    assert!(one_text("<MOD-DIAM>10", "10"));
+    assert!(one_text("4X <MOD-DIAM>10", "10"));
+}

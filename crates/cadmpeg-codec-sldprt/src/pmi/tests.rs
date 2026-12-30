@@ -1649,3 +1649,67 @@ fn duplicate_pmi_guid_does_not_hide_later_valid_or_conflicting_copy() {
         dims.len()
     );
 }
+
+#[test]
+fn duplicate_pmi_guid_distinguishes_reference_only_and_dedups_third_copy() {
+    use crate::test_support::pmi::{
+        pmi_semantic_payload_for_with_guid_and_value, pmi_semantic_payload_record_configured,
+        PmiPayloadOptions,
+    };
+    let guid = "01234567-89ab-cdef-0123-456789abcdef";
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    let first_ref = pmi_semantic_payload_record_configured(
+        "D1@Sketch1",
+        guid,
+        &[("Linear", 0.02)],
+        "20.000 mm",
+        PmiPayloadOptions {
+            reference_only: Some(true),
+            ..PmiPayloadOptions::default()
+        },
+    );
+    let second_ref = pmi_semantic_payload_record_configured(
+        "D1@Sketch1",
+        guid,
+        &[("Linear", 0.02)],
+        "20.000 mm",
+        PmiPayloadOptions {
+            reference_only: Some(false),
+            ..PmiPayloadOptions::default()
+        },
+    );
+    let mut ref_diff = first_ref;
+    ref_diff.extend(second_ref);
+    let mut losses = Vec::new();
+    let dims = super::parse_payload(&ctx, &ref_diff, &mut losses).unwrap();
+    assert_eq!(
+        dims.len(),
+        2,
+        "records differing only in reference_only must both be kept: {dims:?}"
+    );
+    assert_ne!(
+        dims[0].id, dims[1].id,
+        "conflicting kept PMI records must have distinct IDs"
+    );
+    assert_eq!(losses.len(), 1, "expected one conflict loss: {losses:?}");
+
+    let a = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.02);
+    let b = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.05);
+    let c = pmi_semantic_payload_for_with_guid_and_value("D1@Sketch1", guid, 0.05);
+    let mut three = a;
+    three.extend(b);
+    three.extend(c);
+    let mut losses = Vec::new();
+    let dims = super::parse_payload(&ctx, &three, &mut losses).unwrap();
+    assert_eq!(
+        dims.len(),
+        2,
+        "third copy equal to second must be deduplicated: {dims:?}"
+    );
+    assert_eq!(
+        losses.len(),
+        1,
+        "third copy equal to second must not emit a second conflict loss: {losses:?}"
+    );
+}

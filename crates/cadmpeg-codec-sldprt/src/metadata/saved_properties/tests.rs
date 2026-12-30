@@ -443,3 +443,77 @@ fn summary_unknown_section_emits_metadata_summary_unsupported() {
         crate::loss::SldprtLossCode::MetadataSummaryUnsupported.kind()
     );
 }
+
+#[test]
+fn summary_repeated_pid_is_refused_and_reported() {
+    let payload = stream(
+        0,
+        &[(
+            SUMMARY_INFORMATION,
+            property_set(
+                UTF8,
+                &[
+                    (2, text_value("First Title", UTF8)),
+                    (2, text_value("Second Title", UTF8)),
+                ],
+                &[],
+            ),
+        )],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(
+        rows.iter().all(|row| row.name != "title"),
+        "repeated PID 2 must not emit duplicate AttributeIds: {rows:?}"
+    );
+    assert_eq!(
+        losses.len(),
+        1,
+        "repeated PID 2 must emit one unsupported loss: {losses:?}"
+    );
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SldprtLossCode::MetadataSummaryUnsupported.kind()
+    );
+}
+
+#[test]
+fn doc_summary_pid_16_is_named_links_dirty() {
+    let payload = stream(
+        0,
+        &[(
+            DOCUMENT_SUMMARY_INFORMATION,
+            property_set(
+                UTF8,
+                &[(16, typed_value(VT_BOOL, &(-1_i16).to_le_bytes()))],
+                &[],
+            ),
+        )],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}DocumentSummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses: {losses:?}");
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        vec!["links_dirty"]
+    );
+}
+
+#[test]
+fn summary_pid_10_duration_tag_only_for_filetime() {
+    let payload = stream(
+        0,
+        &[(
+            SUMMARY_INFORMATION,
+            property_set(UTF8, &[(10, i4_value(123))], &[]),
+        )],
+    );
+    let (rows, notes, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses: {losses:?}");
+    let edit = rows
+        .iter()
+        .find(|row| row.name == "edit_time")
+        .expect("edit_time row");
+    assert_eq!(
+        notes.provenance[edit.id.as_str()].tag.as_deref(),
+        Some("summary_property:i4")
+    );
+}

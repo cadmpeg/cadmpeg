@@ -201,3 +201,45 @@ mod feature_ranges;
 mod position;
 mod sketch_plane_pointers;
 mod writer;
+
+#[test]
+fn thread_major_diameter_requires_diameter_mark_not_radius_or_garbage() {
+    let mut hole = crate::records::Feature {
+        xml_tag: "HoleWizard".into(),
+        source_id: FeatureSource::from_value(1),
+        ..history_feature("hole", "Hole", "HoleWizard", Some("moHoleWzd_c"))
+    };
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("Diameter".into()).unwrap(),
+        "R10".into(),
+    );
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("DrillPointAngle".into()).unwrap(),
+        "118deg".into(),
+    );
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("ThreadDepth".into()).unwrap(),
+        "12".into(),
+    );
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter".into()).unwrap(),
+        "12".into(),
+    );
+    assert!(
+        super::thread_major_diameter(&hole, None, || None).is_none(),
+        "radius mark on Diameter must not be accepted as a hole diameter"
+    );
+
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("Diameter".into()).unwrap(),
+        "Ø10".into(),
+    );
+    hole.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter".into()).unwrap(),
+        "R12".into(),
+    );
+    assert!(
+        super::thread_major_diameter(&hole, None, || None).is_none(),
+        "radius mark on ThreadMajorDiameter must not be accepted"
+    );
+}
