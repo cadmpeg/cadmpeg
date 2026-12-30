@@ -47,6 +47,7 @@ mod sized_edges;
 mod split_lines;
 mod surface_cuts;
 mod surfaces;
+mod sweep_edges;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;

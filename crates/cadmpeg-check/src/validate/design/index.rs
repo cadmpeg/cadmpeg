@@ -8,6 +8,8 @@
 //! features the names it picks by mention, and the features of a state outside
 //! its own container chain that a selection is pinned to.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -437,7 +439,10 @@ impl<'a> DesignIndex<'a> {
         let mut invalid_from = usize::MAX;
         let mut member_found = HashSet::new();
         for (pos, member) in members.iter().enumerate() {
-            let cutoff = pos + 1;
+            let Some(cutoff) = pos.checked_add(1_usize) else {
+                invalid_from = pos;
+                break;
+            };
             let Ok(cutoff_u32) = u32::try_from(cutoff) else {
                 invalid_from = cutoff;
                 break;

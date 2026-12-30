@@ -9,6 +9,8 @@
 //! restated key, and replaces an invalid UTF-8 sequence in a string by
 //! U+FFFD, reporting both.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde_json::{Map, Number, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,16 +71,32 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    fn step(&mut self) {
+        if let Some(next) = self.at.checked_add(1_usize) {
+            self.at = next;
+        } else {
+            debug_assert!(false, "scanner offset overflow");
+        }
+    }
+
+    fn advance(&mut self, count: usize) -> Result<(), Stop> {
+        self.at = self
+            .at
+            .checked_add(count)
+            .ok_or_else(|| self.stop("a JSON offset within usize"))?;
+        Ok(())
+    }
+
     pub(super) fn whitespace(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.at += 1;
+            self.step();
         }
     }
 
     fn eat(&mut self, byte: u8, expected: &'static str) -> Result<(), Stop> {
         self.whitespace();
         if self.peek() == Some(byte) {
-            self.at += 1;
+            self.advance(1_usize)?;
             Ok(())
         } else {
             Err(self.stop(expected))
@@ -100,11 +118,11 @@ impl<'a> Scanner<'a> {
             };
             match byte {
                 b'"' => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     break;
                 }
                 b'\\' => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     let escaped = match self.peek() {
                         Some(b'"') => b'"',
                         Some(b'\\') => b'\\',
@@ -115,7 +133,7 @@ impl<'a> Scanner<'a> {
                         Some(b'r') => b'\r',
                         Some(b't') => b'\t',
                         Some(b'u') => {
-                            self.at += 1;
+                            self.advance(1_usize)?;
                             let unit = self.hex4()?;
                             let scalar = self.surrogate_pair(unit)?;
                             let character = scalar.unwrap_or_else(|| {
@@ -128,12 +146,12 @@ impl<'a> Scanner<'a> {
                         }
                         _ => return Err(self.stop("an escape")),
                     };
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     raw.push(escaped);
                 }
                 0x00..=0x1f => return Err(self.stop("a string character")),
                 _ => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     raw.push(byte);
                 }
             }
@@ -145,18 +163,25 @@ impl<'a> Scanner<'a> {
     }
 
     fn hex4(&mut self) -> Result<u32, Stop> {
+        let end = self
+            .at
+            .checked_add(4_usize)
+            .ok_or_else(|| self.stop("four hex digits"))?;
         let digits = self
             .bytes
-            .get(self.at..self.at + 4)
+            .get(self.at..end)
             .ok_or_else(|| self.stop("four hex digits"))?;
         let mut unit = 0_u32;
         for digit in digits {
             let value = char::from(*digit)
                 .to_digit(16)
                 .ok_or_else(|| self.stop("four hex digits"))?;
-            unit = unit * 16 + value;
+            unit = unit
+                .checked_mul(16_u32)
+                .and_then(|shifted| shifted.checked_add(value))
+                .ok_or_else(|| self.stop("four hex digits"))?;
         }
-        self.at += 4;
+        self.at = end;
         Ok(unit)
     }
 
@@ -164,24 +189,34 @@ impl<'a> Scanner<'a> {
         if !(0xd800..0xdc00).contains(&unit) {
             return Ok(char::from_u32(unit));
         }
-        if self.bytes.get(self.at..self.at + 2) != Some(b"\\u") {
+        let Some(escape_end) = self.at.checked_add(2_usize) else {
+            return Ok(None);
+        };
+        if self.bytes.get(self.at..escape_end) != Some(b"\\u") {
             return Ok(None);
         }
         let resume = self.at;
-        self.at += 2;
+        self.at = escape_end;
         let low = self.hex4()?;
         if !(0xdc00..0xe000).contains(&low) {
             self.at = resume;
             return Ok(None);
         }
-        Ok(char::from_u32(
-            0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00),
-        ))
+        let scalar = unit
+            .checked_sub(0xd800_u32)
+            .and_then(|high| high.checked_shl(10_u32))
+            .and_then(|high| 0x10000_u32.checked_add(high))
+            .and_then(|base| base.checked_add(low.checked_sub(0xdc00_u32)?))
+            .and_then(char::from_u32);
+        Ok(scalar)
     }
 
     fn literal(&mut self, text: &'static [u8]) -> Result<(), Stop> {
-        if self.bytes.get(self.at..self.at + text.len()) == Some(text) {
-            self.at += text.len();
+        let Some(end) = self.at.checked_add(text.len()) else {
+            return Err(self.stop("a JSON value"));
+        };
+        if self.bytes.get(self.at..end) == Some(text) {
+            self.at = end;
             Ok(())
         } else {
             Err(self.stop("a JSON value"))
@@ -191,24 +226,24 @@ impl<'a> Scanner<'a> {
     fn number(&mut self) -> Result<&'a str, Stop> {
         let start = self.at;
         if self.peek() == Some(b'-') {
-            self.at += 1;
+            self.advance(1_usize)?;
         }
         match self.peek() {
-            Some(b'0') => self.at += 1,
+            Some(b'0') => self.advance(1_usize)?,
             Some(b'1'..=b'9') => self.digits(),
             _ => return Err(self.stop("a digit")),
         }
         if self.peek() == Some(b'.') {
-            self.at += 1;
+            self.advance(1_usize)?;
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
                 return Err(self.stop("a digit"));
             }
             self.digits();
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.at += 1;
+            self.advance(1_usize)?;
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.at += 1;
+                self.advance(1_usize)?;
             }
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
                 return Err(self.stop("a digit"));
@@ -220,7 +255,7 @@ impl<'a> Scanner<'a> {
 
     fn digits(&mut self) {
         while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.at += 1;
+            self.step();
         }
     }
 
@@ -254,12 +289,12 @@ impl<'a> Scanner<'a> {
             self.whitespace();
             match self.peek() {
                 Some(byte @ (b'{' | b'[')) => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     open.push(if byte == b'{' { b'}' } else { b']' });
                     *depth = (*depth).max(open.len());
                     self.whitespace();
-                    if self.peek() == Some(open[open.len() - 1]) {
-                        self.at += 1;
+                    if self.peek() == open.last().copied() {
+                        self.advance(1_usize)?;
                         open.pop();
                     } else {
                         if byte == b'{' {
@@ -278,7 +313,7 @@ impl<'a> Scanner<'a> {
                 self.whitespace();
                 match self.peek() {
                     Some(b',') => {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                         if close == b'}' {
                             self.string()?;
                             self.eat(b':', "`:`")?;
@@ -286,7 +321,7 @@ impl<'a> Scanner<'a> {
                         break;
                     }
                     Some(byte) if byte == close => {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                         open.pop();
                     }
                     _ => return Err(self.stop("`,` or the end of a container")),
@@ -342,7 +377,7 @@ impl<'a> Scanner<'a> {
     ) -> Result<(), Stop> {
         self.eat(open, opening)?;
         if self.next_is(close) {
-            self.at += 1;
+            self.advance(1_usize)?;
             return Ok(());
         }
         loop {
@@ -351,9 +386,9 @@ impl<'a> Scanner<'a> {
             }
             self.whitespace();
             match self.peek() {
-                Some(b',') => self.at += 1,
+                Some(b',') => self.advance(1_usize)?,
                 Some(byte) if byte == close => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     return Ok(());
                 }
                 _ => return Err(self.stop(separator)),
@@ -410,19 +445,19 @@ impl Scanner<'_> {
         match self.peek() {
             Some(b'{') => self.read_object(found),
             Some(b'[') => {
-                self.at += 1;
+                self.advance(1_usize).map_err(Unreadable::Text)?;
                 let mut values = Vec::new();
                 if self.next_is(b']') {
-                    self.at += 1;
+                    self.advance(1_usize).map_err(Unreadable::Text)?;
                     return Ok(Value::Array(values));
                 }
                 loop {
                     values.push(self.read(found, None)?);
                     self.whitespace();
                     match self.peek() {
-                        Some(b',') => self.at += 1,
+                        Some(b',') => self.advance(1_usize).map_err(Unreadable::Text)?,
                         Some(b']') => {
-                            self.at += 1;
+                            self.advance(1_usize).map_err(Unreadable::Text)?;
                             return Ok(Value::Array(values));
                         }
                         _ => return Err(Unreadable::Text(self.stop("`,` or `]`"))),
@@ -455,10 +490,10 @@ impl Scanner<'_> {
     }
 
     fn read_object(&mut self, found: &mut Vec<Found>) -> Result<Value, Unreadable> {
-        self.at += 1;
+        self.advance(1_usize).map_err(Unreadable::Text)?;
         let mut copies: Vec<(String, (usize, usize), Value)> = Vec::new();
         if self.next_is(b'}') {
-            self.at += 1;
+            self.advance(1_usize).map_err(Unreadable::Text)?;
         } else {
             loop {
                 self.whitespace();
@@ -472,9 +507,9 @@ impl Scanner<'_> {
                 copies.push((key, (at, self.at), value));
                 self.whitespace();
                 match self.peek() {
-                    Some(b',') => self.at += 1,
+                    Some(b',') => self.advance(1_usize).map_err(Unreadable::Text)?,
                     Some(b'}') => {
-                        self.at += 1;
+                        self.advance(1_usize).map_err(Unreadable::Text)?;
                         break;
                     }
                     _ => return Err(Unreadable::Text(self.stop("`,` or `}`"))),

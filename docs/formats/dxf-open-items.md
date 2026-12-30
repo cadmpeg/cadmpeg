@@ -2,13 +2,13 @@
 
 # AutoCAD DXF open items
 
-### DX-5388. Lowering of 2D/3D DXF entities and block transforms into neutral IR
+### DX-5388. Remaining DXF entity types (`HATCH`, `DIMENSION`, `LEADER`, `VIEWPORT`)
 
-**Question.** Which version-dependent group codes govern `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `HATCH`, `DIMENSION`, and `INSERT` coordinate systems (OCS/ECS extrusion vectors `210`/`220`/`230`) across `AC1009` through `AC1032`?
+**Question.** Which version-dependent group codes govern `HATCH`, `DIMENSION`, `LEADER`, `MULTILEADER`, `VIEWPORT`, and embedded `MTEXT` column/table formatting across `AC1009` through `AC1032`?
 
-**Known.** Standard entities appear in `ENTITIES` and inside `BLOCKS` definitions delimited by `(0, "BLOCK")` and `(0, "ENDBLK")`. Planar entities carry optional extrusion normals in group codes `210`, `220`, and `230`, transforming local OCS coordinates into WCS via the arbitrary-axis algorithm.
+**Known.** Core 2D/3D entities (`LINE`, `POINT`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `3DFACE`, `SOLID`, `TRACE`, `TEXT`, `MTEXT`), `LAYER`/`LTYPE` tables, ACI/true-color resolution, `$INSUNITS` scaling, Arbitrary Axis Algorithm OCS-to-WCS transforms, and `BLOCKS`/`INSERT` hierarchies (including grid arrays and cycle protection) are implemented.
 
-**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings containing one `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE` with bulge, `SPLINE`, and rotated `INSERT`, and compare decoded neutral geometry against the stored OCS/WCS coordinates.
+**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings containing associative `HATCH` boundaries, linear/radial/angular `DIMENSION` entities, `LEADER` records, and paper-space `VIEWPORT` objects, then lower them into neutral geometry and PMI annotations.
 
 ### DX-5388A. Embedded ACIS/ASM payload binding and `cadmpeg-asm` lowering
 
@@ -18,10 +18,10 @@
 
 **Need.** Save minimal multi-solid `AC1015`, `AC1024`, `AC1027`, and `AC1032` DXF drawings containing two distinct solids, then verify handle-to-record binding and decoded solid bounds through `cadmpeg-asm`.
 
-### DX-5388B. Legacy codepage decoding for non-UTF-8 DXF text (`AC1006` through `AC1018`)
+### DX-5388B. Multi-byte legacy codepage decoding (`AC1006` through `AC1018`)
 
-**Question.** Which `$DWGCODEPAGE` identifiers (for example `ANSI_1251`, `ANSI_1252`, `DOS932`) map to single-byte or multi-byte character encodings before `AC1021` switched DXF text to UTF-8?
+**Question.** Which multi-byte legacy `$DWGCODEPAGE` identifiers (for example `DOS932`, `ANSI_932`, `ANSI_936`, `ANSI_949`, `ANSI_950`) require multi-byte decoding tables or clean-room codecs before `AC1021` switched DXF text to UTF-8?
 
-**Known.** Pre-`AC1021` ASCII and binary DXF files store strings in the codepage named by `$DWGCODEPAGE` in `HEADER`, and may contain bytes outside ASCII/UTF-8 in comments, layer names, and text entities.
+**Known.** Table-driven single-byte decoding is implemented for `ANSI_1250`–`ANSI_1258`, `ANSI_874`, `DOS437`, `DOS850`, `DOS852`, `DOS866`, and `ISO8859-1`–`ISO8859-15` (with UTF-8 preserved for `AC1021+`). Unsupported codepages containing non-ASCII bytes emit `dxf/codepage.unsupported`.
 
-**Need.** Save minimal `AC1012` and `AC1015` DXF drawings with non-ASCII layer and text strings under distinct `$DWGCODEPAGE` values and compare decoded Unicode strings against expected codepage tables.
+**Need.** Save minimal `AC1012` and `AC1015` DXF drawings with CJK non-ASCII layer and text strings under multi-byte `$DWGCODEPAGE` values and verify decoded Unicode strings against expected codepage tables.

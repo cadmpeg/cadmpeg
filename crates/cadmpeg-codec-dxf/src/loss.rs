@@ -10,8 +10,11 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum DxfLossCode {
     ContainerNoncanonical,
     MetadataUnreadable,
+    CodepageUnsupported,
     BodyScanCapped,
     EntitiesPending,
+    EntityDegenerate,
+    BlockReferenceInvalid,
     AcisPending,
 }
 }
@@ -26,10 +29,18 @@ impl DxfLossCode {
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
+            Self::CodepageUnsupported => {
+                ("codepage.unsupported", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::BodyScanCapped => ("body.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::EntitiesPending => (
                 "entities.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::EntityDegenerate => ("entity.degenerate", LossTaxonomy::GeometryNotTransferred),
+            Self::BlockReferenceInvalid => (
+                "block.reference-invalid",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::AcisPending => ("acis.decode-pending", LossTaxonomy::GeometryNotTransferred),
         }
@@ -58,8 +69,14 @@ mod tests {
         let expected = [
             (DxfLossCode::ContainerNoncanonical, "container.noncanonical"),
             (DxfLossCode::MetadataUnreadable, "metadata.unreadable"),
+            (DxfLossCode::CodepageUnsupported, "codepage.unsupported"),
             (DxfLossCode::BodyScanCapped, "body.scan-capped"),
             (DxfLossCode::EntitiesPending, "entities.decode-pending"),
+            (DxfLossCode::EntityDegenerate, "entity.degenerate"),
+            (
+                DxfLossCode::BlockReferenceInvalid,
+                "block.reference-invalid",
+            ),
             (DxfLossCode::AcisPending, "acis.decode-pending"),
         ];
         assert_eq!(DxfLossCode::ALL.len(), expected.len());
