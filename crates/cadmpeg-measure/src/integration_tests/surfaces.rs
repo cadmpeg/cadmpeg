@@ -141,6 +141,87 @@ fn a_surface_shared_by_bodies_with_different_placements_has_no_placed_parameters
     assert_eq!(*row.status(), RowStatus::Unavailable);
 }
 
+#[test]
+fn a_shared_surface_with_identity_and_non_finite_placement_is_order_independent() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::model::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+
+    let run = |failing_name: &str, identity_name: &str| {
+        let (mut ir, surface) = seam_cut_side(Sense::Forward);
+        let identity_body = BodyId::mint(format!("test:model:body#{identity_name}")).unwrap();
+        let failing_body = BodyId::mint(format!("test:model:body#{failing_name}")).unwrap();
+        ir.geometry.bodies[0].id = identity_body.clone();
+        let shell_a = ir.geometry.shells[0].id.clone();
+        ir.geometry.regions[0].body = identity_body.clone();
+        ir.geometry.faces[0].shell = shell_a;
+
+        let mut face_b = ir.geometry.faces[0].clone();
+        let shell_b = ShellId::mint("test:model:shell#second").unwrap();
+        let region_b = RegionId::mint("test:model:region#second").unwrap();
+        face_b.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#second").unwrap();
+        face_b.shell = shell_b.clone();
+        ir.geometry
+            .shells
+            .push(Shell::new(shell_b.clone(), region_b.clone()));
+        ir.geometry.faces.push(face_b);
+        ir.geometry
+            .regions
+            .push(Region::new(region_b, failing_body.clone(), vec![shell_b]));
+        let big = Transform::affine([
+            [1.0e200, 0.0, 0.0, 0.0],
+            [0.0, 1.0e200, 0.0, 0.0],
+            [0.0, 0.0, 1.0e200, 0.0],
+        ])
+        .unwrap();
+        let inv = Transform::affine([
+            [1.0e-200, 0.0, 0.0, 0.0],
+            [0.0, 1.0e-200, 0.0, 0.0],
+            [0.0, 0.0, 1.0e-200, 0.0],
+        ])
+        .unwrap();
+        ir.geometry.bodies[0].transform = Some(inv);
+        ir.geometry.bodies.push(Body {
+            transform: Some(big),
+            ..Body::new(failing_body.clone(), BodyKind::Sheet)
+        });
+
+        let def_id = ProductDefinitionId::mint("test:model:product-definition#part").unwrap();
+        let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+        def.kind = Some(ProductDefinitionKind::Part);
+        def.bodies = vec![identity_body, failing_body];
+        let occ_id = OccurrenceId::mint("test:model:occurrence#inst").unwrap();
+        ir.model
+            .occurrences
+            .push(Occurrence::new(occ_id.clone(), def_id.clone(), Some(big)));
+        let root_id = ProductDefinitionId::mint("test:model:product-definition#root").unwrap();
+        let mut root = ProductDefinition::new(root_id, Storage::Embedded);
+        root.occurrences.push(occ_id.clone());
+        ir.model.product_definitions.push(def);
+        ir.model.product_definitions.push(root);
+        ir.finalize();
+
+        let report = measure(
+            &ir,
+            &Selection {
+                occurrence: Some(occ_id),
+                surfaces: vec![surface],
+                ..Selection::default()
+            },
+        );
+        report.surfaces()[0]
+            .unresolved()
+            .as_ref()
+            .map(crate::value::Unavailable::reason)
+    };
+    let identity_first = run("b_fail", "a_id");
+    let failing_first = run("a_fail", "b_id");
+    assert_eq!(identity_first, failing_first);
+    assert!(matches!(
+        identity_first,
+        Some(UnavailableReason::PlacementCarrierShared | UnavailableReason::PlacementNonFinite)
+    ));
+}
+
 fn with_unused_plane() -> (CadIr, SurfaceId) {
     let (mut ir, _) = seam_cut_side(Sense::Forward);
     let mut builder_surface = ir.geometry.surfaces[0].clone();

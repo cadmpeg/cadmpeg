@@ -351,6 +351,52 @@ fn a_principal_branch_pcurve_bounds_a_cylinder_band() {
 }
 
 #[test]
+fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
+    let mut builder = Builder::new();
+    let start = builder.vertex([1.0, 0.0, 0.0]);
+    let end = builder.vertex([1.0, 0.0, 0.0]);
+    let edge = builder.bare_edge(&start, &end);
+    let surface = builder.cylinder(Frame::z_up([0.0; 3]), 1.0);
+    builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![(edge, Sense::Forward)]],
+        false,
+    );
+    let mut ir = builder.finish(BodyKind::Sheet);
+    let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#jump").expect("id");
+    let geometry = cadmpeg_ir::geometry::PcurveGeometry::PolarHarmonic(
+        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
+            cadmpeg_ir::math::Point2::new(0.0, 1.0e-6),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
+            cadmpeg_ir::math::Point2::new(0.0, 0.0),
+            0.0,
+            0.0,
+            0.0,
+        )
+        .expect("polar harmonic pcurve"),
+    );
+    ir.geometry.pcurves.push(cadmpeg_ir::geometry::Pcurve {
+        id: pcurve_id.clone(),
+        geometry,
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+    });
+    ir.geometry.coedges[0].pcurves.push(
+        cadmpeg_ir::topology::PcurveUse::over(pcurve_id, [0.0, TAU], false).expect("pcurve use"),
+    );
+    ir.finalize();
+    let report = measure(&ir, &everything());
+    assert_eq!(
+        only_face(&report)
+            .measures()
+            .area()
+            .unavailable()
+            .map(crate::value::Unavailable::reason),
+        Some(UnavailableReason::EvaluationWorkExhausted),
+    );
+}
+
+#[test]
 fn a_cone_tip_closes_through_its_pole_edge() {
     let mut builder = Builder::new();
     let rim = builder.vertex([10.0, 0.0, 20.0]);

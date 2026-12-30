@@ -324,3 +324,22 @@ fn a_whole_horn_torus_encloses_its_solid_of_revolution() {
         reach,
     );
 }
+
+#[test]
+fn a_torus_within_model_tolerance_reports_horn_form() {
+    for minor in [RADIUS + 1.0e-9, RADIUS - 1.0e-9] {
+        let mut builder = Builder::new();
+        let surface = builder.torus(Frame::z_up([0.0; 3]), RADIUS, minor);
+        builder.face(&surface, Sense::Forward, &[], false);
+        let mut ir = builder.finish(BodyKind::Solid);
+        ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).expect("tol");
+        ir.finalize();
+        let report = measure(&ir, &faces());
+        let crate::report::CarrierParameters::Torus { form, .. } =
+            only_face(&report).carrier().parameters()
+        else {
+            panic!("torus parameters");
+        };
+        assert_eq!(*form, crate::report::TorusForm::Horn, "minor={minor}");
+    }
+}
