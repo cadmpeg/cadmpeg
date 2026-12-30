@@ -595,12 +595,9 @@ fn dup_check<'a>(
 }
 
 fn check_reciprocity<'a, P, C, I>(
-    parents: &'a [P],
-    children: &'a [C],
-    parent_id: impl Fn(&'a P) -> &'a str,
-    child_id: impl Fn(&'a C) -> &'a str,
-    child_parent: impl Fn(&'a C) -> &'a str,
-    parent_children: impl Fn(&'a P) -> I,
+    (parents, children): (&'a [P], &'a [C]),
+    (parent_id, parent_children): (impl Fn(&'a P) -> &'a str, impl Fn(&'a P) -> I),
+    (child_id, child_parent): (impl Fn(&'a C) -> &'a str, impl Fn(&'a C) -> &'a str),
     (parent_kind, child_kind): (&str, &str),
     mut on_parent_child: impl FnMut(&'a P, &'a str, &mut Vec<Finding>),
     mut on_child: impl FnMut(&'a C, &mut Vec<Finding>),
@@ -661,12 +658,12 @@ pub(in crate::validate) fn check_child_list_reciprocity(
         let mut member_small = Vec::with_capacity(8);
         let mut member_large: FastSet<&str> = FastSet::default();
         check_reciprocity(
-            &ir.geometry.regions,
-            &ir.geometry.shells,
-            |r| r.id.as_str(),
-            |s| s.id.as_str(),
-            |s| s.region.as_str(),
-            |r| r.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str),
+            (&ir.geometry.regions, &ir.geometry.shells),
+            (
+                |r| r.id.as_str(),
+                |r| r.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str),
+            ),
+            (|s| s.id.as_str(), |s| s.region.as_str()),
             ("region", "shell"),
             |region, s_id, parent_out| {
                 let r_id = region.id.as_str();
@@ -753,16 +750,18 @@ pub(in crate::validate) fn check_child_list_reciprocity(
         let mut large: FastSet<&str> = FastSet::default();
         let mut current_face: Option<(&str, bool)> = None;
         check_reciprocity(
-            &ir.geometry.faces,
-            &ir.geometry.loops,
-            |f| f.id.as_str(),
-            |l| l.id.as_str(),
-            |l| l.face.as_str(),
-            |f| f.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
+            (&ir.geometry.faces, &ir.geometry.loops),
+            (
+                |f| f.id.as_str(),
+                |f| f.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
+            ),
+            (|l| l.id.as_str(), |l| l.face.as_str()),
             ("face", "loop"),
             |face, l_id, parent_out| {
                 let f_id = face.id.as_str();
-                let use_large = if current_face.map(|(id, _)| id) != Some(f_id) {
+                let use_large = if current_face.map(|(id, _)| id) == Some(f_id) {
+                    current_face.is_some_and(|(_, ul)| ul)
+                } else {
                     let ul = face.loops.stated().nth(8).is_some();
                     if ul {
                         large.clear();
@@ -771,8 +770,6 @@ pub(in crate::validate) fn check_child_list_reciprocity(
                     }
                     current_face = Some((f_id, ul));
                     ul
-                } else {
-                    current_face.is_some_and(|(_, ul)| ul)
                 };
                 if dup_check(l_id, &mut small, &mut large, use_large) {
                     record_finding(
@@ -793,12 +790,12 @@ pub(in crate::validate) fn check_child_list_reciprocity(
 
     let run_loops_coedges = || {
         check_reciprocity(
-            &ir.geometry.loops,
-            &ir.geometry.coedges,
-            |l| l.id.as_str(),
-            |c| c.id.as_str(),
-            |c| c.owner_loop.as_str(),
-            |l| l.coedges().iter().map(cadmpeg_ir::ids::CoedgeId::as_str),
+            (&ir.geometry.loops, &ir.geometry.coedges),
+            (
+                |l| l.id.as_str(),
+                |l| l.coedges().iter().map(cadmpeg_ir::ids::CoedgeId::as_str),
+            ),
+            (|c| c.id.as_str(), |c| c.owner_loop.as_str()),
             ("loop", "coedge"),
             |_, _, _| {},
             |_, _| {},

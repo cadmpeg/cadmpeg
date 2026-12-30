@@ -204,13 +204,16 @@ fn check_typed_references_impl<'s, 'a: 's>(
     Ok(())
 }
 
+type DesignSet<'a> = std::collections::HashSet<&'a str, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type ResolvedMap = std::collections::HashMap<
+    String,
+    std::collections::HashSet<String, cadmpeg_ir::identity_hash::FastBuildHasher>,
+    cadmpeg_ir::identity_hash::FastBuildHasher,
+>;
+
 struct ReferenceTargets<'a> {
-    design: &'a std::collections::HashSet<&'a str, cadmpeg_ir::identity_hash::FastBuildHasher>,
-    resolved: &'a std::collections::HashMap<
-        String,
-        std::collections::HashSet<String, cadmpeg_ir::identity_hash::FastBuildHasher>,
-        cadmpeg_ir::identity_hash::FastBuildHasher,
-    >,
+    design: &'a DesignSet<'a>,
+    resolved: &'a ResolvedMap,
     index: &'a dyn IdentitySet,
     sync_index: Option<&'a (dyn IdentitySet + Sync)>,
 }
@@ -218,14 +221,7 @@ struct ReferenceTargets<'a> {
 fn check_entity<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &T,
-    (design, resolved): (
-        &std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
-        &std::collections::HashMap<
-            String,
-            std::collections::HashSet<String, cadmpeg_ir::identity_hash::FastBuildHasher>,
-            cadmpeg_ir::identity_hash::FastBuildHasher,
-        >,
-    ),
+    (design, resolved): (&DesignSet<'_>, &ResolvedMap),
     index: &dyn IdentitySet,
     owned: &mut OwnerFindings,
     findings: &mut Vec<Finding>,

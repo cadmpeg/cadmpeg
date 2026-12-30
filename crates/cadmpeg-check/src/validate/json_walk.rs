@@ -73,12 +73,19 @@ enum Container {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StrState {
+    Outside,
+    Value,
+    Key,
+    EscapedValue,
+    EscapedKey,
+}
+
 struct Reader<'h, H> {
     track_tags: bool,
     containers: Vec<Container>,
-    in_string: bool,
-    escaped: bool,
-    in_key: bool,
+    string: StrState,
     map_next: bool,
     text: Vec<u8>,
     captures: usize,
@@ -90,9 +97,7 @@ impl<'h, H: WalkHook> Reader<'h, H> {
         Self {
             track_tags,
             containers: Vec::new(),
-            in_string: false,
-            escaped: false,
-            in_key: false,
+            string: StrState::Outside,
             map_next: false,
             text: Vec::new(),
             captures: 0,
@@ -104,26 +109,42 @@ impl<'h, H: WalkHook> Reader<'h, H> {
         if self.track_tags || self.captures > 0 {
             self.text.push(byte);
         }
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-                self.in_key = false;
+        match self.string {
+            StrState::EscapedValue => {
+                self.string = StrState::Value;
                 return;
             }
-            if self.in_key {
+            StrState::EscapedKey => {
                 if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
                     key.push(byte);
                 }
+                self.string = StrState::Key;
+                return;
             }
-            return;
+            StrState::Value | StrState::Key => {
+                let in_key = self.string == StrState::Key;
+                if byte == b'\\' {
+                    self.string = if in_key {
+                        StrState::EscapedKey
+                    } else {
+                        StrState::EscapedValue
+                    };
+                } else if byte == b'"' {
+                    self.string = StrState::Outside;
+                    return;
+                }
+                if in_key {
+                    if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
+                        key.push(byte);
+                    }
+                }
+                return;
+            }
+            StrState::Outside => {}
         }
         match byte {
             b'"' => {
-                self.in_string = true;
+                let mut is_key = false;
                 if let Some(Container::Object {
                     key,
                     has_key,
@@ -135,9 +156,14 @@ impl<'h, H: WalkHook> Reader<'h, H> {
                         *expects_key = false;
                         *has_key = true;
                         key.clear();
-                        self.in_key = true;
+                        is_key = true;
                     }
                 }
+                self.string = if is_key {
+                    StrState::Key
+                } else {
+                    StrState::Value
+                };
             }
             b'{' => self.containers.push(Container::Object {
                 map: std::mem::take(&mut self.map_next),

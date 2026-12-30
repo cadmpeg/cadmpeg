@@ -134,10 +134,9 @@ impl<'a, K: Ord, O: Ord> ConfigurationKeys<'a, K, O> {
     fn record(
         &mut self,
         records: &ProcessRecords<'_>,
-        id: &'a str,
+        (id, configuration, scope): (&'a str, Option<&'a str>, Option<&str>),
         key: K,
         owner: O,
-        (configuration, scope): (Option<&'a str>, Option<&str>),
         repeat_what: &str,
         findings: &mut Vec<Finding>,
     ) {
@@ -241,10 +240,9 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             .and_then(|setup| records.scope_of_setup(setup));
         keys.record(
             records,
-            toolpath.id.as_str(),
+            (toolpath.id.as_str(), configuration, scope),
             (operation, feature),
             operation,
-            (configuration, scope),
             "operation, feature, and configuration",
             findings,
         );
@@ -308,10 +306,9 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
         keys.record(
             records,
-            id,
+            (id, configuration, scope),
             of,
             of,
-            (configuration, scope),
             "`of` and configuration",
             findings,
         );

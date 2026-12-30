@@ -461,7 +461,7 @@ pub(super) fn check_references_with<'ir>(
     }
     for e in &ir.geometry.edges {
         if let Some(c) = e.curve() {
-            check_curve(ids, e.id.as_str(), &c, findings);
+            check_curve(ids, e.id.as_str(), c, findings);
         }
         if let Some(ends) = &e.ends {
             for (role, vertex) in [("vertex(start)", &ends.start), ("vertex(end)", &ends.end)] {
@@ -721,20 +721,20 @@ pub(super) fn check_references_with<'ir>(
             ProceduralSurfaceDefinition::SubSurface(definition_payload) => {
                 let support = definition_payload.support();
                 {
-                    check_surface(ids, procedural.id.as_str(), &support, findings);
+                    check_surface(ids, procedural.id.as_str(), support, findings);
                 }
             }
             ProceduralSurfaceDefinition::Replica {
                 source: support, ..
             } => {
-                check_surface(ids, procedural.id.as_str(), &support, findings);
+                check_surface(ids, procedural.id.as_str(), support, findings);
             }
             ProceduralSurfaceDefinition::Taper(definition_payload) => {
                 let support = definition_payload.support();
                 let reference = definition_payload.reference();
                 {
-                    check_surface(ids, procedural.id.as_str(), &support, findings);
-                    check_curve(ids, procedural.id.as_str(), &reference, findings);
+                    check_surface(ids, procedural.id.as_str(), support, findings);
+                    check_curve(ids, procedural.id.as_str(), reference, findings);
                 }
             }
             ProceduralSurfaceDefinition::Loft(definition_payload) => {
@@ -867,7 +867,7 @@ pub(super) fn check_references_with<'ir>(
                     .into_iter()
                     .chain(std::iter::once(&construction.second_exact_surface))
                 {
-                    check_surface(ids, procedural.id.as_str(), &surface, findings);
+                    check_surface(ids, procedural.id.as_str(), surface, findings);
                 }
                 if let cadmpeg_ir::geometry::blends::G2BlendFirstShape::Full {
                     support: Some(support),
@@ -880,7 +880,7 @@ pub(super) fn check_references_with<'ir>(
                     &construction.second.curve,
                     &construction.center_curve,
                 ] {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
             ProceduralSurfaceDefinition::VariableBlend(definition_payload) => {
@@ -910,7 +910,7 @@ pub(super) fn check_references_with<'ir>(
                 ) {
                     check_curve(ids, procedural.id.as_str(), &member.profile.id, findings);
                     if let Some(surface) = member.form.surface() {
-                        check_surface(ids, procedural.id.as_str(), &surface, findings);
+                        check_surface(ids, procedural.id.as_str(), surface, findings);
                     }
                 }
 
@@ -930,7 +930,7 @@ pub(super) fn check_references_with<'ir>(
                     })
                     .chain(construction.tail().curve())
                 {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
             ProceduralSurfaceDefinition::RevisionG2Blend { construction } => {
@@ -951,13 +951,13 @@ pub(super) fn check_references_with<'ir>(
                             curve,
                             ..
                         } => {
-                            check_curve(ids, procedural.id.as_str(), &curve, findings);
+                            check_curve(ids, procedural.id.as_str(), curve, findings);
                         }
                         cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Pcurve {
                             surface,
                             ..
                         } => {
-                            check_surface(ids, procedural.id.as_str(), &surface, findings);
+                            check_surface(ids, procedural.id.as_str(), surface, findings);
                         }
                         cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Degenerate {
                             ..
@@ -968,7 +968,7 @@ pub(super) fn check_references_with<'ir>(
                             ..
                         } => {
                             for target in [curve, offset_curve] {
-                                check_curve(ids, procedural.id.as_str(), &target, findings);
+                                check_curve(ids, procedural.id.as_str(), target, findings);
                             }
                         }
                     }
@@ -977,29 +977,29 @@ pub(super) fn check_references_with<'ir>(
             ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
                 let directrix = definition_payload.directrix();
                 {
-                    check_curve(ids, procedural.id.as_str(), &directrix, findings);
+                    check_curve(ids, procedural.id.as_str(), directrix, findings);
                 }
             }
             ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
                 let directrix = definition_payload.directrix();
-                check_curve(ids, procedural.id.as_str(), &directrix, findings);
+                check_curve(ids, procedural.id.as_str(), directrix, findings);
             }
             ProceduralSurfaceDefinition::Revolution(definition_payload) => {
                 let directrix = definition_payload.directrix();
                 {
-                    check_curve(ids, procedural.id.as_str(), &directrix, findings);
+                    check_curve(ids, procedural.id.as_str(), directrix, findings);
                 }
             }
             ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
                 let directrix = definition_payload.directrix();
-                check_curve(ids, procedural.id.as_str(), &directrix, findings);
+                check_curve(ids, procedural.id.as_str(), directrix, findings);
             }
             ProceduralSurfaceDefinition::Sweep(definition_payload) => {
                 let profile = definition_payload.profile();
                 let spine = definition_payload.spine();
                 let native = definition_payload.native();
                 for curve in [profile, spine] {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
                 if let Some(native) = native {
                     let formulas = match &native.layout {
@@ -1015,7 +1015,7 @@ pub(super) fn check_references_with<'ir>(
                             guide_curve,
                             ..
                         } => {
-                            check_curve(ids, procedural.id.as_str(), &guide_curve, findings);
+                            check_curve(ids, procedural.id.as_str(), guide_curve, findings);
                             Vec::new()
                         }
                         cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::ExplicitSurface {
@@ -1023,9 +1023,9 @@ pub(super) fn check_references_with<'ir>(
                             auxiliary_curve,
                             ..
                         } => {
-                            check_surface(ids, procedural.id.as_str(), &support_surface, findings);
+                            check_surface(ids, procedural.id.as_str(), support_surface, findings);
                             if let Some(curve) = auxiliary_curve {
-                                check_curve(ids, procedural.id.as_str(), &curve, findings);
+                                check_curve(ids, procedural.id.as_str(), curve, findings);
                             }
                             Vec::new()
                         }
@@ -1062,29 +1062,29 @@ pub(super) fn check_references_with<'ir>(
             ProceduralSurfaceDefinition::Offset(definition_payload) => {
                 let support = definition_payload.support();
                 {
-                    check_surface(ids, procedural.id.as_str(), &support, findings);
+                    check_surface(ids, procedural.id.as_str(), support, findings);
                 }
             }
             ProceduralSurfaceDefinition::Subset(definition_payload) => {
                 let support = definition_payload.support();
                 {
-                    check_surface(ids, procedural.id.as_str(), &support, findings);
+                    check_surface(ids, procedural.id.as_str(), support, findings);
                 }
             }
             ProceduralSurfaceDefinition::ParallelOffset(definition_payload) => {
                 let support = definition_payload.support();
                 {
-                    check_surface(ids, procedural.id.as_str(), &support, findings);
+                    check_surface(ids, procedural.id.as_str(), support, findings);
                 }
             }
             ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
                 for curve in [first, second] {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
             ProceduralSurfaceDefinition::Sum(definition_payload) => {
                 for curve in [definition_payload.first(), definition_payload.second()] {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
             ProceduralSurfaceDefinition::Blend(definition_payload) => {
@@ -1096,7 +1096,7 @@ pub(super) fn check_references_with<'ir>(
                     check_surface(ids, procedural.id.as_str(), &support.surface, findings);
                 }
                 if let Some(spine) = spine {
-                    check_curve(ids, procedural.id.as_str(), &spine, findings);
+                    check_curve(ids, procedural.id.as_str(), spine, findings);
                 }
                 if let Some(native) = native {
                     let owner = procedural.id.as_str();
@@ -1146,9 +1146,9 @@ pub(super) fn check_references_with<'ir>(
                 boundary_pcurves,
                 ..
             } => {
-                check_surface(ids, procedural.id.as_str(), &support, findings);
+                check_surface(ids, procedural.id.as_str(), support, findings);
                 for boundary in boundaries {
-                    check_curve(ids, procedural.id.as_str(), &boundary, findings);
+                    check_curve(ids, procedural.id.as_str(), boundary, findings);
                 }
                 for pcurve in boundary_pcurves {
                     if ids
@@ -1179,8 +1179,8 @@ pub(super) fn check_references_with<'ir>(
                     ..
                 } = &construction.data
                 {
-                    check_surface(ids, procedural.id.as_str(), &surface, findings);
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_surface(ids, procedural.id.as_str(), surface, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
         }
@@ -1189,7 +1189,7 @@ pub(super) fn check_references_with<'ir>(
         if let Some((context, third)) = procedural.definition().support_context() {
             for side in context.sides().iter().chain(third) {
                 if let Some(surface) = &side.surface {
-                    check_surface(ids, procedural.id.as_str(), &surface, findings);
+                    check_surface(ids, procedural.id.as_str(), surface, findings);
                 }
             }
         }
@@ -1226,42 +1226,42 @@ pub(super) fn check_references_with<'ir>(
                 let supports = intersection.supports();
 
                 for surface in supports {
-                    check_surface(ids, procedural.id.as_str(), &surface, findings);
+                    check_surface(ids, procedural.id.as_str(), surface, findings);
                 }
             }
             ProceduralCurveDefinition::Silhouette(definition_payload) => {
                 let cast_surface = definition_payload.cast_surface();
-                check_surface(ids, procedural.id.as_str(), &cast_surface, findings);
+                check_surface(ids, procedural.id.as_str(), cast_surface, findings);
             }
             ProceduralCurveDefinition::SurfaceOffset(definition_payload) => {
                 let base = definition_payload.base();
-                check_curve(ids, procedural.id.as_str(), &base, findings);
+                check_curve(ids, procedural.id.as_str(), base, findings);
             }
             ProceduralCurveDefinition::Deformable(definition_payload) => {
                 if let cadmpeg_ir::geometry::procedural_curves::DeformableCurveSource::Curve {
                     curve,
                 } = definition_payload.source()
                 {
-                    check_curve(ids, procedural.id.as_str(), &curve, findings);
+                    check_curve(ids, procedural.id.as_str(), curve, findings);
                 }
             }
             ProceduralCurveDefinition::Projection(definition_payload) => {
                 let source = definition_payload.source();
 
-                check_curve(ids, procedural.id.as_str(), &source, findings);
+                check_curve(ids, procedural.id.as_str(), source, findings);
             }
             ProceduralCurveDefinition::Offset(definition_payload) => {
                 let source = definition_payload.source();
                 let side = definition_payload.side();
                 let range = definition_payload.range();
                 {
-                    check_curve(ids, procedural.id.as_str(), &source, findings);
+                    check_curve(ids, procedural.id.as_str(), source, findings);
                     if let cadmpeg_ir::geometry::curve_offsets::OffsetSide::Direction {
                         support: Some(support),
                         ..
                     } = side
                     {
-                        check_surface(ids, procedural.id.as_str(), &support, findings);
+                        check_surface(ids, procedural.id.as_str(), support, findings);
                     }
                     if let Some(cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange::Variable {
                         distance_law:
@@ -1272,34 +1272,34 @@ pub(super) fn check_references_with<'ir>(
                         ..
                     }) = range
                     {
-                        check_curve(ids, procedural.id.as_str(), &function, findings);
+                        check_curve(ids, procedural.id.as_str(), function, findings);
                     }
                 }
             }
             ProceduralCurveDefinition::SpatialOffset(definition_payload) => {
                 let source = definition_payload.source();
                 {
-                    check_curve(ids, procedural.id.as_str(), &source, findings);
+                    check_curve(ids, procedural.id.as_str(), source, findings);
                 }
             }
             ProceduralCurveDefinition::VectorOffset(definition_payload) => {
                 let source = definition_payload.source();
                 {
-                    check_curve(ids, procedural.id.as_str(), &source, findings);
+                    check_curve(ids, procedural.id.as_str(), source, findings);
                 }
             }
             ProceduralCurveDefinition::Replica { source, .. } => {
-                check_curve(ids, procedural.id.as_str(), &source, findings);
+                check_curve(ids, procedural.id.as_str(), source, findings);
             }
             ProceduralCurveDefinition::Subset(definition_payload) => {
                 let source = definition_payload.source();
                 {
-                    check_curve(ids, procedural.id.as_str(), &source, findings);
+                    check_curve(ids, procedural.id.as_str(), source, findings);
                 }
             }
             ProceduralCurveDefinition::BlendSpine { blend_surface } => {
                 if let Some(surface) = blend_surface {
-                    check_surface(ids, procedural.id.as_str(), &surface, findings);
+                    check_surface(ids, procedural.id.as_str(), surface, findings);
                 }
             }
             ProceduralCurveDefinition::Unknown {
