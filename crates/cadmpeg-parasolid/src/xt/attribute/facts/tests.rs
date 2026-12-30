@@ -805,3 +805,27 @@ fn unterminated_transmit_keeps_complete_attribute_and_topology_nodes() {
         [AttributeFieldValue::Integer(vec![5])]
     );
 }
+
+#[test]
+fn unterminated_stream_keeps_framed_nodes_and_scans_behind_stop() {
+    let mut bytes = header();
+    bytes.extend(key(60, "CLASS"));
+    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
+    // Insert an unknown node type so PrimaryRecords::read stops before the instance.
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    bytes.extend(instance(40, 7, 50, 300, &[101]));
+    bytes.extend(integers(101, &[5]));
+
+    let sequence = crate::xt::emitted::topology::nodes::sequence(&bytes)
+        .expect("framed nodes before the unknown node stay readable");
+    assert!(sequence.stop_offset().is_some());
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert_eq!(facts.classes.len(), 1);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Integer(vec![5])]
+    );
+}

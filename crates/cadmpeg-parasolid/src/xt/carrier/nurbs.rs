@@ -390,7 +390,27 @@ pub(crate) fn parse_records(
     };
     let lanes = primary.map_or_else(
         || scanned_lanes(&nurbs, stream, graph),
-        |primary| nodes::lanes(stream, primary),
+        |primary| {
+            let mut framed = nodes::lanes(stream, primary);
+            if let Some(tail) = primary.stop_offset().and_then(|stop| stream.get(stop..)) {
+                let extra = scanned_lanes(&nurbs, tail, graph);
+                for (key, value) in extra.arrays.u16s {
+                    framed.arrays.u16s.entry(key).or_insert(value);
+                }
+                for (key, value) in extra.arrays.f64s {
+                    framed.arrays.f64s.entry(key).or_insert(value);
+                }
+                for (key, value) in extra.surface_descriptors {
+                    framed.surface_descriptors.entry(key).or_insert(value);
+                }
+                for (key, value) in extra.curve_descriptors {
+                    framed.curve_descriptors.entry(key).or_insert(value);
+                }
+                merge_payloads(&mut framed.surface_payloads, extra.surface_payloads);
+                merge_payloads(&mut framed.curve_payloads, extra.curve_payloads);
+            }
+            framed
+        },
     );
     let mut refusals = Vec::new();
     let surfaces = decode_surfaces(

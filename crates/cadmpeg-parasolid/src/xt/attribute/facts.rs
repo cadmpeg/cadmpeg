@@ -282,8 +282,26 @@ pub fn attribute_facts_with_primary(
     };
     let (instances, instance_copies, refused_scans) = match primary {
         Some(primary) => {
-            let kept = super::attribute_nodes::attributes(primary);
-            (kept.records, kept.copy_offsets, Vec::new())
+            let mut kept = super::attribute_nodes::attributes(primary);
+            let mut refused = Vec::new();
+            if let Some((stop, tail)) = primary
+                .stop_offset()
+                .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
+            {
+                let scan = readers::scanned_entity_51(tail);
+                for mut record in scan.records {
+                    if let Some(offset) = record.offset.checked_add(stop) {
+                        record.offset = offset;
+                        kept.records.push(record);
+                    }
+                }
+                for (offset, xmt) in scan.refused {
+                    if let Some(shifted) = offset.checked_add(stop) {
+                        refused.push((shifted, xmt));
+                    }
+                }
+            }
+            (kept.records, kept.copy_offsets, refused)
         }
         None => {
             let scan = readers::scanned_entity_51(bytes);
@@ -298,7 +316,7 @@ pub fn attribute_facts_with_primary(
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
-            let declarations = super::attribute_nodes::declarations(bytes, primary);
+            let mut declarations = super::attribute_nodes::declarations(bytes, primary);
             record_refused_nodes(
                 primary,
                 ATTRIB_DEF,
@@ -310,14 +328,53 @@ pub fn attribute_facts_with_primary(
                 &mut unresolved,
                 |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
             );
-            let references = readers::referenced_xmts(
-                &instances,
-                &field_names,
-                &super::attribute_nodes::name_lists(&declarations.records),
-            );
-            let value_records =
-                readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations.records, ValueIndex::new(&value_records))
+            if let Some((stop, tail)) = primary
+                .stop_offset()
+                .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
+            {
+                let identifiers = readers::attribute_identifiers(bytes);
+                let readers::ScannedDefinitionPrefixes {
+                    mut prefixes,
+                    refused,
+                } = readers::scanned_definition_prefixes(tail, &identifiers);
+                for prefix in &mut prefixes {
+                    if let Some(shifted) = prefix.offset.checked_add(stop) {
+                        prefix.offset = shifted;
+                    }
+                }
+                unresolved.extend(refused.into_iter().filter_map(|(offset, xmt)| {
+                    Some(AttributeUnresolved::DefinitionRefused {
+                        offset: offset.checked_add(stop)?,
+                        xmt: u32::from(xmt),
+                    })
+                }));
+                let mut name_lists = super::attribute_nodes::name_lists(&declarations.records);
+                name_lists.extend(readers::scanned_name_lists(&prefixes, &identifiers));
+                let references = readers::referenced_xmts(&instances, &field_names, &name_lists);
+                let values = ValueIndex::new(&readers::value_records_of_references(
+                    bytes,
+                    None,
+                    &references,
+                )?);
+                declarations.records.extend(scanned_definitions(
+                    bytes,
+                    &prefixes,
+                    &identifiers,
+                    &instances,
+                    &values,
+                    &mut unresolved,
+                ));
+                (declarations.records, values)
+            } else {
+                let references = readers::referenced_xmts(
+                    &instances,
+                    &field_names,
+                    &super::attribute_nodes::name_lists(&declarations.records),
+                );
+                let value_records =
+                    readers::value_records_of_references(bytes, Some(primary), &references)?;
+                (declarations.records, ValueIndex::new(&value_records))
+            }
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);

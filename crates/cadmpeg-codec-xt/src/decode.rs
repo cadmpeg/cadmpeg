@@ -160,33 +160,42 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     };
     let normalized_pre11004;
     let stream = match PrimaryRecords::read(stream)? {
-        Some(ref primary)
+        Some(ref primary) => {
+            if primary.nonzero_user_fields() {
+                losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
+                    "the Parasolid stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+                    primary.user_field_words()
+                )));
+            }
             if primary
                 .assumed_schema()
-                .is_some_and(|assumed| needs_pre11004_normalization(assumed.lists)) =>
-        {
-            if let Some(normalized) = normalize_pre11004(primary)? {
-                let note = if normalized.assumed_fin_senses > 0 {
-                    format!(
-                        "the stream declares direct schema {}; its nodes frame with the field lists \
-                         of {} and normalize to base 11004; {} edge FIN sense(s) are not uniquely \
-                         determined by endpoint geometry and are paired or assumed",
-                        normalized.source_schema, normalized.lists, normalized.assumed_fin_senses
-                    )
+                .is_some_and(|assumed| needs_pre11004_normalization(assumed.lists))
+            {
+                if let Some(normalized) = normalize_pre11004(primary)? {
+                    let note = if normalized.assumed_fin_senses > 0 {
+                        format!(
+                            "the stream declares direct schema {}; its nodes frame with the field lists \
+                             of {} and normalize to base 11004; {} edge FIN sense(s) are not uniquely \
+                             determined by endpoint geometry and are paired or assumed",
+                            normalized.source_schema, normalized.lists, normalized.assumed_fin_senses
+                        )
+                    } else {
+                        format!(
+                            "the stream declares direct schema {}; its nodes frame with the field lists \
+                             of {} and normalize to base 11004",
+                            normalized.source_schema, normalized.lists
+                        )
+                    };
+                    losses.push(XtLossCode::KernelSchemaFieldsAssumed.note(note));
+                    ctx.retain_bytes(
+                        u64_from_index(normalized.binary.len()),
+                        "retain the base-11004 normalized form of a pre-11004 XT stream",
+                    )?;
+                    normalized_pre11004 = normalized.binary;
+                    &normalized_pre11004[..]
                 } else {
-                    format!(
-                        "the stream declares direct schema {}; its nodes frame with the field lists \
-                         of {} and normalize to base 11004",
-                        normalized.source_schema, normalized.lists
-                    )
-                };
-                losses.push(XtLossCode::KernelSchemaFieldsAssumed.note(note));
-                ctx.retain_bytes(
-                    u64_from_index(normalized.binary.len()),
-                    "retain the base-11004 normalized form of a pre-11004 XT stream",
-                )?;
-                normalized_pre11004 = normalized.binary;
-                &normalized_pre11004[..]
+                    stream
+                }
             } else {
                 stream
             }

@@ -793,6 +793,12 @@ impl Partitions {
                     assumed.schema, assumed.lists
                 )));
             }
+            if records.nonzero_user_fields() {
+                partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
+                    "partition user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+                    records.user_field_words()
+                )));
+            }
             if !records.is_terminated() {
                 partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
                     "partition node framing stopped at {}",

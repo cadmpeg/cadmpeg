@@ -300,14 +300,29 @@ pub(crate) fn decode_xt_stream(
         });
     };
     match PrimaryRecords::read(neutral)? {
-        Some(records) if records.is_terminated() => {}
-        Some(records) if !records.records().is_empty() => {
-            losses.push(
-                VwxLossCode::SolidBodyPartial
-                    .note(format!("{label}: {}", records.partial_stop_clause())),
-            );
+        Some(records) => {
+            if records.nonzero_user_fields() {
+                losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                    "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+                    records.user_field_words()
+                )));
+            }
+            if !records.is_terminated() {
+                if records.records().is_empty() {
+                    losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                        "{label}: Parasolid transmit node sequence does not frame to its terminator"
+                    )));
+                    return Ok(DecodedXtBody {
+                        body_ids: Vec::new(),
+                    });
+                }
+                losses.push(
+                    VwxLossCode::SolidBodyPartial
+                        .note(format!("{label}: {}", records.partial_stop_clause())),
+                );
+            }
         }
-        _ => {
+        None => {
             losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
                 "{label}: Parasolid transmit node sequence does not frame to its terminator"
             )));

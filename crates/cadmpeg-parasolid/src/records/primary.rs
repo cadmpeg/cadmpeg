@@ -58,6 +58,8 @@ pub struct PrimaryRecords<'a> {
     end: PrimaryEnd,
     terminator_required: bool,
     assumed: Option<AssumedSchema>,
+    user_fields: u32,
+    nonzero_user_fields: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub(super) struct Header {
     pub(super) maximum: u16,
     pub(super) embedded: bool,
     pub(super) assumed: Option<AssumedSchema>,
+    pub(super) user_fields: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,6 +166,7 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
         parsed.embedded,
         parsed.maximum,
         parsed.body_offset(),
+        user_fields,
     ) {
         HeaderRead::Framed(header, offset) | HeaderRead::Assumed(header, offset) => {
             (header, offset)
@@ -185,22 +189,37 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
     out.extend_from_slice(&0_u32.to_be_bytes());
     let mut any_nonzero = false;
 
+    let mut saw_record = false;
+
     loop {
         let start = view.position();
         match step(&mut view, header, &mut schemas)? {
             Step::Record(record) => {
                 let Some(node_bytes) = stream.get(record.range) else {
-                    return Ok(None);
+                    return Ok(saw_record.then_some(StrippedUserFields {
+                        bytes: out,
+                        user_field_words: user_fields,
+                        any_nonzero,
+                    }));
                 };
                 out.extend_from_slice(node_bytes);
+                saw_record = true;
                 let Some(trailer) = view.take(trailer_len) else {
-                    return Ok(None);
+                    return Ok(Some(StrippedUserFields {
+                        bytes: out,
+                        user_field_words: user_fields,
+                        any_nonzero,
+                    }));
                 };
                 any_nonzero |= trailer.iter().any(|&byte| byte != 0);
             }
             Step::Terminator => {
                 let Some(rest) = stream.get(start..) else {
-                    return Ok(None);
+                    return Ok(saw_record.then_some(StrippedUserFields {
+                        bytes: out,
+                        user_field_words: user_fields,
+                        any_nonzero,
+                    }));
                 };
                 out.extend_from_slice(rest);
                 return Ok(Some(StrippedUserFields {
@@ -209,7 +228,13 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
                     any_nonzero,
                 }));
             }
-            Step::Stop(_) => return Ok(None),
+            Step::Stop(_) => {
+                return Ok(saw_record.then_some(StrippedUserFields {
+                    bytes: out,
+                    user_field_words: user_fields,
+                    any_nonzero,
+                }));
+            }
         }
     }
 }
@@ -232,9 +257,6 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     let Some(user_fields) = parsed.user_fields else {
         return HeaderRead::NotPrimary;
     };
-    if user_fields != 0 {
-        return HeaderRead::NotPrimary;
-    }
     let Some(schema) = parsed.schema else {
         return HeaderRead::NotPrimary;
     };
@@ -243,10 +265,17 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
         parsed.embedded,
         parsed.maximum,
         parsed.body_offset(),
+        user_fields,
     )
 }
 
-fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usize) -> HeaderRead {
+fn schema_header(
+    token: &str,
+    embedded: bool,
+    maximum: Option<u16>,
+    offset: usize,
+    user_fields: u32,
+) -> HeaderRead {
     match SchemaBase::parse(token) {
         None => HeaderRead::NotPrimary,
         Some(SchemaBase::Unestablished { base }) => {
@@ -260,6 +289,7 @@ fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usiz
                             schema: base,
                             lists,
                         }),
+                        user_fields,
                     },
                     offset,
                 ),
@@ -282,6 +312,7 @@ fn schema_header(token: &str, embedded: bool, maximum: Option<u16>, offset: usiz
                     maximum,
                     embedded,
                     assumed: None,
+                    user_fields,
                 },
                 offset,
             )
@@ -457,6 +488,18 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
+    /// Declared count of 4-byte user-field words skipped after each node.
+    #[must_use]
+    pub const fn user_field_words(&self) -> u32 {
+        self.user_fields
+    }
+
+    /// Whether any skipped user-field byte was nonzero.
+    #[must_use]
+    pub const fn nonzero_user_fields(&self) -> bool {
+        self.nonzero_user_fields
+    }
+
     /// Whether this sequence holds complete framed nodes or reached its terminator.
     #[must_use]
     pub fn has_records_or_terminated(&self) -> bool {
@@ -611,12 +654,32 @@ impl<'a> PrimaryRecords<'a> {
         let Some(()) = view.seek(body_offset) else {
             return Ok(None);
         };
+        let Some(trailer_len) = usize::try_from(header.user_fields)
+            .ok()
+            .and_then(|words| words.checked_mul(4))
+        else {
+            return Ok(None);
+        };
         let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
         let mut records = Vec::new();
+        let mut nonzero_user_fields = false;
         let end = loop {
             let start = view.position();
             match step(&mut view, header, &mut schemas)? {
-                Step::Record(record) => records.push(record),
+                Step::Record(record) => {
+                    if trailer_len != 0 {
+                        let Some(trailer) = view.take(trailer_len) else {
+                            let offset = view.position();
+                            records.push(record);
+                            break PrimaryEnd::Stopped {
+                                offset,
+                                reason: StopReason::Truncated,
+                            };
+                        };
+                        nonzero_user_fields |= trailer.iter().any(|&byte| byte != 0);
+                    }
+                    records.push(record);
+                }
                 Step::Terminator => {
                     break PrimaryEnd::Terminated {
                         terminator: start..view.position(),
@@ -640,6 +703,8 @@ impl<'a> PrimaryRecords<'a> {
             end,
             terminator_required,
             assumed: header.assumed,
+            user_fields: header.user_fields,
+            nonzero_user_fields,
         }))
     }
 

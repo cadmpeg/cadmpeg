@@ -296,8 +296,24 @@ pub fn field_names_records_in(
 ) -> Vec<FieldNamesRecord> {
     let primary = primary.filter(|primary| primary.has_records_or_terminated());
     if let Some(primary) = primary {
-        return attribute_nodes::field_names(primary);
+        let mut records = attribute_nodes::field_names(primary);
+        if let Some((stop, tail)) = primary
+            .stop_offset()
+            .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
+        {
+            for mut record in scanned_field_names(tail) {
+                if let Some(offset) = record.offset.checked_add(stop) {
+                    record.offset = offset;
+                    records.push(record);
+                }
+            }
+        }
+        return records;
     }
+    scanned_field_names(bytes)
+}
+
+pub(super) fn scanned_field_names(bytes: &[u8]) -> Vec<FieldNamesRecord> {
     let mut records = Vec::new();
     let mut offset = 0_usize;
     while offset < bytes.len() {
