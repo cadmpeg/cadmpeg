@@ -936,8 +936,9 @@ mod tests {
 
     #[test]
     fn a_consumed_combine_tool_no_longer_exists() {
-        use cadmpeg_ir::design::ops::body::{Combine, ToolDisposition};
-        use cadmpeg_ir::design::ops::shared::BooleanOp;
+        use cadmpeg_ir::design::ops::body::Combine;
+        use cadmpeg_ir::design::ops::shared::ToolDisposition;
+        use cadmpeg_ir::design::options::BooleanOp;
         let first = design::feature_id("Box1");
         let tool = design::feature_id("Box2");
         let mut lineage = Lineage {

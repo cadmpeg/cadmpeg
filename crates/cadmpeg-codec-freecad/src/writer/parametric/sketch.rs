@@ -594,7 +594,7 @@ mod tests {
         let parameters =
             Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
         let mut losses = Vec::new();
-        let plan = lower(&ir, sketch, members, None, &parameters, None, &mut losses)
+        let plan = lower(&ir, sketch, members, None, &parameters, &mut losses)
             .expect("drifted defining role keeps sketch valid");
         assert_eq!(
             plan.constraints.len(),

@@ -5,8 +5,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
-    SketchText, TextContent,
+    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, SketchEntity, SketchText,
+    TextContent,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -154,6 +154,7 @@ mod tests {
     use cadmpeg_test_support::ids::mint;
 
     use super::*;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
     fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {

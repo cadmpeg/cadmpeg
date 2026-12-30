@@ -899,11 +899,11 @@ fn parse_model_ellipse(
         cx * eu.y + cy * ev.y + cz * ew.y,
         cx * eu.z + cy * ev.z + cz * ew.z,
     );
-    let stored = EllipseAxes::new(
-        0.0,
-        [semi_major, semi_minor],
-        Some([start_angle, end_angle]),
-    );
+    let stored = EllipseAxes {
+        angle: 0.0,
+        radii: [semi_major, semi_minor],
+        range: Some([start_angle, end_angle]),
+    };
     let (rot_cos, rot_sin) = if stored.is_minor_first() {
         (-sin_rot, cos_rot)
     } else {
