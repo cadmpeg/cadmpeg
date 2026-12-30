@@ -130,16 +130,11 @@ pub(super) fn centers(
             if !seen.insert(reference.index()) || !members.contains(&reference.index()) {
                 return None;
             }
-            let point = index
-                .sketch_entities
-                .get(&(token, reference.index().checked_sub(1)?))?
-                .as_ref()?;
+            let (point, position) =
+                crate::sketch::sketch_point(token, reference.index(), index.sketch_entities)?;
             if point.sketch.index() != sketch_reference.index() {
                 return None;
             }
-            let PmDcSketchEntityKind::Point { position, .. } = point.kind else {
-                return None;
-            };
             positions.push(position.map(cadmpeg_ir::scalar::FiniteReal::get));
         }
         positions

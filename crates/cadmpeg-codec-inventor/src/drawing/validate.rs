@@ -28,13 +28,34 @@ pub(crate) fn validate_native(
     metadata: &[SegmentMetaRecord],
     registry: &[SegmentRegistryRecord],
     sections: &[MetaSectionRecord],
+    drawing_document: bool,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    if !namespace
+    let has_drawing_arenas = namespace
         .arenas()
         .keys()
-        .any(|name| name.as_str().starts_with("drawing_"))
-    {
+        .any(|name| name.as_str().starts_with("drawing_"));
+    if !has_drawing_arenas && !drawing_document {
+        return Ok(());
+    }
+    let registry = cadmpeg_core::decode::unique_index(
+        registry
+            .iter()
+            .map(|entry| (entry.segment_id.as_str(), entry)),
+    );
+    let valid_meta = metadata.iter().filter_map(|meta| {
+        let entry = registry.get(meta.segment_id.as_str())?.as_ref()?;
+        let family = family_for_segment(&meta.kind, entry)?;
+        Some((meta.token.as_str(), meta.segment_id.as_str(), family))
+    });
+    if !has_drawing_arenas {
+        if valid_meta.clone().next().is_some() {
+            findings.push(finding(
+                "Inventor drawing document has parsed drawing segment(s) but omits drawing_* arenas"
+                    .into(),
+                None,
+            ));
+        }
         return Ok(());
     }
     let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, "drawing_records") {
@@ -57,24 +78,11 @@ pub(crate) fn validate_native(
             return Ok(());
         }
     };
-    let registry = cadmpeg_core::decode::unique_index(
-        registry
-            .iter()
-            .map(|entry| (entry.segment_id.as_str(), entry)),
-    );
-    let valid_meta = metadata.iter().filter_map(|meta| {
-        let entry = registry.get(meta.segment_id.as_str())?.as_ref()?;
-        let family = family_for_segment(&meta.kind, entry)?;
-        Some((
-            meta.token.as_str(),
-            meta.segment_id.as_str(),
-            family.type_name(),
-        ))
-    });
     let table_meta =
         cadmpeg_core::decode::unique_keys(valid_meta.clone().map(|(token, id, _)| (token, id)));
-    let record_meta =
-        cadmpeg_core::decode::unique_keys(valid_meta.map(|(token, _, family)| (token, family)));
+    let record_meta = cadmpeg_core::decode::unique_keys(
+        valid_meta.map(|(token, _, family)| (token, family.type_name())),
+    );
     let sections = cadmpeg_core::decode::unique_index(
         sections
             .iter()

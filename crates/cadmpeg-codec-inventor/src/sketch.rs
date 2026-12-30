@@ -3948,18 +3948,24 @@ fn line_carrier_matches(
         .is_some_and(|error| error.get() <= EPS_SKETCH_LINE_CARRIER_MATCHES_E10)
 }
 
+pub(crate) fn sketch_point<'a>(
+    token: &str,
+    reference: u32,
+    entities: &HashMap<(&str, u32), Option<&'a PmDcSketchEntity>>,
+) -> Option<(&'a PmDcSketchEntity, [FiniteReal; 2])> {
+    let entity = (*entities.get(&(token, reference.checked_sub(1)?))?)?;
+    let PmDcSketchEntityKind::Point { position, .. } = entity.kind else {
+        return None;
+    };
+    Some((entity, position))
+}
+
 pub(super) fn resolve_point(
     token: &str,
     reference: u32,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[FiniteReal; 2]> {
-    let entity = entities
-        .get(&(token, reference.checked_sub(1)?))
-        .and_then(Option::as_ref)?;
-    let PmDcSketchEntityKind::Point { position, .. } = entity.kind else {
-        return None;
-    };
-    Some(position)
+    sketch_point(token, reference, entities).map(|(_, position)| position)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

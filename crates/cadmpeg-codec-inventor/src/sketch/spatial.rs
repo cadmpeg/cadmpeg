@@ -20,10 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::stored_curve::{stored_curve, StoredCurve};
 use crate::{
-    pmdc::{
-        content_header, entity_values, reference_list, PmDcContentHeader, PmDcReference,
-        PmDcReferenceList,
-    },
+    pmdc::{reference_list, EntityHead, PmDcContentHeader, PmDcReference, PmDcReferenceList},
     reader::Cursor,
     record_identity::{push_parsed, Located, RecordPayload, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
@@ -509,10 +506,11 @@ impl SpatialEntityHead {
         flags_field: &'static str,
         points_field: &'static str,
     ) -> Result<Self, CodecError> {
+        let head = EntityHead::read(cursor, version, flags_field, "spatial entity value")?;
         Ok(Self {
-            header: content_header(cursor, version)?,
-            entity_flags: cursor.u32(flags_field)?,
-            values: entity_values(cursor, version, "spatial entity value")?,
+            header: head.header,
+            entity_flags: head.entity_flags,
+            values: head.values,
             points: reference_list(cursor, 2, points_field)?,
         })
     }

@@ -183,37 +183,68 @@ native_arenas! {
         "wire_topologies",
     ],
     optional: [
+        // Present when an AmRx segment carries a readable component-instance record.
         component_instances: "component_instances" => crate::native::ComponentInstanceRecord,
+        // Optional: written when a parsed RSeDb extension holds database references;
+        // databases arena does not store the extension reference count.
         database_references: "database_references" => crate::native::DatabaseReferenceRecord,
+        // Present when a readable PmDc segment holds a block definition record.
         pm_dc_sketch_block_definitions: "pm_dc_sketch_block_definitions" => crate::sketch::block::PmDcBlockDefinition,
+        // Present when a PmDc/AmDc segment (v15..=31) holds a spatial sketch record.
         pm_dc_spatial_sketches: "pm_dc_spatial_sketches" => crate::sketch::spatial::Record,
+        // Present when a spatial sketch lists a readable ARC_TYPE member in its segment.
         pm_dc_spatial_sketch_arcs: "pm_dc_spatial_sketch_arcs" => crate::sketch::spatial::LocatedArc,
+        // Present when a spatial sketch lists a readable spatial constraint member in its segment.
         pm_dc_spatial_sketch_constraints: "pm_dc_spatial_sketch_constraints" => crate::sketch::spatial::LocatedConstraint,
+        // Present when a spatial sketch lists a readable SPLINE_TYPE member in its segment.
         pm_dc_spatial_sketch_splines: "pm_dc_spatial_sketch_splines" => crate::sketch::spatial::LocatedSpline,
+        // Present when a spatial sketch lists a readable ROUTE_TYPE member in its segment.
         pm_dc_spatial_sketch_routes: "pm_dc_spatial_sketch_routes" => crate::sketch::spatial::LocatedRoute,
+        // Present when a spatial sketch lists a readable ELLIPSE_ARC_TYPE member in its segment.
         pm_dc_spatial_sketch_ellipse_arcs: "pm_dc_spatial_sketch_ellipse_arcs" => crate::sketch::spatial::LocatedEllipseArc,
+        // Present when a spatial sketch lists a readable COPIED_CURVE_TYPE member in its segment.
         pm_dc_spatial_sketch_copied_curves: "pm_dc_spatial_sketch_copied_curves" => crate::sketch::spatial::LocatedCopiedCurve,
+        // Present when a readable PmDc segment holds a thread definition record.
         pm_dc_thread_definitions: "pm_dc_thread_definitions" => crate::feature::thread::Definition,
+        // Optional: written only at Design depth when the active carrier's history chain decodes.
         feature_history_states: "feature_history_states" => crate::feature::history_states::FeatureHistoryState,
+        // Present when a readable PmDc segment holds a sheet-metal style of supported prefix version.
         pm_dc_sheet_metal_styles: "pm_dc_sheet_metal_styles" => crate::feature::sheet_metal::style::Style,
+        // Present when a readable PmDc segment holds a flange or contour-flange record.
         pm_dc_sheet_metal_flanges: "pm_dc_sheet_metal_flanges" => crate::feature::sheet_metal::flange::Flange,
+        // Optional: written only for FACE_TYPE records referenced as participants of a mirror feature.
         pm_dc_sheet_metal_faces: "pm_dc_sheet_metal_faces" => crate::feature::sheet_metal::flange::Flange,
+        // Present when a PmApp segment (supported version) holds an unfold-rule record.
         pm_app_sheet_metal_unfold_rules: "pm_app_sheet_metal_unfold_rules" => crate::feature::sheet_metal::unfold::Rule,
+        // Optional: unfold::parse_selection returns Ok(None) for non-matching SELECTION_TYPE records.
         pm_app_sheet_metal_unfold_selections: "pm_app_sheet_metal_unfold_selections" => crate::feature::sheet_metal::unfold::Selection,
+        // Optional: written only when a rectangular pattern references operand records.
         pm_dc_pattern_operands: "pm_dc_pattern_operands" => crate::feature::pattern::NativeOperand,
+        // Optional: written at Geometry depth when a wrapper property joins an external kernel link.
         body_wrapper_links: "body_wrapper_links" => crate::feature::body_selection::WrapperLink,
+        // Optional: written when a composite result-set member joins an external kernel link.
         composite_member_links: "composite_member_links" => crate::feature::composite::MemberLink,
+        // Optional: written at Design depth when evaluations or current states name history states.
         history_states: "history_states" => crate::design_v11::evaluations::HistoryState,
+        // Present when an AmDc segment holds a readable constraint node record.
         am_dc_constraints: "am_dc_constraints" => crate::native::AssemblyConstraintRecord,
+        // Present when a readable AmDc segment holds a feature-item record.
         am_dc_feature_items: "am_dc_feature_items" => crate::record_identity::Located<crate::assembly::features::FeatureItemPayload>,
+        // Present when a readable AmDc segment holds a work-axis record.
         am_dc_work_axes: "am_dc_work_axes" => PmDcFeatureProperty,
+        // Present when a readable AmDc segment holds a work-plane record.
         am_dc_work_planes: "am_dc_work_planes" => PmDcWorkPlane,
+        // Present when a readable AmDc segment holds a work-point record.
         am_dc_work_points: "am_dc_work_points" => PmDcFeatureProperty,
     ],
     optional_ext: [
+        // Optional: written when drawing segments contain recognized drawing records.
         "drawing_records",
+        // Optional: written when drawing metadata section 9 contains references.
         "drawing_metadata_references",
+        // Checked in drawing::validate_native when document_kind is drawing and segments exist.
         "drawing_reference_tables",
+        // Optional: written only when a drawing record or metadata table is refused.
         "drawing_record_issues",
     ],
 }
@@ -276,6 +307,7 @@ pub(crate) fn validate_native(
         &data.metadata,
         &data.registry,
         &data.meta_sections,
+        document_kind(ir) == Some("drawing"),
         &mut findings,
     )?;
     validate_active_carrier(&data, &mut findings);
@@ -305,8 +337,8 @@ pub(crate) fn validate_native(
     validate_protein_assets(&data, &mut findings);
     validate_protein_rejections(&data, &mut findings);
     validate_protein_record_coverage(&data, &mut findings);
-    let (joined, members) = validate_ufrx(ir, &data, &mut findings)?;
-    validate_assembly(ctx, ir, &data, &joined, &members, &mut findings)?;
+    let ufrx_joined = validate_ufrx(ir, &data, &mut findings);
+    validate_assembly(ctx, ir, &data, ufrx_joined, &mut findings)?;
     validate_presentation(ir, &data, &stored, &mut findings);
     validate_body_links(ir, &data, &mut findings);
     validate_history_and_am_dc(&data, &stored, &mut findings);
@@ -505,94 +537,242 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             )
         })
         .collect::<HashMap<_, _>>();
-    let feature_issues = data
-        .feature_record_issues
-        .iter()
-        .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
-        .collect::<HashSet<_>>();
-    let sketch_issues = data
-        .sketch_record_issues
-        .iter()
-        .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
-        .collect::<HashSet<_>>();
-    let missing = |type_ids: &[[u8; 16]],
-                   am_dc: bool,
-                   issues: &HashSet<(&str, u32)>,
-                   version_ok: fn(u8) -> bool| {
-        data.records.iter().any(|record| {
-            let Some(&(kind, major)) = segments.get(record.token.as_str()) else {
-                return false;
-            };
-            let kind_ok = kind == "pm_dc" || (am_dc && kind == "am_dc");
-            kind_ok
-                && version_ok(major)
-                && !issues.contains(&(record.token.as_str(), record.ordinal))
-                && type_ids
-                    .iter()
-                    .any(|id| crate::pmdc::type_id_eq(record.type_id.as_str(), *id))
-        })
+    let issue_keys = |issues: &[RecordIssue]| {
+        issues
+            .iter()
+            .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
+            .collect::<HashSet<_>>()
     };
+    let feature_issues = issue_keys(&data.feature_record_issues);
+    let sketch_issues = issue_keys(&data.sketch_record_issues);
+    let design_issues = issue_keys(&data.design_record_issues);
+    let assembly_issues = issue_keys(&data.assembly_record_issues);
+    let spatial_members = data
+        .pm_dc_spatial_sketches
+        .iter()
+        .flat_map(|sketch| {
+            let token = sketch.identity.segment_token.as_str();
+            sketch
+                .entities
+                .references()
+                .iter()
+                .filter_map(move |reference| Some((token, reference.record_ordinal()?)))
+        })
+        .collect::<HashSet<_>>();
     let spatial_version = |v: u8| matches!(v, 15..=31);
-    let checks: [(&str, bool, bool); 5] = [
+    let any_version = |_: u8| true;
+    let style_version = |v: u8| {
+        crate::pmdc::record_version_supported(v)
+            && crate::feature::sheet_metal::style::prefix_len(v).is_some()
+    };
+    let am_dc_version = |v: u8| {
+        crate::pmdc::record_version_supported(v)
+            && !crate::pmdc::class_offsets::stores_class_offsets(v)
+    };
+    let pmdc: &[&str] = &["pm_dc"];
+    let amdc: &[&str] = &["am_dc"];
+    let pmdc_amdc: &[&str] = &["pm_dc", "am_dc"];
+    let pmapp: &[&str] = &["pm_app"];
+    let amrx: &[&str] = &["am_rx"];
+    let checks: [(
+        &str,
+        bool,
+        &[&str],
+        &[[u8; 16]],
+        &HashSet<(&str, u32)>,
+        &dyn Fn(u8) -> bool,
+        bool,
+    ); 18] = [
         (
             "pm_dc_sheet_metal_flanges",
             data.pm_dc_sheet_metal_flanges.is_empty(),
-            missing(
-                &[
-                    crate::feature::sheet_metal::flange::TYPE,
-                    crate::feature::sheet_metal::flange::CONTOUR_TYPE,
-                ],
-                false,
-                &feature_issues,
-                crate::pmdc::record_version_supported,
-            ),
+            pmdc,
+            &[
+                crate::feature::sheet_metal::flange::TYPE,
+                crate::feature::sheet_metal::flange::CONTOUR_TYPE,
+            ],
+            &feature_issues,
+            &crate::pmdc::record_version_supported,
+            false,
         ),
         (
             "pm_dc_sheet_metal_styles",
             data.pm_dc_sheet_metal_styles.is_empty(),
-            missing(
-                &[crate::feature::sheet_metal::style::TYPE],
-                false,
-                &feature_issues,
-                |v| {
-                    crate::pmdc::record_version_supported(v)
-                        && crate::feature::sheet_metal::style::prefix_len(v).is_some()
-                },
-            ),
+            pmdc,
+            &[crate::feature::sheet_metal::style::TYPE],
+            &feature_issues,
+            &style_version,
+            false,
         ),
         (
             "pm_dc_thread_definitions",
             data.pm_dc_thread_definitions.is_empty(),
-            missing(
-                &[crate::feature::thread::TYPE],
-                false,
-                &feature_issues,
-                crate::pmdc::record_version_supported,
-            ),
+            pmdc,
+            &[crate::feature::thread::TYPE],
+            &feature_issues,
+            &crate::pmdc::record_version_supported,
+            false,
         ),
         (
             "pm_dc_spatial_sketches",
             data.pm_dc_spatial_sketches.is_empty(),
-            missing(
-                &[crate::sketch::spatial::TYPE],
-                true,
-                &sketch_issues,
-                spatial_version,
-            ),
+            pmdc_amdc,
+            &[crate::sketch::spatial::TYPE],
+            &sketch_issues,
+            &spatial_version,
+            false,
+        ),
+        (
+            "pm_dc_spatial_sketch_arcs",
+            data.pm_dc_spatial_sketch_arcs.is_empty(),
+            pmdc_amdc,
+            &[crate::sketch::spatial::ARC_TYPE],
+            &sketch_issues,
+            &spatial_version,
+            true,
+        ),
+        (
+            "pm_dc_spatial_sketch_constraints",
+            data.pm_dc_spatial_sketch_constraints.is_empty(),
+            pmdc_amdc,
+            &[
+                crate::sketch::spatial::POINT_ON_CURVE_TYPE,
+                crate::sketch::spatial::FIXED_TYPE,
+                crate::sketch::spatial::CENTER_POINT_TYPE,
+            ],
+            &sketch_issues,
+            &spatial_version,
+            true,
+        ),
+        (
+            "pm_dc_spatial_sketch_splines",
+            data.pm_dc_spatial_sketch_splines.is_empty(),
+            pmdc_amdc,
+            &[crate::sketch::spatial::SPLINE_TYPE],
+            &sketch_issues,
+            &spatial_version,
+            true,
+        ),
+        (
+            "pm_dc_spatial_sketch_routes",
+            data.pm_dc_spatial_sketch_routes.is_empty(),
+            pmdc_amdc,
+            &[crate::sketch::spatial::ROUTE_TYPE],
+            &sketch_issues,
+            &spatial_version,
+            true,
+        ),
+        (
+            "pm_dc_spatial_sketch_ellipse_arcs",
+            data.pm_dc_spatial_sketch_ellipse_arcs.is_empty(),
+            pmdc_amdc,
+            &[crate::sketch::spatial::ELLIPSE_ARC_TYPE],
+            &sketch_issues,
+            &spatial_version,
+            true,
+        ),
+        (
+            "pm_dc_spatial_sketch_copied_curves",
+            data.pm_dc_spatial_sketch_copied_curves.is_empty(),
+            pmdc_amdc,
+            &[crate::sketch::spatial::COPIED_CURVE_TYPE],
+            &sketch_issues,
+            &spatial_version,
+            true,
         ),
         (
             "pm_dc_sketch_block_definitions",
             data.pm_dc_sketch_block_definitions.is_empty(),
-            missing(
-                &[crate::sketch::block::DEFINITION_TYPE],
-                false,
-                &sketch_issues,
-                crate::pmdc::record_version_supported,
-            ),
+            pmdc,
+            &[crate::sketch::block::DEFINITION_TYPE],
+            &sketch_issues,
+            &crate::pmdc::record_version_supported,
+            false,
+        ),
+        (
+            "pm_app_sheet_metal_unfold_rules",
+            data.pm_app_sheet_metal_unfold_rules.is_empty(),
+            pmapp,
+            &[crate::feature::sheet_metal::unfold::RULE_TYPE],
+            &feature_issues,
+            &crate::feature::sheet_metal::unfold::version_supported,
+            false,
+        ),
+        (
+            "component_instances",
+            data.component_instances.is_empty(),
+            amrx,
+            &[crate::assembly::COMPONENT_INSTANCE_TYPE],
+            &assembly_issues,
+            &crate::assembly::stores_component_instances,
+            false,
+        ),
+        (
+            "am_dc_constraints",
+            data.am_dc_constraints.is_empty(),
+            amdc,
+            &[
+                crate::assembly::constraints::CONSTRAINT_NODE_TYPE,
+                crate::assembly::constraints::CONSTRAINT_ANGLE_NODE_TYPE,
+                crate::assembly::constraints::CONSTRAINT_INSERT_NODE_TYPE,
+            ],
+            &assembly_issues,
+            &any_version,
+            false,
+        ),
+        (
+            "am_dc_feature_items",
+            data.am_dc_feature_items.is_empty(),
+            amdc,
+            &[crate::design::ASSEMBLY_FEATURE_ITEM_TYPE],
+            &design_issues,
+            &am_dc_version,
+            false,
+        ),
+        (
+            "am_dc_work_axes",
+            data.am_dc_work_axes.is_empty(),
+            amdc,
+            &[crate::sketch::spatial::WORK_AXIS_TYPE],
+            &design_issues,
+            &am_dc_version,
+            false,
+        ),
+        (
+            "am_dc_work_planes",
+            data.am_dc_work_planes.is_empty(),
+            amdc,
+            &[crate::feature::WORK_PLANE_TYPE],
+            &design_issues,
+            &am_dc_version,
+            false,
+        ),
+        (
+            "am_dc_work_points",
+            data.am_dc_work_points.is_empty(),
+            amdc,
+            &[crate::sketch::spatial::WORK_POINT_TYPE],
+            &design_issues,
+            &am_dc_version,
+            false,
         ),
     ];
-    for (arena, empty, needed) in checks {
-        if empty && needed {
+    for (arena, empty, kinds, type_ids, issues, version_ok, only_spatial_members) in checks {
+        if empty
+            && data.records.iter().any(|record| {
+                let Some(&(kind, major)) = segments.get(record.token.as_str()) else {
+                    return false;
+                };
+                let key = (record.token.as_str(), record.ordinal);
+                kinds.contains(&kind)
+                    && version_ok(major)
+                    && !issues.contains(&key)
+                    && (!only_spatial_members || spatial_members.contains(&key))
+                    && type_ids
+                        .iter()
+                        .any(|id| crate::pmdc::type_id_eq(record.type_id.as_str(), *id))
+            })
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 format!("Inventor optional arena {arena} is empty despite readable source records"),
@@ -2276,7 +2456,13 @@ fn validate_ufrx(
     );
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
-    let joined = joined_occurrences(ir, data)?;
+    let joined = match joined_occurrences(ir, data) {
+        Ok(joined) => joined,
+        Err(error) => {
+            findings.push(finding(Check::NativeLinks, error.to_string(), None));
+            return Err(error);
+        }
+    };
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let members = FamilyMembers::of(data.ufrx.external_references());
     for occurrence in data
@@ -2445,8 +2631,7 @@ fn validate_assembly(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     data: &NativeData,
-    joined: &HashMap<u32, JoinedOccurrences>,
-    members: &FamilyMembers,
+    ufrx_joined: Result<(HashMap<u32, JoinedOccurrences>, FamilyMembers), CodecError>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     unique(
@@ -2490,6 +2675,7 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
+        let (joined, members) = ufrx_joined?;
         // An occurrence that names no external reference is declared by none.
         let recorded = recorded_occurrences(data);
         let unreferenced = data
@@ -2503,7 +2689,7 @@ fn validate_assembly(
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
-            .map(|reference| joined_to(reference, joined).declared_records(reference, members))
+            .map(|reference| joined_to(reference, &joined).declared_records(reference, &members))
             .chain([Ok(cadmpeg_core::decode::u64_from_index(unreferenced))])
             .try_fold(0_u64, |total, item| {
                 total.checked_add(item?).ok_or_else(|| {
@@ -2513,7 +2699,9 @@ fn validate_assembly(
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
         let explained = recorded
-            .checked_add(unrecorded_unread_count(references, joined, members, unread))
+            .checked_add(unrecorded_unread_count(
+                references, &joined, &members, unread,
+            ))
             .ok_or_else(|| {
                 CodecError::malformed("Inventor explained occurrence count overflows")
             })?;

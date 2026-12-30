@@ -31,6 +31,15 @@ pub(crate) fn decode_masked_matrix<const N: usize>(
     zero_mask: u16,
     mut explicit: impl FnMut(usize) -> Result<FiniteReal, CodecError>,
 ) -> Result<[[FiniteReal; N]; N], CodecError> {
+    let cells = N
+        .checked_mul(N)
+        .and_then(|count| u32::try_from(count).ok())
+        .ok_or_else(|| CodecError::malformed("compact matrix size overflows"))?;
+    if cells < 16 && (value_mask | zero_mask).checked_shr(cells).unwrap_or(0) != 0 {
+        return Err(CodecError::malformed(format_args!(
+            "compact matrix mask names a cell outside its {N}-by-{N} matrix"
+        )));
+    }
     let (mut ones, mut zeros) = (value_mask, zero_mask);
     let mut matrix = [[FiniteReal::ZERO; N]; N];
     for (index, value) in matrix.iter_mut().flatten().enumerate() {
@@ -42,11 +51,6 @@ pub(crate) fn decode_masked_matrix<const N: usize>(
         };
         ones >>= 1;
         zeros >>= 1;
-    }
-    if ones | zeros != 0 {
-        return Err(CodecError::malformed(format_args!(
-            "compact matrix mask names a cell outside its {N}-by-{N} matrix"
-        )));
     }
     Ok(matrix)
 }

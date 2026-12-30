@@ -57,6 +57,7 @@ fn reference_findings(
         &[],
         &[],
         std::slice::from_ref(section),
+        false,
         &mut findings,
     )?;
     Ok(findings.len())

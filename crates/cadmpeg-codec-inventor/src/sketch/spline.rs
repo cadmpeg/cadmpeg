@@ -294,13 +294,12 @@ pub(super) fn verify_endpoint_points(
         return Err(CurveRefusal::EndpointJoin);
     }
     for (reference, pole) in ends.into_iter().zip(poles) {
-        let ordinal = reference
-            .record_ordinal()
-            .ok_or(CurveRefusal::EndpointJoin)?;
-        let endpoint = entities
-            .get(&(entity.identity.segment_token.as_str(), ordinal))
-            .and_then(Option::as_ref)
-            .ok_or(CurveRefusal::EndpointJoin)?;
+        let (endpoint, position) = super::sketch_point(
+            entity.identity.segment_token.as_str(),
+            reference.index(),
+            entities,
+        )
+        .ok_or(CurveRefusal::EndpointJoin)?;
         if endpoint.identity.type_id
             != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
             || endpoint.sketch.index() != entity.sketch.index()
@@ -308,9 +307,6 @@ pub(super) fn verify_endpoint_points(
         {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-            return Err(CurveRefusal::EndpointJoin);
-        };
         if !position
             .iter()
             .zip(pole.iter())

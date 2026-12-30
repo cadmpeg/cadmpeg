@@ -290,16 +290,25 @@ fn coincident_polygon_side_lines_choose_deterministically() {
             }
         });
     }
-    let first = !super::super::polygon::classify(&inventory)
-        .entities
-        .is_empty();
+    let established = super::super::polygon::classify(&inventory);
+    assert!(
+        !established.entities.is_empty(),
+        "expected polygon to classify using referenced side line"
+    );
+    assert!(
+        established.line_relations.len() == 4,
+        "expected all 4 polygon line relations to resolve via referenced side ordinal 22, got {:?}",
+        established.line_relations
+    );
     for _ in 0..63 {
-        let again = !super::super::polygon::classify(&inventory)
-            .entities
-            .is_empty();
+        let again = super::super::polygon::classify(&inventory);
         assert_eq!(
-            again, first,
+            again.entities, established.entities,
             "polygon classification varied across runs due to HashMap order"
+        );
+        assert_eq!(
+            again.line_relations, established.line_relations,
+            "polygon line relations varied across runs due to HashMap order"
         );
     }
 }

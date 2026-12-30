@@ -748,13 +748,12 @@ fn join_findings_of(
         .into(),
     ));
     let mut findings = Vec::new();
-    let (joined, members) = super::validate_ufrx(&ir, &data, &mut findings).unwrap();
+    let ufrx_joined = super::validate_ufrx(&ir, &data, &mut findings);
     super::validate_assembly(
         &crate::native::test_ctx(),
         &ir,
         &data,
-        &joined,
-        &members,
+        ufrx_joined,
         &mut findings,
     )?;
     Ok(findings
@@ -1167,6 +1166,7 @@ fn validate_native_rejects_dangling_body_native_key() -> TestResult {
 
 #[test]
 fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> TestResult {
+    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-records.
     let (ctx, token, mut ir) = empty_native_ir("part")?;
     ir.native.own_mut(token).set_arena(
         &ctx,
@@ -1178,10 +1178,50 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
     )?;
     let findings = super::validate_native(&ctx, token, &ir)?;
     assert!(
-        !findings.is_empty(),
-        "expected validate_native to reject invalid am_dc_constraints payload"
+        findings.iter().any(|f| {
+            f.rule.as_str() == "inventor/validate.native-records"
+                && f.message.contains("am_dc_constraints")
+        }),
+        "expected native-records finding for invalid am_dc_constraints JSON, got {findings:?}"
     );
 
+    // 2. Well-formed AssemblyConstraintRecord with no matching RSe record hits validate_history_and_am_dc.
+    let (ctx, token, mut ir) = empty_native_ir("assembly")?;
+    let valid_constraint = crate::native::AssemblyConstraintRecord {
+        id: "inventor:amdc:constraint#seg-5".into(),
+        segment_token: "seg".into(),
+        record_ordinal: 5,
+        type_id: crate::pmdc::type_id_string(crate::assembly::constraints::CONSTRAINT_NODE_TYPE),
+        header_value: 0,
+        header_id: 0,
+        label_reference: 0,
+        flags: 0,
+        owner_reference: 0,
+        index: 0,
+        invariant: 0,
+        group_reference: 0,
+        kind: 0,
+        sides: Vec::new(),
+        holders: Vec::new(),
+        status: 0,
+        number: 0,
+        bits: 0,
+        suppressed: false,
+        suffix_len: 0,
+        suffix_sha256: "0".repeat(64),
+    };
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "am_dc_constraints", &[valid_constraint])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("AmDc constraint does not resolve")),
+        "expected validate_history_and_am_dc finding for missing RSe record, got {findings:?}"
+    );
+
+    // 3. Missing optional arena when readable source record exists.
     let (ctx, token, mut ir) = empty_native_ir("part")?;
     let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 22);
     meta.kind = "pm_dc".to_owned();
@@ -1211,6 +1251,27 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
             .iter()
             .any(|f| f.message.contains("pm_dc_sheet_metal_flanges")),
         "expected missing pm_dc_sheet_metal_flanges finding, got {findings:?}"
+    );
+
+    // 4. Drawing document with a parsed drawing segment but no drawing_* arenas.
+    let (ctx, token, mut ir) = empty_native_ir("drawing")?;
+    let seg_id = "1".repeat(32);
+    let mut meta = segment_meta("seg", &seg_id, 22);
+    meta.kind = "DlSheetDcSegmentType".to_owned();
+    let mut reg = registry_entry(0, &seg_id);
+    reg.type_name = "DlSheetDcSegmentType".to_owned();
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_registry", &[reg])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("omits drawing_* arenas")),
+        "expected missing drawing_* arenas finding, got {findings:?}"
     );
     Ok(())
 }
