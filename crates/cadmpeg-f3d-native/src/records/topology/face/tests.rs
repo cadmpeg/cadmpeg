@@ -88,6 +88,19 @@ fn a_packed_token_reference_extends_the_preceding_prefix_operand() {
 }
 
 #[test]
+fn packed_token_references_with_operand_offsets_have_the_operands_of_these_offsets() {
+    let references = [(100, 96), (125, 96), (154, 150), (183, 179)].map(|(selector, operand)| {
+        let mut reference = recipe_reference(selector, selector + 4);
+        reference.operand_offset = Some(operand);
+        reference
+    });
+    assert_eq!(
+        super::prefix_operand_ordinals(&references),
+        Some(vec![0, 0, 1, 2])
+    );
+}
+
+#[test]
 fn numbering_fields_compares_each_field_with_a_bounded_number_of_others() {
     thread_local! {
         static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

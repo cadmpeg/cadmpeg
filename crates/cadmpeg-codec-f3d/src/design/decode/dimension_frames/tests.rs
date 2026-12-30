@@ -712,6 +712,7 @@ fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
     }
 }
 
+mod grouped_prefix;
 mod metadata;
 mod null_locus;
 mod null_owner_parameter;
