@@ -259,3 +259,46 @@ fn a_polygon_control_relation_with_two_different_vertices_keeps_the_sketch_close
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_constraints, 1);
 }
+
+#[test]
+fn coincident_polygon_side_lines_choose_deterministically() {
+    let mut inventory =
+        square_polygon_inventory([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], [0.5, 0.5]);
+    // Clone the first side line (ordinal 7, ref 8) as ordinal 22 (ref 23).
+    let mut duplicate = inventory
+        .entities
+        .iter()
+        .find(|entity| entity.identity.record_ordinal == 7)
+        .expect("first side line")
+        .clone();
+    duplicate.identity.record_ordinal = 22;
+    inventory.entities.push(duplicate);
+    list_members(&mut inventory, &[23]);
+    // Point the polygon relations that named ref 8 to ref 23 instead.
+    for constraint in &mut inventory.constraints {
+        constraint.edit(|payload| {
+            let PmDcSketchConstraintKind::PolygonRelation { first, second, .. } = &mut payload.kind
+            else {
+                return;
+            };
+            if first.index() == 8 {
+                *first = PmDcReference::from_packed(23);
+            }
+            if second.index() == 8 {
+                *second = PmDcReference::from_packed(23);
+            }
+        });
+    }
+    let first = !super::super::polygon::classify(&inventory)
+        .entities
+        .is_empty();
+    for _ in 0..63 {
+        let again = !super::super::polygon::classify(&inventory)
+            .entities
+            .is_empty();
+        assert_eq!(
+            again, first,
+            "polygon classification varied across runs due to HashMap order"
+        );
+    }
+}

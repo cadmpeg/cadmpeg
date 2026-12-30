@@ -237,3 +237,23 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
         }
     }
 }
+
+#[test]
+fn unsupported_midpoint_on_open_sketch_emits_no_loss() {
+    let mut wire = json::to_value(crate::test_support::sketch_curves::spline_midpoint())
+        .expect("constraint wire");
+    wire["save_version_major"] = cadmpeg_core::json!(31);
+    wire["header"]["parameter"] = cadmpeg_core::json!(PmDcReference::from_packed(0));
+    wire["kind"]["value"] = cadmpeg_core::json!(1);
+    let constraint: super::super::PmDcSketchConstraint =
+        json::from_value(wire).expect("synthetic constraint");
+    let inventory = SketchInventory {
+        entities: crate::test_support::sketch_curves::open_cubic_entities(),
+        constraints: vec![constraint],
+        ..SketchInventory::default()
+    };
+    assert!(
+        relation_losses(&inventory).is_empty(),
+        "open/untransferred sketch must not emit sketch.midpoint-curve-native"
+    );
+}
