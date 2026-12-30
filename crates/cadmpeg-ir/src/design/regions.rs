@@ -75,6 +75,8 @@ pub enum EntityRole {
     Construction,
     /// A point or unsolved frame entity that bounds no region.
     Point,
+    /// A text or block-instance entity that is not a curve.
+    NonCurve,
     /// A curve entity (solved or unread).
     Curve,
 }
@@ -90,12 +92,15 @@ pub struct ArrangedEntity<'a> {
     pub construction: bool,
     /// Whether the entity is an unsolved frame (a point that bounds no region).
     pub point: bool,
+    /// Whether the entity is a non-curve form (`Text` or `BlockInstance`).
+    pub non_curve: bool,
     /// The solved curve. `None` where it is not read.
     pub curve: Option<Cow<'a, PlanarCurve>>,
 }
 
 impl ArrangedEntity<'_> {
-    /// Whether this entity is a construction entity, a point, or a curve.
+    /// Whether this entity is a construction entity, a point, a non-curve
+    /// form, or a curve.
     #[must_use]
     pub fn role(&self) -> EntityRole {
         if self.construction {
@@ -107,6 +112,8 @@ impl ArrangedEntity<'_> {
             )
         {
             EntityRole::Point
+        } else if self.non_curve {
+            EntityRole::NonCurve
         } else {
             EntityRole::Curve
         }
@@ -120,11 +127,17 @@ impl<'a> From<&'a SketchEntity<Planar>> for ArrangedEntity<'a> {
             EntityDefinition::Defined { form, solved: None }
                 if matches!(**form, EntityForm::Frame)
         );
+        let non_curve = matches!(
+            &entity.definition,
+            EntityDefinition::Defined { form, .. }
+                if matches!(**form, EntityForm::Text(_) | EntityForm::BlockInstance(_))
+        );
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction == Some(true),
             point,
+            non_curve,
             curve: match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
@@ -994,6 +1007,11 @@ impl Arrangement {
             let slot = match entity.role() {
                 EntityRole::Construction => Slot::Construction,
                 EntityRole::Point => Slot::Point,
+                EntityRole::NonCurve => {
+                    admit(curves.len() + unread.len() + short.len())?;
+                    unread.push(None);
+                    Slot::Unread
+                }
                 EntityRole::Curve => match Curve::of(entity.curve.as_deref(), near) {
                     Kind::Point => Slot::Point,
                     Kind::Curve(curve, bounds) => {

@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
-use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
+use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole, Face, FaceUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
 
 use super::sketch::selection;
@@ -92,26 +92,34 @@ pub(crate) fn curves<'a>(
         })
         .collect::<HashSet<_>>();
     let mut curves = HashMap::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-    {
-        let curve = match &entity.definition {
-            EntityDefinition::Free(curve) => curve,
-            EntityDefinition::Defined { form, .. }
-                if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
-            {
-                if represented_instances.contains(&entity.id) {
-                    continue;
+    for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
+        let arranged = ArrangedEntity::from(entity);
+        match arranged.role() {
+            EntityRole::Construction | EntityRole::Point => continue,
+            EntityRole::NonCurve => {
+                if matches!(
+                    &entity.definition,
+                    EntityDefinition::Defined { form, .. }
+                        if matches!(form.as_ref(), EntityForm::BlockInstance(_))
+                ) {
+                    if represented_instances.contains(&entity.id) {
+                        continue;
+                    }
+                    return Err(Unchecked::BlockInstance);
                 }
-                return Err(Unchecked::BlockInstance);
+                let curve = entity
+                    .definition
+                    .solved_curve()
+                    .ok_or(Unchecked::Unplaced)?;
+                curves.insert(&entity.id, curve);
             }
-            EntityDefinition::Defined { solved, .. } => {
-                solved.as_ref().ok_or(Unchecked::Unplaced)?
+            EntityRole::Curve => {
+                let curve = entity
+                    .definition
+                    .solved_curve()
+                    .ok_or(Unchecked::Unplaced)?;
+                curves.insert(&entity.id, curve);
             }
-        };
-        if !matches!(curve, PlanarCurve::Point(_)) {
-            curves.insert(&entity.id, curve);
         }
     }
     Ok(curves)
@@ -132,6 +140,7 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
             sketch: drawn.sketch,
             construction: false,
             point: false,
+            non_curve: false,
             curve: Some(std::borrow::Cow::Borrowed(drawn.curve)),
         }
     }

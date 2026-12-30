@@ -135,6 +135,7 @@ impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
             sketch: &entity.sketch,
             construction: entity.is_construction(),
             point: false,
+            non_curve: false,
             curve: entity.curve.planar.as_ref().map(Cow::Borrowed),
         }
     }
