@@ -239,7 +239,7 @@ fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
 /// The record index of the indexed header that stands last before `offset` of
 /// the design stream of `archive`.
 fn record_holding(archive: &[u8], offset: u64) -> u32 {
-    let mut found = None;
+    let found = std::cell::Cell::new(None);
     crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
         let header = payload[..usize::try_from(offset).unwrap()]
             .windows(11)
@@ -247,10 +247,10 @@ fn record_holding(archive: &[u8], offset: u64) -> u32 {
                 header.starts_with(&[3, 0, 0, 0]) && header[4..7].iter().all(u8::is_ascii_digit)
             })
             .expect("a record header");
-        found = Some(u32::from_le_bytes(header[7..11].try_into().unwrap()));
+        found.set(Some(u32::from_le_bytes(header[7..11].try_into().unwrap())));
         payload.to_vec()
     });
-    found.expect("a design stream")
+    found.get().expect("a design stream")
 }
 
 #[test]
