@@ -33,23 +33,21 @@ pub(crate) fn withdraw(
     if lost.is_empty() {
         return;
     }
+    let is_cached = |operand: &DesignFaceOperand| {
+        native_stream(&operand.id)
+            .is_some_and(|stream| lost.uses_cache(stream, operand.record_index()))
+    };
+    let holds_face = |operand: &DesignFaceOperand| {
+        !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some()
+    };
     for group in groups.iter().filter(|group| selects_profile(group)) {
         let mut withdrawn = Vec::new();
-        let mut others_hold_faces = false;
         for operand in operands
             .iter_mut()
-            .filter(|operand| in_group(operand, group))
+            .filter(|operand| in_group(operand, group) && is_cached(operand))
         {
-            let holds_face =
-                !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some();
-            if !native_stream(&operand.id)
-                .is_some_and(|stream| lost.uses_cache(stream, operand.record_index()))
-            {
-                others_hold_faces |= holds_face;
-                continue;
-            }
             places.remove(&group.id);
-            if holds_face {
+            if holds_face(operand) {
                 clear(operand);
                 withdrawn.push(format!("Face operand {}", operand.id));
             }
@@ -80,6 +78,18 @@ pub(crate) fn withdraw(
                     .map(|root| format!("Extrude profile group {root}")),
             );
         }
+        let others_hold_faces = groups
+            .iter()
+            .filter(|other| {
+                selects_profile(other)
+                    && other.scope_record_index == group.scope_record_index
+                    && native_stream(&other.id) == native_stream(&group.id)
+            })
+            .any(|other| {
+                operands.iter().any(|operand| {
+                    in_group(operand, other) && !is_cached(operand) && holds_face(operand)
+                })
+            });
         let order = F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();
         losses.retain(|loss| {
             let about = |records: &[String]| records.iter().any(|name| names(&loss.message, name));

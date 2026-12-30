@@ -21,8 +21,10 @@ const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#42";
 const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
 /// The role of a profile group.
 const PROFILE: u64 = 0x41 << 32;
+const SECOND: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#200";
 const CACHED: u32 = 7300;
 const FOUND: u32 = 7400;
+const BESIDE: u32 = 7500;
 const USE_CACHE: &str = "ENTITY_REFERENCE_LOST_USE_CACHE";
 
 fn places() -> HashMap<String, LimitPlaces> {
@@ -53,29 +55,41 @@ struct Withdrawn {
 }
 
 /// The state that [`withdraw`] leaves of `profile`, whose group has `members`,
-/// each with its record and its faces. The first loss names `root`, the second
-/// the first member, and the third another record.
+/// each with its record and its faces. A member of a second profile group holds
+/// `beside`. The first loss names `root`, the second the first member, and the
+/// third another record.
 fn withdrawn(marker: &str, members: &[(u32, &[i64])], profile: PlanarProfileRef) -> Withdrawn {
-    withdrawn_under(GROUP, marker, members, profile)
+    withdrawn_under(GROUP, marker, members, &[], profile)
 }
 
 fn withdrawn_under(
     root: &str,
     marker: &str,
     members: &[(u32, &[i64])],
+    beside: &[i64],
     profile: PlanarProfileRef,
 ) -> Withdrawn {
     let records = members.iter().map(|(record, _)| *record);
-    let mut wire = operand_group_wire(GROUP, 42, &records.collect::<Vec<_>>());
-    wire["role"] = PROFILE.into();
-    let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
-    group.record_index = 100;
+    let group = |id: &str, record: u32, members: &[u32]| {
+        let mut wire = operand_group_wire(id, 42, members);
+        wire["role"] = PROFILE.into();
+        let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
+        group.record_index = record;
+        group
+    };
+    let groups = [
+        group(GROUP, 100, &records.collect::<Vec<_>>()),
+        group(SECOND, 200, &[BESIDE]),
+    ];
     let mut operands = Vec::new();
     for (ordinal, (record, slots)) in (0..).zip(members) {
         let mut operand = bounded_face_member(100, *record, ordinal);
         operand.resolved_face_slots = slots.to_vec();
         operands.push(operand);
     }
+    let mut other = bounded_face_member(200, BESIDE, 0);
+    other.resolved_face_slots = beside.to_vec();
+    operands.push(other);
     let scope = history_scope(SCOPE, DesignFeatureKind::Extrude, 42, Some(2), Some(1));
     let mut extrusion = new_body(&scope, ProfileRef::Planar(profile));
     extrusion.inferred = true;
@@ -84,7 +98,7 @@ fn withdrawn_under(
     withdraw(
         std::slice::from_mut(&mut extrusion),
         &mut operands,
-        &[group],
+        &groups,
         &lost_selection(STREAM, CACHED, marker),
         &mut places,
         &mut losses,
@@ -94,6 +108,7 @@ fn withdrawn_under(
         inferred: extrusion.inferred,
         slots: operands
             .into_iter()
+            .take(members.len())
             .map(|operand| operand.resolved_face_slots)
             .collect(),
         places: places.len(),
@@ -174,16 +189,26 @@ fn a_native_profile_keeps_the_loss_that_gives_its_reason() {
 fn the_losses_of_the_root_group_go_with_the_faces_of_a_nested_group() {
     let root = &format!("{STREAM}:design-construction-operand-group#90");
     let members: [(u32, &[i64]); 1] = [(CACHED, &[7])];
-    let left = withdrawn_under(root, USE_CACHE, &members, faces(&[7], &[root]));
+    let left = withdrawn_under(root, USE_CACHE, &members, &[], faces(&[7], &[root]));
     assert_eq!(left.profile, planar(native(root)));
     assert_eq!(left.losses, losses(root, &member(CACHED))[2..]);
 }
 
 #[test]
 fn a_profile_of_several_groups_becomes_the_profile_of_the_feature() {
-    let profile = faces(&[7], &[GROUP, "another"]);
-    let left = withdrawn(USE_CACHE, &[(CACHED, &[7])], profile);
-    assert_eq!(left.profile, planar(native(SCOPE)));
+    for (beside, first) in [(&[8][..], 0), (&[], 1)] {
+        let left = withdrawn_under(
+            GROUP,
+            USE_CACHE,
+            &[(CACHED, &[7])],
+            beside,
+            faces(&[7, 8], &[GROUP, SECOND]),
+        );
+        assert_eq!(left.profile, planar(native(SCOPE)));
+        let mut expected = losses(GROUP, &member(CACHED));
+        expected.remove(1);
+        assert_eq!(left.losses, expected[first..], "{beside:?}");
+    }
 }
 
 #[test]
