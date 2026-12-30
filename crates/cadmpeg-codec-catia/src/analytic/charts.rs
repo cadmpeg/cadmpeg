@@ -545,29 +545,53 @@ pub(crate) struct CylinderChart {
     pub(crate) chart: ChartMap,
 }
 
+/// Outcome of framing and decoding a consolidated analytic record payload.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FramedRecord<T> {
+    NotAFrame,
+    Invalid,
+    Valid(T),
+}
+
 impl CylinderChart {
     pub(crate) fn read(payload: &[u8]) -> Option<Self> {
-        Self::read_framed(payload).flatten()
+        match Self::read_framed(payload) {
+            FramedRecord::Valid(chart) => Some(chart),
+            FramedRecord::NotAFrame | FramedRecord::Invalid => None,
+        }
     }
 
     /// Decode a `b2 03 28` cylinder payload, distinguishing unframed byte-scan
-    /// hits (`None`) from framed records with invalid fields (`Some(None)`).
-    pub(crate) fn read_framed(payload: &[u8]) -> Option<Option<Self>> {
+    /// hits (`NotAFrame`) from framed records with invalid fields (`Invalid`).
+    pub(crate) fn read_framed(payload: &[u8]) -> FramedRecord<Self> {
         use crate::layout::b2_axis_mask_cylinder_header as header;
-        let mask = *payload.get(header::ZERO_MASK)?;
-        (mask.checked_shr(6)? == 0).then_some(())?;
-        let elided = usize::try_from((mask & 0x3f).count_ones()).ok()?;
-        let stored = 6_usize.checked_sub(elided)?;
-        let tail_at = stored
+        let Some(&mask) = payload.get(header::ZERO_MASK) else {
+            return FramedRecord::NotAFrame;
+        };
+        if mask.checked_shr(6) != Some(0) {
+            return FramedRecord::NotAFrame;
+        }
+        let Ok(elided) = usize::try_from((mask & 0x3f).count_ones()) else {
+            return FramedRecord::NotAFrame;
+        };
+        let Some(stored) = 6_usize.checked_sub(elided) else {
+            return FramedRecord::NotAFrame;
+        };
+        let Some(tail_at) = stored
             .checked_mul(8)
             .and_then(|bytes| header::LEN.checked_add(bytes))
-            .and_then(|at| at.checked_add(5 * 8))?;
+            .and_then(|at| at.checked_add(5 * 8))
+        else {
+            return FramedRecord::NotAFrame;
+        };
         let tail_len = match payload.get(tail_at) {
             Some(3 | 6) => 9_usize,
             Some(7) => 1_usize,
-            _ => return None,
+            _ => return FramedRecord::NotAFrame,
         };
-        (tail_at.checked_add(tail_len) == Some(payload.len())).then_some(())?;
+        if tail_at.checked_add(tail_len) != Some(payload.len()) {
+            return FramedRecord::NotAFrame;
+        }
         let parse = || -> Option<Self> {
             let origin = Cursor::new_at(payload, 0)?.point3()?;
             let mut view = View::over_retained(payload);
@@ -609,6 +633,9 @@ impl CylinderChart {
                 chart: ChartMap::arc_lengths(factor, [radius.get(), 1.0]),
             })
         };
-        Some(parse())
+        match parse() {
+            Some(chart) => FramedRecord::Valid(chart),
+            None => FramedRecord::Invalid,
+        }
     }
 }

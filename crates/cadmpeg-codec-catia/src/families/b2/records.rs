@@ -2459,9 +2459,10 @@ pub(in crate::families) fn b2_cylinders_with_refusals(
         "cylinder",
         refusal,
         |frame, payload| {
-            let carrier = CylinderChart::read_framed(payload)?;
-            let Some(carrier) = carrier else {
-                return Some(None);
+            let carrier = match CylinderChart::read_framed(payload) {
+                crate::analytic::charts::FramedRecord::NotAFrame => return None,
+                crate::analytic::charts::FramedRecord::Invalid => return Some(None),
+                crate::analytic::charts::FramedRecord::Valid(chart) => chart,
             };
             let parse_header = || -> Option<B2Cylinder> {
                 let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
