@@ -28393,6 +28393,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Two axes coincide, and neither component turns about them against the\nother.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concentric_locked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },

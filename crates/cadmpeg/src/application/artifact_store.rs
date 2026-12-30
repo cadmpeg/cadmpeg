@@ -8,6 +8,8 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -582,7 +584,9 @@ impl SpoolWriter {
 
 impl Write for SpoolWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let space = SPOOL_CHUNK_BYTES - self.buf.len();
+        let Some(space) = SPOOL_CHUNK_BYTES.checked_sub(self.buf.len()) else {
+            return Err(io::Error::other("spool buffer exceeded chunk capacity"));
+        };
         self.buf.reserve_exact(space);
         let taken = bytes.len().min(space);
         self.buf.extend_from_slice(&bytes[..taken]);
@@ -644,10 +648,16 @@ impl SpoolStorage {
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         if let Self::Direct { file, buf } = self {
-            if buf.len() + bytes.len() < SPOOL_CHUNK_BYTES {
-                buf.reserve_exact(SPOOL_CHUNK_BYTES - buf.len());
-                buf.extend_from_slice(bytes);
-                return Ok(());
+            if buf
+                .len()
+                .checked_add(bytes.len())
+                .is_some_and(|total| total < SPOOL_CHUNK_BYTES)
+            {
+                if let Some(space) = SPOOL_CHUNK_BYTES.checked_sub(buf.len()) {
+                    buf.reserve_exact(space);
+                    buf.extend_from_slice(bytes);
+                    return Ok(());
+                }
             }
             if cadmpeg_core::parallelism() <= 1 {
                 return write_through(file, buf, bytes);

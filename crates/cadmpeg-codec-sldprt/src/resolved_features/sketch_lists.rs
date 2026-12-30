@@ -96,8 +96,10 @@ const COUNTERCLOCKWISE: i32 = 1;
 const CLOCKWISE: i32 = -1;
 const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
-const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
-pub(super) const SPATIAL_POINT_MASKS: [u16; 4] = [0x06, 0x0a, 0x0e, 0x0f];
+const PLANAR_POINT_MASKS: [u16; 8] = [0x10, 0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f, TEXT_POINT_MASK];
+/// The mask of the two points that a sketch text stands on.
+const TEXT_POINT_MASK: u16 = 0x5e;
+pub(super) const SPATIAL_POINT_MASKS: [u16; 5] = [0x02, 0x06, 0x0a, 0x0e, 0x0f];
 const PLANAR_POINT_TYPE: usize = 18;
 const SPATIAL_POINT_TYPE: usize = 26;
 const SPLINE_SENSE: i32 = 2;
@@ -431,7 +433,7 @@ impl SketchRecordLists {
     pub(crate) fn is_entity(&self, payload: &[u8], offset: usize) -> bool {
         self.is_curve(payload, offset)
             || (matches!(self.records.get(&offset), Some((_, RecordPlace::Point)))
-                && point_array_record(payload, offset)
+                && point_record(payload, offset)
                 && !external_record(payload, offset))
     }
 
@@ -609,7 +611,7 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     let points = heads.get(first..end)?;
     if !points
         .iter()
-        .all(|&point| point_array_record(payload, point) || external_record(payload, point))
+        .all(|&point| point_record(payload, point) || external_record(payload, point))
     {
         return None;
     }
@@ -806,21 +808,8 @@ fn valued_spline(payload: &[u8], offset: usize) -> bool {
 /// The u16 after the curve type of a spline.
 const SPLINE_MARK: u16 = 4;
 
-fn point_record(payload: &[u8], offset: usize) -> bool {
+pub(super) fn point_record(payload: &[u8], offset: usize) -> bool {
     point_fields(payload, offset).is_some() && curve_fields(payload, offset).is_none()
-}
-
-/// Whether the record at `offset` stands in the point array of a sketch.
-pub(super) fn point_array_record(payload: &[u8], offset: usize) -> bool {
-    point_record(payload, offset) || opaque_point_record(payload, offset)
-}
-
-fn opaque_point_record(payload: &[u8], offset: usize) -> bool {
-    field_starts(payload, offset)
-        .into_iter()
-        .flatten()
-        .any(|fields| View::u16_le_at(payload, fields) == Some(0x5e))
-        && !curve_record(payload, offset)
 }
 
 pub(super) fn curve_record(payload: &[u8], offset: usize) -> bool {
@@ -1146,8 +1135,8 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 
 /// Why the record at `offset` is no entity of its sketch: a text's record;
 /// a point record whose selector has bit 0 set, listed or after a 48-byte or
-/// 42-byte head, where every such record is a marker; a line, arc or circle
-/// record ([`line_or_arc_record`]), listed or after those heads, whose
+/// 42-byte head, where every such record is a marker; a listed point of a text;
+/// a line, arc or circle record ([`line_or_arc_record`]), listed or after those heads, whose
 /// selector has bit 0 set and no bit but 0, 2 and 3, or is `0`, or whose selector is the
 /// construction bit alone, listed or not; or a listed point record of type 2
 /// or 19, or of type 6 or 8 under [`Helper::PointType`], or of selector 0 and
@@ -1186,8 +1175,9 @@ pub(crate) fn helper_record(
         return Some(open_kind);
     }
     lists.record(offset)?;
-    if open && point_fields(payload, offset).is_some() {
-        return Some(open_kind);
+    let (_, mask) = point_fields(payload, offset)?;
+    if open || mask == TEXT_POINT_MASK {
+        return Some(if open { open_kind } else { Helper::Stated });
     }
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),

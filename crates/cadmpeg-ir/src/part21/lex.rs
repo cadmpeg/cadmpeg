@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-oriented ISO 10303-21 lexical analysis.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
@@ -185,7 +186,7 @@ pub fn comment_end(
     };
     let mut saw_first = false;
     while let Some(&byte) = slice.get(cursor) {
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
         if byte.is_ascii_control() {
             continue;
         }
@@ -218,12 +219,12 @@ pub fn skip_signature_trivia(
             break;
         };
         if byte.is_ascii_control() {
-            at += 1;
+            at = at.checked_add(1).ok_or((at, "offset overflow"))?;
             continue;
         }
         if byte == b' ' {
             saw_separator = true;
-            at += 1;
+            at = at.checked_add(1).ok_or((at, "offset overflow"))?;
             continue;
         }
         if let Some(separator_end) = print_control_end(input, at) {
@@ -280,13 +281,22 @@ impl Base64Check {
             return Err(Base64Error::InvalidPadding);
         }
         if is_alphabet {
-            self.quantum_len += 1;
+            self.quantum_len = self
+                .quantum_len
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
         } else if byte == b'=' {
             if self.quantum_len < 2 || self.padding == 2 {
                 return Err(Base64Error::InvalidPadding);
             }
-            self.padding += 1;
-            self.quantum_len += 1;
+            self.padding = self
+                .padding
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
+            self.quantum_len = self
+                .quantum_len
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
         } else {
             return Err(Base64Error::InvalidCharacter);
         }
@@ -416,20 +426,20 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         let mut at = start;
         while let Some(&byte) = input.get(at) {
             if at > start && matches!(byte, b'#' | b'@') {
-                let mut next = at + 1;
+                let mut next = Self::add_offset(at, 1_usize)?;
                 let mut digits = false;
                 while let Some(&byte) = input.get(next) {
                     if !byte.is_ascii_digit() && !byte.is_ascii_control() {
                         break;
                     }
                     digits |= byte.is_ascii_digit();
-                    next += 1;
+                    next = Self::add_offset(next, 1_usize)?;
                 }
                 while input
                     .get(next)
                     .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
                 {
-                    next += 1;
+                    next = Self::add_offset(next, 1_usize)?;
                 }
                 if digits && input.get(next) == Some(&b'=') {
                     return Ok(at);
@@ -447,7 +457,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             {
                 if let Some(mut end) = match_ignoring_controls(input, at, b"ENDSEC") {
                     while input.get(end).is_some_and(u8::is_ascii_control) {
-                        end += 1;
+                        end = Self::add_offset(end, 1_usize)?;
                     }
                     if input
                         .get(end)
@@ -458,7 +468,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 }
             }
             if byte == b';' {
-                return Ok(at + 1);
+                return Self::add_offset(at, 1_usize);
             }
             if let Some(comment) = comment_end(input, at, input.len(), self.is_draft()) {
                 at = comment.map_err(|_| {
@@ -475,7 +485,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 _ => None,
             };
             if let Some(delimiter) = delimiter {
-                at += 1;
+                at = Self::add_offset(at, 1_usize)?;
                 loop {
                     let Some(&byte) = input.get(at) else {
                         return Err(Self::error(
@@ -490,13 +500,13 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                                 continue;
                             }
                         }
-                        at += 1;
+                        at = Self::add_offset(at, 1_usize)?;
                         break;
                     }
-                    at += 1;
+                    at = Self::add_offset(at, 1_usize)?;
                 }
             } else {
-                at += 1;
+                at = Self::add_offset(at, 1_usize)?;
             }
         }
         Ok(at)
@@ -507,7 +517,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         let name_len = b"ENDSEC".len();
         let mut at = start;
         let mut boundary_allowed = true;
-        while at + name_len <= self.input.len() {
+        while at
+            .checked_add(name_len)
+            .is_some_and(|end| end <= self.input.len())
+        {
             if let Some(comment) = comment_end(self.input, at, self.input.len(), false) {
                 at = comment
                     .map_err(|comment_start| Self::error(comment_start, "unterminated comment"))?;
@@ -524,14 +537,14 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 .get(at)
                 .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
             {
-                at += 1;
+                at = Self::add_offset(at, 1_usize)?;
                 boundary_allowed = true;
                 continue;
             }
             let candidate = at;
             let Some(mut after_name) = match_ignoring_controls(self.input, candidate, b"ENDSEC")
             else {
-                at += 1;
+                at = Self::add_offset(at, 1_usize)?;
                 boundary_allowed = false;
                 continue;
             };
@@ -540,14 +553,14 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 .get(after_name)
                 .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
             {
-                after_name += 1;
+                after_name = Self::add_offset(after_name, 1_usize)?;
             }
             if boundary_allowed && self.input.get(after_name) == Some(&b';') {
                 self.validate_signature_payload(start, candidate)?;
                 self.at = candidate;
                 return Ok(());
             }
-            at += 1;
+            at = Self::add_offset(at, 1_usize)?;
             boundary_allowed = false;
         }
         Err(Self::error(start, "unterminated signature section"))
@@ -577,7 +590,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                     },
                 ));
             }
-            offset += 1;
+            offset = Self::add_offset(offset, 1_usize)?;
         }
         check.finish().map_err(|error| match error {
             Base64Error::Empty => Self::error(start, "SIGNATURE section has empty base64 content"),
@@ -588,7 +601,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     fn skip_trivia(&mut self) -> Result<bool, LexError> {
         loop {
             while self.input.get(self.at).is_some_and(u8::is_ascii_control) {
-                self.at += 1;
+                self.advance(1_usize)?;
             }
             let byte = self.input.get(self.at).copied();
             if let Some(end) = (byte == Some(b'\\'))
@@ -605,7 +618,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 continue;
             }
             if byte == Some(b' ') {
-                self.at += 1;
+                self.advance(1_usize)?;
                 continue;
             }
             let Some(comment) = comment_end(self.input, self.at, self.input.len(), self.is_draft())
@@ -628,30 +641,31 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
         let byte = self.input[self.at];
         let kind = match byte {
-            b'(' => self.one(TokenKind::LParen),
-            b')' => self.one(TokenKind::RParen),
-            b',' => self.one(TokenKind::Comma),
-            b';' => self.one(TokenKind::Semicolon),
-            b'=' => self.one(TokenKind::Equals),
-            b'{' => self.one(TokenKind::LBrace),
-            b'}' => self.one(TokenKind::RBrace),
-            b':' => self.one(TokenKind::Colon),
-            b'$' => self.one(TokenKind::Omitted),
-            b'*' => self.one(TokenKind::Derived),
+            b'(' => self.one(TokenKind::LParen)?,
+            b')' => self.one(TokenKind::RParen)?,
+            b',' => self.one(TokenKind::Comma)?,
+            b';' => self.one(TokenKind::Semicolon)?,
+            b'=' => self.one(TokenKind::Equals)?,
+            b'{' => self.one(TokenKind::LBrace)?,
+            b'}' => self.one(TokenKind::RBrace)?,
+            b':' => self.one(TokenKind::Colon)?,
+            b'$' => self.one(TokenKind::Omitted)?,
+            b'*' => self.one(TokenKind::Derived)?,
             b'#' => self.occurrence(OccurrencePrefix::Entity)?,
             b'@' => self.occurrence(OccurrencePrefix::Value)?,
             b'\'' => self.string()?,
             b'"' => self.binary()?,
             b'<' => self.resource()?,
-            b'.' if self
-                .next_non_ignored(self.at + 1)
+            b'.' if Self::add_offset(self.at, 1_usize)
+                .ok()
+                .and_then(|next| self.next_non_ignored(next))
                 .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_') =>
             {
                 self.enumeration()?
             }
             b'!' => self.user_name()?,
             b'+' | b'-' | b'0'..=b'9' | b'.' => self.number()?,
-            b if b.is_ascii_alphabetic() || b == b'_' => TokenKind::Name(self.name()),
+            b if b.is_ascii_alphabetic() || b == b'_' => TokenKind::Name(self.name()?),
             _ => return Err(Self::error(start, "unexpected byte")),
         };
         Ok(Token {
@@ -660,41 +674,41 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         })
     }
 
-    fn one(&mut self, kind: TokenKind) -> TokenKind {
-        self.at += 1;
+    fn one(&mut self, kind: TokenKind) -> Result<TokenKind, LexError> {
+        self.advance(1_usize)?;
         if matches!(kind, TokenKind::LBrace) {
             self.tag_name_expected = true;
         }
-        kind
+        Ok(kind)
     }
 
-    fn name(&mut self) -> String {
+    fn name(&mut self) -> Result<String, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         while self.input.get(self.at).is_some_and(|b| {
             b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-' || b.is_ascii_control()
         }) {
-            self.at += 1;
+            self.advance(1_usize)?;
         }
         let mut name = self.normalized(start, self.at);
         name.make_ascii_uppercase();
-        name
+        Ok(name)
     }
 
     fn tag_name(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        if !self
+        if self
             .input
             .get(self.at)
-            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            .is_none_or(|byte| !byte.is_ascii_alphabetic() && *byte != b'_')
         {
             return Err(Self::error(start, "tag name has no identifier"));
         }
-        self.at += 1;
+        self.advance(1_usize)?;
         while self.input.get(self.at).is_some_and(|byte| {
             byte.is_ascii_alphanumeric() || *byte == b'_' || byte.is_ascii_control()
         }) {
-            self.at += 1;
+            self.advance(1_usize)?;
         }
         let name = self.normalized(start, self.at);
         Ok(TokenKind::TagName(name))
@@ -702,28 +716,28 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
 
     fn user_name(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         self.skip_ignored();
-        if !self
+        if self
             .input
             .get(self.at)
-            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            .is_none_or(|byte| !byte.is_ascii_alphabetic() && *byte != b'_')
         {
             return Err(Self::error(start, "user-defined name has no identifier"));
         }
-        Ok(TokenKind::UserName(self.name()))
+        Ok(TokenKind::UserName(self.name()?))
     }
 
     fn occurrence(&mut self, prefix: OccurrencePrefix) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         self.skip_ignored();
         match self.input.get(self.at).copied() {
             Some(byte) if byte.is_ascii_digit() => {
                 let digits = self.at;
                 while let Some(byte) = self.input.get(self.at).copied() {
                     if byte.is_ascii_digit() || byte.is_ascii_control() {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                     } else {
                         break;
                     }
@@ -743,10 +757,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             }
             Some(byte) if byte.is_ascii_alphabetic() || byte == b'_' => {
                 let name_start = self.at;
-                self.at += 1;
+                self.advance(1_usize)?;
                 while let Some(byte) = self.input.get(self.at).copied() {
                     if byte.is_ascii_alphanumeric() || byte == b'_' || byte.is_ascii_control() {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                     } else {
                         break;
                     }
@@ -765,29 +779,29 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     fn number(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
         if matches!(self.input[self.at], b'+' | b'-') {
-            self.at += 1;
+            self.advance(1_usize)?;
             self.skip_ignored();
         }
         let mut dot = false;
         let mut exponent = false;
         while let Some(&b) = self.input.get(self.at) {
             match b {
-                byte if byte.is_ascii_control() => self.at += 1,
-                b'0'..=b'9' => self.at += 1,
+                byte if byte.is_ascii_control() => self.advance(1_usize)?,
+                b'0'..=b'9' => self.advance(1_usize)?,
                 b'.' if !dot => {
                     dot = true;
-                    self.at += 1;
+                    self.advance(1_usize)?;
                 }
                 b'E' | b'e' | b'D' | b'd' if !exponent => {
                     exponent = true;
-                    self.at += 1;
+                    self.advance(1_usize)?;
                     self.skip_ignored();
                     if self
                         .input
                         .get(self.at)
                         .is_some_and(|b| matches!(b, b'+' | b'-'))
                     {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                         self.skip_ignored();
                     }
                 }
@@ -809,12 +823,12 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 }
                 if dot || exponent {
                     raw.make_ascii_uppercase();
-                    let mut index = 0;
+                    let mut index = 0_usize;
                     while index < raw.len() {
                         if raw.as_bytes()[index] == b'D' {
                             raw.replace_range(index..=index, "E");
                         }
-                        index += 1;
+                        index = Self::add_offset(index, 1_usize)?;
                     }
                 }
                 rewritten = raw;
@@ -855,10 +869,11 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             {
                 return Err(error);
             }
-            for end in start + 1..self.input.len() {
-                let byte = self.input[end];
+            let scan_start = Self::add_offset(start, 1_usize)?;
+            for (offset, &byte) in self.input[scan_start..].iter().enumerate() {
+                let end = Self::add_offset(scan_start, offset)?;
                 if byte == b'.' {
-                    self.at = end + 1;
+                    self.at = Self::add_offset(end, 1_usize)?;
                     return Ok(TokenKind::UninterpretedLiteral(error.cause));
                 }
                 if matches!(
@@ -889,7 +904,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
 
     fn enumeration_value(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         self.skip_ignored();
         let name_start = self.at;
         while self
@@ -897,7 +912,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             .get(self.at)
             .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || b.is_ascii_control())
         {
-            self.at += 1;
+            self.advance(1_usize)?;
         }
         self.skip_ignored();
         if self.input.get(self.at) != Some(&b'.') {
@@ -905,13 +920,13 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         }
         let mut name = self.normalized(name_start, self.at);
         name.make_ascii_uppercase();
-        self.at += 1;
+        self.advance(1_usize)?;
         Ok(TokenKind::Enumeration(name))
     }
 
     fn string(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         let content = self.at;
         loop {
             match self.input.get(self.at).copied() {
@@ -921,12 +936,12 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                     } else {
                         let mut bytes = self.input[content..self.at].to_vec();
                         bytes.retain(|byte| !byte.is_ascii_control());
-                        self.at += 1;
+                        self.advance(1_usize)?;
                         return Ok(TokenKind::String(bytes));
                     }
                 }
                 Some(byte) if byte.is_ascii_control() => {
-                    self.at += 1;
+                    self.advance(1_usize)?;
                 }
                 Some(b'\\') => {
                     if let Some(end) = self.print_control_end(self.at) {
@@ -938,10 +953,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                         }
                         self.at = end;
                     } else {
-                        self.at += 1;
+                        self.advance(1_usize)?;
                     }
                 }
-                Some(_) => self.at += 1,
+                Some(_) => self.advance(1_usize)?,
                 None => return Err(Self::error(start, "unterminated string")),
             }
         }
@@ -963,9 +978,10 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         {
             return Err(error);
         }
-        for end in start + 1..self.input.len() {
+        let search_start = Self::add_offset(start, 1_usize)?;
+        for end in search_start..self.input.len() {
             if self.input[end] == closing {
-                self.at = end + 1;
+                self.at = Self::add_offset(end, 1_usize)?;
                 return Ok(TokenKind::UninterpretedLiteral(error.cause));
             }
         }
@@ -974,15 +990,15 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
 
     fn binary_value(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         let content = self.at;
-        let mut digit_count = 0usize;
+        let mut digit_count = 0_usize;
         while let Some(byte) = self.input.get(self.at).copied() {
             if HexDigit::new(byte).is_some() {
-                digit_count += 1;
-                self.at += 1;
+                digit_count = Self::add_offset(digit_count, 1_usize)?;
+                self.advance(1_usize)?;
             } else if byte.is_ascii_control() {
-                self.at += 1;
+                self.advance(1_usize)?;
             } else if byte == b'\\' {
                 let Some(after_print_control) = self.print_control_end(self.at) else {
                     break;
@@ -1006,15 +1022,15 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             .alloc_filled(digit_count, HexDigit(0), "step_binary_hex_digits")
             .map_err(|error| Self::resource_error(start, error))?;
         let mut cursor = content;
-        let mut written = 0usize;
+        let mut written = 0_usize;
         while cursor < self.at {
             let byte = self.input[cursor];
             if let Some(digit) = HexDigit::new(byte) {
                 raw[written] = digit;
-                written += 1;
-                cursor += 1;
+                written = Self::add_offset(written, 1_usize)?;
+                cursor = Self::add_offset(cursor, 1_usize)?;
             } else if byte.is_ascii_control() {
-                cursor += 1;
+                cursor = Self::add_offset(cursor, 1_usize)?;
             } else if byte == b'\\' {
                 let Some(end) = self.print_control_end(cursor) else {
                     return Err(Self::error(cursor, "invalid binary literal"));
@@ -1040,10 +1056,14 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         if digits.is_empty() && unused_bits != 0 {
             return Err(Self::error(start, "empty binary payload has unused bits"));
         }
+        let mask = 1_u8
+            .checked_shl(u32::from(unused_bits))
+            .and_then(|bit| bit.checked_sub(1_u8))
+            .ok_or_else(|| Self::error(start, "binary unused-bit indicator exceeds three"))?;
         if unused_bits != 0
             && digits
                 .last()
-                .is_some_and(|digit| digit.nibble() & ((1 << unused_bits) - 1) != 0)
+                .is_some_and(|digit| digit.nibble() & mask != 0)
         {
             return Err(Self::error(start, "unused binary bits are not zero"));
         }
@@ -1052,17 +1072,23 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             .budget
             .alloc_filled(packed_len, 0_u8, "step_binary_packed_bytes")
             .map_err(|error| Self::resource_error(start, error))?;
-        let mut output = 0usize;
+        let mut output = 0_usize;
         let mut pairs = digits.chunks_exact(2);
         for pair in &mut pairs {
             data[output] = (pair[0].nibble() << 4) | pair[1].nibble();
-            output += 1;
+            output = Self::add_offset(output, 1_usize)?;
         }
         if let [last] = pairs.remainder() {
             data[output] = last.nibble() << 4;
         }
-        let unused_bits = unused_bits + if digits.len() % 2 == 1 { 4 } else { 0 };
-        self.at += 1;
+        let unused_bits = unused_bits
+            .checked_add(if digits.len().is_multiple_of(2) {
+                0_u8
+            } else {
+                4_u8
+            })
+            .ok_or_else(|| Self::error(start, "binary unused-bit indicator overflow"))?;
+        self.advance(1_usize)?;
         Ok(TokenKind::Binary(BinaryValue {
             unused_bits,
             data: data.into_boxed_slice(),
@@ -1077,9 +1103,9 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
 
     fn resource_value(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.at += 1;
+        self.advance(1_usize)?;
         let content = self.at;
-        let mut value_len = 0usize;
+        let mut value_len = 0_usize;
         while let Some(byte) = self.input.get(self.at).copied() {
             if byte == b'>' {
                 break;
@@ -1091,9 +1117,9 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 ));
             }
             if !byte.is_ascii_control() {
-                value_len += 1;
+                value_len = Self::add_offset(value_len, 1_usize)?;
             }
-            self.at += 1;
+            self.advance(1_usize)?;
         }
         if self.input.get(self.at) != Some(&b'>') {
             return Err(Self::error(start, "unterminated resource token"));
@@ -1102,30 +1128,43 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             .budget
             .alloc_filled(value_len, 0_u8, "step_uri_lexeme_bytes")
             .map_err(|error| Self::resource_error(start, error))?;
-        let mut written = 0usize;
+        let mut written = 0_usize;
         for &byte in &self.input[content..self.at] {
             if !byte.is_ascii_control() {
                 value[written] = byte;
-                written += 1;
+                written = Self::add_offset(written, 1_usize)?;
             }
         }
         let value = String::from_utf8(value)
             .map_err(|_| Self::error(content, "resource token is not UTF-8"))?;
-        self.at += 1;
+        self.advance(1_usize)?;
         Ok(TokenKind::Resource(value))
     }
 
     fn skip_ignored(&mut self) {
         while self.input.get(self.at).is_some_and(u8::is_ascii_control) {
-            self.at += 1;
+            let Some(next) = self.at.checked_add(1_usize) else {
+                break;
+            };
+            self.at = next;
         }
     }
 
     fn next_non_ignored(&self, mut at: usize) -> Option<u8> {
         while self.input.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
+            at = at.checked_add(1_usize)?;
         }
         self.input.get(at).copied()
+    }
+
+    fn add_offset(at: usize, delta: usize) -> Result<usize, LexError> {
+        at.checked_add(delta)
+            .ok_or_else(|| Self::error(at, "lexer offset overflow"))
+    }
+
+    fn advance(&mut self, delta: usize) -> Result<(), LexError> {
+        self.at = Self::add_offset(self.at, delta)?;
+        Ok(())
     }
 
     fn plain(&self, start: usize, end: usize) -> Option<&'a str> {
@@ -1189,12 +1228,22 @@ struct HexDigit(u8);
 
 impl HexDigit {
     const fn new(byte: u8) -> Option<Self> {
-        Some(Self(match byte {
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a' + 10,
-            b'A'..=b'F' => byte - b'A' + 10,
-            _ => return None,
-        }))
+        let nibble = match byte {
+            b'0'..=b'9' => byte.checked_sub(b'0'),
+            b'a'..=b'f' => match byte.checked_sub(b'a') {
+                Some(delta) => delta.checked_add(10_u8),
+                None => None,
+            },
+            b'A'..=b'F' => match byte.checked_sub(b'A') {
+                Some(delta) => delta.checked_add(10_u8),
+                None => None,
+            },
+            _ => None,
+        };
+        match nibble {
+            Some(value) => Some(Self(value)),
+            None => None,
+        }
     }
 
     const fn nibble(self) -> u8 {
@@ -1221,12 +1270,12 @@ fn match_bytes_ignoring_controls(
 ) -> Option<usize> {
     for byte in expected {
         while input.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
+            at = at.checked_add(1_usize)?;
         }
-        if !input.get(at).is_some_and(|value| matches(value, byte)) {
+        if input.get(at).is_none_or(|value| !matches(value, byte)) {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1_usize)?;
     }
     Some(at)
 }

@@ -4,9 +4,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds, PatchEdge};
 use cadmpeg_ir::design::options::{Boolean, NativeOption, SectionCondition, SheetOutput, Solidify};
+use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveReal;
 
-use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
+use crate::design_v11::body::tests::{
+    edge_at, group, names, noted_with, scope, state, Document, Stated,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -16,6 +21,9 @@ use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignSurfacePatchSelection,
 };
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const BOUNDARY: DesignOperandRole = DesignOperandRole::BODIES_A;
@@ -205,6 +213,51 @@ fn with_interior_groups(references: &[u32]) -> Stated {
             Some(group(position(record)?, record, members, role))
         }))
         .stated()
+}
+
+#[test]
+fn an_interior_group_states_its_set_only_where_the_state_holds_it() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    for (held, complete) in [(vec![7, 8, 9], true), (vec![7, 8], false)] {
+        let mut scope = patch_scope(&[100, 101, 102, 103, 110, 111, 112], 400);
+        if let DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
+            patch.boundaries = vec![settings(6, 110, DesignPatchContinuity::Connected, -1.0)];
+            patch.selection = Some(DesignSurfacePatchSelection {
+                settings: vec![112],
+                interior_groups: vec![100],
+                tool_body: 103,
+            });
+        }
+        scope.input_states = vec![state(
+            4,
+            held.into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        let mut passing = group(0, 100, &[101, 102], INTERIOR);
+        passing.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
+            state_id: 4,
+            member_slots: vec![Some(7), Some(8)],
+            slots: vec![7, 8, 9],
+            inferred: false,
+            member_evidence: Vec::new(),
+        });
+        let stated = Document::new([scope])
+            .groups([passing, group(4, 110, &[111], BOUNDARY)])
+            .stated();
+        let Some(Picks::Rule { resolved, .. }) = patch(&stated)
+            .passing
+            .as_ref()
+            .map(|selection| &selection.picks)
+        else {
+            panic!("expected the rule of the group")
+        };
+        assert_eq!(
+            resolved.as_ref().map(|set| set.as_slice().len()),
+            complete.then_some(3)
+        );
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@
 //! geometry of the root definition is the fixed world of an assembly, and the
 //! one part of a document without occurrences. A body that the source states
 //! to be rigid by itself is a part of its own.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,7 +78,7 @@ pub(crate) struct Assembly {
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
     /// Joints of a component that state no motion between two frames.
-    pub(crate) motionless: Vec<FeatureId>,
+    pub(crate) mates: Vec<FeatureId>,
     /// Placed definitions with a mesh that is no body.
     pub(crate) meshed: BTreeSet<ProductDefinitionId>,
 }
@@ -105,7 +106,7 @@ impl Assembly {
         })?;
         let mut relations = Relations::of(ir, &assembly.components);
         assembly.repeated = std::mem::take(&mut relations.repeated);
-        assembly.motionless = std::mem::take(&mut relations.motionless);
+        assembly.mates = std::mem::take(&mut relations.mates);
         let mut at: BTreeMap<Chain, usize> = BTreeMap::new();
         for chain in order {
             let depth = relations.part(&chain);
@@ -194,7 +195,7 @@ impl Assembly {
         let mut held_in: BTreeMap<&[OccurrenceId], usize> = BTreeMap::new();
         for chain in still {
             let Some(&part) = at.get(chain) else { continue };
-            let above = &chain[..chain.len() - 1];
+            let above = chain.split_last().map_or(&[][..], |(_, rest)| rest);
             let moving = (1..=above.len())
                 .rev()
                 .map(|depth| &above[..depth])
@@ -285,7 +286,7 @@ struct Relations {
     loose: BTreeSet<Chain>,
     groups: Vec<Vec<Chain>>,
     repeated: BTreeSet<OccurrenceId>,
-    motionless: Vec<FeatureId>,
+    mates: Vec<FeatureId>,
 }
 
 impl Relations {
@@ -377,10 +378,7 @@ impl Relations {
                             relations.group([first, second]);
                         }
                         (_, [true, true]) if moves => {}
-                        ([Some(Some(_)), _] | [_, Some(Some(_))], _) => {
-                            relations.motionless.push(feature.id.clone());
-                        }
-                        _ => {}
+                        _ => relations.mates.push(feature.id.clone()),
                     }
                 }
                 FeatureOperation::RigidGroup(group) => {
@@ -451,7 +449,7 @@ impl Relations {
     /// Whether the component at `chain` stays in place in the definition that
     /// holds it: it is grounded, or nothing there says how it is held.
     fn holds(&self, chain: &[OccurrenceId]) -> bool {
-        let above = &chain[..chain.len() - 1];
+        let above = chain.split_last().map_or(&[][..], |(_, rest)| rest);
         let beside = |other: &Chain| other.len() == chain.len() && other.starts_with(above);
         self.grounded.contains(chain)
             || !(self.named.contains(chain)

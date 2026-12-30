@@ -2,6 +2,8 @@
 //! The carrier surface of a face: evaluation, inversion, periods, and the
 //! parameter domain of a face that has no edge boundary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -255,7 +257,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                     if let Some(sweep) = SweptSurface::of(index, id) {
                         let along = sweep.directrix_axis();
                         if matches!(sweep.motion, SweepMotion::Turn { .. }) {
-                            carrier.periods[1 - along] = Some(TAU);
+                            carrier.periods[usize::from(along == 0)] = Some(TAU);
                         }
                         if let Some((domain, periodic)) =
                             model_curve_interval(index, sweep.directrix)
@@ -323,7 +325,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             if let Some(period) = self.periods[axis] {
                 let [low, high] = domain[axis];
                 if moved[axis] < low || moved[axis] > high {
-                    moved[axis] = low + (moved[axis] - low).rem_euclid(period);
+                    moved[axis] = low + f64::rem_euclid(moved[axis] - low, period);
                 }
             }
         }
@@ -577,7 +579,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             for axis in 0..2 {
                 if let Some(period) = self.periods[axis] {
                     wrapped[axis] =
-                        domain[axis][0] + (seed[axis] - domain[axis][0]).rem_euclid(period);
+                        domain[axis][0] + f64::rem_euclid(seed[axis] - domain[axis][0], period);
                 }
             }
             wrapped

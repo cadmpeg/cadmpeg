@@ -21,6 +21,8 @@
 //! and a record field holding a `serde_json::Value` states its own shape, so
 //! the descent is counted against [`MAX_NATIVE_NESTING_DEPTH`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -63,7 +65,9 @@ struct Member {
 fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
     let bytes = text.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
-        out.reserve(bytes.len() + 2);
+        if let Some(needed) = bytes.len().checked_add(2) {
+            out.reserve(needed);
+        }
         out.push(b'"');
         out.extend_from_slice(bytes);
         out.push(b'"');
@@ -132,12 +136,14 @@ impl Members {
     fn close(mut self, out: &mut Vec<u8>) {
         self.sort();
         if !self.in_order {
-            let body = self.start + 1..out.len();
-            reorder(
-                out,
-                body,
-                self.entries.iter().map(|(_, member)| &member.text),
-            );
+            if let Some(body_start) = self.start.checked_add(1) {
+                let end = out.len();
+                reorder(
+                    out,
+                    body_start..end,
+                    self.entries.iter().map(|(_, member)| &member.text),
+                );
+            }
         }
         out.push(b'}');
     }
@@ -154,15 +160,12 @@ impl Members {
         let member_range = self.entries[id_pos].1.text.clone();
         let member_value = self.entries[id_pos].1.value;
         let raw_id = &out[member_value..member_range.end];
-        let id = if raw_id.len() >= 2
-            && raw_id[0] == b'"'
-            && raw_id[raw_id.len() - 1] == b'"'
-            && raw_id[1..raw_id.len() - 1]
-                .iter()
-                .all(|&b| b >= 0x20 && b != b'\\' && b != b'"')
+        let id = if let Some(inner) = raw_id
+            .strip_prefix(b"\"")
+            .and_then(|rest| rest.strip_suffix(b"\""))
+            .filter(|inner| inner.iter().all(|&b| b >= 0x20 && b != b'\\' && b != b'"'))
         {
-            let text = std::str::from_utf8(&raw_id[1..raw_id.len() - 1])
-                .map_err(|_| NativeConvertError::MissingId)?;
+            let text = std::str::from_utf8(inner).map_err(|_| NativeConvertError::MissingId)?;
             crate::ids::Identity::new(text)?
         } else {
             let id =
@@ -171,15 +174,17 @@ impl Members {
         };
         let (_, id_member) = self.entries.remove(id_pos);
         let already_canonical = self.start == 0
-            && id_member.text.start == self.start + 1
+            && Some(id_member.text.start) == self.start.checked_add(1)
             && self
                 .entries
                 .is_sorted_by_key(|(_, member)| member.text.start);
         if !already_canonical {
-            let body = self.start + 1..out.len();
-            let order = std::iter::once(&id_member.text)
-                .chain(self.entries.iter().map(|(_, member)| &member.text));
-            reorder(out, body, order);
+            if let Some(body_start) = self.start.checked_add(1) {
+                let body = body_start..out.len();
+                let order = std::iter::once(&id_member.text)
+                    .chain(self.entries.iter().map(|(_, member)| &member.text));
+                reorder(out, body, order);
+            }
         }
         out.push(b'}');
         let slice = std::str::from_utf8(&out[self.start..]).map_err(|_| {
@@ -199,29 +204,47 @@ fn reorder<'m>(
     else {
         return;
     };
-    let mut aside = Vec::with_capacity(body.len() - longest_text.len());
+    let Some(aside_cap) = body.len().checked_sub(longest_text.len()) else {
+        return;
+    };
+    let mut aside = Vec::with_capacity(aside_cap);
     let mut target = body.start;
     for (index, text) in order.clone().enumerate() {
         if index != longest {
             aside.extend_from_slice(&out[text.clone()]);
         }
         if index < longest {
-            target += text.len() + 1;
+            let Some(step) = text.len().checked_add(1) else {
+                return;
+            };
+            let Some(next) = target.checked_add(step) else {
+                return;
+            };
+            target = next;
         }
     }
     out.copy_within(longest_text.clone(), target);
     let mut at = body.start;
-    let mut read = 0;
+    let mut read = 0_usize;
     for (index, text) in order.enumerate() {
         if index > 0 {
             out[at] = b',';
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                return;
+            };
+            at = next;
         }
+        let Some(at_end) = at.checked_add(text.len()) else {
+            return;
+        };
         if index != longest {
-            out[at..at + text.len()].copy_from_slice(&aside[read..read + text.len()]);
-            read += text.len();
+            let Some(read_end) = read.checked_add(text.len()) else {
+                return;
+            };
+            out[at..at_end].copy_from_slice(&aside[read..read_end]);
+            read = read_end;
         }
-        at += text.len();
+        at = at_end;
     }
 }
 
@@ -371,7 +394,9 @@ fn enter<'a>(
         Some(depth) => {
             let nested = ctx.enter_nested(WORK)?;
             if let Some(seen) = nesting.as_deref_mut() {
-                let containers = MAX_NATIVE_NESTING_DEPTH + 1 - depth;
+                let containers = const { MAX_NATIVE_NESTING_DEPTH + 1 }
+                    .checked_sub(depth)
+                    .ok_or_else(|| <Error as ser::Error>::custom(nests_too_deep_message()))?;
                 seen.containers = seen.containers.max(containers);
                 seen.levels = seen.levels.max(containers);
             }
@@ -470,7 +495,12 @@ impl<'a, 'o> CanonText<'a, 'o> {
         out: &'o mut Vec<u8>,
         nesting: &'o mut Nesting,
     ) -> Self {
-        Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, Some(nesting))
+        Self::within(
+            ctx,
+            const { MAX_NATIVE_NESTING_DEPTH + 1 },
+            out,
+            Some(nesting),
+        )
     }
 
     pub(super) fn within(
@@ -480,7 +510,11 @@ impl<'a, 'o> CanonText<'a, 'o> {
         mut nesting: Option<&'o mut Nesting>,
     ) -> Self {
         if let Some(seen) = nesting.as_deref_mut() {
-            seen.levels = seen.levels.max(MAX_NATIVE_NESTING_DEPTH + 2 - depth);
+            seen.levels = seen.levels.max(
+                const { MAX_NATIVE_NESTING_DEPTH + 2 }
+                    .checked_sub(depth)
+                    .unwrap_or(seen.levels),
+            );
         }
         Self {
             ctx,
@@ -806,7 +840,10 @@ impl ser::SerializeSeq for CanonSeq<'_, '_> {
             .map(|element| element.place(self.out));
         match written {
             Ok(()) => {
-                self.len += 1;
+                self.len = self
+                    .len
+                    .checked_add(1)
+                    .ok_or_else(|| <Error as ser::Error>::custom("sequence length overflow"))?;
                 Ok(())
             }
             Err(error) => {

@@ -91,7 +91,8 @@ pub(in crate::design_v11) fn rows(
     let mut stated = Stated::default();
     let geometry_hole_profiles = std::collections::HashMap::new();
     for row in rows {
-        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let feature = context.sketch_feature(features, &row.owner);
+        let at = context.sketch_anchor(&row.owner);
         let Some((feature, record)) =
             feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
         else {
@@ -125,9 +126,7 @@ pub(in crate::design_v11) fn rows(
                         unnamed |= picked.is_none();
                         picked.map_or_else(
                             || stored.clone(),
-                            |picked| {
-                                Operand::Model(Box::new(Selection::one(Anchor::Input, picked)))
-                            },
+                            |picked| Operand::Model(Box::new(Selection::one(at.clone(), picked))),
                         )
                     }
                 };
@@ -186,12 +185,13 @@ pub(super) fn place_operand(
     reader: &Reader<'_>,
     place: &Place,
     read: &RowRelations,
+    at: &Anchor,
 ) -> Option<Operand<Planar>> {
     match place {
         Place::Own(entity) => Some(Operand::Entity(kept(reader.context, entity).clone())),
         Place::Outside(projection) => {
             let picked = reader.projected(projection.as_ref()?, read)?;
-            let pick = Selection::one(Anchor::Input, picked);
+            let pick = Selection::one(at.clone(), picked);
             Some(Operand::Model(Box::new(pick)))
         }
     }
