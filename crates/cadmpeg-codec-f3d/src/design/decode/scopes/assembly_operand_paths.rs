@@ -402,8 +402,9 @@ fn exact_assembly_operand_path_envelope(
     let wide_family = operand_frame_variant
         .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || crate::design::assembly::wide_as_built_scope(scope);
-    let registered_locator =
-        stream_types.version_of(locator_record_index, WIDE_PATH_LOCATOR_TYPE_GUID);
+    let registered_locator = stream_types
+        .get(u64::from(locator_record_index))
+        .filter(|(guid, _)| guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID));
     let locator_end = next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?;
     let assemble = position.is_some()
         || super::assembly_v3::registered(scope, stream_types)
@@ -695,7 +696,7 @@ fn exact_assembly_operand_path_envelope(
     retain_path(retained, form)?;
     let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
         if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
-            && !stream_types.version_of(record_index, TYPED_OCCURRENCE_PATH_TYPE_GUID) == Some(4)
+            && stream_types.version_of(record_index, TYPED_OCCURRENCE_PATH_TYPE_GUID) != Some(4)
         {
             return None;
         }

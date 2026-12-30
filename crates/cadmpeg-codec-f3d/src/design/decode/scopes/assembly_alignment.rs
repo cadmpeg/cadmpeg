@@ -245,7 +245,7 @@ fn legacy_assembly_alignment(
     if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
         use crate::layout::assembly_ownerless_as_built_scope as layout;
         let start = usize::try_from(scope.byte_offset()).ok()?;
-        if !stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) == Some(1)
+        if stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) != Some(1)
             || bytes
                 .get(start.checked_add(11)?..start.checked_add(layout::FIRST_LEADING_REFERENCE)?)
                 != Some(&[0; 10])
@@ -333,7 +333,7 @@ fn legacy_assembly_alignment(
                     return None;
                 }
             }
-            if !stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) == Some(1)
+            if stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) != Some(1)
                 || !matches!(
                     stream_types
                         .version_of(joint, crate::design::decode::joint_motion::JOINT_TYPE_GUID),

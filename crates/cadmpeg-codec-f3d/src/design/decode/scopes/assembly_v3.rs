@@ -1020,8 +1020,7 @@ pub(crate) fn valid_alignment(
                     .checked_add(stride)
                     .map(u64_from_index)
                     .and_then(|offset| scope.byte_offset().checked_add(offset))
-            || !types.version_of(joint.value, JOINT_TYPE_GUID)
-                == Some(separate_joint::JOINT_VERSION)
+            || types.version_of(joint.value, JOINT_TYPE_GUID) != Some(separate_joint::JOINT_VERSION)
     }) {
         return false;
     }

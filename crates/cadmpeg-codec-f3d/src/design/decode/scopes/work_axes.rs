@@ -708,6 +708,9 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
+        let registered = registrations
+            .entities
+            .version_of(*record_index, POINT_DIRECTION_TYPE_GUID);
         if registrations
             .entities
             .is_other(*record_index, POINT_DIRECTION_TYPE_GUID)
@@ -737,7 +740,7 @@ pub(super) fn decode_work_axis(
             else {
                 continue;
             };
-            if registered.is_some_and(|(_, expected)| expected != version) {
+            if registered.is_some_and(|expected| expected != version) {
                 continue;
             }
             let mut candidate = DesignWorkAxisCandidate {
@@ -799,7 +802,7 @@ pub(super) fn decode_work_axis(
                                     source,
                                     *start,
                                     POINT_DATA_TYPE_GUID,
-                                    registered.map(|(_, version)| version),
+                                    registered,
                                     registrations,
                                 )
                             })
@@ -816,7 +819,7 @@ pub(super) fn decode_work_axis(
                         ) else {
                             continue;
                         };
-                        if registered.is_some_and(|(_, expected)| expected != version) {
+                        if registered.is_some_and(|expected| expected != version) {
                             continue;
                         }
                         let mut reading = AxisEndpointReading {
@@ -859,8 +862,7 @@ pub(super) fn decode_work_axis(
         {
             evidence.candidates.push(DesignWorkAxisCandidate {
                 record_index: Some(*record_index),
-                version: registered
-                    .map_or(ReadField::Unread, |(_, version)| ReadField::Value(version)),
+                version: registered.map_or(ReadField::Unread, ReadField::Value),
                 ..Default::default()
             });
         }

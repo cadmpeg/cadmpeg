@@ -29,7 +29,7 @@ pub(super) fn decode(
     types: &crate::design::decode::meta::StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignSilhouetteSplit>, CodecError> {
-    if !types.version_of(scope.record_index, TYPE_GUID) == Some(0) {
+    if types.version_of(scope.record_index, TYPE_GUID) != Some(0) {
         return Ok(None);
     }
     let Some((mode_word, carrier, selector)) = prefix(bytes, scope) else {
