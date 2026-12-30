@@ -5735,10 +5735,6 @@ fn completed_pcurve_departure(
         trials: COMPLETED_PCURVE_FOOT_TRIALS,
         reach: 0.0,
     };
-    let breaks = pcurve.breaks();
-    let has_interior = breaks
-        .iter()
-        .any(|&knot| knot.is_finite() && low < knot && knot < high);
     let mut departure = 0.0_f64;
     let mut measure = |t: f64| -> Result<Option<()>, ResourceLimit> {
         let Some(point) =
@@ -5755,17 +5751,19 @@ fn completed_pcurve_departure(
         departure = departure.max(foot.distance);
         Ok(Some(()))
     };
-    if has_interior {
-        for t in cadmpeg_lower::point_uses::span_samples([low, high], breaks) {
-            if measure(t)?.is_none() {
-                return Ok(None);
-            }
+    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
+        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
+        if measure(low + (high - low) * fraction)?.is_none() {
+            return Ok(None);
         }
-    } else {
-        for sample in 0..=COMPLETED_PCURVE_SAMPLES {
-            let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
-                / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
-            if measure(low + (high - low) * fraction)?.is_none() {
+    }
+    // A spline turns at its knots, so a span between two uniform samples can hold the largest departure.
+    let mut measured = low;
+    for &knot in pcurve.breaks() {
+        if measured < knot && knot < high {
+            measured = knot;
+            if measure(knot)?.is_none() {
                 return Ok(None);
             }
         }
