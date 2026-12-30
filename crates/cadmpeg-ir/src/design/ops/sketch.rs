@@ -646,7 +646,15 @@ impl PlanarCurve {
             | Self::Parabola { range: Some(_), .. }
             | Self::Hyperbola { range: Some(_), .. }
             | Self::Nurbs(_) => true,
-            Self::Spatial(SpatialCurve::Bounded(curve)) => curve.range.is_some(),
+            Self::Spatial(SpatialCurve::Bounded(curve)) => {
+                curve.range.is_some()
+                    || matches!(
+                        curve.carrier,
+                        InlineCurve::Nurbs(_)
+                            | InlineCurve::Polyline(_)
+                            | InlineCurve::Transformed { .. }
+                    )
+            }
             Self::Point(_)
             | Self::InfiniteLine { .. }
             | Self::Circle { .. }

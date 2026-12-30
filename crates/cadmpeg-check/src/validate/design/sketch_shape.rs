@@ -160,18 +160,26 @@ impl EntityShape {
 
     pub(super) fn is_point(self) -> Option<bool> {
         match self {
-            Self::Of(shape) => Some(shape == Shape::Point),
+            Self::Of(shape) => Some(shape.entity_class().suits_point()),
             Self::Conic => Some(false),
             Self::NoCurve | Self::Unstated => None,
         }
     }
 
     pub(super) fn may_be_point(self) -> bool {
-        matches!(self, Self::Of(Shape::Point) | Self::Unstated)
+        match self {
+            Self::Of(shape) => shape.entity_class().suits_point(),
+            Self::Unstated => true,
+            Self::Conic | Self::NoCurve => false,
+        }
     }
 
     pub(super) fn may_be_curve(self) -> bool {
-        !matches!(self, Self::Of(Shape::Point) | Self::NoCurve)
+        match self {
+            Self::Of(shape) => shape.entity_class().suits_curve(),
+            Self::NoCurve => false,
+            Self::Conic | Self::Unstated => true,
+        }
     }
 
     pub(super) fn may_be_straight(self) -> bool {

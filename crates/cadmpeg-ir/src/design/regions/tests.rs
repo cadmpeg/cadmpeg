@@ -1515,3 +1515,17 @@ fn an_unsolved_frame_entity_does_not_block_sketch_regions() {
     ];
     assert!(region_of(&entities, &outer, NO_HOLES).is_ok());
 }
+
+#[test]
+fn projected_spatial_point_is_point_role_and_not_region_curve() {
+    use crate::design::ops::sketch::SpatialCurve;
+    use crate::math::Point3;
+    use crate::scalar::FinitePoint3;
+    let point_3d = entity(
+        "projected_point",
+        PlanarCurve::Spatial(SpatialCurve::Point(
+            FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("point3"),
+        )),
+    );
+    assert_eq!(ArrangedEntity::from(&point_3d).role(), EntityRole::Point);
+}

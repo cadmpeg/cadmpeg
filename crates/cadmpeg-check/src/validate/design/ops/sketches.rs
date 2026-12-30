@@ -163,7 +163,8 @@ impl<'a, S: Space> Entities<'a, S> {
     }
 
     fn curve(&self, id: &str) -> bool {
-        self.shape(id) != Some(Shape::Point)
+        self.shape(id)
+            .is_none_or(|shape| shape.entity_class().suits_curve())
             && !matches!(
                 self.form(id),
                 Some(EntityForm::Text(_) | EntityForm::BlockInstance(_))
@@ -988,7 +989,7 @@ impl<S: Space> Operands<'_, '_, S> {
 }
 
 fn line(shape: Shape) -> bool {
-    matches!(shape, Shape::Line | Shape::InfiniteLine)
+    shape.entity_class().suits_line()
 }
 
 fn check_constraint<S: Space>(
@@ -1154,7 +1155,11 @@ fn check_relation<S: Space>(
         SketchRelation::Midpoint { point, of } => {
             ops.entity(point, findings);
             ops.operand(of, findings);
-            if !ops.point(point) || ops.shape(of).is_some_and(|shape| !shape.bounded()) {
+            if !ops.point(point)
+                || ops
+                    .shape(of)
+                    .is_some_and(|shape| !shape.entity_class().suits_midpoint(shape.bounded()))
+            {
                 ops.refuse(
                     findings,
                     cadmpeg_ir::rule!(

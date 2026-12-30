@@ -515,3 +515,87 @@ fn sweep_rejects_non_arc_entity() {
         );
     }
 }
+
+#[test]
+fn midpoint_rejects_unbounded_curve() {
+    let mut sketch = Sketch::default()
+        .with("point", Some(EntityClass::Point), &[[0.0, 0.0]])
+        .with_bounded("circle", Some(EntityClass::Circle), false)
+        .with_bounded("infinite", Some(EntityClass::Line), false)
+        .with_bounded("arc", Some(EntityClass::Circle), true)
+        .with("unknown", Some(EntityClass::Line), &[]);
+    let point = entity("point");
+    for rejected in ["circle", "infinite"] {
+        let curve = entity(rejected);
+        let stated = StatedRelation::<Planar>::Midpoint {
+            point: (&point, None),
+            of: &curve,
+        };
+        assert_eq!(stated.typed(&mut sketch, None, false), None, "{rejected}");
+    }
+    for accepted in ["arc", "unknown"] {
+        let curve = entity(accepted);
+        let stated = StatedRelation::<Planar>::Midpoint {
+            point: (&point, None),
+            of: &curve,
+        };
+        assert!(
+            stated.typed(&mut sketch, None, false).is_some(),
+            "{accepted}"
+        );
+    }
+}
+
+#[test]
+fn sweep_accepts_concentric_with_unknown_boundedness() {
+    let mut sketch = Sketch::default()
+        .with("ellipse", Some(EntityClass::Ellipse), &[])
+        .with("circle", Some(EntityClass::Circle), &[])
+        .with("line", Some(EntityClass::Line), &[]);
+    let value = ScalarDimension::Angle(Dimension::Literal(
+        crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
+    ));
+    for accepted in ["ellipse", "circle"] {
+        let id = entity(accepted);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert!(
+            stated.typed(&mut sketch, Some(&value), false).is_some(),
+            "{accepted}"
+        );
+    }
+    let line = entity("line");
+    assert_eq!(
+        StatedRelation::<Planar>::Sweep(&line).typed(&mut sketch, Some(&value), false),
+        None
+    );
+}
+
+#[test]
+fn planar_curve_is_bounded_matches_spatial_carrier_forms() {
+    use crate::design::ops::sketch::{BoundedCurve, PlanarCurve, SpatialCurve};
+    use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use crate::geometry::InlineCurve;
+    use crate::math::Point3;
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("nonempty polyline"),
+        },
+        0.01,
+    )
+    .expect("polyline");
+    let curve = PlanarCurve::Spatial(SpatialCurve::Bounded(BoundedCurve::new(
+        InlineCurve::Polyline(polyline),
+    )));
+    assert!(curve.is_bounded());
+}

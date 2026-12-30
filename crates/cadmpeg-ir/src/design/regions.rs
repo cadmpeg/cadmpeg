@@ -14,7 +14,9 @@ use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
-use crate::design::ops::sketch::{EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity};
+use crate::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity, SpatialCurve,
+};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
@@ -98,7 +100,12 @@ impl ArrangedEntity<'_> {
     pub fn role(&self) -> EntityRole {
         if self.construction {
             EntityRole::Construction
-        } else if self.point || matches!(self.curve.as_deref(), Some(PlanarCurve::Point(_))) {
+        } else if self.point
+            || matches!(
+                self.curve.as_deref(),
+                Some(PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)))
+            )
+        {
             EntityRole::Point
         } else {
             EntityRole::Curve
@@ -753,32 +760,36 @@ fn line_ellipse(
         )
     };
     let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
-    if gap <= near.cut {
+    let (crossings, touch) = if gap <= near.cut {
         let crossings = [foot - half, foot + half].map(at_line);
-        if norm == 0.0 {
-            return Met::touching(at_line(foot), crossings);
-        }
-        let px = major_r * (fx / norm);
-        let py = minor_r * (fy / norm);
-        let tangent_point = Point2::new(
-            px.mul_add(ux, (-py).mul_add(uy, center.u)),
-            px.mul_add(uy, py.mul_add(ux, center.v)),
-        );
-        let (du, dv) = (end.u - start.u, end.v - start.v);
-        let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
-            / (du * du + dv * dv);
-        return Met::touching(at_line(proj), crossings);
-    }
-    let crossings = [foot - half, foot + half].map(|mut param| {
-        let norm_x = param.mul_add(dx, x0);
-        let norm_y = param.mul_add(dy, y0);
-        let deriv = 2.0 * (norm_x * dx + norm_y * dy);
-        if deriv.abs() > 0.0 {
-            param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
-        }
-        at_line(param)
-    });
-    Met::at(crossings.map(Some))
+        let at = if norm == 0.0 {
+            at_line(foot)
+        } else {
+            let px = major_r * (fx / norm);
+            let py = minor_r * (fy / norm);
+            let tangent_point = Point2::new(
+                px.mul_add(ux, (-py).mul_add(uy, center.u)),
+                px.mul_add(uy, py.mul_add(ux, center.v)),
+            );
+            let (du, dv) = (end.u - start.u, end.v - start.v);
+            let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
+                / (du * du + dv * dv);
+            at_line(proj)
+        };
+        (crossings.map(Some), Some(at))
+    } else {
+        let crossings = [foot - half, foot + half].map(|mut param| {
+            let norm_x = param.mul_add(dx, x0);
+            let norm_y = param.mul_add(dy, y0);
+            let deriv = 2.0 * (norm_x * dx + norm_y * dy);
+            if deriv.abs() > 0.0 {
+                param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
+            }
+            at_line(param)
+        });
+        (crossings.map(Some), None)
+    };
+    Met::from_crossings(crossings, touch)
 }
 
 fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: Nearness) -> Met {
