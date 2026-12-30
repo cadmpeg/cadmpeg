@@ -75,7 +75,7 @@ fn patternparam_restores_mate_flag_on_error() {
     read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
         reader.objs.insert(5, "moLineRef_w".into());
         reader.st.mate = false;
-        let _ = feature::patternparam(reader);
+        assert!(feature::patternparam(reader).is_err());
         assert!(!reader.st.mate, "patternparam leaked st.mate on error");
     });
 }

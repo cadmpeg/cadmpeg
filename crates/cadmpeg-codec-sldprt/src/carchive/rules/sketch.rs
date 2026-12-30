@@ -6034,9 +6034,9 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
 }
 
 fn comprefplane_body(r: &mut Reader<'_>) -> Res<V> {
-    let (component, fid, ts) = match compref_head(r)? {
+    let (fid, ts) = match compref_head(r)? {
         CompRefHead::Done(value) => return Ok(value),
-        CompRefHead::Body { component, fid, ts } => (component, fid, ts),
+        CompRefHead::Body { fid, ts, .. } => (fid, ts),
     };
     if fid == 0xffff_ffff && r.back_ref_at(r.p).is_some() {
         // A back-reference to a plane written before, then the plane's frame.

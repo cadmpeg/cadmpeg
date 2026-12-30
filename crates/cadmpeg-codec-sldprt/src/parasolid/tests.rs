@@ -670,5 +670,5 @@ fn a_truncated_single_wrapped_stream_reports_unread() {
 
     let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     assert!(extracted.streams.is_empty());
-    assert_eq!(extracted.unread, [0..payload.len()]);
+    assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
 }

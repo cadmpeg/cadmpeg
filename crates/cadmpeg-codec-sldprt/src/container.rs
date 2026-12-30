@@ -830,9 +830,9 @@ fn open_compound_stream_payload(
     })
 }
 
-fn split_stream_payload(
-    content: StreamPayload,
-) -> Result<(Option<Vec<u8>>, Option<u32>), Range<usize>> {
+type SplitStreamPayload = Result<(Option<Vec<u8>>, Option<u32>), Range<usize>>;
+
+fn split_stream_payload(content: StreamPayload) -> SplitStreamPayload {
     match content {
         StreamPayload::Stored => Ok((None, None)),
         StreamPayload::Decoded {
