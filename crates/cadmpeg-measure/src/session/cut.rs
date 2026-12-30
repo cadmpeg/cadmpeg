@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::{Body, Face};
 
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
-use crate::body::{closure, shell_closed};
+use crate::body::{body_shells_open, shell_closed};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::face::{FaceResult, Verdict};
@@ -413,25 +413,19 @@ impl<'ir> FaceCut<'ir> {
         body: &Body,
         faces: &[(&'ir str, &'ir Face)],
     ) -> Self {
-        let shells = owners.complete_body_shells(&body.id);
-        let complete = shells.is_some();
-        let mut open = BTreeSet::new();
-        let no_faces = crate::fast_map();
-        let shells = shells
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|id| owners.shell(id.as_str()));
-        for shell in shells.clone() {
-            if !shell_closed(owners, &no_faces, edges, shell) {
-                open.insert(shell.id.as_str());
-            }
-        }
-        let volume = if reads.volume && complete && open.is_empty() {
+        let (shells, open) = match body_shells_open(owners, edges, body) {
+            Some(found) => (Some(found.0), found.1),
+            None => (None, BTreeSet::new()),
+        };
+        let volume = if reads.volume && shells.as_ref().is_some_and(|_| open.is_empty()) {
             let mut positions = crate::fast_map();
             let mut available = Vec::new();
             if faces.len() >= MIN_PARALLEL_ITEMS {
-                for face in shells.flat_map(|shell| owners.stated_shell_faces(&shell.id)) {
+                for face in shells
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|shell| owners.stated_shell_faces(&shell.id))
+                {
                     positions.entry(face.id.as_str()).or_insert(available.len());
                     available.push(None);
                 }
@@ -565,7 +559,7 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 })
                 && owners
                     .shell(shell)
-                    .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
+                    .is_some_and(|shell| shell_closed(owners, faces, edges, shell))
             {
                 next.extend(
                     owners

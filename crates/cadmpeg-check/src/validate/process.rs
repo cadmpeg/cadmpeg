@@ -62,7 +62,7 @@ pub(super) fn check_design_and_process_with<'a>(
         None
     } else {
         records = ProcessRecords::new(Arc::clone(&design));
-        walked = walk::walk_records(&records);
+        walked = walk::walk_records(&records)?;
         Some((&records, walked.as_slice()))
     };
     let index = super::design::check_design(ctx, design, ids, matchers, findings)?;

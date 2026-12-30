@@ -36,9 +36,10 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::text::{api_schemas, float, floats, quoted, unsigned_zero, Names};
+use super::text::{api_schemas, float, floats, quoted, Names};
 use super::Writer;
 use crate::schema::physics::STILL;
+use cadmpeg_ir::math::normalize_zero;
 use chain::Chain;
 use coupling::Couplings;
 
@@ -81,13 +82,13 @@ impl Velocity {
         if let Some(linear) = self.linear {
             lines.push(format!(
                 "vector3f physics:velocity = {}",
-                floats(&super::turned(turn, linear))
+                floats(&super::turned(turn, linear).map(normalize_zero))
             ));
         }
         if let Some(angular) = self.angular {
             lines.push(format!(
                 "vector3f physics:angularVelocity = {}",
-                floats(&super::turned(turn, angular))
+                floats(&super::turned(turn, angular).map(normalize_zero))
             ));
         }
         lines
@@ -244,7 +245,10 @@ fn mass_lines(
             Some(text) => lines.push(format!("float3 physics:diagonalInertia = {text}")),
             None => *unwritten_properties += 1,
         }
-        lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+        lines.push(format!(
+            "quatf physics:principalAxes = {}",
+            floats(&axes.map(normalize_zero))
+        ));
     } else {
         unwritten.push(mass.id.clone());
     }
@@ -1089,14 +1093,14 @@ fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2
 }
 
 fn finite_float(value: f64) -> Option<String> {
-    value.is_finite().then(|| float(unsigned_zero(value)))
+    value.is_finite().then(|| float(normalize_zero(value)))
 }
 
 fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
     values
         .iter()
         .all(|value| value.is_finite())
-        .then(|| floats(&values.map(unsigned_zero)))
+        .then(|| floats(&values.map(normalize_zero)))
 }
 
 impl Writer<'_, '_> {
@@ -1176,7 +1180,7 @@ impl Writer<'_, '_> {
         };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&rotation.map(unsigned_zero))
+            floats(&rotation.map(normalize_zero))
         ));
     }
 
@@ -1630,7 +1634,7 @@ impl Writer<'_, '_> {
                             crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
                                 .and_then(|factor| crate::joint::to_scene(v, factor))
                                 .map(|scene| {
-                                    format!("float {name} = {}", float(unsigned_zero(scene)))
+                                    format!("float {name} = {}", float(normalize_zero(scene)))
                                 })
                         })
                     }
@@ -1762,10 +1766,10 @@ impl Writer<'_, '_> {
                 let direction = cadmpeg_ir::math::Vector3::from(direction);
                 self.out.line(&format!(
                     "vector3f physics:gravityDirection = {}",
-                    floats(&super::turned(
-                        self.turn,
-                        [direction.x, direction.y, direction.z]
-                    ))
+                    floats(
+                        &super::turned(self.turn, [direction.x, direction.y, direction.z])
+                            .map(normalize_zero)
+                    )
                 ));
             }
             if let Some(magnitude) = scene.gravity_magnitude {

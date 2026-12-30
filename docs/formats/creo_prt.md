@@ -8633,11 +8633,12 @@ row or a dimensional row with a null `ref_id` or `ref_type` is a
 `pmi-attribute-row` part. The section record retains the bytes of both parts,
 so each part keeps only their length and digest.
 
-In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
-encodes 0.001.
-Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
-or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
+In the attribute real lane, the single-byte tokens `07`, `08`, `09`, `0a`,
+`0b`, `0c`, `0d`, `0e`, and `0f` encode 0.001, 0.003, 0.005, 0.01, 0.06, 0.1,
+0.25, 0.5, and 1.0.
+Tokens `00`, `01`, and `02` select a constant (including `12` for pi/2) and
+replace its low one, two, or three IEEE bytes. Other real tokens follow the
+scalar grammar in §9.1.
 
 The `BasFullData` or `FullMData` `annot_elems` array stores annotation-element
 identities. Each row has an `AE_Id`, `AE_Type`, `Annot_Id`, and `Annot_Type`.
@@ -8844,11 +8845,15 @@ row labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
 `note_text.wrap_width`, `origin_line`, and `line_array`. Later rows replay
 these fields positionally. Each line has a counted `text_array`. Text type
 `12` stores literal characters, `10` a displayed dimension value, `2e` a
-displayed parameter value, `823` a tolerance frame, `845` a
+displayed parameter value, `81` a parameter-note text run followed by its
+`owner_id`, `823` a tolerance frame, `845` a
 geometric-characteristic symbol, and `86` the line end.
 Type `823` separates frame cells with U+0001, `|`, and U+0002. One leading
 `e8` is a font marker. Line boundaries supply line feeds. Text type `10`
-stores its `dim_array` slot after the text attributes. The trailing text
+stores its `dim_array` slot after the text attributes. Text elements that carry
+`txt_attrib` can also carry an inline `00 0c 98` or `00 0c 9a` height scalar
+immediately before `format_info`, and text elements without a height field can
+proceed directly to `format_info`. The trailing text
 format stores the vertical extents.
 
 An annotation element of type `44` selects its zero-based `notes` slot.
