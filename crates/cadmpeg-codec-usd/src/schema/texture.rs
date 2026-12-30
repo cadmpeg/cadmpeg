@@ -263,6 +263,11 @@ pub(crate) fn connected(
                     }
                     _ => normal_scale_unread = true,
                 }
+            } else if matches!(
+                source(stage, node, "inputs:scale"),
+                Source::Output { .. } | Source::Endless
+            ) {
+                normal_scale_unread = true;
             }
             (node, output) = driver(stage, node, "inputs:in")?;
         } else if id.starts_with("ND_extract_") {
@@ -283,7 +288,7 @@ pub(crate) fn connected(
     ) {
         let (file, layer) = asset(stage, node, "inputs:file", issues)?;
         let mut texture = Texture::new(id, file, layer);
-        texture.channel = channel(&output);
+        texture.channel = channel(&output).or(extracted);
         texture.normal_scale = normal_scale;
         texture.normal_scale_unread = normal_scale_unread;
         texture.wrap(stage, node, ["inputs:wrapS", "inputs:wrapT"], issues);

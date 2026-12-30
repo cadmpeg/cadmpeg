@@ -412,6 +412,16 @@ impl<'ir> Writer<'ir, '_> {
                         .line("uniform token info:id = \"ND_normalmap_vector2\"");
                     self.out
                         .line(&format!("vector3f inputs:in.connect = <{source}>"));
+                    if let Some(scale) = texture
+                        .texture
+                        .bump
+                        .as_ref()
+                        .and_then(|bump| bump.normal_scale)
+                        .filter(|scale| scale.get() != 1.0)
+                    {
+                        self.out
+                            .line(&format!("float inputs:scale = {}", float(scale.get())));
+                    }
                     self.out.line("vector3f outputs:out");
                     self.out.close();
                     source = format!("{path}/{name}.outputs:out");
