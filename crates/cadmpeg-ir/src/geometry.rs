@@ -598,18 +598,18 @@ impl SolvedCurveGeometry {
     /// stored range traverses this interval when its vertex lies at both ends.
     #[must_use]
     pub fn closed_traversal_range(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
-        match self {
+        match self.unplaced() {
             Self::Circle(_) | Self::Ellipse(_) => {
                 crate::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
             }
             Self::Nurbs(nurbs) => crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs),
-            Self::Transformed(placed) => placed.basis().closed_traversal_range(),
             Self::Line(_)
             | Self::Parabola(_)
             | Self::Hyperbola(_)
             | Self::Degenerate(_)
             | Self::Composite { .. }
             | Self::Polyline(_)
+            | Self::Transformed(_)
             | Self::Unknown { .. } => None,
         }
     }
@@ -619,10 +619,9 @@ impl SolvedCurveGeometry {
     /// placement.
     #[must_use]
     pub fn period(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
-        match self {
+        match self.unplaced() {
             Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
             Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
-            Self::Transformed(placed) => placed.basis().period(),
             _ => None,
         }
     }
