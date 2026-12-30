@@ -1613,6 +1613,7 @@ modules = [
     "src/brep/entity.rs",
     "src/brep/patch.rs",
     "src/brep/site.rs",
+    "src/brep/stored_face.rs",
     "src/brep/xt_host.rs",
     "src/cam/records.rs",
     "src/carchive/face_moves.rs",
