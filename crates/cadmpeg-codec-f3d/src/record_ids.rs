@@ -333,7 +333,7 @@ mod tests {
             DesignCombineLegacyExternalBodyIdentity, DesignExternalDocument,
             DesignExternalSelectorHead, DesignExternalVersion,
         };
-        use cadmpeg_f3d_native::records::located::Located;
+        use cadmpeg_f3d_native::records::identity::Located;
 
         let guid = |text: &str| text.to_owned().try_into().expect("GUID");
         let modern = |asset: &str, context: &str, ext_asset: &str, prop: &str| {

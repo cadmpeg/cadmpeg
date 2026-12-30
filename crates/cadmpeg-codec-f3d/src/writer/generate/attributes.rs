@@ -683,10 +683,11 @@ fn attribute_before_timestamp(
                 attribute_start,
                 true,
             )?[..3]
-                .into_iter()
+                .iter()
                 .rev()
                 .flatten()
                 .next()
+                .copied()
                 .unwrap_or(-1))
         }
         AttributeTarget::Face(id) => {
@@ -703,10 +704,11 @@ fn attribute_before_timestamp(
                 attribute_start,
                 true,
             )?[..3]
-                .into_iter()
+                .iter()
                 .rev()
                 .flatten()
                 .next()
+                .copied()
                 .unwrap_or(-1))
         }
         AttributeTarget::Edge(id) => {
@@ -958,7 +960,7 @@ pub(super) fn encode_source_less_attributes(
             attribute_start,
             false,
         )?;
-        let next = chain[1..].into_iter().flatten().next().unwrap_or(-1);
+        let next = chain[1..].iter().flatten().next().copied().unwrap_or(-1);
         native_color_attribute(
             records,
             color,
@@ -980,7 +982,7 @@ pub(super) fn encode_source_less_attributes(
             attribute_start,
             false,
         )?;
-        let next = chain[1..].into_iter().flatten().next().unwrap_or(-1);
+        let next = chain[1..].iter().flatten().next().copied().unwrap_or(-1);
         native_color_attribute(
             records,
             color,
@@ -1002,7 +1004,7 @@ pub(super) fn encode_source_less_attributes(
             attribute_start,
             false,
         )?;
-        let next = chain[2..].into_iter().flatten().next().unwrap_or(-1);
+        let next = chain[2..].iter().flatten().next().copied().unwrap_or(-1);
         let previous = chain[0].unwrap_or(-1);
         native_name_attribute(
             records,
@@ -1026,7 +1028,7 @@ pub(super) fn encode_source_less_attributes(
             attribute_start,
             false,
         )?;
-        let next = chain[2..].into_iter().flatten().next().unwrap_or(-1);
+        let next = chain[2..].iter().flatten().next().copied().unwrap_or(-1);
         let previous = chain[0].unwrap_or(-1);
         native_name_attribute(
             records,
@@ -1050,7 +1052,13 @@ pub(super) fn encode_source_less_attributes(
             false,
         )?;
         let next = chain[3].unwrap_or(-1);
-        let previous = chain[..2].into_iter().rev().flatten().next().unwrap_or(-1);
+        let previous = chain[..2]
+            .iter()
+            .rev()
+            .flatten()
+            .next()
+            .copied()
+            .unwrap_or(-1);
         native_persistent_design_attribute(
             records,
             links,
@@ -1073,7 +1081,13 @@ pub(super) fn encode_source_less_attributes(
             false,
         )?;
         let after_all = chain[3].unwrap_or(-1);
-        let before_all = chain[..2].into_iter().rev().flatten().next().unwrap_or(-1);
+        let before_all = chain[..2]
+            .iter()
+            .rev()
+            .flatten()
+            .next()
+            .copied()
+            .unwrap_or(-1);
         let (start_ordinal, count) = index.face_group_ordinals[face.id.as_str()];
         encode_tag_groups(
             records,

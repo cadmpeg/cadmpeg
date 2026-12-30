@@ -260,7 +260,7 @@ pub(super) fn write(
         .u32(1)
         .lp_ascii("crv_tag_id_idx")?
         .lp_ascii("IntrinsicMetaTypeuint64")?
-        .u64(identity)
+        .u64(sketch_identity_start(sketches, sketches.len())?)
         .u32(k);
     for container in &containers {
         out.reference(*container);
@@ -527,7 +527,7 @@ impl Item<'_> {
     fn frame(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         out.record(&self.classes.frame, self.records.frame)
             .zeros(10);
-        match self.matrix()? {
+        match self.support_frame()?.matrix {
             None => {
                 out.byte(1).byte(0);
             }
@@ -808,8 +808,8 @@ pub(super) fn write_placement_record(
     base: &PlacementBase,
     matrix: Option<[f64; 16]>,
     extra: Option<(u32, &[u32])>,
-    stamp_entries: &[(u32, i64)],
-    stamp: i64,
+    stamp_entries: &[(u32, u64)],
+    stamp: u64,
 ) -> Result<(), CodecError> {
     out.record(&classes.placement, base.placement)
         .zeros(10)

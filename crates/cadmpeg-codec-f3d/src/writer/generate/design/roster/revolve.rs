@@ -10,9 +10,10 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::base_feature::timestamp_table;
+use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::frames::DesignRecords;
 use super::super::revolve::RevolvePlan;
+use super::super::sketch::CurveGeometry;
 use super::super::types;
 use super::owned::Owned;
 use super::sketches::{item_companion, matrix, point_identity, NULL_GUID};

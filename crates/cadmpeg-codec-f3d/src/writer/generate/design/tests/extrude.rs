@@ -1247,17 +1247,17 @@ fn state_at_marker_rejects_marker_evaluation_with_instance_bodies() {
         ));
     }
     let at = Position::After(Member::Feature(extrude_id));
-    let occ_path = OccurrencePath(vec![cadmpeg_ir::design::selection::Step {
-        occurrence: StepRef::Occurrence(
+    let current_at = ir.design.scopes[0].current[0].at.clone();
+    let occ_path = OccurrencePath(vec![cadmpeg_ir::design::selection::PathStep::new(
+        StepRef::Occurrence(
             cadmpeg_ir::ids::OccurrenceId::mint("synthetic:test:occurrence#0").unwrap(),
         ),
-        configuration: None,
-    }]);
+    )]);
     let mut delta = StateDelta::default();
     delta.instance_bodies.insert(occ_path, Some(vec![body_id]));
     ir.design.evaluations.push(Evaluation {
         content: Some(StateContent {
-            base: StateBase::Current,
+            base: StateBase::Current(current_at),
             delta,
         }),
         ..Evaluation::new(
@@ -1335,10 +1335,11 @@ fn state_at_marker_uses_active_configuration_for_trailing_stateless_features() {
             overrides,
         ));
     ir.design.scopes[0].active_configuration = Some(config_id.clone());
+    let current_at = ir.design.scopes[0].current[0].at.clone();
     ir.design.evaluations.push(Evaluation {
         configuration: Some(config_id),
         content: Some(StateContent {
-            base: StateBase::Current,
+            base: StateBase::Current(current_at),
             delta: StateDelta::default(),
         }),
         ..Evaluation::new(

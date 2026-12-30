@@ -426,12 +426,12 @@ impl Fallback {
         Ok(false)
     }
 
-    fn planned(
+    fn planned<'a>(
         &self,
-        target: &CadIr,
+        target: &'a CadIr,
         missing_states: MissingStateForm,
         limits: &ResourceLimits,
-    ) -> Result<Option<NeutralDesign<'_>>, CodecError> {
+    ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
         match plan(target, missing_states, limits, self) {
             Ok(design) => Ok(design),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
@@ -997,7 +997,9 @@ fn run_end(
     let second = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !is_stateless(target, feature))
+        .filter(|(_, feature)| {
+            !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+        })
         .enumerate()
         .find_map(|(earlier, (at, feature))| {
             let reason = match ends.get(*feature) {
