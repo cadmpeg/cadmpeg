@@ -60,6 +60,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
 use super::ResolvedProfileSelection;
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::{
     atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
     profile_loop_contains_points, signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork,
@@ -825,12 +826,13 @@ pub(super) fn after_state_selection(
 fn refined_samples<'a>(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    regions: &'a [AtomicSketchRegion],
+    (regions, arcs): (&'a [AtomicSketchRegion], EllipticalArcs),
 ) -> Vec<Sampled<'a>> {
     let tolerance = resolution.linear_tolerance;
     let refined = resolution.profile_work.refined_region_samples(
         sketch,
         resolution.entities,
+        arcs,
         tolerance,
         || {
             let mut sampled = sample_regions(regions, tolerance, resolution.profile_work);
@@ -916,7 +918,7 @@ pub(super) fn after_state_selection_with_fallback(
     else {
         return Ok(None);
     };
-    let sampled = refined_samples(sketch, resolution, &regions);
+    let sampled = refined_samples(sketch, resolution, (&regions[..], EllipticalArcs::Edges));
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {

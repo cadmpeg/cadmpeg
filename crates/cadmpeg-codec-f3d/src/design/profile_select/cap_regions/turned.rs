@@ -32,6 +32,7 @@ use super::{
     parallel_vectors, refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
     CURVE_SAMPLES, PARALLEL_CAP,
 };
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -946,7 +947,7 @@ pub(in crate::design::profile_select) fn turned_regions(
     let Some(regions) = regions else {
         return Ok(None);
     };
-    let sampled = refined_samples(sketch, isolated, &regions);
+    let sampled = refined_samples(sketch, isolated, (&regions[..], EllipticalArcs::Edges));
     let Some(pieces) = pieces(&sampled, &flat, isolated)? else {
         return Ok(None);
     };
