@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::scalar::Angle;
 
 #[test]
-fn decode_types_round_with_labeled_edge_selection() {
+fn decode_keeps_the_round_roster_native_without_selecting_its_neighbors() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     let allfeatur = b"\x04\xeb\x04\x00\x10\x01\x00\xe5\xe3\xf6\x83\x91\xe1\
@@ -31,9 +31,19 @@ fn decode_types_round_with_labeled_edge_selection() {
     let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
-    let (_, native, size) = design::round(feature);
-    assert_eq!(native, ["creo:allfeatur:edgs_affected#4:44,45"]);
-    assert_eq!(size, None);
+    design::assert_unread_round(feature);
+    assert_eq!(design::integers(feature, "affected_edge_ids"), [44, 45]);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(
+                |loss| loss.code == crate::loss::CreoLossCode::FeatureBlendEdgesUnresolved.kind()
+            )
+            .count(),
+        1
+    );
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");

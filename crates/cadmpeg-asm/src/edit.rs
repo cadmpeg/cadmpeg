@@ -631,24 +631,18 @@ impl AsmEditSet {
         knots: &[f64],
         int_width: RefWidth,
     ) -> Result<(), CodecError> {
-        let mut runs: Vec<(f64, usize)> = Vec::new();
-        for knot in knots {
-            if let Some((value, count)) = runs.last_mut() {
-                if *value == *knot {
-                    *count += 1;
-                    continue;
-                }
-            }
-            runs.push((*knot, 1));
-        }
-        if runs.len() != layout.value_offsets.len() {
+        let run_count = knots.chunk_by(|a, b| a == b).count();
+        if run_count != layout.value_offsets.len() {
             return Err(CodecError::NotImplemented(
                 "NURBS edit changes the distinct-knot count".into(),
             ));
         }
-        for (ordinal, ((value, expanded_count), value_offset)) in
-            runs.into_iter().zip(&layout.value_offsets).enumerate()
+        for (ordinal, (run, value_offset)) in knots
+            .chunk_by(|a, b| a == b)
+            .zip(&layout.value_offsets)
+            .enumerate()
         {
+            let (value, expanded_count) = (run[0], run.len());
             let endpoint_extra =
                 usize::from(ordinal == 0 || ordinal + 1 == layout.value_offsets.len());
             let stored = expanded_count

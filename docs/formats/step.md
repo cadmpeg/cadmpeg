@@ -4013,17 +4013,37 @@ scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
-Its description names the quantity: `material name` or `density of part`. A
-`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+Its description names the quantity: `material name`, `density of part`,
+`mass of part` (`mass`), `centre of mass` (`center of mass`),
+`moments of inertia` (`principal moments of inertia`), or `thermal expansion`
+(`coefficient of thermal expansion`, with optional `;source=<key>;basis=<basis>`). A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation.
+For `material name` the representation holds one `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
-of the part's material. For `density of part` the item is a
-`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. Either item may be a complex instance. The name is the last attribute
+of the part's material. For `density of part` and `mass of part` it holds one
+`MEASURE_REPRESENTATION_ITEM` whose value is the quantity in its unit
+(mass over length cubed, or mass). Either item may be a complex instance. The name is the last attribute
 of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
 unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
 where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
-partial. The property name
+partial. For `centre of mass` the representation holds a single
+`CARTESIAN_POINT` scaled by the representation's length unit; multiple points
+stay unread. For `moments of inertia` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in a `mass * length^2` derived unit (normalized
+to `kg.mm2`) and an optional `AXIS2_PLACEMENT_3D` naming the principal axes
+frame. For `thermal expansion` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in reciprocal kelvin (`K^-1`) and a linked
+`REPRESENTATION_RELATIONSHIP` named `applicability interval` carrying kelvin
+(or Celsius) temperature bounds. Missing units, missing environment conditions,
+or incomplete tensors stay unread with `material.property-unread`; absent
+components are never substituted with zero. Distinct material designations
+sharing the same label on separate product definitions keep separate
+`PhysicalMaterial` identities and owners. AP242 editions 1–3 write and read
+all six quantities; AP203 edition 2 and AP214 write `material name` and
+`density of part` and report missing mass, centre-of-mass, inertia/frame, and
+thermal-expansion/condition records with `material.property-not-written`;
+AP203 edition 1 reports missing material property, unit, frame, condition, and
+owner records. The property name
 `material property` and the quantity descriptions are case-insensitive;
 material names compare exactly.
 
@@ -4566,3 +4586,38 @@ representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
 
 The draughting model and the camera stay opaque where no other rule reads them,
 as the camera of a view on a sheet does.
+
+### Locally refined splines (AP242 E2–E4)
+
+The STEP codec decodes `LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_CURVE`,
+`LOCALLY_REFINED_SPLINE_SURFACE`, `LOCALLY_REFINED_SPLINE_VOLUME`, and their
+`RATIONAL_LOCALLY_REFINED_SPLINE_*` subtypes (both long names and Part 21 short
+names `LCBSP`, `LRSC`, `LRSS`, `LRSV`, `RLRSC`, `RLRSS`, `RLRSV`, in simple or
+complex instances) into the `step` native `locally_refined_splines` arena.
+
+- Basis scaling factors (`constraints_scaling`: finite, `0 < s <= 1`) and
+  rational weights (`weights_positive`: finite, `w > 0`) are stored, validated,
+  and exported independently alongside 1-based local knot indices,
+  multiplicities (`sum == degree + 2`), parameter domains, spline type,
+  linearity/closed flags, and face/PMI associations.
+- Valid curves and surfaces register neutral carrier identities in
+  `geometry.curves` and `geometry.surfaces` (using an exact tensor-product
+  `NurbsCurve` or `NurbsSurface` when equivalent with uniform basis scaling, or
+  `Unknown` otherwise so non-tensor-product patches keep their true basis
+  structure). Volumes retain all three parameter axes `(u, v, w)` in the native
+  record.
+- Invalid entities or entries (such as a missing scaling factor, a scaling
+  factor outside `(0, 1]`, a non-positive rational weight, or a broken knot
+  reference) are isolated with their entity identifier and field/item position
+  via `geometry.locally-refined-spline-invalid`, leaving valid siblings intact.
+- AP242 Edition 2 and Edition 3 exports regenerate local spline entities from
+  `native.step.locally_refined_splines` with fresh entity numbers. AP242
+  Edition 1, AP203, and AP214 lack these entities: exports emit
+  `geometry.locally-refined-spline-editability-lost` separately from
+  `geometry.locally-refined-spline-shape-deviation`, report
+  `geometry.locally-refined-spline-volume-omitted` for volumes, and refuse
+  export when `StepWriteOptions::refuse_lossy_local_splines` is set.
+- Standalone AP242 validation (`locally_refined_spline_constraints`) checks
+  received Part 21 bytes directly against the declared edition (rejecting local
+  spline entities on Edition 1 and validating constraints independently on
+  Editions 2, 3, and 4 without requiring a source sidecar).

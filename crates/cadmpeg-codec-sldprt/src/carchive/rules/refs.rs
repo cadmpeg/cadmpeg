@@ -23,13 +23,16 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
         && r.pu16(at + header::ZERO_TAIL).ok() == Some(header::ZERO_TAIL_VALUE)
 }
 
+pub(crate) fn is_id_rep_class(class: &str) -> bool {
+    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+}
+
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
     class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
-    r.back_ref_class(at)
-        .is_some_and(|class| class.ends_with("IdRep_c") || class.ends_with("IdRep2_c"))
+    r.back_ref_class(at).is_some_and(is_id_rep_class)
 }
 
 const EXTRA_HOP_ZEROS: usize = 16;

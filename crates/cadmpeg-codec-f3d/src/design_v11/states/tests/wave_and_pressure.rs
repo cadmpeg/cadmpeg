@@ -943,6 +943,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
     let walks_par = reader
@@ -993,6 +994,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses_1t,
         head_consumed: &mut head_consumed_1t,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
     let walks_1t = reader_1t
@@ -1183,6 +1185,7 @@ fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t()
             digests: DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut head_consumed,
+            head_working: &mut BTreeSet::new(),
             inferred: &mut BTreeSet::new(),
         };
         let empty_protected = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();

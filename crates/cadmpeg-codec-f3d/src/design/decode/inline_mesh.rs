@@ -22,6 +22,11 @@ const MESH_RECORD_TYPE_VERSION: u32 = 9;
 const MM_PER_CM: f64 = 10.0;
 const COORDINATE_LEN: usize = 4;
 const INDEX_LEN: usize = 4;
+const MATRIX_ROWS: usize = 4;
+const ELEMENT_LEN: usize = 8;
+const PREFIX_WORD_LEN: usize = 4;
+
+type PlacementRows = [[f64; MATRIX_ROWS]; 3];
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct InlineMeshGeometry {
@@ -79,13 +84,16 @@ pub(crate) fn decode_inline_meshes(
                 bytes.get(frame.start..frame.end),
                 u32::try_from(frame.entity_id),
             ) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
-            let Some(geometry) = mesh(window).filter(|geometry| {
-                stored.get(&u64::from(geometry.scope_record_index)) == Some(&record_index)
-            }) else {
+            let Some(geometry) = mesh(window) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
+            if stored.get(&u64::from(geometry.scope_record_index)) != Some(&record_index) {
+                continue;
+            }
             ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let byte_offset = u64_from_index(frame.start);
             let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
@@ -105,23 +113,32 @@ pub(crate) fn decode_inline_meshes(
 }
 
 fn scope_mesh_record(bytes: &[u8]) -> Option<u32> {
-    (View::u32_le_at(bytes, scope::MESH_COUNT)? == 1)
-        .then(|| marked_record_reference(bytes, scope::MESH_REFERENCE))?
+    let shift = match bytes.get(scope::PREFIX_FLAG)? {
+        0 => 0,
+        1 => PREFIX_WORD_LEN,
+        _ => return None,
+    };
+    (View::u32_le_at(bytes, scope::MESH_COUNT + shift)? == 1)
+        .then(|| marked_record_reference(bytes, scope::MESH_REFERENCE + shift))?
 }
 
 fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
     let scope_record_index = marked_record_reference(bytes, record::SCOPE_REFERENCE)?;
-    let coordinates = View::u32_le_at(bytes, record::COORDINATE_COUNT)?;
-    let (positions, mut cursor) = lane(bytes, record::LEN, coordinates, COORDINATE_LEN)?;
+    let (placement, shift) = placement(bytes)?;
+    let coordinates = View::u32_le_at(bytes, record::COORDINATE_COUNT + shift)?;
+    let (positions, mut cursor) = lane(bytes, record::LEN + shift, coordinates, COORDINATE_LEN)?;
     let mut vertices = Vec::new();
     for at in positions.step_by(3 * COORDINATE_LEN) {
-        let coordinate = |axis: usize| {
-            Some(f64::from(View::f32_le_at(bytes, at + axis * COORDINATE_LEN)?) * MM_PER_CM)
-        };
+        let coordinate =
+            |axis: usize| View::f32_le_at(bytes, at + axis * COORDINATE_LEN).map(f64::from);
+        let stored = [coordinate(0)?, coordinate(1)?, coordinate(2)?];
+        let [x, y, z] = placement.map_or(stored, |rows| {
+            rows.map(|[a, b, c, d]| a * stored[0] + b * stored[1] + c * stored[2] + d)
+        });
         vertices.push(FinitePoint3::new(Point3::new(
-            coordinate(0)?,
-            coordinate(1)?,
-            coordinate(2)?,
+            x * MM_PER_CM,
+            y * MM_PER_CM,
+            z * MM_PER_CM,
         ))?);
     }
 
@@ -179,6 +196,25 @@ fn mesh(bytes: &[u8]) -> Option<InlineMeshGeometry> {
         vertices,
         triangles,
     })
+}
+
+/// The rows that place the vertices in the design, `None` for the identity,
+/// and the bytes that they take before the fields that follow.
+fn placement(bytes: &[u8]) -> Option<(Option<PlacementRows>, usize)> {
+    match bytes.get(record::PLACEMENT_IS_IDENTITY)? {
+        1 => Some((None, 0)),
+        0 => {
+            let mut rows = [[0.0; MATRIX_ROWS]; MATRIX_ROWS];
+            for (index, element) in rows.iter_mut().flatten().enumerate() {
+                let at = record::PLACEMENT_IS_IDENTITY + 1 + index * ELEMENT_LEN;
+                *element = View::f64_le_at(bytes, at)?;
+            }
+            let [x, y, z, last] = rows;
+            (last == [0.0, 0.0, 0.0, 1.0])
+                .then_some((Some([x, y, z]), MATRIX_ROWS * MATRIX_ROWS * ELEMENT_LEN))
+        }
+        _ => None,
+    }
 }
 
 fn lane(

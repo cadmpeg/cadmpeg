@@ -15,12 +15,11 @@ use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::TYPE_GUID as BODY_SELECTION_TYPE;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
-use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text, unbraced_guid};
+use crate::design::decode::text::{fixed_relaxed_guid_text, unbraced_guid};
 use crate::design::extrusions::Extrusion;
 use crate::design::scope_members::ScopeGroups;
 use crate::layout::{
-    assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
-    assembly_root_operand_path as root_path,
+    assembly_operand_path_locator as locator, assembly_root_operand_path as root_path,
     assembly_typed_rigid_group_identity_locator as typed_locator,
     assembly_wide_operand_path_locator as wide_locator,
     body_reference_persistent_pair as persistent_pair,
@@ -45,10 +44,9 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(crate) mod combine_tools;
 
-const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
-const OCCURRENCE_KEY_LIMIT: u32 = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlace {
@@ -373,38 +371,23 @@ impl<'a> Reader<'a> {
     }
 
     fn wrapped_path(&self, index: u32) -> Option<u32> {
-        let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| version == 1)?;
-        let mut at = start + path_wrapper::PATH_REFERENCE;
-        let (path, _) = take_record_reference(self.bytes, &mut at)?;
-        let one = View::u32_le_at(self.bytes, start + path_wrapper::CONSTANT_ONE_WORD);
-        (one == Some(1) && at == end).then_some(path)
+        let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| {
+            version == crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION
+        })?;
+        crate::design::decode::occurrence_path::parse_wrapper_path(self.bytes.get(start..end)?)
     }
 
     fn path(&self, index: u32) -> Option<(DesignRelaxedGuidText, Vec<DesignOccurrenceKey>)> {
         let (start, end, _) = self.frame(index, TYPED_OCCURRENCE_PATH_TYPE_GUID, |version| {
-            version == 4
+            version == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
         })?;
-        let bytes = self.bytes.get(..end)?;
-        let count = View::u32_le_at(bytes, start + root_path::COUNT)?;
-        if count == 0 {
-            if end.checked_sub(start) != Some(root_path::LEN) {
-                return None;
-            }
-            let (context, _) = guid(bytes, start + root_path::SECOND_IDENTITY)?;
+        let frame = self.bytes.get(start..end)?;
+        if View::u32_le_at(frame, root_path::COUNT)? == 0 {
+            let (_, _, context) = crate::design::decode::occurrence_path::parse_root_path(frame)?;
             return Some((context, Vec::new()));
         }
-        if count > OCCURRENCE_KEY_LIMIT {
-            return None;
-        }
-        let mut at = start + root_path::ROOT_KEY;
-        let mut keys = Vec::new();
-        for _ in 0..count {
-            let (key, next) = occurrence_key_text(bytes, at)?;
-            keys.push(key);
-            at = next;
-        }
-        let (_, context_at) = guid(bytes, at)?;
-        let (context, _) = guid(bytes, context_at)?;
+        let (keys, context) =
+            crate::design::decode::occurrence_path::parse_path_keys(frame, false)?;
         Some((context, keys))
     }
 

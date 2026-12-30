@@ -1240,6 +1240,7 @@ fn unprojected_sketch_relation_records(
                 .as_deref()
                 .is_some_and(|feature_ref| sketch_feature_refs.contains(feature_ref))
                 && !record_markers.contains(marker.id())
+                && !read.row_relations.slot_records.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1263,8 +1264,8 @@ fn unprojected_sketch_relation_records(
             .collect::<HashSet<_>>();
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
-            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
-                && !constraint_ids.contains(row.id.as_str())
+            let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
+            row.applied && counts && !constraint_ids.contains(row.id.as_str())
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1803,16 +1804,88 @@ fn try_decode_brep(
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
-    for (site, indices) in &sites {
+    let site_list: Vec<(&String, &Vec<usize>)> = sites.iter().collect();
+    let workers = cadmpeg_core::parallelism();
+    let mut pos = 0;
+    while pos < site_list.len() {
+        let (site, indices) = site_list[pos];
+        let is_active = active_site.as_ref() == Some(site);
+        if !is_active && workers > 1 && site_list.len() >= 2 {
+            let run_end = site_list[pos..]
+                .iter()
+                .position(|(candidate, _)| active_site.as_ref() == Some(*candidate))
+                .map_or(site_list.len(), |len| pos + len);
+            let run = &site_list[pos..run_end];
+            if run.len() >= 2 {
+                let forked = ctx.fork_each(workers, run, |fork_ctx, &(_, indices)| {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    let mut decoded = fork_ctx
+                        .run_part(|| {
+                            decode_bodies_with_solves(
+                                fork_ctx,
+                                &bodies,
+                                streams[first].source_stream(),
+                                None,
+                            )
+                        })
+                        .ok()?
+                        .ok()?;
+                    append_missing_body_loss(&bodies, &mut decoded).ok()?;
+                    Some(decoded)
+                });
+                let mut committed = 0usize;
+                for ((site, indices), result) in run.iter().zip(forked) {
+                    if !ctx.commit_fork(&result) {
+                        break;
+                    }
+                    decoded_sites.push(((*site).clone(), indices[0], result.value));
+                    committed += 1;
+                }
+                for &(site, indices) in &run[committed..] {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    match ctx.run_part(|| {
+                        decode_bodies_with_solves(
+                            ctx,
+                            &bodies,
+                            streams[first].source_stream(),
+                            None,
+                        )
+                    })? {
+                        Ok(mut decoded) => {
+                            append_missing_body_loss(&bodies, &mut decoded)?;
+                            decoded_sites.push((site.clone(), first, decoded));
+                        }
+                        Err(error) => {
+                            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                            given_up.push(ctx.give_up_part(
+                                site_part(streams, indices),
+                                cause,
+                                error,
+                            )?);
+                        }
+                    }
+                }
+                pos = run_end;
+                continue;
+            }
+        }
         let first = indices[0];
         let replayed = ctx.wants(Product::StoredStates)
-            && active_site.as_ref() == Some(site)
+            && is_active
             && indices.iter().any(|&index| {
                 contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
             });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
-                if active_site.as_ref() == Some(site) {
+                if is_active {
                     let group = indices
                         .iter()
                         .map(|&index| streams[index])
@@ -1845,6 +1918,7 @@ fn try_decode_brep(
                 given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
+        pos += 1;
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
@@ -3763,7 +3837,7 @@ fn build_ir(
             eligible_features: &native_appearance_plan.feature_sources,
             configurations: &read.configurations,
         },
-        cadmpeg_core::parallelism::Schedule::default(),
+        Schedule::at_once(cadmpeg_core::parallelism()),
     )?;
     for appearance in &ir.model.appearances {
         appearance_ids.insert(appearance.id.clone());
@@ -3926,6 +4000,7 @@ fn build_ir(
             )
         });
     }
+    crate::appearance::face_colors::bind(&mut ir);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,

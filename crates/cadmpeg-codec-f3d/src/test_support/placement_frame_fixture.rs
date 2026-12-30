@@ -7,7 +7,8 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference, push_reference_u64};
+use super::{indexed_header, lp_utf16, push_marked_reference, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 const TIMELINE: u32 = 35;
 const SCOPE: u32 = 2400;
@@ -117,7 +118,7 @@ pub(crate) fn f3d_with_placement(smbh: &[u8], placement: Placement) -> Vec<u8> {
     at(TIMELINE, &bulk);
     indexed_header(&mut bulk, tag(3), TIMELINE);
     bulk.extend_from_slice(&[0; 4]);
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, u64::from(SCOPE));
     bulk.extend_from_slice(&1_u32.to_le_bytes());

@@ -400,5 +400,16 @@ impl ParameterNames {
     }
 }
 
+/// Reads a relation token's UTF-16LE text byte range, lead word, and end offset after
+/// `equation_token_words`.
+pub(crate) fn token_body_at(payload: &[u8], at: usize) -> Option<(Range<usize>, u32, usize)> {
+    let range = crate::framed_string::text_range(payload, at)?;
+    let lead = cadmpeg_core::decode::View::u32_le_at(payload, range.end)?;
+    let after = range
+        .end
+        .checked_add(crate::layout::equation_token_words::LEN)?;
+    (after <= payload.len()).then_some((range, lead, after))
+}
+
 #[cfg(test)]
 mod tests;

@@ -613,7 +613,7 @@ fn build_extent_extrusion(
             .filter(|note| note.code.local_code()
                 == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
             .count(),
-        usize::from(plane_side_assumed)
+        usize::from(plane_side_assumed && projected.is_some())
     );
     losses.retain(|note| {
         note.code.local_code()

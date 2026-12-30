@@ -360,6 +360,21 @@ fn sketch_centers_become_placements_drilled_against_the_sketch_normal() {
 }
 
 #[test]
+fn simple_through_all_hole_ignores_unused_depth_and_head_parameters() {
+    let hole = HoleFixture::new(0, 11, 5)
+        .project(&[(2, 0), (3, 0), (4, 0), (5, 0)])
+        .expect("simple through-all hole should ignore unused depth and head slots");
+    assert!(matches!(
+        hole.head,
+        crate::feature::operation::operands::HoleHead::Simple
+    ));
+    assert!(matches!(
+        hole.end,
+        crate::feature::operation::operands::HoleEnd::ThroughAll
+    ));
+}
+
+#[test]
 fn hole_inventory_reads_only_referenced_selection_records() {
     let slot = 7;
     let type_id = hole::CENTERS_TYPE;

@@ -648,3 +648,16 @@ fn jt_variable_bitlength_delta_cycles_decode() {
     let packet = bitlength_packet(&bits, 1);
     assert_eq!(decode_int32_cdp2(&packet), Some((vec![0], packet.len())));
 }
+
+#[test]
+fn code_bits_rejects_widths_above_32_without_underflow() {
+    let words = [0xff; 8];
+    let mut bits = super::CodeBits {
+        words: &words,
+        bit_len: 64,
+        bit: 0,
+    };
+    assert_eq!(bits.read(33), None);
+    assert_eq!(bits.read_signed(33), None);
+    assert_eq!(bits.bit, 0);
+}

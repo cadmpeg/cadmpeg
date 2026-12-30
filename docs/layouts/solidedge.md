@@ -1194,6 +1194,27 @@ Unstated regions:
 - `20..113` (93 B): §9.2 states no other field between the state word and the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
 
+## `assembly_reference_middle_tail`
+
+Spec §9.2 · layout: byte offsets · size: 225 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `state` | `u32` | little | spec | The middle tail starts at offset 109. |
+| 109 | 4 | `site` | `u32` | little | spec | The middle tail starts at offset 109. |
+| 121 | 72 | `rotation` | `f64[9]` | little | spec | The middle tail starts at offset 109. |
+| 193 | 24 | `translation` | `f64[3]` | little | spec | The middle tail starts at offset 109. |
+| 217 | 8 | `unit` | `f64` | little | spec | The middle tail starts at offset 109. · value `1.0` |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.2 states no field before the state word.
+- `20..109` (89 B): §9.2 states no other field between the state word and the site identifier.
+- `113..121` (8 B): §9.2 states no field between the site identifier and the rotation.
+
 ## `assembly_reference_early_tail`
 
 Spec §9.2 · layout: byte offsets · size: 217 B
@@ -1229,23 +1250,6 @@ Parsed by:
 Unstated regions:
 
 - `0..16` (16 B): §9.4 states no field before the entry count.
-
-## `occurrence_structure_entry`
-
-Spec §9.4 · layout: byte offsets · size: 20 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the entry \| |
-| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
-
-Unstated regions:
-
-- `12..20` (8 B): The word at offset 12 and the word at offset 16 do not affect the occurrence.
 
 ## `file_moniker`
 
@@ -1431,6 +1435,33 @@ Unstated regions:
 
 - `0..8` (8 B): §9.8 states no field before the first operand group.
 
+## `assembly_angular_three_picks`
+
+Spec §9.8 · layout: byte offsets · size: 50 B
+
+The 54-byte form appends the dimension identifier at offset 50.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first operand `CLSID_JAsmReference` object \| |
+| 12 | 4 | `pick_first` | `u32` | little | spec | \| 12 \| `u32` identifier of the first operand pick \| |
+| 16 | 1 | `direction_first` | `u8` | little | spec | \| 16 \| `u8` first control byte; value `2`, meaning unsettled \| · value `2` |
+| 17 | 4 | `zero` | `u32` | little | spec | \| 17 \| `u32` word with value `0` \| · value `0` |
+| 21 | 4 | `operand_second` | `u32` | little | spec | \| 21 \| `u32` identifier of the second operand `CLSID_JAsmReference` object \| |
+| 25 | 4 | `pick_second` | `u32` | little | spec | \| 25 \| `u32` identifier of the second operand pick \| |
+| 29 | 1 | `direction_second` | `u8` | little | spec | \| 29 \| `u8` second control byte; value `0x12`, meaning unsettled \| · value `18` |
+| 30 | 4 | `pick_third` | `u32` | little | spec | \| 30 \| `u32` third pick identifier; role unsettled \| |
+| 34 | 8 | `angle` | `f64` | little | spec | \| 34 \| `f64` angle between the two picked entities, in radians \| |
+| 42 | 4 | `state` | `u32` | little | spec | \| 42 \| `u32` relation state \| |
+| 46 | 4 | `flags` | `u32` | little | spec | \| 46 \| `u32` flags \| |
+
+Unstated regions:
+
+- `0..8` (8 B): §9.8 states no field before the first operand.
+
 ## `file_moniker_extension`
 
 Spec §9.3 · layout: byte offsets · size: 30 B
@@ -1547,13 +1578,13 @@ Parsed by:
 | 17 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 21 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 25 | 1 | `selector_second` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 26 | 4 | `state` | `u32` | little | spec | The `u32` at offset 26 holds the |
 | 30 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `26..30` (4 B): No field is stated in this range.
-- `34..62` (28 B): No field is stated in this range.
+- `34..62` (28 B): No field is stated in this range. The 34-byte form ends before it.
 
 ## `assembly_gear`
 
@@ -1899,7 +1930,7 @@ Unstated regions:
 - `0..50` (50 B): View prefix.
 - `58..365` (307 B): Numeric prefix and unresolved view fields.
 
-## `occurrence_structure_node`
+## `occurrence_structure_head`
 
 Spec §9.4 · layout: byte offsets · size: 12 B
 
@@ -1908,9 +1939,25 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x80000000` \| · value `2147483648` |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the head \| |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags \| |
+| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail \| |
 | 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+## `occurrence_structure_placement`
+
+Spec §9.4 · layout: byte offsets · size: 160 B
+
+The placement block of a structure entry. It states no visibility.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `u32[2]` | little | spec | A structure placement block has 160 bytes |
+| 8 | 20 | `words` | `u32[5]` | little | spec | A structure placement block has 160 bytes |
+| 28 | 128 | `values` | `f64[16]` | little | spec | A structure placement block has 160 bytes |
+| 156 | 4 | `last` | `u32` | little | spec | A structure placement block has 160 bytes |
 
 ## `occurrence_structure_property`
 
@@ -5065,6 +5112,36 @@ Unstated regions:
 - `156..180` (24 B): Other operand data and slot headers.
 - `184..208` (24 B): Other operand data and slot headers.
 - `212..264` (52 B): Other operand data and slot headers.
+
+## `assembly_ref_plane_prefix`
+
+Spec §9.7 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `word` | `u32` | little | spec | \| 8 \| Reference-plane control word. \| |
+| 12 | 4 | `name_count` | `u32` | little | spec | \| 12 \| UTF-16LE code-unit count of the plane name. \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header before the reference-plane fields.
+
+## `assembly_ref_plane_frame`
+
+Spec §9.7 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header` | `bytes[8]` | little | spec | \| 0 \| Plane geometry header. \| · value `[1, 25, 0, 7, 0, 0, 0, 14]` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| Point on the plane, in metres. \| |
+| 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| Unit plane normal. \| |
+| 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| Orthogonal unit local X-axis. \| |
 
 ## Not tabulated
 

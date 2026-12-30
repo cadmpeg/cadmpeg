@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact JT version text with a bounded decimal version token.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::jt_document_header;
 
 /// Validated 80-byte JT file-header version field.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JtVersionField(String);
+pub struct JtVersionField {
+    field: String,
+    major: u16,
+    minor: u16,
+}
 
 impl JtVersionField {
     /// Validates an 80-byte ASCII version string starting with `Version <major>.<minor>`.
@@ -26,13 +31,17 @@ impl JtVersionField {
         let (major, minor) = token
             .split_once('.')
             .ok_or("JtVersionField.version_field lacks major.minor")?;
-        major
+        let major = major
             .parse::<u16>()
             .map_err(|_| "JtVersionField.version_field major is not u16")?;
-        minor
+        let minor = minor
             .parse::<u16>()
             .map_err(|_| "JtVersionField.version_field minor is not u16")?;
-        Ok(Self(field))
+        Ok(Self {
+            field,
+            major,
+            minor,
+        })
     }
 
     /// Parses an 80-byte slice into a validated [`JtVersionField`].
@@ -44,45 +53,27 @@ impl JtVersionField {
 
     /// Returns the parsed major version number.
     #[must_use]
-    pub fn major(&self) -> u16 {
-        decimal(
-            self.0
-                .bytes()
-                .skip(b"Version ".len())
-                .skip_while(u8::is_ascii_whitespace)
-                .take_while(|byte| *byte != b'.'),
-        )
+    pub const fn major(&self) -> u16 {
+        self.major
     }
 
     /// Returns the parsed minor version number.
     #[must_use]
-    pub fn minor(&self) -> u16 {
-        decimal(
-            self.0
-                .bytes()
-                .skip_while(|byte| *byte != b'.')
-                .skip(1)
-                .take_while(|byte| !byte.is_ascii_whitespace()),
-        )
+    pub const fn minor(&self) -> u16 {
+        self.minor
     }
 
     /// Consumes the field and returns the exact 80-byte string.
     #[must_use]
     pub fn into_string(self) -> String {
-        self.0
+        self.field
     }
 
     /// Borrows the exact 80-byte string.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.field
     }
-}
-
-fn decimal(bytes: impl Iterator<Item = u8>) -> u16 {
-    bytes
-        .filter(|byte| *byte != b'+')
-        .fold(0, |value, digit| value * 10 + u16::from(digit - b'0'))
 }
 
 #[cfg(test)]

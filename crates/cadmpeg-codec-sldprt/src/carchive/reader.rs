@@ -133,6 +133,21 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+/// Decodes the `(first, second)` reverse flags from a linear pattern's
+/// four-byte flag word (`layout::linear_pattern_reverse_flags`).
+pub(crate) fn pattern_reverse_flags(word: [u8; 4]) -> Option<[bool; 2]> {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    if word[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+        return None;
+    }
+    let flag = |offset: usize| match word[offset] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    Some([flag(flags::FIRST)?, flag(flags::SECOND)?])
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScaleTail {
     pub(crate) name: Option<String>,
@@ -418,8 +433,6 @@ enum PassedIndices {
     Unread,
 }
 
-const HOP_CLASS_SUFFIX: &str = "IdRep_c";
-
 const HOP_IDENTITY_CLASS: &str = "moFR_c";
 
 /// The object pointer that ends an `sgSketch` tail and names the sketch's
@@ -602,6 +615,7 @@ pub(crate) struct WalkedThread {
     pub(crate) name: String,
     pub(crate) size: String,
     pub(crate) profile: String,
+    pub(crate) pitch: Option<f64>,
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
@@ -880,10 +894,15 @@ pub(crate) struct WalkedEntry {
 /// records of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WalkedForm {
+    /// A polygon, or a circular pattern whose count no dimension states.
     Polygon {
         ordinal: u16,
+        /// The sides, or the instances.
+        sides: u16,
         circle: Option<u16>,
         center: Option<u16>,
+        /// Where the center stands in the sketch, in metres.
+        at: [f64; 2],
     },
     Circular {
         ordinal: u16,
@@ -1439,6 +1458,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     pub(crate) projections: Vec<WalkedProjection>,
     pub(crate) sketches: Vec<WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
@@ -1673,6 +1694,7 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        slots,
         selections,
         contour_holders,
         contour_boxes,
@@ -1827,6 +1849,7 @@ impl<'b> Reader<'b> {
             entity_reads: Vec::new(),
             projections: Vec::new(),
             sketches: Vec::new(),
+            slots: Vec::new(),
             shared_sketches: Vec::new(),
             sketch_curves: LayeredMap::default(),
             fillet_lists: Vec::new(),
@@ -2171,28 +2194,18 @@ impl<'b> Reader<'b> {
     /// Give the seed list of the linear pattern being read the reverse flags
     /// of its flag word (sldprt.md §2.3).
     pub(crate) fn note_pattern_reverse(&mut self, word: u32) {
-        use crate::layout::linear_pattern_reverse_flags as flags;
-        let bytes = word.to_le_bytes();
-        let flag = |at: usize| match bytes[at] {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let (Some(first), Some(second), Some(&(_, at))) =
-            (flag(flags::FIRST), flag(flags::SECOND), self.open.last())
+        let (Some(flags), Some(&(_, at))) =
+            (pattern_reverse_flags(word.to_le_bytes()), self.open.last())
         else {
             return;
         };
-        if bytes[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
-            return;
-        }
         if let Some(list) = self
             .pattern_seeds
             .iter_mut()
             .rev()
             .find(|list| list.at == at)
         {
-            list.reverse = Some([first, second]);
+            list.reverse = Some(flags);
         }
     }
 
@@ -2378,7 +2391,7 @@ impl<'b> Reader<'b> {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
-                        && class.ends_with(HOP_CLASS_SUFFIX)
+                        && super::rules::refs::is_id_rep_class(class)
                         && self
                             .tagged_class_at(at + 2 * TAG_LEN)
                             .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))
@@ -2535,11 +2548,8 @@ impl<'b> Reader<'b> {
     pub(crate) fn cstring(&mut self) -> Res<String> {
         let text = self.cstring_text()?;
         let end = text.end;
-        let value = utf16le_lossy(self.b.get(text).ok_or(Stop::End(end))?);
+        let value = self.retained_utf16(text, "retain SLDPRT archive CString")?;
         self.p = end;
-        self.ctx
-            .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
-            .map_err(stopped)?;
         Ok(value)
     }
 
@@ -3795,9 +3805,27 @@ impl<'b> Reader<'b> {
     /// class declaration or its class tag.
     pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
         if self.eq(at, &[0xff; 2]) {
-            return Ok(at + DECLARATION_HEAD + usize::from(self.pu16(at + 4)?));
+            return declaration_at(self.b, at)
+                .map(|found| found.body())
+                .ok_or_else(|| {
+                    if at + DECLARATION_HEAD > self.b.len() {
+                        Stop::End(at)
+                    } else {
+                        bad(format!("class declaration at +{at}"))
+                    }
+                });
         }
         Ok(self.tag_end(at))
+    }
+
+    pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
+        self.check_depth_stop()?;
+        let end = range.end;
+        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        self.ctx
+            .retain_bytes(u64_from_index(value.len()), label)
+            .map_err(stopped)?;
+        Ok(value)
     }
 
     /// The little-endian f64 at `at`.

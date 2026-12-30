@@ -331,7 +331,7 @@ fn a_finite_vertex_tolerance_transfers_in_millimetres() {
     let at = vertex + 19;
     assert_eq!(
         body[at..at + 8],
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+        cadmpeg_parasolid::records::fields::NULL_REAL_BYTES
     );
     body[at..at + 8].copy_from_slice(&0.0001_f64.to_be_bytes());
     let result = SldprtCodec

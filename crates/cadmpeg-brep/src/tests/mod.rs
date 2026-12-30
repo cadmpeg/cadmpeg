@@ -14,12 +14,14 @@ use cadmpeg_ir::SourceObjectAssociation;
 use super::geometry_records::{
     normalize_periodic_knots, normalize_periodic_surface, read_curve, read_curve2d, read_surface,
 };
-use super::record_source::{BinaryCursor, TextLexer};
-use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
+use super::record_source::{BinaryCursor, RecordSource, TextLexer};
+use super::topology_records::{
+    read_edge_representation, read_shape_use, read_tshape, RecordLayout, TableRows,
+};
 use super::{
-    parse_binary, parse_text, BinaryTopologyVersion, BrepLoss, TextCurve, TextCurve2d,
-    TextEdgeRepresentation, TextShapeKind, TextSurface, TextTShapeGeometry, TextTopologyVersion,
-    TransferProfile,
+    detect_binary_header, parse_binary, parse_text, periodic_knot_padding, BinaryTopologyVersion,
+    BrepLoss, TextCurve, TextCurve2d, TextEdgeRepresentation, TextOrientation, TextShapeKind,
+    TextSurface, TextTShapeGeometry, TextTopologyVersion, TransferProfile,
 };
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
@@ -1184,4 +1186,189 @@ fn text_surface_kind_300_is_not_implemented_like_kind_200() {
         matches!(res_300, Err(CodecError::NotImplemented(_))),
         "{res_300:?}"
     );
+}
+
+#[test]
+fn periodic_knot_padding_checks_multiplicity_and_endpoints() {
+    let knots = |values: &[f64]| {
+        values
+            .iter()
+            .map(|&v| FiniteReal::new(v).expect("finite knot"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        periodic_knot_padding(&knots(&[0.0, 1.0, 2.0]), 3).expect("valid periodic knots"),
+        3
+    );
+    assert_eq!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 2.0, 2.0]), 3).expect("valid periodic knots"),
+        2
+    );
+    assert!(matches!(
+        periodic_knot_padding(&[], 3),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 1.0]), 1),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[0.0, 0.0, 1.0, 2.0]), 3),
+        Err(CodecError::Malformed(_))
+    ));
+    assert!(matches!(
+        periodic_knot_padding(&knots(&[1.0, 1.0]), 3),
+        Err(CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn detect_binary_header_handles_trailing_and_boundary_edges() {
+    assert_eq!(detect_binary_header(b"\n\n"), None);
+    assert_eq!(detect_binary_header(b"  \r\n\t"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V4"), Some(4));
+    assert_eq!(
+        detect_binary_header(b"\n  Open CASCADE Topology V1 (comment)"),
+        Some(1)
+    );
+    assert_eq!(
+        detect_binary_header(b"Open CASCADE Topology V4\r\n"),
+        Some(4)
+    );
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V4X"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V0"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V5"), None);
+    assert_eq!(detect_binary_header(b"Open CASCADE Topology V/"), None);
+}
+
+#[test]
+fn read_shape_use_rejects_zero_and_out_of_range_offsets() {
+    struct StubSource {
+        oriented: Option<(TextOrientation, usize)>,
+        location: usize,
+    }
+
+    impl StubSource {
+        fn unexpected() -> CodecError {
+            CodecError::Malformed("unexpected stub call".into())
+        }
+    }
+
+    impl RecordSource for StubSource {
+        const FORM: &'static str = "stub";
+
+        fn elements(&mut self, _: &str, _: usize, _: usize) -> Result<usize, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn bounded(&self, _: &str, _: usize, _: usize) -> Result<(), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn real(&mut self, _: &str) -> Result<FiniteReal, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn flag(&mut self, _: &str) -> Result<bool, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn code(&mut self, _: &str) -> Result<u8, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn optional_index(&mut self, _: &str, _: usize) -> Result<usize, CodecError> {
+            Ok(self.location)
+        }
+        fn degree(&mut self, _: &str) -> Result<u32, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn location_power(&mut self) -> Result<i64, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn normal(&mut self, _: &str) -> Result<FiniteVector3, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn polygon_marker(&mut self) -> Result<(), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn continuity(&mut self) -> Result<String, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn seam_curve(&mut self, _: &str, _: usize) -> Result<(usize, String), CodecError> {
+            Err(Self::unexpected())
+        }
+        fn face_triangulation(&mut self) -> Result<bool, CodecError> {
+            Err(Self::unexpected())
+        }
+        fn shape_flags(&mut self) -> Result<[bool; 7], CodecError> {
+            Err(Self::unexpected())
+        }
+        fn oriented_shape(
+            &mut self,
+            _: usize,
+        ) -> Result<Option<(TextOrientation, usize)>, CodecError> {
+            Ok(self.oriented)
+        }
+    }
+
+    let max_rows = TableRows {
+        tshapes: usize::MAX,
+        ..TableRows::default()
+    };
+    let mut zero_offset = StubSource {
+        oriented: Some((TextOrientation::Forward, 0)),
+        location: 0,
+    };
+    assert!(matches!(
+        read_shape_use(&mut zero_offset, &max_rows),
+        Err(CodecError::Malformed(_))
+    ));
+
+    let mut max_first = StubSource {
+        oriented: Some((TextOrientation::Reversed, 1)),
+        location: 0,
+    };
+    assert_eq!(
+        read_shape_use(&mut max_first, &max_rows)
+            .expect("valid offset at usize::MAX")
+            .expect("present")
+            .shape,
+        usize::MAX
+    );
+
+    let small_rows = TableRows {
+        tshapes: 3,
+        ..TableRows::default()
+    };
+    let mut too_large = StubSource {
+        oriented: Some((TextOrientation::Forward, 4)),
+        location: 0,
+    };
+    assert!(matches!(
+        read_shape_use(&mut too_large, &small_rows),
+        Err(CodecError::Malformed(_))
+    ));
+
+    let mut first = StubSource {
+        oriented: Some((TextOrientation::Forward, 3)),
+        location: 0,
+    };
+    assert_eq!(
+        read_shape_use(&mut first, &small_rows)
+            .expect("valid first shape")
+            .expect("present")
+            .shape,
+        1
+    );
+
+    let mut end = StubSource {
+        oriented: None,
+        location: 0,
+    };
+    assert_eq!(read_shape_use(&mut end, &small_rows).expect("end"), None);
 }

@@ -12,8 +12,11 @@ use super::shared_frames::rigid_transform_at;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
+    EntitySelectionFrame,
 };
-use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+use crate::design::decode::operands::work_constructions::{
+    PATH_CURVE_IDENTITY_TYPE_GUID, TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+};
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -297,7 +300,7 @@ fn exact_rectangular_pattern_directions(
                 scope.record_index,
             ) {
                 directions.push(patterns::DesignRectangularPatternDirection {
-                    selection_identity: selection_identity(
+                    selection_entity: selection_entity(
                         bytes,
                         records,
                         stream_types,
@@ -311,25 +314,37 @@ fn exact_rectangular_pattern_directions(
     directions
 }
 
-fn selection_identity(
+fn selection_entity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
-) -> Option<Located<u64>> {
-    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1))
-        || stream_types.get(u64::from(record.checked_add(3)?))
-            != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
-    {
+) -> Option<patterns::DesignPatternAxisEntity> {
+    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1)) {
         return None;
     }
+    let names_curve = match stream_types.get(u64::from(record.checked_add(3)?))? {
+        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0) => false,
+        (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
+        _ => return None,
+    };
     let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
-    frame.secondary.is_none().then_some(Located {
-        value: frame.primary_identity,
-        offset: frame.primary_identity_offset,
-    })
+    (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
+}
+
+fn pattern_axis_entity(frame: &EntitySelectionFrame) -> patterns::DesignPatternAxisEntity {
+    patterns::DesignPatternAxisEntity {
+        identity: Located {
+            value: frame.primary_identity,
+            offset: frame.primary_identity_offset,
+        },
+        curve: frame.secondary.map(|secondary| secondary.identity),
+        curve_secondary: frame
+            .secondary
+            .and_then(|secondary| secondary.curve_identity),
+    }
 }
 
 fn exact_rectangular_pattern_direction(
@@ -571,7 +586,7 @@ fn exact_pattern_direction_frame(
         origin_offset: u64::try_from(start.checked_add(frame::ORIGIN)?).ok()?,
         displacement: finite_reals_at(bytes, start + frame::DISPLACEMENT)?,
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
-        selection_identity: None,
+        selection_entity: None,
     })
 }
 
@@ -1508,16 +1523,7 @@ fn exact_axis_entity(
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
         parse_compact_three_record_entity_selection_frame(bytes, record, at, class_tag)
     })?;
-    Some(patterns::DesignPatternAxisEntity {
-        identity: Located {
-            value: frame.primary_identity,
-            offset: frame.primary_identity_offset,
-        },
-        curve: frame.secondary.map(|secondary| secondary.identity),
-        curve_secondary: frame
-            .secondary
-            .and_then(|secondary| secondary.curve_identity),
-    })
+    Some(pattern_axis_entity(&frame))
 }
 
 struct CircularPatternAxisCandidate {

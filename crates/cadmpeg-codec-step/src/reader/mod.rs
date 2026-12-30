@@ -47,6 +47,7 @@ pub(crate) mod geometry;
 mod groups;
 mod header;
 mod index;
+mod locally_refined;
 mod management;
 mod measures;
 mod ownership;
@@ -62,7 +63,7 @@ pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
 mod user_attributes;
-mod validation;
+pub(crate) mod validation;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Packaging<'a> {
@@ -378,268 +379,273 @@ fn decode_exchange_mode(
             header_spans.push(record.offset..record.end);
         }
     }
-    let (derived_csg, faces_by_source, length_unit_record) = if exchange.is_draft()
-        && uses_draft_attribute_layout(exchange)
-    {
-        (Vec::new(), BTreeMap::new(), None)
-    } else {
-        let withheld = match composites::find(exchange, session.ctx)? {
-            Some(composites) => {
-                session.body.losses.push(composites.loss);
-                composites.withheld
-            }
-            None => BTreeSet::new(),
-        };
-        let withheld_records = exchange.withhold(&withheld, session.ctx)?;
-        session.charge_pending_ir_entities("step_geometry_decode")?;
-        let (mut geometry, carrier_index) =
-            geometry::decode(exchange, &mut session.ir, session.ctx)?;
-        let mut unit_contradictions = plant_dimensions::check(exchange, session.ctx)?;
-        geometry.losses.append(&mut unit_contradictions);
-        session.charge_pending_ir_entities("step_carrier_index")?;
-        session.charge_pending_ir_entities("step_topology_decode")?;
+    let (derived_csg, faces_by_source, length_unit_record, mut locally_refined_records) =
+        if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
+            (Vec::new(), BTreeMap::new(), None, Vec::new())
+        } else {
+            let withheld = match composites::find(exchange, session.ctx)? {
+                Some(composites) => {
+                    session.body.losses.push(composites.loss);
+                    composites.withheld
+                }
+                None => BTreeSet::new(),
+            };
+            let withheld_records = exchange.withhold(&withheld, session.ctx)?;
+            session.charge_pending_ir_entities("step_geometry_decode")?;
+            let (mut geometry, carrier_index) =
+                geometry::decode(exchange, &mut session.ir, session.ctx)?;
+            let mut unit_contradictions = plant_dimensions::check(exchange, session.ctx)?;
+            geometry.losses.append(&mut unit_contradictions);
+            session.charge_pending_ir_entities("step_carrier_index")?;
+            session.charge_pending_ir_entities("step_topology_decode")?;
 
-        let mut topology =
-            topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
-        geometry::infer_edge_parameter_ranges(&mut session.ir, session.ctx, &mut geometry.losses)?;
-        topology::outer_bounds::settle(
-            exchange,
-            &topology.value,
-            &mut session.ir,
-            &mut topology.losses,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_torus_sheet_selection")?;
-        torus_sheet::select_spindle_sheets(&mut session.ir, session.ctx, &mut geometry.losses)?;
-        let owned_carriers = geometry::topology_owned_carriers(&session.ir, &carrier_index);
-        session.charge_pending_ir_entities("step_topology_association")?;
-        geometry::associate_topology_carriers(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &owned_carriers,
-        );
-        session.charge_pending_ir_entities("step_replica_association")?;
-        geometry::associate_replica_bases(exchange, &mut session.ir, &carrier_index);
-        session.charge_pending_ir_entities("step_pcurve_association")?;
-        geometry::associate_pcurve_supports(exchange, &mut session.ir, &carrier_index);
-        session.charge_pending_ir_entities("step_geometric_set_association")?;
-        geometry::associate_free_geometric_set_members(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &owned_carriers,
-            &mut geometry.losses,
-        );
-        session.charge_pending_ir_entities("step_representation_association")?;
-        geometry::associate_free_representation_members(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &owned_carriers,
-            &mut geometry.losses,
-        );
-        session.charge_pending_ir_entities("step_presentation_carrier_association")?;
-        geometry::associate_free_presentation_carriers(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &owned_carriers,
-            &mut geometry.losses,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_surface_curve_association")?;
-        geometry::associate_surface_curve_supports(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &owned_carriers,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_source_ownership")?;
-        ownership::mark_supports(exchange, &mut session.ir, session.ctx)?;
-        session.charge_pending_ir_entities("step_csg_decode")?;
-        let mut csg = csg::decode(
-            exchange,
-            &geometry.value,
-            &mut topology.value,
-            &mut session.ir,
-            session.ctx,
-        )?;
-        topology::tolerances::carry_context_uncertainties(
-            exchange,
-            &mut session.ir,
-            &geometry.value.uncertainties,
-            &topology.value,
-            &mut geometry.losses,
-        );
-        session.charge_pending_ir_entities("step_product_decode")?;
-        let mut product = product::decode(
-            exchange,
-            &geometry.value,
-            &topology.value,
-            &mut session.ir,
-            session.ctx,
-            &mut session.admitted_ir_entities,
-            product::MAX_OCCURRENCES,
-        )?;
-        session.charge_pending_ir_entities("step_csg_design")?;
-        let mut design_losses = csg::attach_design(
-            &csg.value,
-            exchange,
-            &product.value.product_definition_ids_by_shape,
-            &mut session.ir,
-        );
-        csg.losses.append(&mut design_losses);
-        session.charge_pending_ir_entities("step_tessellation_decode")?;
-        let mut tessellation = tessellation::decode(
-            exchange,
-            &geometry.value,
-            &topology.value,
-            &product.value.product_definition_ids_by_shape,
-            &mut session.ir,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_pmi_decode")?;
-        let mut aspects = pmi::Aspects::new(exchange, &topology.value, &session.ir, session.ctx)?;
-        let mut pmi = pmi::decode(
-            exchange,
-            &geometry.value,
-            &product.value.product_definition_ids_by_shape,
-            &product.value.prototypes_by_definition,
-            &mut aspects,
-            &mut session.ir,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_presentation_decode")?;
-        let mut presentation = presentation::decode(
-            exchange,
-            &topology.value,
-            &pmi.value.folded,
-            &mut session.ir,
-            &product.value.product_definition_ids_by_source,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts =
-            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
-        let mut validation = validation::decode(
-            validation::ValidationSources {
-                input,
-                exchange,
-                geometry: &geometry.value,
-                topology: &topology.value,
-                definitions_by_shape: &product.value.product_definition_ids_by_shape,
-            },
-            &mut aspects,
-            &mut session.ir,
-            session.ctx,
-            &counts.claims,
-        )?;
-        validation.claims.append(counts.claims);
-        validation.losses.append(&mut counts.losses);
-        let mut user_attributes = user_attributes::decode(
-            exchange,
-            &product.value,
-            &mut aspects,
-            &mut session.ir,
-            session.ctx,
-        )?;
-        session.charge_pending_ir_entities("step_management_decode")?;
-        let management = management::decode(
-            exchange,
-            &product.value,
-            &withheld,
-            &mut session.ir,
-            session.ctx,
-            &mut session.admitted_ir_entities,
-        )?;
-        session.charge_pending_ir_entities("step_dependency_decode")?;
-        let mut dependencies = dependencies::decode(
-            exchange,
-            &product.value,
-            &mut session.ir,
-            session.ctx,
-            &mut session.admitted_ir_entities,
-        )?;
-        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
-            session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
-                cadmpeg_core::decode::DecodeDepth::Design,
-                true,
-            );
-        }
-
-        session.absorb(&mut dependencies);
-        session.absorb(&mut presentation);
-        session.absorb(&mut product);
-        session.absorb(&mut tessellation);
-        session.absorb(&mut topology);
-        session.absorb(&mut csg);
-        session.absorb(&mut geometry);
-        session.absorb(&mut pmi);
-        session.absorb(&mut validation);
-        session.absorb(&mut user_attributes);
-        session.typed_records.append(management);
-
-        session.charge_pending_ir_entities("step_drawing_decode")?;
-        let mut drawing = drawing::decode(
-            exchange,
-            &geometry.value,
-            &product.value.product_definition_ids_by_shape,
-            &drawing::Items {
-                annotations: &pmi.value.flat_items(),
-                folded: &pmi.value.folded,
-                bodies: &topology.value.body_by_root,
-            },
-            &mut session.ir,
-            session.ctx,
-        )?;
-        session.absorb(&mut drawing);
-        for id in &drawing.value.released {
-            session.typed_records.remove(*id);
-        }
-        pmi::settle_strokes(&drawing.value.strokes, &mut session.ir);
-        let mut post_decode_losses = Vec::new();
-        pmi::place_on_drawings(
-            exchange,
-            &drawing.value.corners,
-            &pmi.value.flat,
-            &mut session.ir,
-            &mut post_decode_losses,
-        );
-        session.charge_pending_ir_entities("step_carrier_retention")?;
-        retain_unowned_carriers(
-            exchange,
-            &mut session.ir,
-            &carrier_index,
-            &mut session.typed_records,
-            &mut post_decode_losses,
-            session.ctx,
-        )?;
-
-        session.body.losses.append(&mut post_decode_losses);
-
-        session.charge_pending_ir_entities("step_opaque_record_retention")?;
-        let recovered_boundary_roles = session
-            .body
-            .losses
-            .iter()
-            .any(|loss| loss.code == StepLossCode::FaceMultipleOuterBounds.kind());
-        if recovered_boundary_roles {
-            topology::retain_noncanonical_face_sources(
+            let mut topology =
+                topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
+            geometry::infer_edge_parameter_ranges(
+                &mut session.ir,
+                session.ctx,
+                &mut geometry.losses,
+            )?;
+            topology::outer_bounds::settle(
                 exchange,
                 &topology.value,
-                &mut session.typed_records,
+                &mut session.ir,
+                &mut topology.losses,
                 session.ctx,
             )?;
-        }
-        exchange.restore(withheld_records, session.ctx)?;
-        (
-            csg.value.derived,
-            topology.value.faces_by_source,
-            Some(geometry.value.length_unit_record),
-        )
-    };
+            session.charge_pending_ir_entities("step_torus_sheet_selection")?;
+            torus_sheet::select_spindle_sheets(&mut session.ir, session.ctx, &mut geometry.losses)?;
+            let owned_carriers = geometry::topology_owned_carriers(&session.ir, &carrier_index);
+            session.charge_pending_ir_entities("step_topology_association")?;
+            geometry::associate_topology_carriers(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &owned_carriers,
+            );
+            session.charge_pending_ir_entities("step_replica_association")?;
+            geometry::associate_replica_bases(exchange, &mut session.ir, &carrier_index);
+            session.charge_pending_ir_entities("step_pcurve_association")?;
+            geometry::associate_pcurve_supports(exchange, &mut session.ir, &carrier_index);
+            session.charge_pending_ir_entities("step_geometric_set_association")?;
+            geometry::associate_free_geometric_set_members(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &owned_carriers,
+                &mut geometry.losses,
+            );
+            session.charge_pending_ir_entities("step_representation_association")?;
+            geometry::associate_free_representation_members(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &owned_carriers,
+                &mut geometry.losses,
+            );
+            session.charge_pending_ir_entities("step_presentation_carrier_association")?;
+            geometry::associate_free_presentation_carriers(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &owned_carriers,
+                &mut geometry.losses,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_surface_curve_association")?;
+            geometry::associate_surface_curve_supports(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &owned_carriers,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_source_ownership")?;
+            ownership::mark_supports(exchange, &mut session.ir, session.ctx)?;
+            session.charge_pending_ir_entities("step_csg_decode")?;
+            let mut csg = csg::decode(
+                exchange,
+                &geometry.value,
+                &mut topology.value,
+                &mut session.ir,
+                session.ctx,
+            )?;
+            topology::tolerances::carry_context_uncertainties(
+                exchange,
+                &mut session.ir,
+                &geometry.value.uncertainties,
+                &topology.value,
+                &mut geometry.losses,
+            );
+            session.charge_pending_ir_entities("step_product_decode")?;
+            let mut product = product::decode(
+                exchange,
+                &geometry.value,
+                &topology.value,
+                &mut session.ir,
+                session.ctx,
+                &mut session.admitted_ir_entities,
+                product::MAX_OCCURRENCES,
+            )?;
+            session.charge_pending_ir_entities("step_csg_design")?;
+            let mut design_losses = csg::attach_design(
+                &csg.value,
+                exchange,
+                &product.value.product_definition_ids_by_shape,
+                &mut session.ir,
+            );
+            csg.losses.append(&mut design_losses);
+            session.charge_pending_ir_entities("step_tessellation_decode")?;
+            let mut tessellation = tessellation::decode(
+                exchange,
+                &geometry.value,
+                &topology.value,
+                &product.value.product_definition_ids_by_shape,
+                &mut session.ir,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_pmi_decode")?;
+            let mut aspects =
+                pmi::Aspects::new(exchange, &topology.value, &session.ir, session.ctx)?;
+            let mut pmi = pmi::decode(
+                exchange,
+                &geometry.value,
+                &product.value.product_definition_ids_by_shape,
+                &product.value.prototypes_by_definition,
+                &mut aspects,
+                &mut session.ir,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_presentation_decode")?;
+            let mut presentation = presentation::decode(
+                exchange,
+                &topology.value,
+                &pmi.value.folded,
+                &mut session.ir,
+                &product.value.product_definition_ids_by_source,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_validation_decode")?;
+            let mut counts =
+                pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
+            let mut validation = validation::decode(
+                validation::ValidationSources {
+                    input,
+                    exchange,
+                    geometry: &geometry.value,
+                    topology: &topology.value,
+                    definitions_by_shape: &product.value.product_definition_ids_by_shape,
+                },
+                &mut aspects,
+                &mut session.ir,
+                session.ctx,
+                &counts.claims,
+            )?;
+            validation.claims.append(counts.claims);
+            validation.losses.append(&mut counts.losses);
+            let mut user_attributes = user_attributes::decode(
+                exchange,
+                &product.value,
+                &mut aspects,
+                &mut session.ir,
+                session.ctx,
+            )?;
+            session.charge_pending_ir_entities("step_management_decode")?;
+            let management = management::decode(
+                exchange,
+                &product.value,
+                &withheld,
+                &mut session.ir,
+                session.ctx,
+                &mut session.admitted_ir_entities,
+            )?;
+            session.charge_pending_ir_entities("step_dependency_decode")?;
+            let mut dependencies = dependencies::decode(
+                exchange,
+                &product.value,
+                &mut session.ir,
+                session.ctx,
+                &mut session.admitted_ir_entities,
+            )?;
+            if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
+                session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                );
+            }
+
+            session.absorb(&mut dependencies);
+            session.absorb(&mut presentation);
+            session.absorb(&mut product);
+            session.absorb(&mut tessellation);
+            session.absorb(&mut topology);
+            session.absorb(&mut csg);
+            session.absorb(&mut geometry);
+            session.absorb(&mut pmi);
+            session.absorb(&mut validation);
+            session.absorb(&mut user_attributes);
+            session.typed_records.append(management);
+
+            session.charge_pending_ir_entities("step_drawing_decode")?;
+            let mut drawing = drawing::decode(
+                exchange,
+                &geometry.value,
+                &product.value.product_definition_ids_by_shape,
+                &drawing::Items {
+                    annotations: &pmi.value.flat_items(),
+                    folded: &pmi.value.folded,
+                    bodies: &topology.value.body_by_root,
+                },
+                &mut session.ir,
+                session.ctx,
+            )?;
+            session.absorb(&mut drawing);
+            for id in &drawing.value.released {
+                session.typed_records.remove(*id);
+            }
+            pmi::settle_strokes(&drawing.value.strokes, &mut session.ir);
+            let mut post_decode_losses = Vec::new();
+            pmi::place_on_drawings(
+                exchange,
+                &drawing.value.corners,
+                &pmi.value.flat,
+                &mut session.ir,
+                &mut post_decode_losses,
+            );
+            session.charge_pending_ir_entities("step_carrier_retention")?;
+            retain_unowned_carriers(
+                exchange,
+                &mut session.ir,
+                &carrier_index,
+                &mut session.typed_records,
+                &mut post_decode_losses,
+                session.ctx,
+            )?;
+
+            session.body.losses.append(&mut post_decode_losses);
+
+            session.charge_pending_ir_entities("step_opaque_record_retention")?;
+            let recovered_boundary_roles = session
+                .body
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::FaceMultipleOuterBounds.kind());
+            if recovered_boundary_roles {
+                topology::retain_noncanonical_face_sources(
+                    exchange,
+                    &topology.value,
+                    &mut session.typed_records,
+                    session.ctx,
+                )?;
+            }
+            exchange.restore(withheld_records, session.ctx)?;
+            (
+                csg.value.derived,
+                topology.value.faces_by_source,
+                Some(geometry.value.length_unit_record),
+                geometry.value.locally_refined,
+            )
+        };
     if matches!(mode, DecodeMode::Decode(_)) {
         let metadata_offsets = diagnostics
             .iter()
@@ -840,6 +846,15 @@ fn decode_exchange_mode(
                     std::slice::from_ref(length_unit_record),
                 )?;
             }
+        }
+        if !locally_refined_records.is_empty() {
+            locally_refined::attach_associations(&mut locally_refined_records, &session.ir);
+            locally_refined::store_native(
+                &mut session.ir,
+                token,
+                &locally_refined_records,
+                session.ctx,
+            )?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
@@ -1850,6 +1865,44 @@ fn decode_text(
     }
 }
 
+fn decode_metadata_text(
+    exchange: &Exchange,
+    value: &Value,
+    losses: &mut Vec<LossNote>,
+    record_id: u64,
+    field: &str,
+) -> Option<String> {
+    decode_text(
+        exchange,
+        value,
+        losses,
+        record_id,
+        field,
+        StepLossCode::MetadataStringInvalid,
+    )
+}
+
+fn item_name_value<'a>(record: &'a RawRecord, extra_types: &[&str]) -> Option<&'a Value> {
+    if record.partials.len() == 1 {
+        return record.parameter(0);
+    }
+    std::iter::once("REPRESENTATION_ITEM")
+        .chain(extra_types.iter().copied())
+        .find_map(|name| record.partial(name)?.parameters.first())
+}
+
+fn decode_metadata_name(
+    exchange: &Exchange,
+    record: &RawRecord,
+    id: u64,
+    extra_types: &[&str],
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let value = item_name_value(record, extra_types)?;
+    decode_metadata_text(exchange, value, losses, id, field).filter(|name| !name.is_empty())
+}
+
 fn string_text(
     exchange: &Exchange,
     value: &Value,
@@ -1871,6 +1924,8 @@ trait RecordExt {
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
     fn partial(&self, name: &str) -> Option<&PartialRecord>;
+    fn any_partial(&self, matches: impl FnMut(&str) -> bool) -> bool;
+    fn has_any_partial(&self, names: &[&str]) -> bool;
 }
 
 impl RecordExt for RawRecord {
@@ -1885,6 +1940,12 @@ impl RecordExt for RawRecord {
     }
     fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
+    }
+    fn any_partial(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.partials.iter().any(|partial| matches(&partial.name))
+    }
+    fn has_any_partial(&self, names: &[&str]) -> bool {
+        self.any_partial(|name| names.contains(&name))
     }
 }
 
@@ -1987,14 +2048,11 @@ fn inherited_attribute<'a, T>(
         .find_map(read)
 }
 
-fn listed_pcurves<'a>(
-    record: &'a RawRecord,
-    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
-) -> impl Iterator<Item = u64> + 'a {
+fn listed_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     let value = if record.partials.len() == 1 {
         record.parameter(2)
     } else {
-        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(|partial| partial.parameters.get(1))
     };
     value
         .and_then(ValueExt::list)

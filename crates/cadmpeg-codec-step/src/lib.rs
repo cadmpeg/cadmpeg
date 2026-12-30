@@ -27,6 +27,7 @@ mod encodings;
 mod export;
 mod geometry;
 mod ids;
+mod locally_refined;
 mod loss;
 mod lost;
 mod native;

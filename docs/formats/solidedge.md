@@ -506,9 +506,10 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
 `ReferencePlaneObject` keeps its name.
 `Pattern Profile Object`, `JDim Object`, `Hole Data Holder`,
-`TopologyProxyObject` and `Construction object` use `CLSID_JPatternProfile`,
-`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
-`CLSID_JMConstruction` layouts under
+`TopologyProxyObject`, `Construction object` and
+`linear key-point extent Object` use `CLSID_JPatternProfile`,
+`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy`,
+`CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
@@ -1588,7 +1589,8 @@ feature unresolved with `feature.extent-unread`. An end face keeps a native
 pick with the proxy identifier and the surface of its first geometry record.
 When that record does not state a surface, or the proxy holds several records,
 the feature charges `feature.selection-unread`. An end body keeps a native pick
-with its body identifier and resolves to the stored body with that identifier.
+with its body identifier. The pick refers to the state that enters the feature.
+The file does not store that state, so the pick does not state a resolved body.
 The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
@@ -3017,6 +3019,8 @@ grammar:
 - Form 1 stores the entries at offset 20. An entry is a `u32` byte count, the
   name in that number of bytes with its terminal zero byte, then the
   identifier. A count of `0` states no name.
+- Form 2 is an empty list. It stores no occurrence count: the bytes at offset
+  16 are not part of the list.
 
 The decoder reads another form as form 3 and charges
 `assembly.collection-form-assumed`. A count byte with bit `0x1` or `0x2` set
@@ -3046,11 +3050,15 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 | 197 | three `f64`: the translation `t`, in metres |
 | 221 | `f64` `1` |
 
+Two earlier tails hold the same fields. The middle tail starts at offset 109.
+Its site identifier, rotation, translation, and unit value are at offsets
+109, 121, 193, and 217.
 The earlier tail starts at offset 101. Its site identifier, rotation,
 translation, and unit value are at offsets 101, 113, 185, and 209.
 The state word stays at offset 16. Read the tail at offset 113 first.
-If its identifier does not name a site-class object, read the earlier tail.
-Accept the earlier tail only if its identifier names a site-class object,
+If its identifier does not name a site-class object, read the middle tail and
+then the earlier tail.
+Accept one of these two tails only if its identifier names a site-class object,
 its values are finite, its rotation is orthonormal with determinant +1,
 and its unit value is 1. This selection charges
 `assembly.reference-tail-shifted`.
@@ -3147,45 +3155,53 @@ the definition has no path and states `unstated: members`.
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
 the assembly. A 20-byte header holds a `u32` item count `n` at offset 16. `n`
 items follow and end at the stream end. An item is an entry or a node. An
-entry is 20 bytes:
+occurrence of a subassembly is a node. An item starts with a 12-byte head:
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |
-| 4 | `u32` detail; bit `0x10000` is set where a property list follows the entry |
+| 0 | `u32` flags |
+| 4 | `u32` detail |
 | 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
-| 12 | `u32` `0x80000027` or `0x8000007E` |
-| 16 | `u32` |
+
+These flags are settled:
+
+| Flag | Meaning |
+| ---: | --- |
+| `0x80000000` | the item is a node; clear for an entry |
+| `0x00000002` | the occurrence is hidden |
+| `0x00008000` | on an entry, a placement block is present |
+| `0x00080000` | on an entry, one more `u32` is present |
+
+The other flags do not change the length of an item. After the head, an entry
+stores these fields in this order, each only on its condition:
+
+1. two `u32` where detail bit `0x400000` is set;
+2. one `u32` where flag `0x00080000` is set;
+3. a placement block where flag `0x00008000` is set;
+4. a property list where detail bit `0x10000` is set.
+
+A structure placement block has 160 bytes: two `u32` of value `1`, five `u32`,
+sixteen `f64` and one `u32`. It states no visibility. A block with other first
+words does not read.
 
 A property list is a `u32` count `p` and `p` pairs of two `u32`.
-The second value of a pair is `0`. A leaf entry stores the two words at offsets
-12 and 16 where bit `0x400000` of its detail word is set. When bit `0x400000`
-is clear, the leaf entry ends after its 12-byte head and its optional property
-list follows directly.
+The second value of a pair is `0`.
 
-An occurrence of a subassembly is a node. A node has a 12-byte head:
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u32` `0x80000000` |
-| 4 | `u32` detail; bit `0x10000` is set where a property list follows the head |
-| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
-
-The property list, where present, and a `u32` member count `m` follow the
-head. `m` items follow, each an entry or a node. The members state objects of
-the referenced document. A node states no flags. A stream with only entries
-that have no property list is 20 + 20·`n` bytes long.
+After the head, a node stores the property list on the same condition and a
+`u32` member count `m`. `m` items follow, each an entry or a node. The members
+state objects of the referenced document.
 
 An occurrence that the references collection (§9.1) lists and the stream
 does not list among its `n` items is suppressed. Its `CLSID_JAsmReference`
 object and the references collection are the same as for an active
-occurrence. A hidden occurrence keeps its entry.
+occurrence. A hidden occurrence keeps its item.
 
 ### 9.5 Relation list
 
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
 relation count `n`. The collection form byte selects the entry grammar.
+Form 2 is an empty list without a relation count, as in §9.1.
 Form 3 has the entries of form 3 of the occurrence list (§9.1), with a relation
 identifier in the place of the occurrence identifier. An entry that states no
 name is five bytes long: the identifier and a zero count byte. The decoder
@@ -3199,7 +3215,8 @@ a tag, a type word, and the form byte. See the old collection layout table.
 A `JAsmRefPlane` pick identifies an assembly reference plane. In a planar,
 axial, tangent or gear relation, a zero occurrence reference with this pick
 selects the assembly frame. The decoder retains the
-pick identifier and charges `assembly.ref-plane-pick-assumed`.
+pick identifier. An unreadable plane frame charges
+`assembly.ref-plane-pick-assumed`.
 
 Every relation object of the document has an entry. The class of a relation
 object selects its layout:
@@ -3285,17 +3302,58 @@ and direction use the local coordinates of the referenced document. The sign
 of the stored direction does not state whether the two placed axes of a
 relation are aligned or opposed.
 
-A `JAsmRefPlane` pick object stores `u32` `0x4101` at offset 8, a `u32`
-UTF-16LE code-unit count `n` at offset 12, and `n` UTF-16LE code units of the
-plane name without a NUL terminator. Immediately after the name follow the
-8-byte header `01 19 00 07 00 00 00 0E` (surface tag `14`), three `f64`
-coordinates of a point on the plane in metres, three `f64` components of the
-unit normal, and three `f64` components of an orthogonal unit local X-axis.
-When the occurrence reference is zero, the plane lies in the assembly frame;
-principal planes resolve to `PickTarget::Principal` (with `PostStep::Flip`
-when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
-whose plane geometry does not match this layout charges
-`assembly.ref-plane-pick-assumed`.
+A `JAsmRefPlane` pick starts with this prefix:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | Reference-plane control word. |
+| 12 | UTF-16LE code-unit count of the plane name. |
+
+Both fields are `u32`. The name follows at offset 16 and has no NUL
+terminator. Its count must be at most 256 code units and fit within the
+object. The frame starts immediately after the counted name:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | Plane geometry header. |
+| 8 | Point on the plane, in metres. |
+| 32 | Unit plane normal. |
+| 56 | Orthogonal unit local X-axis. |
+
+These offsets are relative to the frame. The header is the eight bytes
+`01 19 00 07 00 00 00 0E`. Each vector has three `f64` components. Both axes
+must be unit vectors and perpendicular within `1e-4`. The control words
+`0x4101`, `0x4001` and `0x4000` use this structure and add no loss. The meaning
+of their differing bits is not settled. The decoder selects the structure by
+the count, header and axes. Assumption: another control word with the complete
+structure uses the same plane fields. This reading charges
+`assembly.ref-plane-word-assumed`. A pick whose plane structure does not read
+charges `assembly.ref-plane-pick-assumed`.
+
+When the occurrence reference is zero, the plane lies in the assembly frame.
+Principal planes resolve to `PickTarget::Principal`, with `PostStep::Flip`
+when the stored normal opposes the neutral principal normal.
+
+A 52-byte planar relation can select an assembly line on either operand.
+That operand has occurrence reference `0` and a `CLSID_JMTopologyProxy` pick.
+The proxy stores the straight edge geometry of §7.6: kind byte `3`, a start
+point, a unit direction, zero and a length, in metres. The geometry class
+identifier locates the record. The coordinates use the assembly frame. The
+native operand retains its reference, pick identifier and readable line start,
+direction and length; native lengths are in millimetres. An unreadable line
+keeps the operand reference and pick identifier.
+
+For this plane-on-line form, an active relation with fixed zero offset emits
+a `Coincident` joint when the placed plane normal is perpendicular to the line
+direction and the signed distance from the line start to the placed plane
+equals the stored offset. The absolute normal-direction dot product must be
+at most `1.414178206592083e-2`. The distance tolerance is `1e-3` mm and the
+zero-offset tolerance is `1e-6` mm. The connectors are a plane in its occurrence
+context and an axis in the assembly frame with a native pick. Connector order
+is operand order. The joint has no alignment sense. A nonzero offset, free
+offset, suppressed relation, unreadable pick, other geometry kind or failed
+proof keeps the native relation and charges `assembly.relation-not-typed`.
+The sign of a nonzero offset in this form is not settled.
 
 For an active planar relation where at least one operand is a placed
 occurrence and any zero-reference operand carries a readable `JAsmRefPlane`,
@@ -3369,7 +3427,9 @@ The bytes of these objects that no table states are zero.
 
 ### 9.8 Angular relation
 
-An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long. It starts with two
+An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint`
+stores an angular relation. The repeated-reference form is 54 bytes long.
+It starts with two
 operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
 identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
 its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
@@ -3383,6 +3443,45 @@ the reversed direction. The groups are followed by:
 | 46 | `u32` flags |
 | 50 | `u32` identifier of the `CLSID_JDim` object of the angle |
 
+The three-pick form is 50 or 54 bytes long. It stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first operand `CLSID_JAsmReference` object |
+| 12 | `u32` identifier of the first operand pick |
+| 16 | `u8` first control byte; value `2`, meaning unsettled |
+| 17 | `u32` word with value `0` |
+| 21 | `u32` identifier of the second operand `CLSID_JAsmReference` object |
+| 25 | `u32` identifier of the second operand pick |
+| 29 | `u8` second control byte; value `0x12`, meaning unsettled |
+| 30 | `u32` third pick identifier; role unsettled |
+| 34 | `f64` angle between the two picked entities, in radians |
+| 42 | `u32` relation state |
+| 46 | `u32` flags |
+| 50 | `u32` identifier of the `CLSID_JDim` object of the angle; 54-byte form only |
+
+Select the repeated-reference form when both operand groups repeat their
+occurrence identifiers and each direction byte is `2` or `3`. This reading
+has priority when both forms fit. Otherwise, read the three-pick form.
+Each form must have one of its stated lengths.
+
+Assumption: the third pick supplies the reference about or against which
+the angle is measured. Its exact role and the meanings of the two control
+bytes are unsettled. The native `assembly_relations` record keeps bytes
+16 through 33 in `unread_controls`, including the third pick and both
+control bytes. It keeps each operand reference and pick identifier, the
+angle, the state, the flags and the dimension identifier where stored.
+It leaves operand direction unstated in this form and adds
+`assembly.angular-third-pick-assumed`. See DR-5861 in the open items.
+
+An operand pick that does not read adds `assembly.relation-unread` and
+keeps the relation and the pick identifier in either form. An unknown
+state value also adds `assembly.relation-unread` and leaves suppression
+unstated. In the three-pick form, a nonzero word at offset 17 or a control
+byte with another value adds `assembly.relation-unread` and keeps the
+relation. Angular relations stay native and add the aggregate note
+`assembly.relation-not-typed`; their constraints have no typed projection.
+
 The relation state has the same values as in §9.7. Angular flag bits
 `0x100` and `0x200` select the positive measure-to and measure-from sides,
 respectively, when set. Each bit selects the negative side when clear.
@@ -3395,7 +3494,11 @@ An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 by
 start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
 a `u32` pick identifier and one key-point selector byte. The selector belongs
 to the operand; a change of target geometry can retain its value. Point,
-plane and axis targets use this class. The `u32` at offset 30 holds flags.
+plane and axis targets use this class. The `u32` at offset 26 holds the
+relation state of §9.7. The `u32` at offset 30 holds flags.
+A shorter form is 34 bytes long. It holds the same fields at the same offsets
+and ends after the flags. Its state word can also hold `0x80000002`. The
+meaning of this value is not stated.
 A change of only the key point of the first operand, from the start point
 to the end point of an edge, changes only the selector byte at offset 16.
 

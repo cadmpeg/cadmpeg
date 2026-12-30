@@ -3,7 +3,6 @@
 
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
-use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;
@@ -87,66 +86,74 @@ pub(crate) fn decode_construction_operand_groups(
     let mut split_metadata = HashMap::new();
     let mut stream_types = HashMap::new();
     for scope in scopes.iter_mut().filter(|scope| {
-        design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Coil)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Loft)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sweep)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Pipe)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::OffsetFaces)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Revolve)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Thicken)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move)
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Align
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfacePatch)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceRuled)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::BoundaryFill)
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
+        let kind = scope.kind();
+        let family = design_feature_family(&kind);
+        matches!(
+            family,
+            Some(
+                DesignFeatureFamily::Extrude
+                    | DesignFeatureFamily::Coil
+                    | DesignFeatureFamily::Loft
+                    | DesignFeatureFamily::Sweep
+                    | DesignFeatureFamily::Pipe
+                    | DesignFeatureFamily::OffsetFaces
+                    | DesignFeatureFamily::Revolve
+                    | DesignFeatureFamily::Shell
+                    | DesignFeatureFamily::Thicken
+                    | DesignFeatureFamily::Move
+                    | DesignFeatureFamily::SurfacePatch
+                    | DesignFeatureFamily::SurfaceRuled
+                    | DesignFeatureFamily::BoundaryFill
+                    | DesignFeatureFamily::Split
+                    | DesignFeatureFamily::Draft
+                    | DesignFeatureFamily::ReplaceFace
+                    | DesignFeatureFamily::SurfaceOffset
+                    | DesignFeatureFamily::SurfaceTrim
+                    | DesignFeatureFamily::Scale
+                    | DesignFeatureFamily::CircularPattern
+                    | DesignFeatureFamily::RectangularPattern
+                    | DesignFeatureFamily::Mirror
+                    | DesignFeatureFamily::Fillet
+                    | DesignFeatureFamily::Chamfer
+            )
+        ) || matches!(
+            kind,
+            Kind::Align
+                | Kind::SplitFace
+                | Kind::PathPattern
+                | Kind::RemoveBody
+                | Kind::ReverseNormal
+                | Kind::SurfaceStitch
+                | Kind::MoveFace
+                | Kind::Modify
+                | Kind::DeleteFace
+                | Kind::SurfaceDeleteFace
+                | Kind::SurfaceUntrim
+                | Kind::UnStitch
+                | Kind::Decal
+                | Kind::Thread
+                | Kind::Hole
+                | Kind::BaseFlange
+                | Kind::ContourFlange
+                | Kind::Bend
+                | Kind::ConvertToSheetMetal
+                | Kind::Rip
+                | Kind::CornerClosure
+                | Kind::Unfold
+                | Kind::EdgeFlange
+                | Kind::Hem
+        ) || (kind == Kind::Emboss && scope.emboss_operand_construction().is_some())
+            || is_solid_primitive(&kind)
             || matches!(
                 scope.payload(),
-                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::SilhouetteSplit(Some(_))
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::SilhouetteSplit(
+                    Some(_)
+                )
             )
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Split)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Draft)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::ReplaceFace)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceOffset)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::SurfaceTrim)
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
             || scope.mesh_face_groups().is_some()
             || scope.kind_name() == PLANE_CUT_KIND
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Scale)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
-            || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Mirror)
-            || is_solid_primitive(&scope.kind())
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RemoveBody
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReverseNormal
             || scope.rib_operation().is_some()
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceStitch
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Modify
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
-            || (scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
-                && scope.emboss_operand_construction().is_some())
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
-            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
-            || matches!(
-                scope.kind(),
-                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFlange
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ContourFlange
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Bend
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Rip
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::CornerClosure
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Unfold
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::EdgeFlange
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hem
-            )
-            || has_typed_edge_treatment_group(&scope.kind())
     }) {
         let scope_group_start = out.len();
         let Some(stream) = native_stream(&scope.id) else {
@@ -175,7 +182,8 @@ pub(crate) fn decode_construction_operand_groups(
         });
         let mut unclosed = Vec::new();
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SilhouetteSplit
+            if scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SilhouetteSplit
                 && ordinal != 2
             {
                 continue;

@@ -18,8 +18,9 @@ fn body_selector_rejects_wrong_marker_and_unbounded_count() {
         parse(&bytes, |ctx, view| {
             let error =
                 super::super::feature_property_parser(super::super::motion::BODY_SELECTION_TYPE)
-                    .expect("body selector parser")(ctx, view, 16)
-                .expect_err("invalid body selector");
+                    .expect("body selector parser")
+                    .parse(ctx, view, 16)
+                    .expect_err("invalid body selector");
             assert!(error.to_string().contains(reason));
         });
     }

@@ -3,10 +3,11 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use crate::test_support::archive_session::deflated_archive;
-use crate::test_support::{lp_ascii, streams_fixture::design_metastream_with_records};
+use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::F3dCodec;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::scan::{DesignScan, ManualClock, ScanClock, ScanLimits, StopReason};
+use cadmpeg_test_support::bytes::push_lp;
 
 const FIRST: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const SECOND: &str = "D1728651-3640-4CCF-8083-AF7703013978";
@@ -21,9 +22,9 @@ fn fixture(items: &[u64]) -> Vec<u8> {
 
 fn fixture_with(items: &[u64], inline: Option<&str>, payload: &str) -> Vec<u8> {
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, payload);
+    push_lp(&mut bulk, payload);
     bulk.extend_from_slice(&[0, 0, 1]);
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
@@ -32,7 +33,7 @@ fn fixture_with(items: &[u64], inline: Option<&str>, payload: &str) -> Vec<u8> {
         bulk.push(1);
         bulk.extend_from_slice(&id.to_le_bytes());
         if let Some(guid) = inline {
-            lp_ascii(&mut bulk, guid);
+            push_lp(&mut bulk, guid);
         }
         bulk.extend_from_slice(&[0, 0]);
     }

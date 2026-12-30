@@ -7,7 +7,7 @@ use cadmpeg_core::decode::View;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES;
 
 #[derive(Debug)]
 pub(crate) struct FieldLayout {
@@ -550,14 +550,14 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn is_null(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Real)?;
-        Some(view.take(NULL_REAL.len())? == NULL_REAL)
+        Some(view.take(NULL_REAL_BYTES.len())? == NULL_REAL_BYTES)
     }
 
     #[must_use]
     pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Vector)?;
         for _ in 0..3 {
-            if view.take(NULL_REAL.len())? != NULL_REAL {
+            if view.take(NULL_REAL_BYTES.len())? != NULL_REAL_BYTES {
                 return Some(false);
             }
         }

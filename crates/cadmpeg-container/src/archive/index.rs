@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An admitted namespace keeps opaque comment bytes outside dependency selection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::central_header_at;
 use super::locate::bytes_at;
@@ -9,15 +10,21 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 
 pub(super) struct NamespaceReader<'bytes> {
     bytes: Cursor<&'bytes [u8]>,
-    comment_length: u64,
+    comment_length: [u64; 2],
 }
 
 impl<'bytes> NamespaceReader<'bytes> {
-    pub(super) fn new(bytes: &'bytes [u8], end: usize) -> Self {
-        Self {
-            bytes: Cursor::new(&bytes[..end + end_record::LEN]),
-            comment_length: cadmpeg_core::decode::u64_from_index(end + end_record::COMMENT_LENGTH),
-        }
+    pub(super) fn new(bytes: &'bytes [u8], end: usize) -> Option<Self> {
+        let slice_end = end.checked_add(end_record::LEN)?;
+        let comment_lo = end.checked_add(end_record::COMMENT_LENGTH)?;
+        let comment_hi = comment_lo.checked_add(1)?;
+        Some(Self {
+            bytes: Cursor::new(bytes.get(..slice_end)?),
+            comment_length: [
+                cadmpeg_core::decode::u64_from_index(comment_lo),
+                cadmpeg_core::decode::u64_from_index(comment_hi),
+            ],
+        })
     }
 }
 
@@ -25,7 +32,7 @@ impl Read for NamespaceReader<'_> {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
         let start = self.bytes.position();
         let length = self.bytes.read(output)?;
-        for field in [self.comment_length, self.comment_length + 1] {
+        for field in self.comment_length {
             if let Some(index) = field
                 .checked_sub(start)
                 .and_then(|n| usize::try_from(n).ok())
@@ -63,12 +70,15 @@ pub(super) fn declaration_name(
         .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
     let mut footer = [0; end_record::LEN];
     footer[..4].copy_from_slice(b"PK\x05\x06");
-    for field in [end_record::DISK_ENTRIES, end_record::ENTRIES] {
-        footer[field..field + 2].copy_from_slice(&1_u16.to_le_bytes());
+    for field in [
+        end_record::DISK_ENTRIES..const { end_record::DISK_ENTRIES + 2 },
+        end_record::ENTRIES..const { end_record::ENTRIES + 2 },
+    ] {
+        footer[field].copy_from_slice(&1_u16.to_le_bytes());
     }
     let size = u32::try_from(length)
         .map_err(|_| CodecError::malformed("ZIP central record size exceeds u32"))?;
-    footer[end_record::DIRECTORY_SIZE..end_record::DIRECTORY_SIZE + 4]
+    footer[end_record::DIRECTORY_SIZE..const { end_record::DIRECTORY_SIZE + 4 }]
         .copy_from_slice(&size.to_le_bytes());
     let reader = DeclarationReader {
         record,
@@ -123,25 +133,37 @@ impl Read for DeclarationReader<'_> {
         let source = if start < self.record.len() {
             &self.record[start..]
         } else {
-            self.footer
-                .get(start - self.record.len()..)
+            start
+                .checked_sub(self.record.len())
+                .and_then(|at| self.footer.get(at..))
                 .unwrap_or_default()
         };
         let length = output.len().min(source.len());
         output[..length].copy_from_slice(&source[..length]);
         if let Some(extra) = &self.optional_extra {
             let mut at = extra.start;
-            while at + 4 <= extra.end {
+            while let Some(header_end) = at.checked_add(4) {
+                if header_end > extra.end {
+                    break;
+                }
                 let tag = cadmpeg_core::decode::View::u16_le_at(self.record, at);
-                let Some(size) = cadmpeg_core::decode::View::u16_le_at(self.record, at + 2) else {
+                let Some(size_at) = at.checked_add(2) else {
                     break;
                 };
-                let next = at + 4 + usize::from(size);
+                let Some(size) = cadmpeg_core::decode::View::u16_le_at(self.record, size_at) else {
+                    break;
+                };
+                let Some(next) = header_end.checked_add(usize::from(size)) else {
+                    break;
+                };
                 if next > extra.end {
                     break;
                 }
                 if matches!(tag, Some(0x000a | 0x5455 | 0x6375 | 0xa11e | 0xd935)) {
-                    for field in [at, at + 1] {
+                    let Some(tag_end) = at.checked_add(1) else {
+                        break;
+                    };
+                    for field in [at, tag_end] {
                         if let Some(byte) = field
                             .checked_sub(start)
                             .and_then(|i| output[..length].get_mut(i))
@@ -153,7 +175,15 @@ impl Read for DeclarationReader<'_> {
                 at = next;
             }
         }
-        self.position += cadmpeg_core::decode::u64_from_index(length);
+        self.position = self
+            .position
+            .checked_add(cadmpeg_core::decode::u64_from_index(length))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "ZIP declaration offset overflow",
+                )
+            })?;
         Ok(length)
     }
 }
@@ -163,10 +193,9 @@ impl Seek for DeclarationReader<'_> {
         let next = match position {
             SeekFrom::Start(offset) => Some(offset),
             SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
-            SeekFrom::End(offset) => {
-                cadmpeg_core::decode::u64_from_index(self.record.len() + self.footer.len())
-                    .checked_add_signed(offset)
-            }
+            SeekFrom::End(offset) => cadmpeg_core::decode::u64_from_index(self.record.len())
+                .checked_add(cadmpeg_core::decode::u64_from_index(self.footer.len()))
+                .and_then(|len| len.checked_add_signed(offset)),
         };
         self.position = next.ok_or_else(|| {
             std::io::Error::new(

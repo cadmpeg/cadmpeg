@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonzeroVector;
 
 use super::super::geometry::GeometryData;
-use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};
+use super::super::{named_parameter, representation, RecordExt, ValueExt};
 use super::qualifications::{Qualification, Qualifications};
 use super::{introduced, is_dimension_name, pmi_id};
 use crate::loss::StepLossCode;
@@ -287,14 +287,7 @@ impl StatementReader<'_, '_> {
     }
 
     fn text(&mut self, id: u64, value: Option<&Value>, field: &str) -> Option<String> {
-        decode_text(
-            self.exchange,
-            value?,
-            self.losses,
-            id,
-            field,
-            StepLossCode::MetadataStringInvalid,
-        )
+        super::super::decode_metadata_text(self.exchange, value?, self.losses, id, field)
     }
 
     fn representation(&mut self, representation: u64, target: &mut Statements) {

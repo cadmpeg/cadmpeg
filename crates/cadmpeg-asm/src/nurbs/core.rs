@@ -404,16 +404,18 @@ pub fn surface_cache_resolving_refs(
                 let cache = scope.and_then(|scope| owned_surface_cache(ctx, scope.tokens()));
                 return Ok(cache.transpose()?.map_or(Lookup::Rejected, Lookup::Found));
             }
-            let cache = toks::OwnedDefs::collect(tokens).and_then(|owned| {
-                let (_, scope, markers) =
-                    toks::cache_scope_with_markers_from_owned(tokens, &owned)?;
-                let block = located_solved_surface_with_markers(scope, markers)?;
-                let block = (block.surface, block.controls.end);
-                Some(match fit {
-                    SurfaceCacheFit::OnConstruction => block.0,
-                    SurfaceCacheFit::OnCache => with_fit(block, scope),
+            let cache = toks::OwnedDefs::collect(tokens)
+                .and_then(|owned| {
+                    let (_, scope, markers) =
+                        toks::cache_scope_with_markers_from_owned(tokens, &owned)?;
+                    let block = located_solved_surface_with_markers(scope, markers)?;
+                    let block = (block.surface, block.controls.end);
+                    Some(match fit {
+                        SurfaceCacheFit::OnConstruction => block.0,
+                        SurfaceCacheFit::OnCache => with_fit(block, scope),
+                    })
                 })
-            });
+                .or_else(|| crate::nurbs::pipe::unstamped_pipe_surface(tokens, table));
             Ok(cache.into())
         },
     )
@@ -428,7 +430,12 @@ pub(super) fn owned_surface_cache_resolving_refs(
     toks::first_through_refs(
         (scope.tokens(), table),
         || Ok(()),
-        |tokens| Ok(owned_surface_cache(ctx, tokens).transpose()?.into()),
+        |tokens| {
+            let cache = owned_surface_cache(ctx, tokens)
+                .transpose()?
+                .or_else(|| crate::nurbs::pipe::unstamped_pipe_surface(tokens, table));
+            Ok(cache.into())
+        },
     )
 }
 
@@ -541,10 +548,17 @@ fn in_cache_scope<T>(
     build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
 ) -> Option<T> {
     let payload = LexedPayload::new(record, int_width);
+    in_cache_scope_with_payload(&payload, build)
+}
+
+fn in_cache_scope_with_payload<T>(
+    payload: &LexedPayload,
+    build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
+) -> Option<T> {
     let owned = toks::OwnedDefs::collect(payload.tokens())?;
     let (start, scope, markers) =
         toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    build(&payload, start, scope, markers)
+    build(payload, start, scope, markers)
 }
 
 /// Locate the solved surface of a spline record, the one that
@@ -625,7 +639,13 @@ pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<C
 /// Locate the final 3D curve cache of a record, such as the spine of a
 /// rolling-ball blend, at the stream's known integer width.
 pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
-    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+    let payload = LexedPayload::new(record, int_width);
+    if let Some(pos) = crate::nurbs::blend::rolling_ball_spine_curve_pos(payload.tokens()) {
+        if let Some(block) = located_curve_block(payload.tokens(), pos) {
+            return CurvePatchLayout::new(&payload, 0, block);
+        }
+    }
+    in_cache_scope_with_payload(&payload, |payload, start, scope, markers| {
         let mut blocks = markers
             .iter()
             .rev()
