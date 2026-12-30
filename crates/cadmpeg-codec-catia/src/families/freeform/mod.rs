@@ -5582,4 +5582,34 @@ mod tests {
             crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
         );
     }
+
+    #[test]
+    fn refused_b2_cone_record_reports_a_loss_note() {
+        let mut data = crate::test_support::test_b2::b2_cone_stream();
+        data[101..109].copy_from_slice(&2.0_f64.to_le_bytes());
+        let sources = vec![vec![crate::wire::records::SourceExtent::new(
+            0,
+            0,
+            data.len(),
+        )
+        .expect("extent")]];
+        let records = crate::wire::records::consolidated_records_in_sources(&data, &sources)
+            .expect("consolidated records");
+        let mut scoped = ScopedCarrierRefusals::default();
+        let carriers = crate::test_support::with_service_context(|ctx| {
+            freeform_surface_carriers_scoped(ctx, &data, &sources, &records, &mut scoped)
+        })
+        .expect("scoped carriers");
+        assert!(
+            carriers.is_empty(),
+            "invalid cone radial angle must be refused"
+        );
+        assert!(
+            scoped.unscoped.iter().any(|note| {
+                note.code == crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.kind()
+            }),
+            "refused cone record must report a loss note, got {:?}",
+            scoped.unscoped
+        );
+    }
 }

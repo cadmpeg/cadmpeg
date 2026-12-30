@@ -1658,29 +1658,13 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
     let range_values = (|| Some([finite_f64_le(&mut view)?, finite_f64_le(&mut view)?]))()?;
     let first_knot = knots.first()?.get();
     let final_knot = knots.last()?.get();
-    let end_multiplicity = degree.checked_add(1_u32)?;
-    let last_site = site_count.checked_sub(1_usize)?;
-    let expected_sum = u32::try_from(site_count)
-        .ok()
-        .and_then(|count| count.checked_mul(3_u32))
-        .and_then(|interior| end_multiplicity.checked_add(interior))?;
     if !view.is_empty()
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities
-            .iter()
-            .enumerate()
-            .any(|(index, multiplicity)| {
-                *multiplicity
-                    != if site_count == 1 || index == 0 || index == last_site {
-                        end_multiplicity
-                    } else {
-                        3
-                    }
-            })
-        || multiplicities
-            .iter()
-            .try_fold(0_u32, |sum, multiplicity| sum.checked_add(*multiplicity))
-            != Some(expected_sum)
+        || !crate::nurbs::is_quintic_jet(
+            knots.iter().map(|knot| knot.get()),
+            &multiplicities,
+            true,
+            &[3],
+        )
         || !crate::math::range_in_knots(range_values.map(FiniteReal::get), [first_knot, final_knot])
     {
         return None;

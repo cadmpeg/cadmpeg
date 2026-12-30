@@ -25,13 +25,14 @@ use super::super::graph::{
     interval_end, pcurve_nurbs_knots, B5Graph, B5Pcurve, B5SphereGreatCirclePcurve, B5Surface,
     POINT_TOLERANCE,
 };
-use super::super::vecmath::{add, components, coordinates, scale};
+use super::super::vecmath::{components, coordinates};
 use super::edges::ordered_subrange;
-use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan};
+use super::{point3, vector, CurvePlan, HelixPlan, TransferPlan};
 use crate::analytic::{azimuth_sense, ChartMap};
 use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
+use cadmpeg_ir::math::array::{add, dot, scale, sub as subtract};
 
 const EPS_PCURVE_RESIDUAL: f64 = 1.0e-9;
 const EPS_PCURVE_PARAMETER: f64 = 1.0e-12;

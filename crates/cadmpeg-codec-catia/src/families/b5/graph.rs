@@ -42,7 +42,7 @@ use body_groups::B5BodyGroup;
 use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl};
 use surface_copy::{CopiedBase, SurfaceCopy};
 
-use super::vecmath::{add, components, coordinates, scale};
+use super::vecmath::{components, coordinates};
 use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChart};
 use crate::analytic::{
     azimuth_sense, periodic_angular_range_is_valid, sphere_circle_chart_u,
@@ -63,6 +63,7 @@ use crate::layout::{
 use crate::solve::closed_walk::closes;
 use crate::wire;
 use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
+use cadmpeg_ir::math::array::{add, scale};
 
 const EPS_B5_GRAPH_GEOMETRY: f64 = 1.0e-9;
 const EPS_B5_GRAPH_DEGENERATE: f64 = 1.0e-10;

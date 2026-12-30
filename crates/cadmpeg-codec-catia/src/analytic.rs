@@ -233,13 +233,12 @@ pub(crate) fn sphere_circle_chart_u(
     }
 }
 
-pub(crate) fn cylinder_uvr(
-    c: &mut Cursor,
+pub(crate) fn cylinder_surface(
     origin: FinitePoint3,
+    u: Vector3,
+    v: Vector3,
+    radius: PositiveLength,
 ) -> Option<(SurfaceGeometry, PositiveLength)> {
-    let u = c.vector3()?.get();
-    let v = c.vector3()?.get();
-    let radius = PositiveLength::new(c.f64()?.get())?;
     let axis = UnitVector3::normalized(u.cross(v))?;
     let ref_direction = UnitVector3::normalized(u)?;
     Some((
@@ -251,6 +250,45 @@ pub(crate) fn cylinder_uvr(
             ),
         )),
         radius,
+    ))
+}
+
+pub(crate) fn cylinder_uvr(
+    c: &mut Cursor,
+    origin: FinitePoint3,
+) -> Option<(SurfaceGeometry, PositiveLength)> {
+    let u = c.vector3()?.get();
+    let v = c.vector3()?.get();
+    let radius = PositiveLength::new(c.f64()?.get())?;
+    cylinder_surface(origin, u, v, radius)
+}
+
+pub(crate) fn cone_surface(
+    origin: FinitePoint3,
+    ref_direction: UnitVector3,
+    axis: UnitVector3,
+    stored_angle: f64,
+    radius: f64,
+) -> Option<(SurfaceGeometry, NonNegativeLength, PositiveAngle)> {
+    let half_angle = std::f64::consts::FRAC_PI_2 - stored_angle;
+    let frame = OrthonormalFrame3::from_units(axis, ref_direction)?;
+    let radius = NonNegativeLength::new(radius)?;
+    let half_angle = PositiveAngle::new(half_angle)?;
+    if half_angle.get() >= std::f64::consts::FRAC_PI_2 {
+        return None;
+    }
+    Some((
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::new(
+                origin,
+                frame,
+                radius,
+                PositiveReal::ONE,
+                half_angle.into(),
+            ),
+        )),
+        radius,
+        half_angle,
     ))
 }
 
@@ -272,25 +310,33 @@ pub(crate) fn cone_ozra(
     let axis = c.unit3()?;
     let stored_angle = c.f64()?;
     let radius = c.f64()?;
-    let half_angle = std::f64::consts::FRAC_PI_2 - stored_angle.get();
-    let frame = OrthonormalFrame3::from_units(axis, ref_direction)?;
-    let radius = NonNegativeLength::new(radius.get())?;
-    let half_angle = PositiveAngle::new(half_angle)?;
-    if half_angle.get() >= std::f64::consts::FRAC_PI_2 {
-        return None;
-    }
+    cone_surface(
+        origin,
+        ref_direction,
+        axis,
+        stored_angle.get(),
+        radius.get(),
+    )
+}
+
+pub(crate) fn torus_surface(
+    center: FinitePoint3,
+    ref_direction: UnitVector3,
+    axis: UnitVector3,
+    major_radius: PositiveLength,
+    minor_radius: PositiveLength,
+) -> Option<(SurfaceGeometry, PositiveLength, PositiveLength)> {
     Some((
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                origin,
-                frame,
-                radius,
-                PositiveReal::ONE,
-                half_angle.into(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            cadmpeg_ir::geometry::analytic::TorusSurface::new(
+                center,
+                OrthonormalFrame3::from_units(axis, ref_direction)?,
+                major_radius,
+                NonZeroLength::from(minor_radius),
             ),
         )),
-        radius,
-        half_angle,
+        major_radius,
+        minor_radius,
     ))
 }
 
@@ -312,16 +358,5 @@ pub(crate) fn torus_ozrr(
     let axis = c.unit3()?;
     let major_radius = PositiveLength::new(c.f64()?.get())?;
     let minor_radius = PositiveLength::new(c.f64()?.get())?;
-    Some((
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                center,
-                OrthonormalFrame3::from_units(axis, ref_direction)?,
-                major_radius,
-                NonZeroLength::from(minor_radius),
-            ),
-        )),
-        major_radius,
-        minor_radius,
-    ))
+    torus_surface(center, ref_direction, axis, major_radius, minor_radius)
 }

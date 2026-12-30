@@ -30,9 +30,9 @@ use cadmpeg_ir::CadIr;
 
 use super::mesh::circle_form;
 use super::{
-    centroid, cross, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
-    point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index, DisplaySpine,
-    PointRunModel, MIN_ROW_BYTES,
+    centroid, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
+    point_bounds, point_run_id, polygon_normal, unit, vertex_index, DisplaySpine, PointRunModel,
+    MIN_ROW_BYTES,
 };
 use crate::boundary_roles::{outer_boundary, project_source_point, OuterBoundary};
 use crate::face_family::FaceFamilies;
@@ -44,6 +44,7 @@ use crate::families::standard::records::{
 };
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::vertex_table;
+use cadmpeg_ir::math::array::{cross, sub};
 
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const NEWELL_PARALLEL: f64 = 1.0e-6;

@@ -1481,18 +1481,6 @@ fn point3(value: [f64; 3]) -> Point3 {
     Point3::new(value[0], value[1], value[2])
 }
 
-fn subtract(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    Vector3::from(left).dot(Vector3::from(right))
-}
-
-fn length(value: [f64; 3]) -> f64 {
-    Vector3::from(value).norm()
-}
-
 fn circle_contains_points(geometry: &CurveGeometry, points: &[[f64; 3]]) -> bool {
     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) = geometry else {
         return false;
@@ -1503,9 +1491,9 @@ fn circle_contains_points(geometry: &CurveGeometry, points: &[[f64; 3]]) -> bool
     let center = [center.x, center.y, center.z];
     let axis = [axis.x, axis.y, axis.z];
     points.iter().all(|point| {
-        let offset = subtract(*point, center);
-        (length(offset) - radius).abs() <= POINT_TOLERANCE
-            && dot(offset, axis).abs() <= POINT_TOLERANCE
+        let offset = cadmpeg_ir::math::array::sub(*point, center);
+        (cadmpeg_ir::math::array::norm(offset) - radius).abs() <= POINT_TOLERANCE
+            && cadmpeg_ir::math::array::dot(offset, axis).abs() <= POINT_TOLERANCE
     })
 }
 

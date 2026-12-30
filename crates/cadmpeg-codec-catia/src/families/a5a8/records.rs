@@ -705,22 +705,20 @@ pub(in crate::families) fn a8_guide_and_limits(
     compact_int(payload, &mut at)?;
     let mut knots = Vec::new();
     for _ in 0..count {
-        let knot = f64_le(payload, at)?;
-        if knots
-            .last()
-            .is_some_and(|last: &FiniteReal| knot.get() <= last.get())
-        {
-            return None;
-        }
-        knots.push(knot);
+        knots.push(f64_le(payload, at)?);
         at = at.checked_add(8_usize)?;
     }
-    for index in 0..count {
-        let multiplicity = compact_int(payload, &mut at)?;
-        let end = index == 0 || index.checked_add(1_u32)? == count;
-        if !(end && multiplicity == 6 || !end && matches!(multiplicity, 1 | 3)) {
-            return None;
-        }
+    let mut multiplicities = Vec::new();
+    for _ in 0..count {
+        multiplicities.push(compact_int(payload, &mut at)?);
+    }
+    if !crate::nurbs::is_quintic_jet(
+        knots.iter().map(|knot| knot.get()),
+        &multiplicities,
+        false,
+        &[1, 3],
+    ) {
+        return None;
     }
     let mut view = View::over_retained(payload.get(at..)?);
     guide_from_blocks(&mut view, pos, object_id, &knots, false)
@@ -1077,24 +1075,21 @@ impl A8JetLanes {
         }
         let mut distinct = Vec::new();
         for _ in 0..count {
-            let knot = f64_le(data, at)?;
-            if distinct.last().is_some_and(|previous| knot <= *previous) {
-                return None;
-            }
-            distinct.push(knot);
+            distinct.push(f64_le(data, at)?);
             at = at.checked_add(8_usize)?;
         }
-        let mut knots = Vec::new();
-        for (index, knot) in distinct.into_iter().enumerate() {
-            let multiplicity = integer(&mut at)?;
-            let admitted = if index == 0 || index.checked_add(1_usize)? == count {
-                multiplicity == A8FreeformCurve::DEGREE + 1
-            } else {
-                matches!(multiplicity, 1 | 3)
-            };
-            admitted.then_some(())?;
-            knots.push((knot, multiplicity));
+        let mut multiplicities = Vec::new();
+        for _ in 0..count {
+            multiplicities.push(integer(&mut at)?);
         }
+        crate::nurbs::is_quintic_jet(
+            distinct.iter().map(|knot| knot.get()),
+            &multiplicities,
+            false,
+            &[1, 3],
+        )
+        .then_some(())?;
+        let knots = distinct.into_iter().zip(multiplicities).collect();
         (at.checked_add(block_bytes)?.checked_add(tail_bytes)? == frame.end)
             .then_some(Self { knots, blocks: at })
     }
@@ -1378,21 +1373,19 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
     if at >= end {
         return None;
     }
-    let mut previous_knot = None;
-    let mut first_knot = 0.0;
+    let mut knots = Vec::with_capacity(count);
     for index in 0..count {
-        let knot = f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?)?.get();
-        if index == 0 {
-            first_knot = knot;
-        }
-        if previous_knot.is_some_and(|previous| knot <= previous) {
-            return None;
-        }
-        previous_knot = Some(knot);
+        knots.push(f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?)?.get());
     }
-    let last_knot = previous_knot?;
+    let first_knot = *knots.first()?;
+    let last_knot = *knots.last()?;
     match *data.get(at)? {
-        0x01 => at = at.checked_add(1)?,
+        0x01 => {
+            if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&knots) {
+                return None;
+            }
+            at = at.checked_add(1)?;
+        }
         0x00 => {
             at = at.checked_add(1)?;
             let mult_bytes = count.checked_mul(4)?;
@@ -1400,16 +1393,15 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
             if mult_end > end {
                 return None;
             }
+            let mut multiplicities = Vec::with_capacity(count);
             for index in 0..count {
-                let mult = View::u32_le_at(data, at.checked_add(index.checked_mul(4_usize)?)?)?;
-                let valid = if index == 0 || index.checked_add(1_usize)? == count {
-                    mult == 6
-                } else {
-                    (1..=3).contains(&mult)
-                };
-                if !valid {
-                    return None;
-                }
+                multiplicities.push(View::u32_le_at(
+                    data,
+                    at.checked_add(index.checked_mul(4_usize)?)?,
+                )?);
+            }
+            if !crate::nurbs::is_quintic_jet(knots, &multiplicities, false, &[1, 3]) {
+                return None;
             }
             at = mult_end;
         }
@@ -1825,23 +1817,18 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
             Some(start)
         };
         let knot_start = at;
-        let mut previous_knot = None;
+        let mut knot_values = Vec::with_capacity(count);
         for _ in 0..count {
-            let knot = f64_le(data, at)?;
-            if previous_knot.is_some_and(|previous| knot <= previous) {
-                return None;
-            }
-            previous_knot = Some(knot);
+            knot_values.push(f64_le(data, at)?.get());
             at = at.checked_add(8_usize)?;
         }
-        for index in 0..count {
-            let multiplicity = compact_int(data, &mut at)?;
-            if (index == 0 || index.checked_add(1_usize)? == count) && multiplicity != 6 {
-                return None;
-            }
-            if index != 0 && index.checked_add(1_usize)? != count && multiplicity != 3 {
-                return None;
-            }
+        let mut multiplicities = Vec::with_capacity(count);
+        for _ in 0..count {
+            multiplicities.push(compact_int(data, &mut at)?);
+        }
+        let last_knot = *knot_values.last()?;
+        if !crate::nurbs::is_quintic_jet(knot_values, &multiplicities, false, &[3]) {
+            return None;
         }
         if usize::try_from(compact_int(data, &mut at)?).ok()? != count {
             return None;
@@ -1862,7 +1849,7 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         let ddu = scan_finite(&mut at)?;
         let ddv = scan_finite(&mut at)?;
         let range = [f64_le(data, at)?, f64_le(data, at.checked_add(8_usize)?)?];
-        let knots = [f64_le(data, knot_start)?.get(), previous_knot?.get()];
+        let knots = [f64_le(data, knot_start)?.get(), last_knot];
         at = at.checked_add(16_usize)?;
         if data.get(at) != Some(&0x07)
             || mode % 4 != 1
@@ -2648,8 +2635,7 @@ fn a5_weights_flat(
     if matches!(mode, FlatWeights::Marked) && view.u8() != Some(0x00) {
         return Ok(None);
     }
-    let Some(count) = rows
-        .checked_mul(cols)
+    let Some(count) = crate::nurbs_surface_control_count(rows, cols)
         .filter(|&count| view.counted(u64_from_index(count), 8).is_some())
     else {
         return Ok(None);

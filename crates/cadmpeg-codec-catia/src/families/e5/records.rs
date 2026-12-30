@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 
@@ -924,18 +924,19 @@ fn e5_cylinder(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [Finit
     use crate::layout::e5_cylinder_payload as chart;
     const LONG_LEN: usize = chart::LEN + 8;
     let payload = record.read(data)?.1;
-    let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
-    let origin = c.point3()?;
-    let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
-    let factor = if payload.len() == chart::LEN || payload.len() == LONG_LEN {
+    let (geometry, radius, factor) = if payload.len() == chart::LEN || payload.len() == LONG_LEN {
         let stored = CylinderPayload::read(e5_chart(data, record)?)?;
         let [frame_u, frame_v] = stored.frame.map(FiniteVector3::get);
         (perpendicular_units(frame_u, frame_v)
             && increases(stored.u_range)
             && increases(stored.v_range))
-        .then_some(stored.angular_factor)?
+        .then_some(())?;
+        (stored.surface()?, stored.radius, stored.angular_factor)
     } else {
-        PositiveReal::ONE
+        let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
+        let origin = c.point3()?;
+        let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
+        (geometry, radius, PositiveReal::ONE)
     };
     let scale = FiniteReal::new(factor.get() / radius.get())?;
     Some((geometry, [scale, FiniteReal::ONE]))
@@ -960,27 +961,31 @@ fn e5_cone(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteRea
     } else {
         1.0
     };
-    let mut c = crate::wire::cursor::Cursor::new_at(chart, 0)?;
-    let (geometry, _, half_angle) = crate::analytic::cone_ozra(&mut c)?;
+    let (geometry, _, half_angle) = cone.surface()?;
     let scale = [
         FiniteReal::new(sense / cone.angular_scale)?,
         FiniteReal::new(half_angle.get().cos() / cone.slant_scale.get())?,
     ];
-    Some((geometry, scale))
+    Some((SurfaceGeometry::Solved(geometry), scale))
 }
 
 /// A record that is shorter than a chart still states the torus, on a chart of
 /// its own radii.
 fn e5_torus(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     let payload = record.read(data)?.1.get(1..)?;
-    let mut c = crate::wire::cursor::Cursor::new_at(payload, 0)?;
-    let (geometry, major_radius, minor_radius) = crate::analytic::torus_ozrr(&mut c)?;
-    let chart = TorusPayload::read(payload);
-    let [major, minor] = chart.as_ref().map_or_else(
-        || [major_radius, minor_radius].map(PositiveLength::get),
-        |chart| chart.scales.map(PositiveReal::get),
-    );
-    let left_handed = chart.and_then(|chart| left_handed_frame(chart.frame)) == Some(true);
+    let (geometry, major, minor, left_handed) = if let Some(chart) = TorusPayload::read(payload) {
+        let [major, minor] = chart.scales.map(PositiveReal::get);
+        (
+            chart.surface()?,
+            major,
+            minor,
+            left_handed_frame(chart.frame) == Some(true),
+        )
+    } else {
+        let mut c = crate::wire::cursor::Cursor::new_at(payload, 0)?;
+        let (geometry, major_radius, minor_radius) = crate::analytic::torus_ozrr(&mut c)?;
+        (geometry, major_radius.get(), minor_radius.get(), false)
+    };
     let sense = if left_handed { -1.0 } else { 1.0 };
     let scale = [
         FiniteReal::new(sense / major)?,

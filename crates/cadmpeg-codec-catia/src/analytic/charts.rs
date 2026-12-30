@@ -74,6 +74,25 @@ impl ConePayload {
             angular_domain: c.pair(),
         })
     }
+
+    pub(crate) fn surface(
+        &self,
+    ) -> Option<(SolvedSurfaceGeometry, NonNegativeLength, PositiveAngle)> {
+        let ref_direction = UnitVector3::normalized(self.frame[0].get())?;
+        let axis = UnitVector3::normalized(self.frame[2].get())?;
+        let (cadmpeg_ir::geometry::SurfaceGeometry::Solved(geometry), radius, half_angle) =
+            super::cone_surface(
+                self.origin,
+                ref_direction,
+                axis,
+                self.radial_angle,
+                self.reference_radius.get(),
+            )?
+        else {
+            return None;
+        };
+        Some((geometry, radius, half_angle))
+    }
 }
 
 /// The stored scalars of a cylinder chart that omits no zero. A short record
@@ -105,6 +124,16 @@ impl CylinderPayload {
             axial_factor: c.f64()?,
             chart_origin: c.f64(),
         })
+    }
+
+    pub(crate) fn surface(&self) -> Option<cadmpeg_ir::geometry::SurfaceGeometry> {
+        super::cylinder_surface(
+            self.origin,
+            self.frame[0].get(),
+            self.frame[1].get(),
+            self.radius,
+        )
+        .map(|(geometry, _)| geometry)
     }
 }
 
@@ -183,6 +212,19 @@ impl TorusPayload {
             ],
             major_shift: c.f64()?.get(),
         })
+    }
+
+    pub(crate) fn surface(&self) -> Option<cadmpeg_ir::geometry::SurfaceGeometry> {
+        let ref_direction = UnitVector3::normalized(self.frame[0].get())?;
+        let axis = UnitVector3::normalized(self.frame[2].get())?;
+        super::torus_surface(
+            self.center,
+            ref_direction,
+            axis,
+            self.major_radius,
+            self.minor_radius,
+        )
+        .map(|(geometry, _, _)| geometry)
     }
 }
 

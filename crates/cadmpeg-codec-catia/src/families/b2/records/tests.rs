@@ -491,3 +491,12 @@ fn a_torus_states_its_major_chart_from_zero_or_from_one_turn_before_it() {
         );
     }
 }
+
+#[test]
+fn b2_tori_accept_left_handed_frame() {
+    let mut stream = b2_torus_stream();
+    set_record_value(&mut stream, 11, -1.0);
+    let tori = crate::families::b2::records::b2_tori(&stream);
+    assert_eq!(tori.len(), 1, "left-handed torus frame must be accepted");
+    assert!(tori[0].is_left_handed());
+}

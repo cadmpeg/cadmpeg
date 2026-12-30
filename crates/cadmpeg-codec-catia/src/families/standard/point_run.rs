@@ -634,15 +634,7 @@ pub(super) fn unit(value: [f64; 3]) -> Option<[f64; 3]> {
     Some([raw.x, raw.y, raw.z])
 }
 
-pub(super) fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-pub(super) use cadmpeg_ir::math::array::cross;
-
-pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
+use cadmpeg_ir::math::array::{cross, sub};
 
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
