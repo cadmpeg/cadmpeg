@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::history::History;
 use super::resolve::ParameterRecords;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, ParameterCaches, Stated,
+    Arrangement, DesignConfiguration, OccurrenceOverride, Overrides, ParameterCaches, Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
@@ -25,7 +25,9 @@ use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgr
 use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Member};
+use crate::design::scope::OccurrenceDesign;
 use crate::design::selection::OccurrencePath;
+use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::Occurrence;
 use crate::queries::EditError;
@@ -68,11 +70,13 @@ pub struct ConfiguredOccurrence {
     pub suppressed: Option<bool>,
     /// Whether the occurrence is visible. `None` where no level states it.
     pub visible: Option<bool>,
-    /// The content of its prototype that the occurrence shows.
+    /// The content of its prototype that the occurrence shows. One stated for
+    /// a part that the configuration replaces does not apply (§8.1).
     pub representation: Option<RepresentationRef>,
     /// The occurrence's placement in its owning definition's frame.
     pub transform: Option<Transform>,
-    /// The configuration of its prototype that the occurrence uses.
+    /// The configuration of its prototype that the occurrence uses. One of a
+    /// part that the configuration replaces does not apply.
     pub configuration: Option<ConfigurationRef>,
     /// The occurrence's prototype.
     pub prototype: ProductDefinitionId,
@@ -82,7 +86,7 @@ pub struct ConfiguredOccurrence {
     pub flexible: Option<bool>,
     /// The overrides of the occurrences below this one, one entry for each
     /// path, with each field resolved over the levels and the occurrence's
-    /// own list.
+    /// own list. A path into a part that the configuration replaces has none.
     pub nested: Vec<NestedOverride>,
 }
 
@@ -104,6 +108,70 @@ pub(super) fn occurrence_overrides<'a, 'b>(
         .iter()
         .map(|level| &level.overrides)
         .chain(chain.iter().map(|level| &level.overrides))
+}
+
+/// What the configurations of `chain`, nearest first, state for the occurrence
+/// `record`, each with the prototype that the occurrence has in that
+/// configuration (§5.11).
+pub(super) fn configured_statements<'a>(
+    chain: &[&'a DesignConfiguration],
+    record: &'a Occurrence,
+) -> Vec<(&'a OccurrenceOverride, &'a ProductDefinitionId)> {
+    let mut prototype = &record.prototype;
+    let mut statements: Vec<_> = chain
+        .iter()
+        .rev()
+        .filter_map(|level| level.overrides.occurrences.get(&record.id))
+        .map(|entry| {
+            prototype = entry.prototype.as_ref().unwrap_or(prototype);
+            (entry, prototype)
+        })
+        .collect();
+    statements.reverse();
+    statements
+}
+
+/// The nested overrides that the occurrence `record` states, in the order in
+/// which they hold: for one path, the first that states a field gives it. The
+/// levels come first, in the order of [`occurrence_overrides`], and then the
+/// base list (§4, §5.11, Nested overrides).
+pub(super) fn nested_statements<'a>(
+    levels: impl Iterator<Item = &'a Overrides>,
+    record: &'a Occurrence,
+) -> impl Iterator<Item = &'a NestedOverride> {
+    levels
+        .filter_map(|level| level.occurrences.get(&record.id))
+        .flat_map(|entry| &entry.nested)
+        .chain(&record.overrides)
+}
+
+impl Design {
+    /// The configuration that an occurrence selects of `prototype`, its part
+    /// in force, from the `statements` of a configuration and of its base's
+    /// `own`. A selection stated for a part that another took the place of
+    /// does not apply, unless it names a configuration of `prototype` (§8.1).
+    pub(super) fn selected_of<'a>(
+        &self,
+        prototype: &ProductDefinitionId,
+        statements: &[(&'a OccurrenceOverride, &ProductDefinitionId)],
+        base: &ProductDefinitionId,
+        own: Option<&'a OccurrenceDesign>,
+    ) -> Option<&'a ConfigurationRef> {
+        let holds = |reference: &ConfigurationRef| match reference {
+            ConfigurationRef::Named(_) => false,
+            ConfigurationRef::Local(id) => self
+                .configurations
+                .iter()
+                .any(|candidate| &candidate.id == id && &candidate.scope == prototype),
+        };
+        statements
+            .iter()
+            .map(|(entry, part)| (entry.configuration.as_ref(), *part))
+            .chain([(own.and_then(|own| own.configuration.as_ref()), base)])
+            .filter_map(|(selected, part)| Some((selected?, part)))
+            .find(|(selected, part)| *part == prototype || holds(selected))
+            .map(|(selected, _)| selected)
+    }
 }
 
 impl<'a> Levels<'a> {
@@ -271,6 +339,10 @@ impl CadIr {
                 .filter_map(|level| level.occurrences.get(id))
                 .collect();
             let own = design.and_then(|design| design.occurrences.get(id));
+            let statements = configured_statements(&levels.chain, record);
+            let prototype = statements
+                .first()
+                .map_or(&record.prototype, |(_, prototype)| *prototype);
             let state = ConfiguredOccurrence {
                 suppressed: entries
                     .iter()
@@ -280,22 +352,16 @@ impl CadIr {
                     .iter()
                     .find_map(|entry| entry.visible)
                     .or(record.visible),
-                representation: entries
-                    .iter()
-                    .find_map(|entry| entry.representation.clone())
-                    .or_else(|| record.representation.clone()),
+                representation: self.shown_of(prototype, &levels.arrangements, &statements, record),
                 transform: entries
                     .iter()
                     .find_map(|entry| entry.transform)
                     .or(record.transform),
-                configuration: entries
-                    .iter()
-                    .find_map(|entry| entry.configuration.clone())
-                    .or_else(|| own.and_then(|own| own.configuration.clone())),
-                prototype: entries
-                    .iter()
-                    .find_map(|entry| entry.prototype.clone())
-                    .unwrap_or_else(|| record.prototype.clone()),
+                configuration: self
+                    .design
+                    .selected_of(prototype, &statements, &record.prototype, own)
+                    .cloned(),
+                prototype: prototype.clone(),
                 grounded: entries
                     .iter()
                     .find_map(|entry| entry.grounded)
@@ -304,14 +370,78 @@ impl CadIr {
                     .iter()
                     .find_map(|entry| entry.flexible)
                     .or_else(|| own.and_then(|own| own.flexible)),
-                nested: resolve_nested(
-                    entries.iter().flat_map(|entry| entry.nested.iter()),
-                    record,
-                ),
+                nested: self.nested_of(prototype, &levels, &statements, record),
             };
             states.insert(id.clone(), state);
         }
         Ok(states)
+    }
+
+    /// The representation of `prototype`, its part in force, that the
+    /// occurrence `record` shows. One stated for a part that another took the
+    /// place of does not apply (§8.1). An arrangement states its own over
+    /// every configuration, so where the part changes it applies as far as
+    /// the part in force has that representation.
+    fn shown_of(
+        &self,
+        prototype: &ProductDefinitionId,
+        arrangements: &[&Arrangement],
+        statements: &[(&OccurrenceOverride, &ProductDefinitionId)],
+        record: &Occurrence,
+    ) -> Option<RepresentationRef> {
+        let has = |shown: &RepresentationRef| match shown {
+            RepresentationRef::Full => true,
+            RepresentationRef::Named(name) => self
+                .model
+                .product_definitions
+                .iter()
+                .filter(|definition| &definition.id == prototype)
+                .flat_map(|definition| definition.representations.iter().flatten())
+                .any(|representation| &representation.name == name),
+        };
+        arrangements
+            .iter()
+            .filter_map(|level| level.overrides.occurrences.get(&record.id))
+            .filter_map(|entry| entry.representation.as_ref())
+            .find(|shown| prototype == &record.prototype || has(shown))
+            .or_else(|| {
+                statements
+                    .iter()
+                    .map(|(entry, part)| (entry.representation.as_ref(), *part))
+                    .chain([(record.representation.as_ref(), &record.prototype)])
+                    .filter(|(_, part)| *part == prototype)
+                    .find_map(|(shown, _)| shown)
+            })
+            .cloned()
+    }
+
+    /// The resolved nested overrides of `record`. Where a configuration
+    /// replaces its part, those whose path does not start inside `prototype`,
+    /// the part in force, state an instance of the part that is gone.
+    fn nested_of(
+        &self,
+        prototype: &ProductDefinitionId,
+        levels: &Levels<'_>,
+        statements: &[(&OccurrenceOverride, &ProductDefinitionId)],
+        record: &Occurrence,
+    ) -> Vec<NestedOverride> {
+        let mut nested = resolve_nested(nested_statements(levels.overrides(), record));
+        if statements
+            .iter()
+            .any(|(entry, _)| entry.prototype.is_some())
+        {
+            let held = self
+                .model
+                .product_definitions
+                .iter()
+                .find(|definition| &definition.id == prototype)
+                .map(|definition| definition.occurrences.as_slice())
+                .unwrap_or_default();
+            nested.retain(|entry| {
+                (entry.path.first_occurrence_id()).is_some_and(|first| held.contains(first))
+            });
+        }
+        nested
     }
 
     fn configured_levels<'c>(
@@ -426,13 +556,12 @@ impl CadIr {
     }
 }
 
-fn resolve_nested<'a>(
-    levels: impl Iterator<Item = &'a NestedOverride>,
-    record: &'a Occurrence,
-) -> Vec<NestedOverride> {
+/// One entry for each path of `statements`, which come in the order in which
+/// they hold.
+fn resolve_nested<'a>(statements: impl Iterator<Item = &'a NestedOverride>) -> Vec<NestedOverride> {
     let mut merged: Vec<NestedOverride> = Vec::new();
-    let mut seen = std::collections::BTreeMap::<&OccurrencePath, usize>::new();
-    for entry in levels.chain(record.overrides.iter()) {
+    let mut seen = BTreeMap::<&OccurrencePath, usize>::new();
+    for entry in statements {
         let Some(&index) = seen.get(&entry.path) else {
             seen.insert(&entry.path, merged.len());
             merged.push(entry.clone());

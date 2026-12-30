@@ -18,14 +18,14 @@ use crate::design::dimension::Dimension;
 use crate::design::expr::{parse, Expression, Neutral};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use crate::design::ids::{ArrangementId, ConfigurationId, ContainerId, FeatureId, ParameterId};
-use crate::design::nested_override::NestedOverride;
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::design::units::{Quantity, ValueKind};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
-use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::products::{Occurrence, ProductDefinition, Representation, Storage};
 use crate::queries::EditError;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
@@ -601,4 +601,115 @@ fn the_base_resolves_with_the_scope_arrangements_in_force() {
     assert_eq!(features[&feature_id(1)].suppressed, Some(false));
     assert_eq!(features[&feature_id(2)].suppressed, Some(true));
     assert_eq!(features[&feature_id(3)].suppressed, None);
+}
+
+fn shown(name: &str) -> RepresentationRef {
+    RepresentationRef::Named(NonBlankString::new(name.to_owned()).unwrap())
+}
+
+/// `assembly`, whose first occurrence shows a representation of its part and
+/// places the second occurrence inside it. Configuration 1 puts part 3 in its
+/// place, and configuration 2, its child, puts the first part back.
+fn replaced() -> CadIr {
+    let mut document = assembly();
+    let part = |key: u32, representation: &str| ProductDefinition {
+        representations: Some(vec![Representation {
+            name: NonBlankString::new(representation.to_owned()).unwrap(),
+            content: None,
+        }]),
+        ..ProductDefinition::new(id("product-definition", key), Storage::Embedded)
+    };
+    let definitions = &mut document.model.product_definitions;
+    definitions[0].occurrences = vec![occurrence_id(1)];
+    definitions[1] = part(2, "base");
+    definitions[1].occurrences = vec![occurrence_id(2)];
+    definitions.push(part(3, "replacement"));
+    document.model.occurrences[1].prototype = id("product-definition", 4);
+    definitions.push(part(4, "leaf"));
+    let first = &mut document.model.occurrences[0];
+    first.representation = Some(shown("base"));
+    first.overrides = vec![NestedOverride {
+        visible: Some(false),
+        ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occurrence_id(2),
+        ))]))
+    }];
+    let places = |part: ProductDefinitionId, representation: Option<&str>| Overrides {
+        occurrences: BTreeMap::from([(
+            occurrence_id(1),
+            OccurrenceOverride {
+                prototype: Some(part),
+                representation: representation.map(shown),
+                ..OccurrenceOverride::default()
+            },
+        )]),
+        ..Overrides::default()
+    };
+    document.design.configurations = vec![
+        derived(
+            1,
+            None,
+            places(id("product-definition", 3), Some("replacement")),
+        ),
+        derived(2, Some(1), places(other_scope(), None)),
+        derived(3, None, places(id("product-definition", 3), None)),
+    ];
+    document
+}
+
+/// §8.1: what an occurrence states of its part applies to that part alone.
+#[test]
+fn what_an_occurrence_states_of_a_replaced_part_does_not_apply() {
+    let document = replaced();
+    for (key, representation) in [(1, Some(shown("replacement"))), (3, None)] {
+        let first = &occurrences(&document, key)[&occurrence_id(1)];
+        assert_eq!(first.prototype, id("product-definition", 3));
+        assert_eq!(first.representation, representation);
+        assert_eq!(first.configuration, None);
+        assert!(first.nested.is_empty());
+    }
+}
+
+#[test]
+fn what_an_occurrence_states_of_its_part_applies_where_a_child_puts_it_back() {
+    let document = replaced();
+    let first = &occurrences(&document, 2)[&occurrence_id(1)];
+    assert_eq!(first.prototype, other_scope());
+    assert_eq!(first.representation, Some(shown("base")));
+    assert_eq!(
+        first.configuration,
+        Some(ConfigurationRef::Local(configuration(7)))
+    );
+    assert_eq!(first.nested.len(), 1);
+}
+
+/// An arrangement resolves over the configuration, so its representation
+/// holds where the part in force has it.
+#[test]
+fn an_arrangement_shows_a_representation_that_the_part_in_force_has() {
+    for (name, representation) in [("replacement", Some(shown("replacement"))), ("base", None)] {
+        let mut document = replaced();
+        document.design.arrangements = vec![Arrangement {
+            name: NonBlankString::new("A1".to_owned()),
+            kind: Some(ArrangementKind::Display),
+            ..Arrangement::new(
+                id("arrangement", 1),
+                scope(),
+                Overrides {
+                    occurrences: BTreeMap::from([(
+                        occurrence_id(1),
+                        OccurrenceOverride {
+                            representation: Some(shown(name)),
+                            ..OccurrenceOverride::default()
+                        },
+                    )]),
+                    ..Overrides::default()
+                },
+            )
+        }];
+        document.design.scopes[0].active_arrangements =
+            BTreeSet::<ArrangementId>::from([id("arrangement", 1)]);
+        let first = &occurrences(&document, 3)[&occurrence_id(1)];
+        assert_eq!(first.representation, representation);
+    }
 }
