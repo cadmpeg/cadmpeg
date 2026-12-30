@@ -19,7 +19,7 @@ use crate::chunks::{Chunk, FramingError};
 use crate::container::framing_error;
 use crate::dimensions::{self, V2Annotation, V2Family};
 use crate::loss::RhinoLossCode;
-use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
+use crate::settings::{CoordinateLane, MillimeterScale, Plane};
 use crate::views::layouts::{Layouts, Space};
 use crate::wire::Uuid;
 

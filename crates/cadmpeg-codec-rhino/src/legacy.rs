@@ -4287,9 +4287,9 @@ mod tests {
         let (ctx, root) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(&brep_chunk, &arena, &policy)
                 .expect("ctx");
-        let mut ir = CadIr::default();
+        let mut ir = CadIr::empty();
         let mut annotations = cadmpeg_ir::Annotations::default();
-        let record = UnknownId::compose(
+        let record = cadmpeg_ir::ids::UnknownId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "legacy", "brep"),
             cadmpeg_ir::identity_key!("0"),
         );

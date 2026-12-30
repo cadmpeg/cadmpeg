@@ -1959,7 +1959,7 @@ fn parse_texture(
     source_offset: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<TextureRecord, FramingError> {
-    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -2339,7 +2339,7 @@ fn parse_material(
     let framed = data.get(range.start).copied() == Some(0);
     let mut warnings = Diagnostics::new();
     let (mut reader, outer_chunk, component, minor, modern, component_range) = if framed {
-        let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+        let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
         if version.0 != 1 || version.1 < 0 {
             return Err(FramingError::unsupported(
                 reader.position(),
@@ -2684,7 +2684,7 @@ fn parse_linetype(
     source_offset: usize,
     warnings: &mut Diagnostics,
 ) -> Result<LinetypeRecord, PatternTransferError> {
-    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
     let mut style = settings::LinetypeStyle::default();
     let mut taper = Vec::new();
     let mut component_range = None;
@@ -3651,9 +3651,9 @@ fn parse_v5_dimension_style(
 }
 
 #[derive(Clone, Copy)]
-struct DimensionStyleStamp {
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
+pub(crate) struct DimensionStyleStamp {
+    pub(crate) archive: ArchiveVersion,
+    pub(crate) writer_version: Option<i64>,
 }
 
 fn parse_dimension_style(
@@ -3669,7 +3669,7 @@ fn parse_dimension_style(
         archive,
         writer_version,
     } = stamp;
-    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -3899,6 +3899,18 @@ fn xform(reader: &mut BoundedReader<'_>) -> Result<[[FiniteReal; 4]; 4], Framing
         [flat[8], flat[9], flat[10], flat[11]],
         [flat[12], flat[13], flat[14], flat[15]],
     ])
+}
+
+fn finite_rows(rows: [[f64; 4]; 4]) -> Option<[[FiniteReal; 4]; 4]> {
+    let mut admitted = [[FiniteReal::ZERO; 4]; 4];
+    for (target, value) in admitted
+        .iter_mut()
+        .flatten()
+        .zip(rows.into_iter().flatten())
+    {
+        *target = FiniteReal::new(value)?;
+    }
+    Some(admitted)
 }
 
 fn parse_embedded_image(
@@ -4183,7 +4195,7 @@ fn parse_texture_mapping(
     source_offset: usize,
     warnings: &mut Diagnostics,
 ) -> Result<ParsedTextureMapping, FramingError> {
-    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -4501,7 +4513,7 @@ fn parse_text_style(
     }
 
     let mut warnings = Diagnostics::new();
-    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range.clone(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),

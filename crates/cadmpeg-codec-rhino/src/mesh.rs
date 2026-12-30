@@ -23,8 +23,7 @@ use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
-    chunk_at, long_chunk_at, open_long_chunk, verify_checksum, ArchiveVersion, BoundedReader,
-    ChecksumStatus, FramingError,
+    chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
 };
 use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
 use crate::geometry_error::error;

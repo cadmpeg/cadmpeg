@@ -345,7 +345,7 @@ pub(crate) fn annotation(
                             },
                             scale,
                             wrapper_offset,
-                            warnings,
+                            &mut warnings,
                         ),
                     )? {
                         Ok(parsed) => style_override = Some(parsed),
@@ -1335,9 +1335,13 @@ pub(crate) fn decode(
         let raw_radius = outer.f64()?;
         let offset = field_offset(outer.position(), 8);
         let invalid = || FramingError::structural(offset, "invalid center-mark radius");
-        let radius = scaled_coordinate(raw_radius, scale)
-            .map_err(|unscaled| unscaled.charge(invalid()))
-            .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
+        let radius = crate::settings::scaled_framing_coordinate(
+            raw_radius,
+            scale,
+            offset,
+            "center-mark radius",
+        )
+        .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
         Definition::CenterMark { radius }
     } else {
         return Err(FramingError::unsupported(
@@ -1348,13 +1352,7 @@ pub(crate) fn decode(
     outer.skip_remaining()?;
     let measurement = match &definition {
         Definition::Angular { .. } => definition.measurement(),
-        _ => crate::settings::scaled_framing_coordinate(
-            definition.measurement(),
-            MillimeterScale::new(distance_scale),
-            range.start,
-            "dimension measurement",
-        )?
-        .get(),
+        _ => definition.measurement() * distance_scale.get(),
     };
     if !measurement.is_finite() {
         return Err(FramingError::structural(

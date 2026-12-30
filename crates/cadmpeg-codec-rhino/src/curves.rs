@@ -853,7 +853,6 @@ fn read_arc(
     let mut warnings = Diagnostics::new();
     let circle = read_circle(reader, scale, &mut warnings)?;
     let angle = interval(reader)?.0;
-    let domain_offset = reader.position();
     let domain = interval(reader)?.0;
     let dimension = reader.i32()?;
     if expected_dimension.is_some_and(|expected| dimension != expected) {
@@ -1834,9 +1833,9 @@ mod tests {
         let error = super::decode(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &bytes,
-            ON_POLYLINE_CURVE,
+            super::POLYLINE,
             0..bytes.len(),
-            CurveSpace::Model(MillimeterScale::IDENTITY),
+            super::CurveSpace::Model(MillimeterScale::IDENTITY),
             ArchiveVersion::V8,
         )
         .expect_err("non-finite polyline parameter must fail");

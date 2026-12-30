@@ -2385,6 +2385,7 @@ fn read_region_topology_userdata(
     face_count: usize,
     warnings: &mut Diagnostics,
 ) -> Result<RegionRead, GeometryError> {
+    let mut parent = BoundedReader::new(bytes, extra.payload_range.start, extra.payload_range.end)?;
     let (topology_chunk, mut topology, (major, minor)) = crate::chunks::open_versioned_anonymous(
         bytes,
         parent.position(),
@@ -2535,7 +2536,7 @@ fn region_element(
             return Err(error(start, "unexpected Brep region element class"));
         }
         reader.advance_past(&chunk)?;
-        let mut class_data = BoundedReader::new(
+        let class_data = BoundedReader::new(
             bytes,
             class.class_data_range.start,
             class.class_data_range.end,
