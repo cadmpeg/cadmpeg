@@ -1896,7 +1896,10 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
-    for surface in crate::families::b2::records::b2_cones_from_records(data, records) {
+    let mut cone_refusal = crate::nurbs::LaneRefusals::new();
+    for surface in
+        crate::families::b2::records::b2_cones_with_refusals(data, records, &mut cone_refusal)
+    {
         let source_object = cgm_source_key("b2-03-29-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_29:frame_offset:{:010}", surface.pos);
         surfaces.push(FreeformSurfaceCarrier {
@@ -1906,6 +1909,7 @@ fn freeform_surface_carriers_scoped(
             source_tag,
         });
     }
+    scoped.unscoped.extend(cone_refusal.take_notes());
     for surface in crate::families::b2::records::b2_spheres_from_records(data, records) {
         let source_object = cgm_source_key("b2-03-2a-frame", format_args!("{:010}", surface.pos))?;
         let source_tag = format!("b2_03_2a:frame_offset:{:010}", surface.pos);

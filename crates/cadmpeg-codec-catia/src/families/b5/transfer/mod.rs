@@ -407,7 +407,7 @@ pub(in crate::families) fn transfer(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if !graph.complete {
+    if !graph.complete && (graph.faces.is_empty() || !graph.closes()) {
         return Ok(false);
     }
     match build_plan(admission.context(), graph, payload, refusal)? {
@@ -597,8 +597,12 @@ fn build_plan(
             &graph.surface_aliases,
         );
         let mut surface_plan = BTreeMap::new();
+        let mut missing_surfaces = HashSet::new();
         for surface_id in referenced_surfaces {
-            let surface = graph.surfaces.get(&surface_id)?;
+            let Some(surface) = graph.surfaces.get(&surface_id) else {
+                missing_surfaces.insert(surface_id);
+                continue;
+            };
             let plan = match surfaces::neutral_surface(
                 ctx, surface, graph, surface_id, payload, refusal,
             ) {
@@ -606,6 +610,18 @@ fn build_plan(
                 Err(error) => return Some(Err(error)),
             };
             surface_plan.insert(surface_id, plan);
+        }
+        if !missing_surfaces.is_empty() {
+            let withheld_faces = graph
+                .faces
+                .iter()
+                .filter(|face| missing_surfaces.contains(&face.surface))
+                .map(|face| face.object_id)
+                .collect::<Vec<_>>();
+            if !withheld_faces.is_empty() {
+                return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+            }
+            return None;
         }
 
         let mut pcurve_plan = BTreeMap::new();
@@ -872,7 +888,11 @@ fn build_plan(
                         .get(&edge_id)
                         .is_some_and(|existing| existing != &helix)
                     {
-                        return None;
+                        conflicting_edge_curves.insert(edge_id);
+                        edge_curve_plan.remove(&edge_id);
+                        edge_helix_plan.remove(&edge_id);
+                        edge_ids.insert(edge_id);
+                        continue;
                     }
                     merge_curve_plan(
                         &mut edge_curve_plan,

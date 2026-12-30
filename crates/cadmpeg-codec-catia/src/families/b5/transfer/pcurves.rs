@@ -479,49 +479,61 @@ pub(super) fn parameterized_lift(
                 ))));
             }
         }
-        let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
-            return Ok(None);
-        };
-        let range = [first.get(), last.get()];
-        if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
-            return Ok(None);
-        }
-        let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
-            let Some([u, v]) = evaluate_pcurve(ctx, pcurve, t)? else {
-                return Ok(None);
-            };
-            let point = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
-            )?;
-            Ok(point.map(|point| point.get().into()))
-        };
-        let seeds: Vec<f64> = pcurve
-            .distinct_knots
-            .iter()
-            .map(|knot| knot.get())
-            .collect();
-        let Some((curve, max_err_mm)) =
-            fit_profile(range, &seeds, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
-        else {
-            return Ok(None);
-        };
-        refusal.push_directrix_curve_fitted(
-            "pcurve lift",
-            "object id",
-            u64::from(pcurve.object_id),
-            max_err_mm,
-            "NURBS",
-        );
-        return Ok(Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            curve,
-        ))));
-    }
-    if !matches!(surface, B5Surface::Cylinder { .. })
-        || constant_coordinate(&pcurve.control_points, 0).is_none()
+    } else if matches!(surface, B5Surface::Cylinder { .. })
+        && constant_coordinate(&pcurve.control_points, 0).is_some()
     {
+        return Ok(lifted_spline(pcurve, surface));
+    } else if let Some(curve) = revolved_isocurve(pcurve, surface) {
+        return Ok(Some(CurveGeometry::Solved(curve)));
+    }
+    let kind = match surface {
+        B5Surface::Nurbs(_) => "NURBS",
+        B5Surface::Cylinder { .. } => "cylinder",
+        B5Surface::Cone { .. } => "cone",
+        B5Surface::Sphere { .. } => "sphere",
+        B5Surface::Torus { .. } => "torus",
+        _ => return Ok(None),
+    };
+    let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
+        return Ok(None);
+    };
+    let range = [first.get(), last.get()];
+    if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
         return Ok(None);
     }
-    Ok(lifted_spline(pcurve, surface))
+    let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
+        let Some(uv) = evaluate_pcurve(ctx, pcurve, t)? else {
+            return Ok(None);
+        };
+        match surface {
+            B5Surface::Nurbs(surface) => {
+                let point = cadmpeg_ir::eval::finite_or_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv[0], uv[1]),
+                )?;
+                Ok(point.map(|point| point.get().into()))
+            }
+            _ => Ok(analytic_point(surface, uv)),
+        }
+    };
+    let seeds: Vec<f64> = pcurve
+        .distinct_knots
+        .iter()
+        .map(|knot| knot.get())
+        .collect();
+    let Some((curve, max_err_mm)) = fit_profile(range, &seeds, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+    else {
+        return Ok(None);
+    };
+    refusal.push_directrix_curve_fitted(
+        "pcurve lift",
+        "object id",
+        u64::from(pcurve.object_id),
+        max_err_mm,
+        kind,
+    );
+    Ok(Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        curve,
+    ))))
 }
 
 pub(super) fn record_spline(

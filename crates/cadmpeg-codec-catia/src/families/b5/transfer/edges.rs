@@ -28,6 +28,49 @@ use super::{B5Support, CurvePlan, SurfacePlan, TransferPlan, POINT_TOLERANCE};
 use crate::assemble::cgm_source;
 use crate::math::distance;
 
+fn nurbs_lies_on_analytic(
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    analytic: &CurveGeometry,
+) -> bool {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
+        return false;
+    };
+    let [lo, hi] = domain.endpoints();
+    let span = hi - lo;
+    if !span.is_finite() || span <= 0.0 {
+        return false;
+    }
+    let geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone()));
+    (0..=8).all(|step| {
+        let t = lo + span * (f64::from(step) / 8.0);
+        let Ok(Some(point)) = cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &geom,
+            t,
+        )
+        .map(Some) else {
+            return false;
+        };
+        let p = point.get();
+        match analytic {
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
+                let offset = p.vector_from(line.origin().get());
+                let along = offset.dot(*line.direction().as_raw());
+                let perp = offset - line.direction().as_raw().scale(along);
+                perp.norm() <= POINT_TOLERANCE
+            }
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
+                let offset = p.vector_from(circle.center().get());
+                let axial = offset.dot(*circle.frame().axis().as_raw());
+                let radial = (offset - circle.frame().axis().as_raw().scale(axial)).norm();
+                axial.abs() <= POINT_TOLERANCE
+                    && (radial - circle.radius().get()).abs() <= POINT_TOLERANCE
+            }
+            _ => false,
+        }
+    })
+}
+
 pub(super) fn merge_curve_plan(
     plans: &mut HashMap<u32, CurvePlan>,
     conflicts: &mut HashSet<u32>,
@@ -50,6 +93,28 @@ pub(super) fn merge_curve_plan(
         .zip(candidate.cache_fit_tolerance)
         .is_some_and(|(left, right)| left != right);
     if existing.geometry != candidate.geometry || range_conflict || cache_tolerance_conflict {
+        let is_exact = |geom: &CurveGeometry| {
+            matches!(
+                geom,
+                CurveGeometry::Solved(
+                    SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)
+                )
+            )
+        };
+        match (&existing.geometry, &candidate.geometry) {
+            (CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)), analytic)
+                if is_exact(analytic) && nurbs_lies_on_analytic(nurbs, analytic) =>
+            {
+                *existing = candidate;
+                return;
+            }
+            (analytic, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
+                if is_exact(analytic) && nurbs_lies_on_analytic(nurbs, analytic) =>
+            {
+                return;
+            }
+            _ => {}
+        }
         conflicts.insert(edge);
         plans.remove(&edge);
         return;

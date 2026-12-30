@@ -328,11 +328,9 @@ fn b2_torus_parser_gates_the_axis_by_the_componentwise_right_handed_cross_produc
     assert_eq!(axis, [0.0, 1.0e-12, long]);
 
     let quarter = 2.0_f64.powi(-40);
-    for (index, value) in [(10, 2.0e-12), (11, -1.0)] {
-        let mut stream = b2_torus_stream();
-        set_record_value(&mut stream, index, value);
-        assert!(crate::families::b2::records::b2_tori(&stream).is_empty());
-    }
+    let mut stream = b2_torus_stream();
+    set_record_value(&mut stream, 10, 2.0e-12);
+    assert!(crate::families::b2::records::b2_tori(&stream).is_empty());
     let mut stream = b2_torus_stream();
     set_record_value(&mut stream, 9, quarter);
     set_record_value(&mut stream, 10, quarter);

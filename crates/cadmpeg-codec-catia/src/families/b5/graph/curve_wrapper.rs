@@ -84,13 +84,23 @@ impl SecondParameter {
                 .into(),
             _ => return None,
         };
-        (lower < upper && second_lower < second_upper).then_some(Self {
-            map: ParameterMap::Affine(AffineMap {
-                scale: NonZeroReal::new(scale)?,
-                offset: FiniteReal::new(offset)?,
-            }),
+        let map = AffineMap {
+            scale: NonZeroReal::new(scale)?,
+            offset: FiniteReal::new(offset)?,
+        };
+        let tolerance = tolerance.abs();
+        let agrees = |mapped: f64, end: f64| {
+            mapped.is_finite()
+                && (mapped - end).abs()
+                    <= tolerance.max(1.0e-9 * (1.0 + mapped.abs().max(end.abs())))
+        };
+        (lower < upper
+            && second_lower < second_upper
+            && map.maps_interval([second_lower, second_upper], [lower, upper], agrees))
+        .then_some(Self {
+            map: ParameterMap::Affine(map),
             range: [second_lower, second_upper],
-            tolerance: tolerance.abs(),
+            tolerance,
         })
     }
 
@@ -138,12 +148,10 @@ impl SecondParameter {
         };
         let [lower, upper] = self.range;
         let nearest = value.clamp(lower, upper);
-        let value = if (value - nearest).abs() <= self.tolerance {
-            nearest
-        } else {
-            value
-        };
-        Some((value, interpolated))
+        if (value - nearest).abs() > self.tolerance {
+            return None;
+        }
+        Some((nearest, interpolated))
     }
 }
 

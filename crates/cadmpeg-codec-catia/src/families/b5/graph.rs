@@ -1160,12 +1160,28 @@ fn parse_from_records_with_class21(
             record.family == 0xb5 && matches!(record.class, 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
         });
     if has_surface_fixpoint_candidates {
+        let alias_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| surface_alias_target(record).is_some())
+            .collect();
+        let offset_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| record.family == 0xb5 && record.class == 0x30)
+            .collect();
+        let supported_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| record.family == 0xb5 && matches!(record.class, 0x37 | 0x3b))
+            .collect();
         loop {
             if !passes.charge() {
                 break;
             }
-            let mut changed =
-                resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces);
+            let mut changed = resolve_surface_aliases(
+                alias_records.iter().copied(),
+                by_id,
+                &mut surfaces,
+                &mut conflicting_surfaces,
+            );
             for (&object_id, copy) in &copies {
                 if surfaces
                     .get(&object_id)
@@ -1209,7 +1225,7 @@ fn parse_from_records_with_class21(
                     changed |= stored;
                 }
             }
-            for record in records {
+            for &record in &offset_records {
                 let Some(offset) = parse_offset_surface(
                     record,
                     &surfaces,
@@ -1253,7 +1269,7 @@ fn parse_from_records_with_class21(
                 offset_surfaces.insert(record.object_id, offset);
                 changed |= stored == SurfaceMerge::Stored || metadata_changed;
             }
-            for record in records {
+            for &record in &supported_records {
                 let Some(construction) = parse_supported_surface(record) else {
                     continue;
                 };
@@ -1286,8 +1302,12 @@ fn parse_from_records_with_class21(
                     changed |= metadata_changed;
                 }
             }
-            changed |=
-                resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces);
+            changed |= resolve_surface_aliases(
+                alias_records.iter().copied(),
+                by_id,
+                &mut surfaces,
+                &mut conflicting_surfaces,
+            );
             if !changed {
                 break;
             }
@@ -1670,8 +1690,8 @@ fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
     )
 }
 
-fn resolve_surface_aliases(
-    records: &[B5Record],
+fn resolve_surface_aliases<'a>(
+    records: impl IntoIterator<Item = &'a B5Record>,
     by_id: &HashMap<u32, &B5Record>,
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
@@ -4992,6 +5012,7 @@ fn topology_records_and_candidates(
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
     let mut records = Vec::<(usize, B5Record)>::new();
     let mut seen = HashMap::<u32, ObjectFrame>::new();
+    let mut conflicting = HashSet::<u32>::new();
     let mut candidates = DependencyCandidates::with_capacity(frames.len());
     for frame in frames {
         if is_reference_dependency_class(frame.family, frame.class) {
@@ -5005,21 +5026,24 @@ fn topology_records_and_candidates(
         if record_budget.is_some_and(|budget| !budget.charge()) {
             return None;
         }
+        if conflicting.contains(&frame.object_id) {
+            continue;
+        }
         if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class {
-                let left = previous.payload(bytes);
-                let right = frame.payload(bytes);
-
-                if left == right {
-                    continue;
-                }
+            if previous.class == frame.class && previous.payload(bytes) == frame.payload(bytes) {
+                continue;
             }
+            conflicting.insert(frame.object_id);
+            continue;
         }
         let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
         seen.insert(frame.object_id, *frame);
         records.push((frame.end, record));
+    }
+    if !conflicting.is_empty() {
+        records.retain(|(_, record)| !conflicting.contains(&record.object_id));
     }
     records.sort_unstable_by(|(left_end, left), (right_end, right)| {
         left_end

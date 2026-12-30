@@ -118,10 +118,20 @@ pub(crate) enum B2ParameterPointPayload {
         /// Ordered finite scalar lane.
         values: FiniteVector<3>,
     },
+    /// Four stored scalars in source order.
+    FourScalars {
+        /// Ordered finite scalar lane.
+        values: FiniteVector<4>,
+    },
     /// Unsplit five-scalar layout.
     FiveScalars {
         /// Stored scalar payload.
         values: FiniteVector<5>,
+    },
+    /// Six stored scalars in source order.
+    SixScalars {
+        /// Ordered finite scalar lane.
+        values: FiniteVector<6>,
     },
 }
 
@@ -131,18 +141,27 @@ impl B2ParameterPointPayload {
             Self::Scalar { .. } => 9,
             Self::TwoScalars { .. } => 17,
             Self::ThreeScalars { .. } => 25,
+            Self::FourScalars { .. } => 33,
             Self::FiveScalars { .. } => 41,
+            Self::SixScalars { .. } => 49,
         };
-        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 41 (sum <= 46 <= u8::MAX).
+        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 49 (sum <= 54 <= u8::MAX).
         operand.byte_len().wrapping_add(payload_len)
     }
 
     fn line(&self, control: u8) -> Option<LineRecord> {
         let (scalars, count) = match self {
-            Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0], 1),
-            Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0], 2),
-            Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0], 3),
-            Self::FiveScalars { values } => (values.get(), 5),
+            Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0, 0.0], 1),
+            Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0, 0.0], 2),
+            Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0, 0.0], 3),
+            Self::FourScalars { values } => {
+                ([values[0], values[1], values[2], values[3], 0.0, 0.0], 4)
+            }
+            Self::FiveScalars { values } => (
+                [values[0], values[1], values[2], values[3], values[4], 0.0],
+                5,
+            ),
+            Self::SixScalars { values } => (values.get(), 6),
         };
         LineRecord::compact(control, &scalars[..count])
     }
@@ -1654,8 +1673,14 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
             24 => B2ParameterPointPayload::ThreeScalars {
                 values: read_f64_array::<3>(lane, 0)?.into(),
             },
+            32 => B2ParameterPointPayload::FourScalars {
+                values: read_f64_array::<4>(lane, 0)?.into(),
+            },
             40 => B2ParameterPointPayload::FiveScalars {
                 values: read_f64_array::<5>(lane, 0)?.into(),
+            },
+            48 => B2ParameterPointPayload::SixScalars {
+                values: read_f64_array::<6>(lane, 0)?.into(),
             },
             _ => return None,
         };
@@ -2035,6 +2060,28 @@ pub(crate) fn b2_cones_from_records<'a>(
         .filter(|cone| cone.slant_shift == FiniteReal::ZERO)
 }
 
+pub(in crate::families) fn b2_cones_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Vec<ConeChart> {
+    let mut cones = Vec::new();
+    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x29) {
+        let parsed = data
+            .get(frame.payload..frame.end)
+            .and_then(|payload| ConeChart::read(frame.pos, payload, |surface| surface))
+            .filter(|cone| cone.slant_shift == FiniteReal::ZERO);
+        match parsed {
+            Some(cone) => cones.push(cone),
+            None => refusal.push_solver(
+                format_args!("b2 03 29 cone record at byte {}", frame.pos),
+                "states an invalid cone frame, angle, or range",
+            ),
+        }
+    }
+    cones
+}
+
 /// Decode `b2 03 2d` axis-and-profile surfaces of revolution.
 #[must_use]
 #[cfg(test)]
@@ -2219,12 +2266,12 @@ fn b2_tori(data: &[u8]) -> Vec<TorusChart> {
     b2_tori_from_records(data, &records).collect()
 }
 
-/// The torus charts with a right-handed frame.
+/// The torus charts of either handedness (`docs/formats/catia.md` §5.14).
 pub(crate) fn b2_tori_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = TorusChart> + 'a {
-    b2_torus_charts(data, records).filter(|torus| !torus.is_left_handed())
+    b2_torus_charts(data, records)
 }
 
 pub(in crate::families) fn b2_torus_charts<'a>(

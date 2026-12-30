@@ -569,12 +569,9 @@ impl CarrierTables {
         let b2_spheres = b2_spheres_from_records(data, records)
             .map(|sphere| (sphere.pos, sphere))
             .collect();
-        let mut b2_tori: HashMap<_, _> = b2_tori_from_records(data, records)
+        let b2_tori: HashMap<_, _> = b2_tori_from_records(data, records)
             .map(|torus| (torus.pos, torus))
             .collect();
-        for torus in crate::families::b2::records::b2_torus_charts(data, records) {
-            b2_tori.entry(torus.pos).or_insert(torus);
-        }
         let compact_jets = collect_compact_jets(data, records);
         Self {
             b2_cones,
