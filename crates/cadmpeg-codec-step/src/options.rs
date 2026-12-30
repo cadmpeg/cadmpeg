@@ -169,6 +169,10 @@ pub struct StepWriteOptions {
     /// additional loops on the face remain inner bounds. Spheres are left as
     /// stated.
     pub add_periodic_seams: bool,
+    /// Refuse export when a locally refined spline cannot be represented
+    /// losslessly in the target schema (for example AP242 Edition 1, AP203, or
+    /// AP214, which lack `LOCAL_B_SPLINE` and `LOCALLY_REFINED_SPLINE_*`).
+    pub refuse_lossy_local_splines: bool,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
 }
@@ -214,6 +218,7 @@ impl Default for StepWriteOptions {
             preserve_source_product_ids: false,
             region_shells: Vec::new(),
             add_periodic_seams: false,
+            refuse_lossy_local_splines: false,
             xml: StepXmlWriteOptions::default(),
         }
     }
