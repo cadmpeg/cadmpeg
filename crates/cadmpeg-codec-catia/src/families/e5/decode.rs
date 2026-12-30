@@ -1077,7 +1077,7 @@ fn derive_e5_vertices(
     if !refused.is_empty() {
         return Ok(Err(E5Unplaced::Faces(refused)));
     }
-    let mut candidates = HashMap::<u32, Vec<(u32, Point3)>>::new();
+    let mut candidates = BTreeMap::<u32, Vec<(u32, Point3)>>::new();
     for &(face_id, ref ends) in &face_ends {
         for (&vertex, &point) in &ends.placed {
             candidates.entry(vertex).or_default().push((face_id, point));
@@ -1103,26 +1103,23 @@ fn derive_e5_vertices(
             })
             .collect::<Vec<_>>();
         let max_count = counts.iter().map(|&(count, _, _)| count).max().unwrap_or(0);
-        let chosen = counts
+        let Some(winner) = counts
             .iter()
             .filter(|&&(count, _, _)| count == max_count)
             .min_by_key(|&&(_, face_id, _)| face_id)
-            .map(|&(_, _, point)| point);
-        let unique_cluster = chosen.is_some_and(|winner| {
-            counts
-                .iter()
-                .filter(|&&(count, _, _)| count == max_count)
-                .all(|&(_, _, point)| point.distance(winner) <= tolerance)
-        });
-        if let Some(winner) = chosen.filter(|_| unique_cluster) {
-            assigned.insert(vertex, winner);
-            for (face_id, point) in entries {
-                if point.distance(winner) > tolerance {
-                    refused.insert(face_id);
-                }
-            }
-        } else {
-            for (face_id, _) in entries {
+            .map(|&(_, _, point)| point)
+        else {
+            continue;
+        };
+        if counts
+            .iter()
+            .any(|&(count, _, point)| count == max_count && point.distance(winner) > tolerance)
+        {
+            refusal.push_e5_vertex_tie(vertex);
+        }
+        assigned.insert(vertex, winner);
+        for (face_id, point) in entries {
+            if point.distance(winner) > tolerance {
                 refused.insert(face_id);
             }
         }

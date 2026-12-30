@@ -938,6 +938,16 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_e5_vertex_tie(&mut self, vertex: u32) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyE5VertexTie.note(format!(
+                "Equal numbers of faces place E5 vertex {vertex} at different points. The vertex \
+                 takes the point of the lowest face record, and a face that misses that point \
+                 keeps its boundary without a surface."
+            )),
+        );
+    }
+
     fn push(
         &mut self,
         record: impl std::fmt::Display,

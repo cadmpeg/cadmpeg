@@ -135,6 +135,7 @@ pub(crate) enum CatiaLossCode {
     TopologyPlanarBoundaryBounded,
     TopologyE5GraphUnclosed,
     TopologyE5StageTie,
+    TopologyE5VertexTie,
     TopologyE5FaceUnread,
     GeometryE5FaceCarrierUnread,
     /// A class-`0xf4` face uses the surface named by its carrier reference.
@@ -613,6 +614,7 @@ impl CatiaLossCode {
             Self::TopologySheetFillUnread => "topology.sheet-fill-unread",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
             Self::TopologyE5StageTie => "topology.e5-stage-tie",
+            Self::TopologyE5VertexTie => "topology.e5-vertex-tie",
             Self::TopologyE5FaceUnread => "topology.e5-face-unread",
             Self::GeometryE5FaceCarrierUnread => "geometry.e5-face-carrier-unread",
             Self::GeometryE5ReferencedCarrier => "geometry.e5-referenced-carrier",
@@ -869,6 +871,7 @@ impl CatiaLossCode {
             | Self::GeometryE5CofacetCurveAssumed
             | Self::GeometryE5VertexToleranceAssumed
             | Self::TopologyE5StageTie
+            | Self::TopologyE5VertexTie
             | Self::GeometryE5WideSampleCount
             | Self::GeometryE5SupportProgramUnread
             | Self::GeometryE5EarlyRecordUnread
@@ -1175,6 +1178,7 @@ mod tests {
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",
                 "topology.e5-stage-tie",
+                "topology.e5-vertex-tie",
                 "topology.e5-face-unread",
                 "geometry.e5-face-carrier-unread",
                 "geometry.e5-referenced-carrier",
