@@ -35,7 +35,7 @@ pub(crate) struct EdgeGeometry {
 }
 
 impl EdgeGeometry {
-    pub(super) fn same_as(&self, other: &Self) -> bool {
+    pub(in crate::feature) fn same_as(&self, other: &Self) -> bool {
         let near =
             |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());
@@ -49,7 +49,7 @@ impl EdgeGeometry {
 }
 
 fn position(record: &Record) -> Option<FinitePoint3> {
-    if record.head() != "point" {
+    if crate::feature::naming_attribute::record_head(record) != "point" {
         return None;
     }
     let Token::Position([x, y, z]) = record.chunk(3)? else {
@@ -67,7 +67,10 @@ fn endpoints(
     }
     let endpoint = |slot| {
         let vertex = records.get(&edge.ref_at(slot)?)?;
-        if !matches!(vertex.head(), "vertex" | "tvertex") {
+        if !matches!(
+            crate::feature::naming_attribute::record_head(vertex),
+            "vertex" | "tvertex"
+        ) {
             return None;
         }
         position(records.get(&vertex.ref_at(5)?)?)
@@ -78,7 +81,7 @@ fn endpoints(
 fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize) -> f64 {
     let stored = (|| {
         let vertex = records.get(&edge.ref_at(slot)?)?;
-        if vertex.head() != "tvertex" {
+        if crate::feature::naming_attribute::record_head(vertex) != "tvertex" {
             return None;
         }
         let Token::Double(tolerance) = vertex.chunk(8)? else {
@@ -98,12 +101,14 @@ pub(super) fn revision(
     let Some(carrier) = edge.ref_at(8).and_then(|index| records.get(&index)) else {
         return Ok(None);
     };
-    Ok(match carrier.head() {
-        "straight" => line(edge, records).map(|geometry| (geometry, false)),
-        "ellipse" => ellipse(edge, records).map(|geometry| (geometry, false)),
-        "intcurve" => spline(ctx, edge, records, subtypes)?,
-        _ => None,
-    })
+    Ok(
+        match crate::feature::naming_attribute::record_head(carrier) {
+            "straight" => line(edge, records).map(|geometry| (geometry, false)),
+            "ellipse" => ellipse(edge, records).map(|geometry| (geometry, false)),
+            "intcurve" => spline(ctx, edge, records, subtypes)?,
+            _ => None,
+        },
+    )
 }
 
 fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
@@ -148,7 +153,9 @@ fn spline(
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
     };
-    if near(start, end, EPS_POINT_MM) || carrier.head() != "intcurve" {
+    if near(start, end, EPS_POINT_MM)
+        || crate::feature::naming_attribute::record_head(carrier) != "intcurve"
+    {
         return Ok(None);
     }
     let decoded = match procedural_curve_resolving_refs(ctx, &carrier.tokens, subtypes) {
@@ -311,7 +318,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
 pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometry> {
     let (start, end) = endpoints(edge, records)?;
     let curve = records.get(&edge.ref_at(8)?)?;
-    if curve.head() != "straight" {
+    if crate::feature::naming_attribute::record_head(curve) != "straight" {
         return None;
     }
     let Token::Position([x, y, z]) = curve.chunk(3)? else {

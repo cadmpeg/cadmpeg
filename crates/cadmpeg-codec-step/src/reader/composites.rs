@@ -515,10 +515,8 @@ fn exclusive_items(
     for (id, record) in exchange.records() {
         let holds = !items.contains(id)
             && !withheld.contains(id)
-            && !record.partials.iter().any(|partial| {
-                joins(&partial.name)
-                    || partial.name.ends_with("STYLED_ITEM")
-                    || partial.name.ends_with("_ASSIGNMENT")
+            && !record.any_partial(|name| {
+                joins(name) || name.ends_with("STYLED_ITEM") || name.ends_with("_ASSIGNMENT")
             });
         if holds {
             let maps = record.partial("REPRESENTATION_MAP").is_some();

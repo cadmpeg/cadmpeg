@@ -283,6 +283,7 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
         rotation_cylinder: false,
         type26_minor_radius,
         withheld_cone_origin_start: None,
+        ruled: None,
     })
 }
 

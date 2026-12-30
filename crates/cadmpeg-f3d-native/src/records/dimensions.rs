@@ -120,7 +120,8 @@ pub struct DesignRecipeReference {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternate_selector_edges: Vec<EdgeId>,
     /// Byte offset of the counted operand this name belongs to, when a
-    /// standard recipe prefix counts the persistent names of each operand.
+    /// standard or grouped recipe prefix counts the persistent names of each
+    /// operand.
     /// The names of one operand share its operand ordinal.
     #[serde(
         default,
