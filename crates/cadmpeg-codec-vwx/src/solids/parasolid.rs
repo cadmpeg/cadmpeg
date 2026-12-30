@@ -296,14 +296,23 @@ pub(crate) fn decode_xt_stream(
             body_ids: Vec::new(),
         });
     };
-    let framed = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
-    if !framed {
-        losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
-            "{label}: Parasolid transmit node sequence does not frame to its terminator"
-        )));
-        return Ok(DecodedXtBody {
-            body_ids: Vec::new(),
-        });
+    match PrimaryRecords::read(neutral)? {
+        Some(records) if records.is_terminated() => {}
+        Some(records) if !records.records().is_empty() => {
+            losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{label}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
+                records.stop_offset(),
+                records.records().len()
+            )));
+        }
+        _ => {
+            losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                "{label}: Parasolid transmit node sequence does not frame to its terminator"
+            )));
+            return Ok(DecodedXtBody {
+                body_ids: Vec::new(),
+            });
+        }
     }
     let kind = match description_kind(header.description) {
         DescriptionKind::Partition => XtKind::Partition,

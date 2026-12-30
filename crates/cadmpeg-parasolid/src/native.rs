@@ -15,6 +15,10 @@ pub struct NativeStream {
     pub binary: Vec<u8>,
     /// Where reading stopped before the terminator.
     pub stop: Option<TransmitStop>,
+    /// Declared count of 4-byte user-field words skipped after each node.
+    pub user_field_words: u32,
+    /// Whether any skipped user-field byte was nonzero.
+    pub nonzero_user_fields: bool,
 }
 
 /// Reads a native binary transmit (`parasolid.md` §9) into the neutral-binary
@@ -24,8 +28,13 @@ pub struct NativeStream {
 ///
 /// Returns an error when an embedded field name is outside printable ASCII.
 pub fn read(bytes: &[u8]) -> Result<NativeStream, CodecError> {
-    let (binary, stop) = little_endian::transcode_to_vec(bytes, LittleEndianForm::Native)?;
-    Ok(NativeStream { binary, stop })
+    let (binary, transcoded) = little_endian::transcode_to_vec(bytes, LittleEndianForm::Native)?;
+    Ok(NativeStream {
+        binary,
+        stop: transcoded.stop,
+        user_field_words: transcoded.user_field_words,
+        nonzero_user_fields: transcoded.nonzero_user_fields,
+    })
 }
 
 /// Rewrites a native binary transmit as the neutral-binary encoding of §1.

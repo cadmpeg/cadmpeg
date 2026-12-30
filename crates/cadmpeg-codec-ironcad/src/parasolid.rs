@@ -83,8 +83,18 @@ pub(crate) fn decode(
         cadmpeg_core::decode::u64_from_index(native.binary.len()),
         "IronCAD neutral Parasolid transmit",
     )?;
+    let mut user_field_loss = native.nonzero_user_fields.then(|| {
+        IronCadLossCode::ParasolidBodyPartial.note(format!(
+            "Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+            native.user_field_words
+        ))
+    });
     let name = cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream);
-    transmit(ctx, &native.binary, &name, native.stop)
+    let mut geometry = transmit(ctx, &native.binary, &name, native.stop)?;
+    if let Some(loss) = user_field_loss.take() {
+        geometry.losses.push(loss);
+    }
+    Ok(geometry)
 }
 
 /// Decodes the bodies of one neutral-binary transmit (`parasolid.md` §1)

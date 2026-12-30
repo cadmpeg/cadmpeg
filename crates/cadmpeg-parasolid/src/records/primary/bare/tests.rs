@@ -84,6 +84,8 @@ fn a_direct_bare_stream_is_the_neutral_stream_in_little_endian_order() {
             BareStream {
                 binary: neutral.clone(),
                 stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
@@ -122,6 +124,8 @@ fn an_embedded_bare_declaration_is_rewritten_with_its_node() {
             BareStream {
                 binary: neutral.clone(),
                 stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
@@ -149,6 +153,8 @@ fn a_bare_stream_without_its_terminator_keeps_the_nodes_before_the_cut_node() {
                     offset: complete.len(),
                     reason: TransmitStopReason::Truncated,
                 }),
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
     });
@@ -169,6 +175,8 @@ fn a_bare_stream_with_an_unestablished_base_stops_at_its_body() {
                     offset: body.len(),
                     reason: TransmitStopReason::UnestablishedBase { base: 99999 },
                 }),
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         assert_eq!(binary_header(&bare), Some(header));
@@ -186,7 +194,7 @@ fn a_neutral_stream_is_not_bare() {
 }
 
 #[test]
-fn a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words() {
+fn a_bare_stream_with_zero_user_fields_strips_them_and_flags_nonzero_words() {
     let mut plain_cells = header("SCH_1_13006", None);
     plain_cells.extend([Cell::U16(29), Cell::I16(3)]);
     plain_cells.extend(point_fields(7));
@@ -204,16 +212,16 @@ fn a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words() {
     assert_eq!(
         read(&zero_bare).unwrap(),
         BareStream {
-            binary: expected_neutral,
+            binary: expected_neutral.clone(),
             stop: None,
+            user_field_words: 2,
+            nonzero_user_fields: false,
         }
     );
 
     let mut nz_cells = header("SCH_1_13006", None);
-    let (_, neutral_header) = streams(&nz_cells);
     nz_cells.pop();
     nz_cells.push(Cell::U32(2));
-    let (body, _) = streams(&nz_cells);
     nz_cells.extend([Cell::U16(29), Cell::I16(3)]);
     nz_cells.extend(point_fields(7));
     nz_cells.extend([Cell::U32(0), Cell::U32(42)]);
@@ -222,11 +230,10 @@ fn a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words() {
     assert_eq!(
         read(&nz_bare).unwrap(),
         BareStream {
-            binary: neutral_header,
-            stop: Some(TransmitStop {
-                offset: body.len(),
-                reason: TransmitStopReason::UserFields { size: 2 },
-            }),
+            binary: expected_neutral,
+            stop: None,
+            user_field_words: 2,
+            nonzero_user_fields: true,
         }
     );
 }

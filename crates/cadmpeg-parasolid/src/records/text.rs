@@ -35,6 +35,10 @@ pub struct TextStream<'a> {
     pub binary: View<'a>,
     /// Where reading stopped before the terminator.
     pub stop: Option<TransmitStop>,
+    /// Declared count of user-field words skipped after each node.
+    pub user_field_words: u32,
+    /// Whether any skipped user-field word was nonzero.
+    pub nonzero_user_fields: bool,
     /// The token readings that apply an assumed encoding.
     pub assumed: TextAssumptions,
 }
@@ -82,6 +86,8 @@ pub fn read<'a>(ctx: &DecodeContext<'a>, text: View<'_>) -> Result<TextStream<'a
     Ok(TextStream {
         binary: writer.finalize()?,
         stop: read.stop,
+        user_field_words: read.user_field_words,
+        nonzero_user_fields: read.nonzero_user_fields,
         assumed: TextAssumptions {
             transmit_flags: read.transmit_flags,
             new_types: read.new_types,

@@ -241,19 +241,17 @@ fn parasolid_part(result: &[u8]) -> Vec<u8> {
     ])
 }
 
-fn assert_parasolid_result_given_up(result: &[u8]) {
-    let payload = parasolid_part(result);
+#[test]
+fn a_parasolid_result_with_empty_user_fields_decodes_without_give_up() {
+    let result = parasolid_record(CREATED, 1);
+    let payload = parasolid_part(&result);
     let (bodies, losses) = classified(&payload);
     assert!(bodies.parasolid.is_empty());
     assert!(bodies.retained.is_empty());
-    let (loss, retained) = given_up(&payload, bodies, losses);
-    assert_eq!(loss.code, record_undecoded_kind());
-    assert_eq!(retained, result);
-}
-
-#[test]
-fn a_parasolid_result_with_user_fields_is_given_up_as_undecoded() {
-    assert_parasolid_result_given_up(&parasolid_record(CREATED, 1));
+    assert!(
+        losses.iter().all(|loss| !gives_up(&loss.code)),
+        "expected no give-up loss, got {losses:?}"
+    );
 }
 
 #[test]

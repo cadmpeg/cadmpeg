@@ -886,12 +886,21 @@ fn decode_one_body(
     else {
         return Ok(());
     };
-    let Some(records) = records.filter(PrimaryRecords::is_terminated) else {
+    let Some(records) =
+        records.filter(|records| !records.records().is_empty() || records.is_terminated())
+    else {
         losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
             "{label}: Parasolid node sequence does not frame to its terminator"
         )));
         return Ok(());
     };
+    if !records.is_terminated() {
+        losses.push(Shapr3dLossCode::BodyPartial.note(format!(
+            "{label}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
+            records.stop_offset(),
+            records.records().len()
+        )));
+    }
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());
     }

@@ -364,6 +364,13 @@ fn decode_one_item(
     let payload = stripped.as_ref().map_or(payload, |s| s.bytes.as_slice());
     match PrimaryRecords::read(payload) {
         Ok(Some(records)) if records.is_terminated() => {}
+        Ok(Some(records)) if !records.records().is_empty() => {
+            losses.push(PlasticityLossCode::BodyPartial.note(format!(
+                "item {item_idx}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
+                records.stop_offset(),
+                records.records().len()
+            )));
+        }
         Ok(Some(_) | None) => {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
                 "item {item_idx}: Parasolid node sequence does not frame to its terminator"

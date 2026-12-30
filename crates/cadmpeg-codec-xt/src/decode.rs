@@ -104,6 +104,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             u64_from_index(bare_stream.binary.len()),
             "retain the neutral-binary form of a bare-binary XT stream",
         )?;
+        if bare_stream.nonzero_user_fields {
+            losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
+                "the bare-binary stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+                bare_stream.user_field_words
+            )));
+        }
         if let Some(stop) = bare_stream.stop {
             stopped = true;
             losses.extend(stop_losses(
@@ -466,6 +472,12 @@ fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
             stop.reason,
         )
     });
+    if stream.nonzero_user_fields {
+        losses.push(XtLossCode::SourceTextStreamStopped.note(format!(
+            "the text stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
+            stream.user_field_words
+        )));
+    }
     let assumed = stream.assumed;
     if assumed.any() {
         let base = format!(

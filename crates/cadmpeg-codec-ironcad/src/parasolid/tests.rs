@@ -189,3 +189,85 @@ fn a_cut_native_transmit_keeps_earlier_nodes_and_reports_stop() {
         decoded.losses
     );
 }
+
+#[test]
+fn a_native_transmit_with_nonzero_user_fields_keeps_nodes_and_reports_partial() {
+    let description = b": TRANSMIT FILE (partition)";
+    let schema = b"SCH_3401176_13006";
+    let mut native = vec![0x41];
+    native.extend_from_slice(&u16::try_from(description.len()).unwrap().to_le_bytes());
+    native.extend_from_slice(description);
+    native.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_le_bytes());
+    native.extend_from_slice(schema);
+    native.extend_from_slice(&1_u32.to_le_bytes());
+    // One complete POINT node with one nonzero user-field word after it.
+    native.extend_from_slice(&29_u16.to_le_bytes());
+    native.extend_from_slice(&1_u32.to_le_bytes());
+    native.extend_from_slice(&7_u32.to_le_bytes());
+    for _ in 0..4 {
+        native.extend_from_slice(&0_u32.to_le_bytes());
+    }
+    for value in [0.001_f64, 0.002, 0.003] {
+        native.extend_from_slice(&value.to_le_bytes());
+    }
+    native.extend_from_slice(&42_u32.to_le_bytes());
+    native.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&native, &arena, &policy).unwrap();
+    let decoded = super::decode(&ctx, view, "stream").expect("point with user field must decode");
+    assert_eq!(decoded.geometry.points.len(), 1);
+    let partial = IronCadLossCode::ParasolidBodyPartial.note("").code;
+    assert!(decoded.losses.iter().any(|loss| loss.code == partial));
+}
+
+#[test]
+fn a_cut_native_transmit_keeps_complete_body_face_and_surface() {
+    // Build a minimal neutral-binary transmit containing a body/region/shell/plane/face,
+    // then confirm the shared neutral reader keeps all complete nodes before a truncated tail.
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10)
+        .plane(4, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .face(10, 3, 11, 4, true, (1, 1), 1)
+        .loop_(11, 12, 10, 1)
+        .fin(12, 11, 12, 12, 13, 1, 1, true)
+        .vertex(13, 12, 14)
+        .point(14, [0.0; 3]);
+    let mut neutral = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        neutral.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        neutral.extend_from_slice(text);
+    }
+    let mut body = nodes.stream_body();
+    // Drop the 4-byte terminator [0, 1, 0, 1] and append a truncated node header.
+    body.truncate(body.len() - 4);
+    body.extend_from_slice(&29_u16.to_be_bytes());
+    neutral.extend_from_slice(&body);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&neutral, &arena, &policy).unwrap();
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&neutral)
+        .unwrap()
+        .expect("complete nodes frame before cut");
+    assert!(!records.is_terminated());
+    assert!(!records.records().is_empty());
+    let decoded = transmit(
+        &ctx,
+        &neutral,
+        &cadmpeg_ir::stream_name!("ironcad:test"),
+        Some(cadmpeg_parasolid::records::transcode::TransmitStop {
+            offset: neutral.len() - 2,
+            reason: cadmpeg_parasolid::records::transcode::TransmitStopReason::Truncated,
+        }),
+    )
+    .expect("earlier body, face, and plane must decode");
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(decoded.geometry.faces.len(), 1);
+    assert_eq!(decoded.geometry.surfaces.len(), 1);
+    let partial = IronCadLossCode::ParasolidBodyPartial.note("").code;
+    assert!(decoded.losses.iter().any(|loss| loss.code == partial));
+}

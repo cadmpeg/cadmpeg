@@ -354,11 +354,7 @@ impl<'a> ParsedStreams<'a> {
         {
             return nurbs::Parsed::default();
         }
-        let primary = view
-            .primary
-            .as_ref()
-            .filter(|records| records.is_terminated())
-            .map(PrimaryRecords::nurbs_records);
+        let primary = view.primary.as_ref().map(PrimaryRecords::nurbs_records);
         nurbs::parse_records(layout, view.source, &view.graph, primary.as_ref())
     }
 }
