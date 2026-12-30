@@ -7,15 +7,12 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
 use crate::uniqueness::all_equal;
 use cadmpeg_core::decode::exactly_one;
 
-use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
 use super::helpers::find_bytes;
 use super::operations::FeatureOperation;
@@ -574,7 +571,6 @@ impl FeatureTrimEntityTable {
 pub(crate) struct FeatureTrimVertex {
     pub(crate) vertex_id: u32,
     pub(crate) entities: Vec<u32>,
-    pub(crate) section_coordinates: Option<cadmpeg_ir::scalar::FinitePoint2>,
     pub(crate) offset: usize,
 }
 
@@ -586,17 +582,6 @@ pub(crate) struct FeatureTrimVertexTable {
     pub(crate) buckets: Vec<FeatureTrimBucket>,
     pub(crate) rows: Vec<FeatureTrimVertex>,
     pub(crate) offset: usize,
-}
-
-impl FeatureTrimVertexTable {
-    fn has_complete_bucket_index_sequence(&self) -> bool {
-        complete_bucket_index_sequence(self.declared_count, &self.buckets)
-    }
-
-    pub(crate) fn has_complete_bucket_frame(&self) -> bool {
-        self.has_complete_bucket_index_sequence()
-            && self.buckets.iter().all(FeatureTrimBucket::is_complete)
-    }
 }
 
 fn complete_bucket_index_sequence(
@@ -3013,14 +2998,7 @@ fn positional_trim_entity_table(
     })
 }
 
-fn trim_vertex_table(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-    trim_entities: Option<&FeatureTrimEntityTable>,
-) -> Option<FeatureTrimVertexTable> {
+fn trim_vertex_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureTrimVertexTable> {
     const CHAINS_WINDOW: usize = 120;
     let table = find_bytes(payload, b"vert_tab\0", start, end)?;
     let header = trim_table_header(payload, b"vert_tab\0", start, end);
@@ -3061,7 +3039,6 @@ fn trim_vertex_table(
     let mut cursor = first_marker;
 
     let mut rows = Vec::new();
-    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
     if let Some(header) = header {
         if named_trim_vertex_prototype_complete(
             payload,
@@ -3080,13 +3057,6 @@ fn trim_vertex_table(
             let mut position = label.checked_add(b"vertex_id\0".len())?;
             let vertex_id = next_segment_int(payload, &mut position)?;
             rows.push(FeatureTrimVertex {
-                section_coordinates: trim_vertex_corner_with(
-                    &entities,
-                    segments,
-                    variables,
-                    reconciled.as_ref(),
-                    trim_entities,
-                ),
                 vertex_id,
                 entities,
                 offset: array,
@@ -3112,13 +3082,6 @@ fn trim_vertex_table(
                     trim_vertex_entry(payload, cursor, region_end)
                 {
                     rows.push(FeatureTrimVertex {
-                        section_coordinates: trim_vertex_corner_with(
-                            &entities,
-                            segments,
-                            variables,
-                            reconciled.as_ref(),
-                            trim_entities,
-                        ),
                         vertex_id,
                         entities,
                         offset: cursor,
@@ -3140,13 +3103,6 @@ fn trim_vertex_table(
                         trim_vertex_entry(payload, next, region_end)
                     {
                         rows.push(FeatureTrimVertex {
-                            section_coordinates: trim_vertex_corner_with(
-                                &entities,
-                                segments,
-                                variables,
-                                reconciled.as_ref(),
-                                trim_entities,
-                            ),
                             vertex_id,
                             entities,
                             offset: next,
@@ -3171,13 +3127,6 @@ fn trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_corner_with(
-                &entities,
-                segments,
-                variables,
-                reconciled.as_ref(),
-                trim_entities,
-            ),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3202,21 +3151,14 @@ fn positional_trim_vertex_table(
     payload: &[u8],
     range: (usize, usize),
     classes: TrimTableClasses,
-    context: TrimVertexContext<'_>,
 ) -> Option<FeatureTrimVertexTable> {
     let (start, end) = range;
-    let TrimVertexContext {
-        segments,
-        variables,
-        trim_entities,
-    } = context;
     let TrimTableClasses {
         table: table_class,
         entry: entry_class,
         ..
     } = classes;
     let (header, region_end) = positional_table_region(payload, start, end, table_class, None)?;
-    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
     let mut rows = Vec::new();
     let mut cursor = header.rows_start;
     while cursor < region_end {
@@ -3242,13 +3184,6 @@ fn positional_trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_corner_with(
-                &entities,
-                segments,
-                variables,
-                reconciled.as_ref(),
-                trim_entities,
-            ),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3274,9 +3209,6 @@ fn positional_trim_vertex_table(
         offset: header.offset,
     })
 }
-
-const TRIM_COORDINATE_EPS: f64 = 1.0e-9;
-const TRIM_INTERSECTION_EPS: f64 = 1.0e-12;
 
 pub(crate) fn reconcile_scalar_rows(
     rows: impl Iterator<Item = ScalarLane>,
@@ -3307,108 +3239,6 @@ pub(crate) fn reconcile_scalar_rows(
     } else {
         Ok(first)
     }
-}
-
-fn resolved_trim_scalar(
-    variables: &FeatureVariableTable,
-    variable_type: VariableType,
-    key: u32,
-) -> Result<Option<cadmpeg_ir::scalar::FiniteReal>, ()> {
-    reconcile_scalar_rows(
-        variables
-            .rows
-            .iter()
-            .filter(|row| row.variable_type == variable_type && row.key == key)
-            .map(|row| row.value),
-    )
-}
-
-fn trim_endpoint_radius(
-    segment: &FeatureSegment,
-    center: [f64; 2],
-    points: &BTreeMap<u32, [Option<f64>; 2]>,
-) -> Result<Option<cadmpeg_ir::scalar::PositiveReal>, ()> {
-    let mut first: Option<cadmpeg_ir::scalar::PositiveReal> = None;
-    for point_id in segment.point_ids() {
-        let Some([Some(u), Some(v)]) = points.get(&point_id).copied() else {
-            continue;
-        };
-        let radius = (u - center[0]).hypot(v - center[1]);
-        let radius = cadmpeg_ir::scalar::PositiveReal::new(radius).ok_or(())?;
-        if radius.get() <= TRIM_INTERSECTION_EPS {
-            return Err(());
-        }
-        if let Some(first) = first {
-            let scale = first.get().max(radius.get()).max(1.0);
-            ((radius.get() - first.get()).abs() <= TRIM_COORDINATE_EPS * scale)
-                .then_some(())
-                .ok_or(())?;
-        } else {
-            first = Some(radius);
-        }
-    }
-    Ok(first)
-}
-
-fn trim_radius(
-    segment: &FeatureSegment,
-    center: [f64; 2],
-    points: &BTreeMap<u32, [Option<f64>; 2]>,
-    variables: &FeatureVariableTable,
-) -> Option<cadmpeg_ir::scalar::PositiveReal> {
-    let stored = resolved_trim_scalar(variables, VariableType::Radius, segment.radius_ref?).ok()?;
-    let endpoint = trim_endpoint_radius(segment, center, points).ok()?;
-    let radius = match (stored, endpoint) {
-        (Some(stored), Some(endpoint)) => {
-            let scale = stored.get().abs().max(endpoint.get()).max(1.0);
-            ((stored.get() - endpoint.get()).abs() <= TRIM_COORDINATE_EPS * scale)
-                .then_some(stored.get())?
-        }
-        (Some(stored), None) => stored.get(),
-        (None, Some(endpoint)) => endpoint.get(),
-        (None, None) => return None,
-    };
-    cadmpeg_ir::scalar::PositiveReal::new(radius)
-}
-
-fn trim_carrier(
-    segment: &FeatureSegment,
-    points: &BTreeMap<u32, [Option<f64>; 2]>,
-    variables: &FeatureVariableTable,
-) -> Option<Carrier> {
-    let point = |point_id| finite_point(points.get(&point_id).copied()?);
-    match segment.kind {
-        FeatureSegmentKind::Line(_) => {
-            let [start, end] = segment.point_ids().map(point);
-            let (start, end) = (start?, end?);
-            let scale = [start.u, start.v, end.u, end.v]
-                .map(f64::abs)
-                .into_iter()
-                .fold(1.0, f64::max);
-            ((end.u - start.u).hypot(end.v - start.v) > TRIM_INTERSECTION_EPS * scale)
-                .then_some(Carrier::Segment([start, end]))
-        }
-        FeatureSegmentKind::Arc(_) => {
-            let center = point(segment.center_id?)?;
-            let radius = trim_radius(segment, [center.u, center.v], points, variables)?.get();
-            Some(Carrier::Circle { center, radius })
-        }
-        FeatureSegmentKind::Point(_) => None,
-    }
-}
-
-fn finite_point([u, v]: [Option<f64>; 2]) -> Option<FinitePoint2> {
-    FinitePoint2::new(Point2::new(u?, v?))
-}
-
-#[cfg(test)]
-fn trim_vertex_corner(
-    entity_ids: &[u32],
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-) -> Option<FinitePoint2> {
-    let reconciled = variables.map(FeatureVariableTable::reconciled_points);
-    trim_vertex_corner_with(entity_ids, segments, variables, reconciled.as_ref(), None)
 }
 
 pub(crate) fn resolve_trim_segment_id(
@@ -3450,27 +3280,6 @@ pub(crate) fn resolve_trim_segment_id(
     }
 }
 
-pub(crate) fn resolve_trim_vertex_segment_id(
-    trim_entities: Option<&FeatureTrimEntityTable>,
-    segments: Option<&FeatureSegmentTable>,
-    entity_id: u32,
-) -> Option<u32> {
-    if let Some(table) = trim_entities {
-        let mut matches = table
-            .rows
-            .iter()
-            .filter(|entity| entity.external_id == entity_id)
-            .peekable();
-        if matches.peek().is_some() {
-            let entity = cadmpeg_core::decode::exactly_one(matches)?;
-            return resolve_trim_segment_id(table, segments, entity);
-        }
-    }
-    segments
-        .and_then(|table| table.unique_segment(entity_id))
-        .map(|segment| segment.external_id)
-}
-
 pub(crate) fn unique_common_point<'a>(
     incident: impl IntoIterator<Item = &'a FeatureSegment>,
 ) -> Option<u32> {
@@ -3490,81 +3299,6 @@ pub(crate) fn unique_common_point<'a>(
     }
     cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
 }
-
-#[derive(Clone, Copy)]
-struct TrimVertexContext<'a> {
-    segments: Option<&'a FeatureSegmentTable>,
-    variables: Option<&'a FeatureVariableTable>,
-    trim_entities: Option<&'a FeatureTrimEntityTable>,
-}
-
-fn trim_vertex_corner_with(
-    entity_ids: &[u32],
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-    reconciled: Option<&ReconciledPoints<[Option<f64>; 2]>>,
-    trim_entities: Option<&FeatureTrimEntityTable>,
-) -> Option<FinitePoint2> {
-    let (Some(segments), Some(variables), Some(reconciled)) = (segments, variables, reconciled)
-    else {
-        return None;
-    };
-    if !variables.is_complete() || entity_ids.len() < 2 {
-        return None;
-    }
-    let mut unique_entities = BTreeSet::new();
-    for entity_id in entity_ids {
-        if unique_entities.contains(entity_id) {
-            return None;
-        }
-        unique_entities.insert(*entity_id);
-    }
-    let ReconciledPoints {
-        points,
-        ambiguous: ambiguous_points,
-    } = reconciled;
-    let mut incident = Vec::new();
-    for &entity_id in entity_ids {
-        let resolved = resolve_trim_vertex_segment_id(trim_entities, Some(segments), entity_id)?;
-        incident.push(segments.unique_segment(resolved)?);
-    }
-    if let Some(id) =
-        unique_common_point(incident.iter().copied()).filter(|id| !ambiguous_points.contains(id))
-    {
-        if let Some(stored) = finite_point(points.get(&id).copied().unwrap_or([None; 2])) {
-            let contradicted = incident.iter().copied().any(|segment| {
-                let FeatureSegmentKind::Arc(_) = segment.kind else {
-                    return false;
-                };
-                let Some(center) = segment
-                    .center_id
-                    .and_then(|id| finite_point(points.get(&id).copied()?))
-                else {
-                    return false;
-                };
-                let stored_radius = segment.radius_ref.and_then(|radius_ref| {
-                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref).ok()?
-                });
-                let Some(radius) = stored_radius else {
-                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_err();
-                };
-                let distance = (stored.u - center.u).hypot(stored.v - center.v);
-                let scale = radius.get().abs().max(distance).max(1.0);
-                (radius.get() - distance).abs() > TRIM_COORDINATE_EPS * scale
-            });
-            if !contradicted {
-                return Some(stored);
-            }
-        }
-    }
-    let mut carriers = Vec::new();
-    for segment in incident {
-        let carrier = trim_carrier(segment, points, variables)?;
-        carriers.push(carrier);
-    }
-    corner(&carriers)
-}
-
 #[derive(Default)]
 struct OrderPairs {
     internal_by_external: BTreeMap<u32, u32>,
@@ -6765,6 +6499,18 @@ fn definitions_in_ranges(
             let header = trim_table_header(payload, b"ent_tab\0", start, end);
             if declares_section || header.is_some() {
                 replay_trim_entity_classes = header.map(|header| header.classes);
+            }
+        }
+        let trim_vertices = match trim_vertex_table(payload, start, end) {
+            Some(table) => Some(table),
+            None if positional => replay_trim_vertex_classes
+                .and_then(|classes| positional_trim_vertex_table(payload, (start, end), classes)),
+            None => None,
+        };
+        if !positional {
+            let header = trim_table_header(payload, b"vert_tab\0", start, end);
+            if declares_section || header.is_some() {
+                replay_trim_vertex_classes = header.map(|header| header.classes);
             }
         }
         let order_table = named_or_positional(

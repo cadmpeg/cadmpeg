@@ -3,7 +3,6 @@
 use crate::feature::definitions::decode_variable_scalar;
 
 use crate::feature::definitions::positional_variable_table;
-use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::FeatureVariableRow;
 use crate::feature::definitions::FeatureVariableTable;
@@ -423,30 +422,12 @@ fn feature_skamps_and_triples_decode_packed_named_ids() {
 #[test]
 fn trim_vertex_corner_checks_common_point_for_three_segments() {
     use super::FeatureSegmentKind;
-    let segments = crate::test_support::segment_table(vec![
+    let segments = [
         crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 2]), 10, 0),
         crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 3]), 11, 0),
         crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 99]), 12, 0),
-    ]);
-    let variables = FeatureVariableTable {
-        rows_end: 0,
-        declared_count: 6,
-        entity_ref: None,
-        rows: vec![
-            variable_row(1, 1, Some(3.0)),
-            variable_row(2, 1, Some(4.0)),
-            variable_row(1, 2, Some(5.0)),
-            variable_row(2, 2, Some(4.0)),
-            variable_row(1, 3, Some(3.0)),
-            variable_row(2, 3, Some(6.0)),
-        ],
-        offset: 0,
-    };
-    let found = trim_vertex_corner(&[10, 11, 12], Some(&segments), Some(&variables));
-    assert_eq!(
-        found.map(cadmpeg_ir::scalar::FinitePoint2::get),
-        Some(cadmpeg_ir::math::Point2::new(3.0, 4.0))
-    );
+    ];
+    assert_eq!(super::unique_common_point(segments.iter()), Some(1));
 }
 
 #[test]

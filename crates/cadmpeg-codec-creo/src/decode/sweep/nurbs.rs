@@ -260,44 +260,13 @@ pub(in super::super) fn saved_spline_sketch_geometry(
         Ok(nurbs) => nurbs,
         Err(reason) => return Ok(Err(reason)),
     };
-    let knots = nurbs.knots().clone();
-    let mut controls = Vec::new();
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-            for point in points {
-                let [x, y, _] = point.coordinates();
-                controls.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
-            }
-            None
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-            let mut weights = Vec::new();
-            for pole in points {
-                let [x, y, _] = pole.point.coordinates();
-                controls.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
-                weights.push(pole.weight);
-            }
-            Some(weights)
-        }
-    };
-    let poles =
-        if let Some(weights) = weights {
-            let mut paired = Vec::new();
-            paired.extend(controls.into_iter().zip(weights).map(|(point, weight)| {
-                cadmpeg_ir::geometry::pcurve::WeightedPole2 { point, weight }
-            }));
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points: paired }
-        } else {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: controls }
-        };
-    Ok(cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-        nurbs.degree(),
-        knots,
-        poles,
-        nurbs.periodic(),
+    Ok(
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::project(&nurbs, |point| {
+            Point2::new(point.x, point.y)
+        })
+        .map(|curve| SectionGeometry::Nurbs { curve })
+        .map_err(|error| error.to_string()),
     )
-    .map(|curve| SectionGeometry::Nurbs { curve })
-    .map_err(|error| error.to_string()))
 }
 
 pub(in super::super) fn interpolation_spline_surface(
@@ -506,25 +475,15 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
     .ok()
 }
 
-/// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
-/// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
-///
-/// The native `u` chart is the rolling-ball sweep angle. A rational
-/// quadratic arc is exact in its own rational parameter, not in angle, so
-/// the sweep is split into short rational-quadratic spans whose knots are the
-/// native angles. Each span stays an exact circular arc, while evaluation at
-/// the native angle matches the source chart within stored-sample precision.
-type AngularArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
+type RationalArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
 
-fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<AngularArcProfile> {
-    const ANGLE_STEP: f64 = 0.01;
-
+fn rational_arc_u_profile(u_bounds: [f64; 2], max_angle_step: f64) -> Option<RationalArcProfile> {
     let [u0, u1] = u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return None;
     }
-    let segment_count_f64 = (sweep / ANGLE_STEP).ceil();
+    let segment_count_f64 = (sweep / max_angle_step).ceil();
     if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
         return None;
     }
@@ -538,7 +497,9 @@ fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<AngularArcProfile>
     }
     let inv_w_mid = 1.0 / w_mid;
 
-    let u_count = segments.checked_mul(2)?.checked_add(1)?;
+    let u_count = segments
+        .checked_mul(2)
+        .and_then(|count| count.checked_add(1))?;
     let u_knot_count = u_count.checked_add(3)?;
     let mut u_knots = Vec::with_capacity(u_knot_count);
     u_knots.extend([u0, u0, u0]);
@@ -566,6 +527,14 @@ fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<AngularArcProfile>
     Some((u_knots, u_profile))
 }
 
+/// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
+/// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
+///
+/// The native `u` chart is the rolling-ball sweep angle. A rational
+/// quadratic arc is exact in its own rational parameter, not in angle, so
+/// the sweep is split into short rational-quadratic spans whose knots are the
+/// native angles. Each span stays an exact circular arc, while evaluation at
+/// the native angle matches the source chart within stored-sample precision.
 pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     ctx: &DecodeContext<'_>,
     carrier: &crate::surface::fillet::FilletSurfaceCarrier,
@@ -574,7 +543,8 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
-    let Some((u_knots, u_profile)) = angular_rational_arc_profile(carrier.u_bounds) else {
+    let Some((u_knots, u_profile)) = rational_arc_u_profile(carrier.u_bounds, FILLET_ANGLE_STEP)
+    else {
         return Ok(None);
     };
     let u_count = u_profile.len();
@@ -828,7 +798,9 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
 ) -> Result<Option<NurbsSurface>, CodecError> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    let Some((u_knots, u_profile)) = angular_rational_arc_profile(u_bounds) else {
+    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
+
+    let Some((u_knots, u_profile)) = rational_arc_u_profile(u_bounds, REVOLUTION_ANGLE_STEP) else {
         return Ok(None);
     };
     let u_count = u_profile.len();
@@ -947,37 +919,12 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
 }
 
 fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-    use cadmpeg_ir::scalar::FinitePoint3;
-    use cadmpeg_ir::scalar::FiniteReal;
-
     let SectionGeometry::Nurbs { curve } = geometry else {
         return None;
     };
-    let knots = curve.knots().clone();
-    let poles = match curve.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => {
-            let mut lifted = Vec::new();
-            for point in points {
-                let [x, y] = point.coordinates();
-                lifted.push(FinitePoint3::from_coordinates(x, y, FiniteReal::ZERO));
-            }
-            NurbsPoles3::Polynomial { points: lifted }
-        }
-        PcurveNurbsPoles::Rational { points } => {
-            let mut lifted = Vec::new();
-            for pole in points {
-                let [x, y] = pole.point.coordinates();
-                lifted.push(WeightedPole3 {
-                    point: FinitePoint3::from_coordinates(x, y, FiniteReal::ZERO),
-                    weight: pole.weight,
-                });
-            }
-            NurbsPoles3::Rational { points: lifted }
-        }
-    };
-    let nurbs = NurbsCurve::new(curve.degree(), knots, poles, curve.periodic()).ok()?;
+    let nurbs = curve
+        .lift(|point| Point3::new(point.u, point.v, 0.0))
+        .ok()?;
     valid_positive_nurbs_curve(&nurbs).map(|()| nurbs)
 }
 
@@ -1001,33 +948,10 @@ pub(super) fn sketch_nurbs_pcurve(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<PcurveGeometry> {
-    use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-
     let nurbs = oriented_sketch_nurbs_curve(geometry, reversed)?;
-    let knots = nurbs.knots().clone();
-    let poles = match nurbs.pole_rows() {
-        NurbsPoles3::Polynomial { points } => {
-            let mut projected = Vec::new();
-            for point in points {
-                let [x, y, _] = point.coordinates();
-                projected.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
-            }
-            PcurveNurbsPoles::Polynomial { points: projected }
-        }
-        NurbsPoles3::Rational { points } => {
-            let mut projected = Vec::new();
-            for pole in points {
-                let [x, y, _] = pole.point.coordinates();
-                projected.push(WeightedPole2 {
-                    point: cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y),
-                    weight: pole.weight,
-                });
-            }
-            PcurveNurbsPoles::Rational { points: projected }
-        }
-    };
-    match PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic()) {
+    match cadmpeg_ir::geometry::pcurve::PcurveNurbs::project(&nurbs, |point| {
+        Point2::new(point.x, point.y)
+    }) {
         Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
             refusal.note(

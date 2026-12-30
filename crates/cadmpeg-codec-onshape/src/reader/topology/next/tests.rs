@@ -116,13 +116,13 @@ fn a_hole_in_the_footprint_defeats_coverage_wherever_it_lies() {
 
 #[test]
 fn profile_work_is_charged_to_the_shared_budget() {
-    let mut work = WORK_LIMIT;
-    charge(&mut work, profile_cost(700)).unwrap();
-    assert_eq!(work, WORK_LIMIT - 2 * 700 * 700);
-    charge(&mut work, profile_cost(700)).unwrap_err();
-    let mut fresh = WORK_LIMIT;
-    charge(&mut fresh, profile_cost(1_100)).unwrap_err();
-    charge(&mut fresh, profile_cost(usize::MAX)).unwrap_err();
+    let work = cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT);
+    charge(&work, profile_cost(700)).unwrap();
+    assert_eq!(work.remaining(), WORK_LIMIT - 2 * 700 * 700);
+    charge(&work, profile_cost(700)).unwrap_err();
+    let fresh = cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT);
+    charge(&fresh, profile_cost(1_100)).unwrap_err();
+    charge(&fresh, profile_cost(usize::MAX)).unwrap_err();
 }
 
 #[test]
@@ -238,8 +238,8 @@ mod circular_profile {
 
     fn read(profile: &Profile, sketch: SolvedSketch) -> Result<super::super::Profile, String> {
         let feature = json!({"parameters": []});
-        let mut work = WORK_LIMIT;
-        read_profile(&feature, profile, &[sketch], &mut work)
+        let work = cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT);
+        read_profile(&feature, profile, &[sketch], &work)
     }
 
     #[test]

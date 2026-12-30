@@ -48,7 +48,6 @@ use super::native_records::{
 };
 use super::sketch::coordinates::resolved_section_coordinates;
 use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
-use super::sketch::intersect::resolved_trim_vertex_coordinates;
 use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
     binary_flag_value, definition_id_counts, definition_scoped_id,
@@ -2775,8 +2774,22 @@ pub(super) fn sketch_records<'a>(
                 &owned_radii
             }
         };
-        let resolved_trim_vertices =
-            resolved_trim_vertex_coordinates(definition, resolved_points, resolved_radii);
+        let resolved_scalars =
+            section_scalar_values_with_coordinates(definition, resolved_coordinates);
+        let owned_trim_vertices;
+        let trim_vertex_coordinates = match source_carriers
+            .resolved_trim_vertex_coordinates(definition.offset, definition.identity.id())
+        {
+            Some(coordinates) => coordinates,
+            None => {
+                owned_trim_vertices = super::sketch::intersect::resolved_trim_vertex_coordinates(
+                    definition,
+                    resolved_points,
+                    resolved_radii,
+                );
+                &owned_trim_vertices
+            }
+        };
         let record = CreoSketchRecord {
             id,
             definition_id: definition.identity.id(),
@@ -2807,42 +2820,36 @@ pub(super) fn sketch_records<'a>(
                 .iter()
                 .flat_map(|table| table.solved_external_ids.iter().copied())
                 .collect::<Vec<_>>(),
-            variables: {
-                let resolved_scalars =
-                    section_scalar_values_with_coordinates(definition, resolved_coordinates);
-                (definition.variables.iter().flat_map(|table| &table.rows))
-                    .map(|row| {
-                        Ok::<_, CodecError>(CreoSketchVariable {
-                            variable_type: row.variable_type.code(),
-                            key: row.key,
-                            value: row.value.value(),
-                            value_body: row.value_body.clone().into(),
-                            guess: row.guess.value(),
-                            guess_body: row.guess_body.clone().into(),
-                            known: row.known,
-                            homogeneity: row.homogeneity,
-                            uvar_id: row.uvar_id,
-                            resolved_value: if row.value == ScalarLane::OpaqueFullWidth {
-                                None
-                            } else {
-                                match row.variable_type {
-                                    VariableType::U => resolved_coordinates
-                                        .get(&row.key)
-                                        .and_then(|point| point[0]),
-                                    VariableType::V => resolved_coordinates
-                                        .get(&row.key)
-                                        .and_then(|point| point[1]),
-                                    VariableType::Radius => resolved_radii.get(&row.key).copied(),
-                                    _ => {
-                                        resolved_scalars.get(&(row.variable_type, row.key)).copied()
-                                    }
-                                }
-                            },
-                            offset: row.offset,
-                        })
+            variables: (definition.variables.iter().flat_map(|table| &table.rows))
+                .map(|row| {
+                    Ok::<_, CodecError>(CreoSketchVariable {
+                        variable_type: row.variable_type.code(),
+                        key: row.key,
+                        value: row.value.value(),
+                        value_body: row.value_body.clone().into(),
+                        guess: row.guess.value(),
+                        guess_body: row.guess_body.clone().into(),
+                        known: row.known,
+                        homogeneity: row.homogeneity,
+                        uvar_id: row.uvar_id,
+                        resolved_value: if row.value == ScalarLane::OpaqueFullWidth {
+                            None
+                        } else {
+                            match row.variable_type {
+                                VariableType::U => resolved_coordinates
+                                    .get(&row.key)
+                                    .and_then(|point| point[0]),
+                                VariableType::V => resolved_coordinates
+                                    .get(&row.key)
+                                    .and_then(|point| point[1]),
+                                VariableType::Radius => resolved_radii.get(&row.key).copied(),
+                                _ => resolved_scalars.get(&(row.variable_type, row.key)).copied(),
+                            }
+                        },
+                        offset: row.offset,
                     })
-                    .collect::<Result<Vec<_>, _>>()?
-            },
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             equations: (crate::feature::definitions::equation_table(
                 &definition.body,
                 0,
@@ -3010,7 +3017,7 @@ pub(super) fn sketch_records<'a>(
                 Ok::<_, CodecError>(CreoSketchTrimVertex {
                     vertex_id: vertex.vertex_id,
                     entities: vertex.entities.clone(),
-                    section_coordinates,
+                    section_coordinates: trim_vertex_coordinates.get(&vertex.vertex_id).copied(),
                     offset: vertex.offset,
                 })
             })

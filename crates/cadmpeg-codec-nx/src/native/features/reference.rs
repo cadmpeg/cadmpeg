@@ -84,14 +84,12 @@ impl TryFrom<Body11ContinuationWire> for super::FeatureOperationBody11Continuati
             operation_label: wire.operation_label,
             body_reference_ordinal: wire.body_reference_ordinal,
             body_object_index: wire.body_object_index,
-            continuation: crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(
-                    wire.continuation_index,
-                    &wire.raw_continuation_index,
-                )
-                .map_err(|error| format!("continuation_index: {error}"))?,
-                offset: wire.continuation_source_offset,
-            },
+            continuation: crate::om::compact::LocatedCompactIndex::from_wire(
+                wire.continuation_index,
+                &wire.raw_continuation_index,
+                wire.continuation_source_offset,
+                "continuation_index",
+            )?,
             terminal: ReferenceIndexToken::from_wire(
                 wire.terminal_object_index,
                 &wire.raw_terminal_object_index,

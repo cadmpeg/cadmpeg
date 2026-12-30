@@ -38,7 +38,7 @@ pub(crate) enum OrderPass {
 
 /// Opaque canonical row ordering key matching baseline `decode_graph_with_workers`
 /// emission order (`pass`, primary record `slot`, within-record `sub_ordinal`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OrderKey {
     pass: u8,
     slot: i64,
@@ -46,6 +46,12 @@ pub struct OrderKey {
 }
 
 impl OrderKey {
+    #[inline]
+    fn sort_key(self) -> u128 {
+        let slot_ord = self.slot.cast_unsigned() ^ (1_u64 << 63);
+        (u128::from(self.pass) << 96) | (u128::from(slot_ord) << 32) | u128::from(self.sub_ordinal)
+    }
+
     #[inline]
     pub(crate) const fn new(pass: OrderPass, slot: i64, sub_ordinal: u32) -> Self {
         Self {
@@ -74,6 +80,20 @@ impl OrderKey {
     #[inline]
     pub const fn pass_ordinal(self) -> u8 {
         self.pass
+    }
+}
+
+impl PartialOrd for OrderKey {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OrderKey {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sort_key().cmp(&other.sort_key())
     }
 }
 

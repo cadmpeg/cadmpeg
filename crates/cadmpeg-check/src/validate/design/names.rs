@@ -25,7 +25,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::{SketchPatternLayout, SketchSpace};
 use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::queries::states::Arena;
 use cadmpeg_ir::report::check::Finding;
 
@@ -459,10 +459,7 @@ pub(super) fn layout_coordinates<'l, 'a: 'l>(
         PatternLayout::Circular(circular) => found.circular(circular),
         PatternLayout::Path { run, .. } => found.coordinates.push(run_coordinate(run)),
         PatternLayout::Points { points, .. } => {
-            let last = match &points.picks {
-                Picks::Named(picks) => i64::try_from(picks.as_slice().len()).ok(),
-                _ => None,
-            };
+            let last = super::ops::picks::count(points).and_then(|count| i64::try_from(count).ok());
             found.coordinates.push(Coordinate::Range(Some(1), last));
         }
         PatternLayout::Dimensions(runs) => {

@@ -20,6 +20,7 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+mod tessellation;
 mod xml;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
@@ -80,5 +81,7 @@ impl CodecBackend for ThreeDxmlCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod tessellation_tests;
 #[cfg(test)]
 mod test_support;

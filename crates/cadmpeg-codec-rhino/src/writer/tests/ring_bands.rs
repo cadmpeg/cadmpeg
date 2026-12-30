@@ -523,3 +523,55 @@ fn non_ring_trims_are_not_treated_as_torus_rings() {
     assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
     assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
 }
+
+#[test]
+fn sphere_single_loop_cap_extends_domain_to_enclosed_pole() {
+    use crate::writer::convert::{ring_band::sphere_cap_hull, CoedgePcurve, PcurveForm};
+    use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::periods::sphere_pole_cap;
+
+    let v = FRAC_PI_2 * 0.5;
+    let north = sphere_pole_cap([TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(north, Some([v, FRAC_PI_2]));
+    let south = sphere_pole_cap([-TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(south, Some([-FRAC_PI_2, v]));
+    let reversed = sphere_pole_cap([TAU, 0.0], [v, v], false, 1.0e-9 * TAU);
+    assert_eq!(reversed, Some([-FRAC_PI_2, v]));
+
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("sphere"),
+    ));
+    let line = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, v, 0.0), Point3::new(TAU, v, 0.0)],
+        None,
+        false,
+    )
+    .expect("line");
+    let pcurves = vec![(
+        "c0".to_owned(),
+        Some(CoedgePcurve {
+            id: "p0".to_owned(),
+            form: PcurveForm::Stated(HomogeneousSpline::from(&line)),
+            directed: true,
+            fit_tolerance: None,
+        }),
+    )];
+    let hull = sphere_cap_hull(
+        &sphere,
+        Sense::Forward,
+        &pcurves,
+        std::slice::from_ref(&(0..1)),
+    )
+    .expect("cap hull");
+    assert_eq!(hull.0, [0.0, TAU]);
+    assert_eq!(hull.1, [v, FRAC_PI_2]);
+}
