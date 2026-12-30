@@ -7,7 +7,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
-use crate::placement::NAME_MARKER;
+use crate::placement::{marked_units, NAME_MARKER};
 
 const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
     ("Millimeters", Quantity::Length, UnitSymbol::Mm),
@@ -170,24 +170,10 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut run_end = None;
     let mut at = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
-        let Some(count_at) = found.checked_add(NAME_MARKER.len()) else {
+        let Some((units, end)) = marked_units(payload, found) else {
             break;
         };
-        let Some(&count) = payload.get(count_at) else {
-            break;
-        };
-        let Some(start) = count_at.checked_add(1) else {
-            break;
-        };
-        let Some(byte_len) = usize::from(count).checked_mul(2) else {
-            break;
-        };
-        let Some(end) = start.checked_add(byte_len) else {
-            break;
-        };
-        let Some(text) = payload.get(start..end).map(utf16le_lossy) else {
-            break;
-        };
+        let text = utf16le_lossy(units);
         if run_end != Some(found) {
             close_run(payload, &mut run, &mut entries);
         }

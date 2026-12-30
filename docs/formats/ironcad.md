@@ -654,9 +654,10 @@ root-to-node identifier path and binds structurally to its unique matching
 When no complete `0xffe1` tree is present or records include copies, the
 decoder falls back to linear record scanning. A record name is the bytes
 `ff ff fe`, a `u8` count of UTF-16 code units, and that many little-endian
-UTF-16 code units. A marker with count `0` opens a record with an empty name
-when the header of a version `1` or `2` part copy record follows it, and no
-record otherwise.
+UTF-16 code units. The count byte `0xff` is followed by the count as a `u16`.
+Every counted text behind this marker has this form. A marker with count `0`
+opens a record with an empty name when the header of a part copy record follows
+it, and no record otherwise.
 
 The bytes `ff ff ff ff e1 ff` and a `u32` scene object identifier (§6) come
 before sibling records whose preceding node ended with `0xffffffff`.

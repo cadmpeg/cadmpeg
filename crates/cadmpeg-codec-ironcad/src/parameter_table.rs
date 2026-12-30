@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
-use crate::placement::NAME_MARKER;
+use crate::placement::{text_count, NAME_MARKER};
 
 /// Marker of a table that stores its byte length and UTF-16 formulas.
 const SIZED: i32 = -4;
@@ -15,7 +15,6 @@ const OPEN: [i32; 2] = [-3, -2];
 
 const UNSET: u16 = 0x1000;
 const ARRAY: u16 = 0x8000;
-const LONG_NAME: u8 = 0xff;
 
 /// The shortest slot: four words, no formula, and three half-words.
 const SLOT_LEN: usize = 22;
@@ -193,13 +192,7 @@ fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
         }
         at = marker_end;
     }
-    let short = *bytes.get(at)?;
-    at = at.checked_add(1)?;
-    let mut units = usize::from(short);
-    if short == LONG_NAME {
-        units = usize::from(View::u16_le_at(bytes, at)?);
-        at = at.checked_add(2)?;
-    }
+    let (units, at) = text_count(bytes, at)?;
     let unit_bytes = units.checked_mul(if wide { 2 } else { 1 })?;
     let end = at.checked_add(unit_bytes)?;
     (end <= bytes.len()).then_some(end)
