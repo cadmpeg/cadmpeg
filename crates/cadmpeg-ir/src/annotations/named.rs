@@ -171,6 +171,21 @@ impl Annotations {
         self.exactness.remove(id);
     }
 
+    /// Removes the annotations of each entity whose id is in `dropped`.
+    pub fn remove_records_batch(&mut self, dropped: &HashSet<&str, FastBuildHasher>) {
+        if dropped.is_empty() {
+            return;
+        }
+        self.provenance.retain(|key, _| match key.target() {
+            AnnotationTarget::Entity(id) => !dropped.contains(id),
+            AnnotationTarget::Delta { .. } => true,
+        });
+        self.exactness.retain(|key, _| match key.target() {
+            AnnotationTarget::Entity(id) => !dropped.contains(id),
+            AnnotationTarget::Delta { .. } => true,
+        });
+    }
+
     /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`
     /// (a record of an arena or a native record) or a record `retained`
     /// keeps. The annotations of each record a decoder dropped leave with it

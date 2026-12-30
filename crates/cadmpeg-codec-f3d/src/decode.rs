@@ -3222,12 +3222,11 @@ pub(crate) fn finish_standalone(
     drop(histories);
     drop(history_pool);
     decoded.clear_projection_inputs();
-    if ctx.wants_native("f3d")
+    let retain_image = (ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
-        || ctx.wants(Product::StoredStates)
-    {
-        decoded.retain_image_with_ctx(ctx, source_image, None)?;
-    }
+        || ctx.wants(Product::StoredStates))
+    .then_some((source_image, None));
+    decoded.finalize_and_retain_image(ctx, retain_image)?;
     if !full_native {
         compact_source_backed_native_with_streams(
             token,
@@ -3267,7 +3266,10 @@ pub(crate) fn decode_scanned_single(
                 None,
             )
         })?;
-    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
+    decoded.finalize_and_retain_image(
+        ctx,
+        Some((scan.source_image, scan.source_image_arc.as_ref())),
+    )?;
     Ok(decoded.into_decoded())
 }
 
@@ -3481,7 +3483,6 @@ fn project_document(
         );
     }
     release_projection_inputs(ctx, token, &mut decoded.ir);
-    decoded.ir.finalize();
     Ok(decoded)
 }
 
@@ -3512,7 +3513,10 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
+    decoded.finalize_and_retain_image(
+        ctx,
+        Some((scan.source_image, scan.source_image_arc.as_ref())),
+    )?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4655,6 +4659,8 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) joints: Vec<ScopeJoint>,
 }
 
+type SourceImage<'a> = (&'a [u8], Option<&'a std::sync::Arc<[u8]>>);
+
 impl AuthoredDecoded {
     fn clear_projection_inputs(&mut self) {
         self.scope_histories = std::collections::HashMap::new();
@@ -4664,6 +4670,55 @@ impl AuthoredDecoded {
         self.tail_nodes = None;
         self.records = crate::design_v11::records::Records::default();
         self.joints = Vec::new();
+    }
+
+    fn finalize_and_retain_image(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        image: Option<SourceImage<'_>>,
+    ) -> Result<(), CodecError> {
+        let Some((bytes, member_arc)) = image else {
+            self.ir.finalize();
+            return Ok(());
+        };
+        if cadmpeg_core::parallelism() <= 1 {
+            self.retain_image_with_ctx(ctx, bytes, member_arc)?;
+            self.ir.finalize();
+            return Ok(());
+        }
+        let pre_shared = member_arc
+            .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+            .or_else(|| {
+                ctx.source_image().filter(|arc| {
+                    std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+                })
+            })
+            .map(std::sync::Arc::clone);
+        let ir = &mut self.ir;
+        let source_fidelity = &mut self.source_fidelity;
+        let untyped = &mut self.untyped;
+        let ((), retain_res) = cadmpeg_f3d_native::scoped::join(
+            true,
+            || ir.finalize(),
+            || {
+                let shared = pre_shared.unwrap_or_else(|| std::sync::Arc::from(bytes));
+                let record = UnknownRecord::retained_arc(
+                    cadmpeg_f3d_native::ids::file_source_image_id(),
+                    0,
+                    shared,
+                    Vec::new(),
+                );
+                source_fidelity
+                    .retain_unknown_records("f3d", [record])
+                    .and_then(|()| {
+                        source_fidelity.mark_untyped(
+                            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
+                            std::mem::take(untyped),
+                        )
+                    })
+            },
+        );
+        retain_res.map_err(Into::into)
     }
 
     fn retain_image_with_ctx(
@@ -5601,8 +5656,10 @@ fn compact_source_backed_native_with_streams(
             !records.is_empty()
         });
     }
-    for id in &dropped_ids {
-        source_fidelity.annotations.remove_record(id);
+    if !dropped_ids.is_empty() {
+        let dropped: cadmpeg_f3d_native::history_records::fast_map::FastSet<&str> =
+            dropped_ids.iter().map(String::as_str).collect();
+        source_fidelity.annotations.remove_records_batch(&dropped);
     }
     if let Some(streams) = deferred_streams {
         if !deferred_survivors.is_empty() {
@@ -6033,14 +6090,7 @@ impl SelectedBreps {
             Vec<Result<ModelStream, CodecError>>,
         ) -> Result<(), CodecError>,
     ) -> Result<Option<PendingBeside>, CodecError> {
-        let wants_history = ctx.wants(Product::ModelingHistory)
-            || ctx.wants(Product::StoredStates)
-            || ctx.wants_native("f3d");
-        let (wave_bytes, inflight_bytes): (u64, u64) = if wants_history {
-            (128 << 20, 64 << 20)
-        } else {
-            (256 << 20, 128 << 20)
-        };
+        let (wave_bytes, inflight_bytes): (u64, u64) = (256 << 20, 128 << 20);
         let waves: Vec<_> =
             cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
                 brep.uncompressed_len
@@ -6055,7 +6105,7 @@ impl SelectedBreps {
             if workers <= 1 {
                 1
             } else if wave_concurrent == 1 {
-                (workers / 2).clamp(2, 8)
+                workers
             } else {
                 1
             }
