@@ -543,6 +543,8 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const FILLET_ANGLE_STEP: f64 = 0.01;
+
     let Some((u_knots, u_profile)) = rational_arc_u_profile(carrier.u_bounds, FILLET_ANGLE_STEP)
     else {
         return Ok(None);

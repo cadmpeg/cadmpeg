@@ -3001,19 +3001,11 @@ pub(super) fn sketch_records<'a>(
                     offset: entity.offset,
                 })
                 .collect::<Vec<_>>(),
-            trim_vertices: (definition.trim_vertices.iter().flat_map(|table| {
-                let complete = table.has_complete_bucket_frame();
-                table.rows.iter().map(move |vertex| (complete, vertex))
-            }))
-            .map(|(complete, vertex)| {
-                let section_coordinates = if complete {
-                    resolved_trim_vertices.get(&vertex.vertex_id).copied()
-                } else {
-                    vertex.section_coordinates.map(|point| {
-                        let point = point.get();
-                        [point.u, point.v]
-                    })
-                };
+            trim_vertices: (definition
+                .trim_vertices
+                .iter()
+                .flat_map(|table| &table.rows))
+            .map(|vertex| {
                 Ok::<_, CodecError>(CreoSketchTrimVertex {
                     vertex_id: vertex.vertex_id,
                     entities: vertex.entities.clone(),

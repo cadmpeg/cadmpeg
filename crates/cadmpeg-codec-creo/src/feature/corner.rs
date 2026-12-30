@@ -87,11 +87,14 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
 }
 
 fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Option<FinitePoint2> {
-    crate::uniqueness::all_equal(
-        line_circle_intersections(start, end, center, radius)?
-            .into_iter()
-            .map(|(_, point)| point),
-    )
+    let contact = EPS_CORNER * radius;
+    match line_circle_contacts(start, end, center, radius, contact) {
+        LineCircleContacts::None => None,
+        LineCircleContacts::Touch(_, point) => Some(point),
+        LineCircleContacts::Crossings(crossings) => {
+            crate::uniqueness::all_equal(crossings.into_iter().map(|(_, point)| point))
+        }
+    }
 }
 
 fn segment_circle(

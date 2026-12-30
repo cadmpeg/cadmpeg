@@ -26,7 +26,7 @@ use super::profiles::resolved_sketch_profiles;
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
     ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles_with_reason,
-    ProfileEntity, ProfileGeometry, ValidatedProfile,
+    ProfileEntity, ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;

@@ -6521,31 +6521,6 @@ fn definitions_in_ranges(
             |table| table.entity_ref,
             |class| positional_order_table(payload, start, end, class),
         );
-        let trim_vertex_context = TrimVertexContext {
-            segments: segments.as_ref(),
-            variables: variables.as_ref(),
-            trim_entities: trim_entities.as_ref(),
-        };
-        let trim_vertices = match trim_vertex_table(
-            payload,
-            start,
-            end,
-            segments.as_ref(),
-            variables.as_ref(),
-            trim_entities.as_ref(),
-        ) {
-            Some(table) => Some(table),
-            None if positional => replay_trim_vertex_classes.and_then(|classes| {
-                positional_trim_vertex_table(payload, (start, end), classes, trim_vertex_context)
-            }),
-            None => None,
-        };
-        if !positional {
-            let header = trim_table_header(payload, b"vert_tab\0", start, end);
-            if declares_section || header.is_some() {
-                replay_trim_vertex_classes = header.map(|header| header.classes);
-            }
-        }
         let section_3d = section_3d(payload, start, end).or_else(|| {
             positional
                 .then(|| positional_section_3d(payload, start, end))
