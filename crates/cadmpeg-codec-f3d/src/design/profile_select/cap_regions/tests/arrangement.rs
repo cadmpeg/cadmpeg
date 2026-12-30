@@ -337,3 +337,70 @@ fn after_state_cap_rejects_a_region_that_encloses_an_island() {
     .unwrap();
     assert!(selected.is_none());
 }
+
+/// The curves on the boundaries of `regions`.
+fn boundary_names(regions: &[SketchProfileRegion]) -> std::collections::BTreeSet<String> {
+    regions
+        .iter()
+        .flat_map(|region| match region {
+            SketchProfileRegion::Trimmed { outer_boundary, .. } => outer_boundary.iter(),
+            SketchProfileRegion::Loops { .. } => panic!("trimmed region required"),
+        })
+        .map(|usage| usage.entity.to_string())
+        .collect()
+}
+
+/// An elliptical arc on one side of a rectangle divides it. No part beside the
+/// arc has a line or a circle for each edge, so the cap over both parts selects
+/// the rectangle of the arrangement without the arc.
+#[test]
+fn a_cap_over_a_region_that_an_elliptical_arc_divides_selects_the_whole_region() {
+    let outline = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)];
+    let mut entities = polygon("outline", &outline);
+    let sides = entities
+        .iter()
+        .map(|side| side.id().to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#dome").unwrap(),
+        xy_sketch().id,
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [3.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
+            range: Some(
+                [0.0, std::f64::consts::PI]
+                    .map(|angle| cadmpeg_ir::scalar::Angle::new(angle).unwrap()),
+            ),
+        }),
+    ));
+    let history = cut_history(
+        AsmHistoricalTopology::default(),
+        plane_faces(&[(1, 0.0, vec![outline])]),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let work = ProfileGeometryWork::new();
+    let resolution = ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &ctx,
+    };
+    let selected = cap::after_state_selection(
+        &xy_sketch(),
+        resolution,
+        2,
+        &[0.0],
+        &std::collections::HashSet::new(),
+    )
+    .unwrap();
+    let Some(ResolvedProfileSelection::Regions(regions)) = selected else {
+        panic!("the cap must select the rectangle");
+    };
+    assert_eq!(regions.len(), 1);
+    assert_eq!(boundary_names(&regions), sides);
+    assert!(work.assumed().holds(ProfileNotes::ISLAND_ABSENCE));
+}

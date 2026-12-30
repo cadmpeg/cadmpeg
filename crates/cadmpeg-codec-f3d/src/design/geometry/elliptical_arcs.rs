@@ -26,7 +26,7 @@ pub(in crate::design) enum EllipticalArcs {
 impl EllipticalArcs {
     /// `Edges` where the sketch has no elliptical arc, so that one arrangement
     /// serves both.
-    pub(super) fn within(
+    pub(in crate::design) fn within(
         self,
         sketch: &Sketch,
         entities: &[SketchEntity],
