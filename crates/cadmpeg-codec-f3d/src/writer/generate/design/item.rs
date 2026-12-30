@@ -280,7 +280,9 @@ pub(super) fn plan<'a>(
     let stateful = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !super::is_stateless(target, feature))
+        .filter(|(_, feature)| {
+            !super::is_stateless_in(target, feature, scope.active_configuration.as_ref())
+        })
         .map(|(position, feature)| (position, *feature))
         .collect::<Vec<_>>();
     let Some(feature) = stateful

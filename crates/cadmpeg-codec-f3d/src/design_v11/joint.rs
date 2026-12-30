@@ -59,7 +59,7 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
