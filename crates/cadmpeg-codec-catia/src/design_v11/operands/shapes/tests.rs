@@ -845,15 +845,18 @@ fn a_listed_entity_without_a_record_is_reported() {
 
 #[test]
 fn a_line_sweep_with_a_missing_first_guide_does_not_move_the_second_to_its_place() {
-    let result = after_surfaces(
-        feature("GSMSweep").one("TypeObject", 30),
-        vec![NamedEntity::new(30, "GSMSweepSegment")
-            .list("GuideCrv", &[40, OTHER])
-            .property("Mode", Property::Integer(4))
-            .one("GuideSurf", SURFACE)],
-    );
-    let op = operation(result.ir(), USER);
-    assert!(op["section"]["value"]["line"].is_null(), "{op}");
+    let line = |guides: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMSweep").one("TypeObject", 30),
+            vec![NamedEntity::new(30, "GSMSweepSegment")
+                .list("GuideCrv", guides)
+                .property("Mode", Property::Integer(4))
+                .one("GuideSurf", SURFACE)],
+        );
+        operation(result.ir(), USER)["section"]["value"]["line"].clone()
+    };
+    assert!(!line(&[OTHER]).is_null());
+    assert!(line(&[40, OTHER]).is_null());
 }
 
 #[test]
