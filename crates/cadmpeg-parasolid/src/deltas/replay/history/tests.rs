@@ -182,3 +182,13 @@ fn a_face_surface_has_its_own_creation() {
     assert!(surface < history.created(20).unwrap());
     assert_eq!(history.surface_created(21), None);
 }
+
+#[test]
+fn held_membership_counts_report_overflow_and_underflow() {
+    let pair = (10_u32, 20_u32);
+    let mut full = super::Held(std::collections::BTreeMap::from([(pair, usize::MAX)]));
+    assert_eq!(full.step(&[], &[pair]), Err(HistoryError::CountOverflow));
+
+    let mut zero = super::Held(std::collections::BTreeMap::from([(pair, 0)]));
+    assert_eq!(zero.step(&[pair], &[]), Err(HistoryError::CountOverflow));
+}

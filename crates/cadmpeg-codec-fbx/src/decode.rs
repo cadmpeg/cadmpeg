@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Autodesk FBX inspection, dialect classification, scene lowering, and CADIR v11 decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -159,7 +161,10 @@ pub(crate) fn inspect(
         if node.name == "Objects" {
             let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
             for child in &node.children {
-                *by_kind.entry(child.name.as_str()).or_insert(0) += 1;
+                let count = by_kind.entry(child.name.as_str()).or_insert(0_usize);
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("FBX Objects child count overflowed"))?;
             }
             for (kind, count) in by_kind {
                 attrs.insert(kind.to_ascii_lowercase(), count.to_string());
@@ -516,6 +521,13 @@ fn extract_global_settings(doc: &FbxDocument) -> GlobalSettingsInfo {
     info
 }
 
+fn bump_inventory(counter: &mut usize, delta: usize, scan_capped: &mut bool) {
+    match counter.checked_add(delta) {
+        Some(next) => *counter = next,
+        None => *scan_capped = true,
+    }
+}
+
 fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
     let header = extract_header(doc);
     let globals = extract_global_settings(doc);
@@ -531,7 +543,11 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
 
     if let Some(takes) = doc.nodes.iter().find(|n| n.name == "Takes") {
         if !takes.children.is_empty() {
-            inventory.animation += takes.children.len();
+            bump_inventory(
+                &mut inventory.animation,
+                takes.children.len(),
+                &mut scan_capped,
+            );
         }
     }
 
@@ -539,7 +555,12 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
         for obj in &objects.children {
             match obj.name.as_str() {
                 "Geometry" => {
-                    let (fbx_id, name, subclass) = parse_object_header(obj, &mut next_synthetic_id);
+                    let Some((fbx_id, name, subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
                     let subclass_lower = subclass.to_ascii_lowercase();
                     if matches!(
                         subclass_lower.as_str(),
@@ -551,11 +572,11 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                             | "trimnurbssurface"
                             | "boundary"
                     ) {
-                        inventory.nurbs_subd += 1;
+                        bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
                         continue;
                     }
                     if subclass_lower == "shape" {
-                        inventory.deformer += 1;
+                        bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
                         continue;
                     }
                     if geometries.len() >= MAX_SCENE_GEOMETRIES {
@@ -567,7 +588,12 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                     }
                 }
                 "Model" => {
-                    let (fbx_id, name, subclass) = parse_object_header(obj, &mut next_synthetic_id);
+                    let Some((fbx_id, name, subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
                     if let Some(raw_name) = obj
                         .properties
                         .get(1)
@@ -578,11 +604,11 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                     }
                     let subclass_lower = subclass.to_ascii_lowercase();
                     if matches!(subclass_lower.as_str(), "light" | "camera") {
-                        inventory.light_camera += 1;
+                        bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);
                         continue;
                     }
                     if matches!(subclass_lower.as_str(), "limbnode" | "limb" | "skeleton") {
-                        inventory.deformer += 1;
+                        bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
                     }
                     if models.len() >= MAX_SCENE_MODELS {
                         scan_capped = true;
@@ -594,13 +620,17 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         && obj.child("PolygonVertexIndex").is_some()
                         && geometries.len() < MAX_SCENE_GEOMETRIES
                     {
-                        let geom_id = next_synthetic_id;
-                        next_synthetic_id -= 1;
-                        if let Some(mesh) =
-                            extract_geometry_mesh(obj, geom_id, name.clone(), losses)
-                        {
-                            geometries.push(mesh);
-                            oo_connections.push((geom_id, fbx_id));
+                        if let Some(next_id) = next_synthetic_id.checked_sub(1) {
+                            let geom_id = next_synthetic_id;
+                            next_synthetic_id = next_id;
+                            if let Some(mesh) =
+                                extract_geometry_mesh(obj, geom_id, name.clone(), losses)
+                            {
+                                geometries.push(mesh);
+                                oo_connections.push((geom_id, fbx_id));
+                            }
+                        } else {
+                            scan_capped = true;
                         }
                     }
 
@@ -637,13 +667,13 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                 }
                 "Material" | "Texture" | "Video" | "LayeredTexture" | "Implementation"
                 | "BindingTable" => {
-                    inventory.material_texture += 1;
+                    bump_inventory(&mut inventory.material_texture, 1, &mut scan_capped);
                 }
                 "Deformer" | "SubDeformer" | "Pose" => {
-                    inventory.deformer += 1;
+                    bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
                 }
                 "AnimationStack" | "AnimationLayer" | "AnimationCurveNode" | "AnimationCurve" => {
-                    inventory.animation += 1;
+                    bump_inventory(&mut inventory.animation, 1, &mut scan_capped);
                 }
                 "NodeAttribute" => {
                     let subclass = obj
@@ -653,11 +683,11 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         .unwrap_or("")
                         .to_ascii_lowercase();
                     if matches!(subclass.as_str(), "light" | "camera") {
-                        inventory.light_camera += 1;
+                        bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);
                     } else if matches!(subclass.as_str(), "limbnode" | "limb" | "skeleton") {
-                        inventory.deformer += 1;
+                        bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
                     } else if subclass.contains("nurbs") {
-                        inventory.nurbs_subd += 1;
+                        bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
                     }
                 }
                 _ => {}
@@ -706,7 +736,10 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
     }
 }
 
-fn parse_object_header(node: &FbxNode, next_synthetic_id: &mut i64) -> (i64, String, String) {
+fn parse_object_header(
+    node: &FbxNode,
+    next_synthetic_id: &mut i64,
+) -> Option<(i64, String, String)> {
     if let Some(id) = node.properties.first().and_then(FbxProperty::as_i64) {
         let name = node
             .properties
@@ -721,11 +754,11 @@ fn parse_object_header(node: &FbxNode, next_synthetic_id: &mut i64) -> (i64, Str
             .unwrap_or("")
             .trim()
             .to_owned();
-        (id, name, subclass)
+        Some((id, name, subclass))
     } else {
         // FBX v6 ASCII style: `Model: "Model::Cube", "Mesh" { ... }`
         let id = *next_synthetic_id;
-        *next_synthetic_id -= 1;
+        *next_synthetic_id = next_synthetic_id.checked_sub(1)?;
         let name = node
             .properties
             .first()
@@ -739,7 +772,7 @@ fn parse_object_header(node: &FbxNode, next_synthetic_id: &mut i64) -> (i64, Str
             .unwrap_or("")
             .trim()
             .to_owned();
-        (id, name, subclass)
+        Some((id, name, subclass))
     }
 }
 
@@ -768,9 +801,9 @@ fn extract_geometry_mesh(
         )));
     }
 
-    let vert_count = raw_coords.len() / 3;
-    let mut vertices = Vec::with_capacity(vert_count);
-    for chunk in raw_coords.chunks_exact(3) {
+    let chunks = raw_coords.chunks_exact(3);
+    let mut vertices = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
         vertices.push([chunk[0], chunk[1], chunk[2]]);
     }
 
@@ -926,7 +959,9 @@ fn lower_scene(
 
             let occ_id = OccurrenceId::mint(format!("fbx:model:occurrence#occ-{occ_counter}"))
                 .map_err(|error| CodecError::malformed(format_args!("fbx occ id: {error}")))?;
-            occ_counter += 1;
+            occ_counter = occ_counter
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("FBX occurrence counter overflowed"))?;
 
             let mut occ = Occurrence::new(occ_id.clone(), child_def_id.clone(), transform);
             if !model.name.is_empty() {
@@ -981,7 +1016,9 @@ fn lower_scene(
                                 .map_err(|error| {
                                 CodecError::malformed(format_args!("fbx geom occ id: {error}"))
                             })?;
-                        occ_counter += 1;
+                        occ_counter = occ_counter.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("FBX occurrence counter overflowed")
+                        })?;
                         let mut occ = Occurrence::new(occ_id.clone(), shared_def_id.clone(), None);
                         if !geom.name.is_empty() {
                             occ.name = Some(geom.name.clone());
@@ -1063,9 +1100,14 @@ fn emit_geometry_tessellation(
         return Ok(());
     }
 
-    let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
-        + triangles.len() * std::mem::size_of::<[u32; 3]>();
-    ctx.retain_bytes(u64_from_index(lane_bytes), "retain FBX mesh tessellation")?;
+    let Some(lane_bytes) = tessellation_lane_bytes(vertices.len(), triangles.len()) else {
+        losses.push(FbxLossCode::GeometryInvalid.note(format!(
+            "FBX Geometry `{}` (id {}) tessellation byte size overflowed",
+            geom.name, geom.fbx_id
+        )));
+        return Ok(());
+    };
+    ctx.retain_bytes(lane_bytes, "retain FBX mesh tessellation")?;
 
     let tess_id = TessellationId::mint(format!("fbx:model:tessellation#mesh-{geom_idx}"))
         .map_err(|error| CodecError::malformed(format_args!("fbx tessellation id: {error}")))?;
@@ -1102,6 +1144,14 @@ fn emit_geometry_tessellation(
     Ok(())
 }
 
+fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Option<u64> {
+    let vertex_bytes = u64_from_index(vertex_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<FinitePoint3>()))?;
+    let triangle_bytes = u64_from_index(triangle_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()))?;
+    vertex_bytes.checked_add(triangle_bytes)
+}
+
 /// Decodes FBX `PolygonVertexIndex` (where negative entries are bitwise-NOT
 /// end-of-polygon markers: `!raw` = `-(raw + 1)`) and fan-triangulates each
 /// valid polygon into triangles.
@@ -1126,7 +1176,7 @@ fn triangulate_polygon_vertex_indices(
         }
         if is_end {
             if ring_invalid || ring.len() < 3 {
-                invalid_polys += 1;
+                bump_inventory(&mut invalid_polys, 1, &mut capped);
             } else {
                 let v0 = ring[0];
                 for pair in ring[1..].windows(2) {
@@ -1147,7 +1197,7 @@ fn triangulate_polygon_vertex_indices(
 
     if !ring.is_empty() {
         // Unterminated trailing polygon without negative end marker.
-        invalid_polys += 1;
+        bump_inventory(&mut invalid_polys, 1, &mut capped);
     }
 
     (triangles, invalid_polys, capped)
@@ -1308,5 +1358,36 @@ fn euler_matrix_deg(
             )));
             mul3(&rz, &mul3(&ry, &rx))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_object_header, tessellation_lane_bytes, FbxNode};
+
+    #[test]
+    fn tessellation_lane_bytes_checks_overflow_in_u64() {
+        use cadmpeg_core::decode::u64_from_index;
+
+        let bytes = tessellation_lane_bytes(4, 2).expect("small mesh");
+        assert_eq!(
+            bytes,
+            4 * u64_from_index(std::mem::size_of::<cadmpeg_ir::scalar::FinitePoint3>())
+                + 2 * u64_from_index(std::mem::size_of::<[u32; 3]>())
+        );
+        assert_eq!(tessellation_lane_bytes(usize::MAX, 1), None);
+        assert_eq!(tessellation_lane_bytes(1, usize::MAX), None);
+    }
+
+    #[test]
+    fn parse_object_header_handles_synthetic_id_min() {
+        let node = FbxNode {
+            name: "Model".to_owned(),
+            properties: Vec::new(),
+            children: Vec::new(),
+        };
+        let mut next_id = i64::MIN;
+        assert!(parse_object_header(&node, &mut next_id).is_none());
+        assert_eq!(next_id, i64::MIN);
     }
 }

@@ -2,6 +2,8 @@
 //! Parse and match counted bounded-face recipes with a node that names its
 //! edge, one face alone, or four faces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
@@ -196,15 +198,15 @@ fn side_sequences<'w>(
     if !budget.charge() {
         return Err(BudgetExhausted);
     }
-    if count == 0 {
+    let Some(next_count) = count.checked_sub(1) else {
         return Ok(vec![(Vec::new(), words)]);
-    }
+    };
     let mut out = Vec::new();
     for (side, remaining) in side_candidates(budget, words, min_faces) {
         if budget.exhausted() {
             return Err(BudgetExhausted);
         }
-        for (mut rest, tail) in side_sequences(budget, remaining, count - 1, min_faces)? {
+        for (mut rest, tail) in side_sequences(budget, remaining, next_count, min_faces)? {
             if !budget.charge() {
                 return Err(BudgetExhausted);
             }
@@ -407,7 +409,14 @@ pub(super) fn open_fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[FastSet<i
     let matches_dir = |reverse: bool| {
         ordinals.iter().enumerate().all(|(offset, &ord)| {
             let idx = if reverse {
-                fan.len() - 1 - offset
+                let Some(idx) = fan
+                    .len()
+                    .checked_sub(1)
+                    .and_then(|last| last.checked_sub(offset))
+                else {
+                    return false;
+                };
+                idx
             } else {
                 offset
             };

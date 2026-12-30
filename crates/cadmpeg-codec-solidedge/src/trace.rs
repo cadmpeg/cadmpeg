@@ -7,6 +7,7 @@
 //! segment until the chord stays within a target of the supports. Two solved
 //! surfaces take alternating projection; a pair with a linear sweep, the offset
 //! of one, or a rolling-ball blend takes the intersection solve of `cadmpeg-ir`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -186,12 +187,17 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
     let Some((points, parameters)) = points_and_parameters(chart) else {
         return Ok(None);
     };
-    let last_index = points.len() - 1;
+    let Some(last_index) = points.len().checked_sub(1) else {
+        return Ok(None);
+    };
     let ring = points.first() == points.last();
     let mut supports: Supports<'s, 'ctx, 'arena> = supports.into();
     let stated = supports.stated();
     let keeps_stored = matches!(&supports, Supports::Model(pair, _) if pair.has_rolling_ball());
-    let mut snapped = Vec::with_capacity(points.len() + 2);
+    let Some(snapped_cap) = points.len().checked_add(2) else {
+        return Ok(None);
+    };
+    let mut snapped = Vec::with_capacity(snapped_cap);
     for (index, point) in points.iter().enumerate() {
         if index == last_index && ring {
             snapped.push(snapped[0]);
@@ -269,13 +275,13 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
                 _ => (moved, 0.0),
             };
             let mut best: Option<(usize, f64, f64)> = None;
-            for index in 0..count - 1 {
-                let span = snapped[index + 1].vector_from(snapped[index]);
+            for (index, window) in snapped.windows(2).enumerate() {
+                let span = window[1].vector_from(window[0]);
                 let square = span.dot(span);
-                let along = moved.vector_from(snapped[index]).dot(span);
+                let along = moved.vector_from(window[0]).dot(span);
                 if square > 0.0 && along > 0.0 && along < square {
                     let fraction = along / square;
-                    let foot = snapped[index].translated(span, fraction);
+                    let foot = window[0].translated(span, fraction);
                     let miss = foot.distance(moved);
                     if best.is_none_or(|(_, _, nearest)| miss < nearest) {
                         best = Some((index, fraction, miss));
@@ -283,11 +289,14 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
                 }
             }
             if let Some((index, fraction, _)) = best.filter(|(_, _, miss)| *miss <= reach) {
+                let Some(next) = index.checked_add(1) else {
+                    continue;
+                };
                 let parameter = working_parameters[index]
-                    + fraction * (working_parameters[index + 1] - working_parameters[index]);
-                working_parameters.insert(index + 1, parameter);
-                snapped.insert(index + 1, moved);
-                gaps.insert(index + 1, 0.0);
+                    + fraction * (working_parameters[next] - working_parameters[index]);
+                working_parameters.insert(next, parameter);
+                snapped.insert(next, moved);
+                gaps.insert(next, 0.0);
                 if gap <= vertex_limit {
                     vertex_gap = vertex_gap.max(gap);
                 }
@@ -299,10 +308,12 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
                     .dot(snapped[end].vector_from(snapped[inner]))
                     > 0.0
             };
-            let nearer_back = moved.distance(snapped[count - 1]) <= moved.distance(snapped[0]);
-            if nearer_back && beyond(count - 1, count - 2) {
-                let tail =
-                    working_parameters[count - 1] + moved.distance(snapped[count - 1]) * gauge;
+            let (Some(last), Some(prev)) = (count.checked_sub(1), count.checked_sub(2)) else {
+                continue;
+            };
+            let nearer_back = moved.distance(snapped[last]) <= moved.distance(snapped[0]);
+            if nearer_back && beyond(last, prev) {
+                let tail = working_parameters[last] + moved.distance(snapped[last]) * gauge;
                 working_parameters.push(tail);
                 snapped.push(end);
                 gaps.push(end_gap);
@@ -344,14 +355,19 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
     else {
         return Ok(None);
     };
-    let range = [
-        halved.parameters[0],
-        halved.parameters[halved.parameters.len() - 1],
-    ];
+    let (Some(&first_param), Some(&last_param)) =
+        (halved.parameters.first(), halved.parameters.last())
+    else {
+        return Ok(None);
+    };
+    let range = [first_param, last_param];
     if stated.is_none() {
-        halved.points[0] = restore[0];
-        let last = halved.points.len() - 1;
-        halved.points[last] = restore[1];
+        if let Some(first) = halved.points.first_mut() {
+            *first = restore[0];
+        }
+        if let Some(last) = halved.points.last_mut() {
+            *last = restore[1];
+        }
     }
     let Some(curve) = rebuild(halved.points, &halved.parameters) else {
         return Ok(None);
@@ -464,12 +480,16 @@ pub(crate) fn departure(
     };
     let mut seeds: Seeds = [None, None];
     let mut worst = 0.0_f64;
-    let mut probes = Vec::with_capacity(2 * points.len());
-    for (index, point) in points.iter().enumerate() {
-        probes.push(*point);
-        if let Some(next) = points.get(index + 1) {
-            probes.push(midpoint(*point, *next));
-        }
+    let Some(probe_cap) = points.len().checked_mul(2) else {
+        return Ok(None);
+    };
+    let mut probes = Vec::with_capacity(probe_cap);
+    for pair in points.windows(2) {
+        probes.push(pair[0]);
+        probes.push(midpoint(pair[0], pair[1]));
+    }
+    if let Some(&last) = points.last() {
+        probes.push(last);
     }
     for probe in probes {
         for (support, seed) in supports.into_iter().zip(&mut seeds) {

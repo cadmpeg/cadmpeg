@@ -313,6 +313,7 @@ fn part_copy_targets_follow_the_final_body_count_and_the_creator_record() {
                     depth: 0.01,
                     thread_depth: 0.0,
                     thread: None,
+                    tap_drill: None,
                 }),
             ),
             (208, Dress::Value(Slot::Double(13.0))),

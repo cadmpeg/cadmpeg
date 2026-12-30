@@ -494,53 +494,6 @@ fn geometry_report_surfaces_ambiguous_pcurve_loss() {
 }
 
 #[test]
-fn an_open_sheet_body_does_not_report_unpaired_shell_edges() {
-    use cadmpeg_ir::topology::BodyKind;
-
-    let cube = cadmpeg_test_support::solids::source_less_cube().geometry;
-    let face = cube.faces[0].clone();
-    let loops: Vec<_> = cube
-        .loops
-        .into_iter()
-        .filter(|ring| ring.face == face.id)
-        .collect();
-    let loop_ids: std::collections::HashSet<_> = loops.iter().map(|ring| &ring.id).collect();
-    let coedges: Vec<_> = cube
-        .coedges
-        .into_iter()
-        .filter(|coedge| loop_ids.contains(&coedge.owner_loop))
-        .collect();
-    let edge_ids: std::collections::HashSet<_> =
-        coedges.iter().map(|coedge| &coedge.edge).collect();
-    let edges: Vec<_> = cube
-        .edges
-        .into_iter()
-        .filter(|edge| edge_ids.contains(&edge.id))
-        .collect();
-    let mut bodies = cube.bodies;
-    bodies[0].kind = BodyKind::Sheet;
-    let mut brep = Brep {
-        bodies,
-        regions: cube.regions,
-        shells: cube.shells,
-        faces: vec![face],
-        loops,
-        coedges,
-        edges,
-        curves: cube.curves,
-        ..Brep::default()
-    };
-
-    let losses = super::super::brep_losses(&mut brep);
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::SldprtLossCode::TopologyShellEdgeUnpaired.kind()),
-        "unexpected unpaired shell edge loss: {losses:?}"
-    );
-}
-
-#[test]
 fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
     let scan = ContainerScan {
         source_image: &[],

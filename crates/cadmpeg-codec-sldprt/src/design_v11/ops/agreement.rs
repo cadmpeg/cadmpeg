@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether the stored geometry of a sketch has a relation between its own entities.
 
-use std::f64::consts::{PI, TAU};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation, SketchSpace};
+use cadmpeg_ir::design::ops::sketch::{
+    Operand, Planar, PlanarCurve, SketchRelation, SketchSpace, SpatialCurve,
+};
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::geometry::nurbs::NurbsPoles;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-use cadmpeg_ir::scalar::{FinitePoint2, PositiveLength};
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, OrthonormalFrame3, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
+use std::f64::consts::{PI, TAU};
 
 use super::super::swept::Context;
 use super::relation_groups::curve;
@@ -98,6 +104,16 @@ pub(super) fn holds<S: SketchSpace>(
                 tracks(a, b).and_then(|(a, b)| within(a.touches(&b, true)))
             }
             SketchRelation::Coincident { a, b } => tracks(a, b).and_then(|(a, b)| a.meets(&b)),
+            SketchRelation::Concentric { a, b } => {
+                tracks(a, b).and_then(|(a, b)| within(a.shares_center(&b)))
+            }
+            SketchRelation::Equal { members } => {
+                let radii = members.iter().map(|member| track(member)?.radius());
+                let radii = radii.collect::<Option<Vec<_>>>().unwrap_or_default();
+                let gap = Tolerances::default().linear.get();
+                let equal = |radius: &f64| (radius - radii[0]).abs() <= gap;
+                within(!radii.is_empty() && radii.iter().all(equal))
+            }
             // No rule decides whether the geometry has the relation.
             _ => None,
         }
@@ -162,8 +178,11 @@ fn apart(a: Vector, b: Vector) -> f64 {
 }
 
 impl Net {
-    fn degree(&self) -> usize {
-        self.knots.len() - self.poles.len() - 1
+    fn degree(&self) -> Option<usize> {
+        self.poles
+            .len()
+            .checked_add(1_usize)
+            .and_then(|n| self.knots.len().checked_sub(n))
     }
 
     fn at(&self, parameter: f64) -> Option<Vector> {
@@ -173,7 +192,7 @@ impl Net {
 
     /// The derivative of the spline. That of steps is zero.
     fn derivative(&self) -> Option<Self> {
-        let degree = self.degree();
+        let degree = self.degree()?;
         if degree == 0 {
             let poles = vec![[0.0; 3]; self.poles.len()];
             return Some(Self {
@@ -182,18 +201,26 @@ impl Net {
             });
         }
         let factor = f64::from(u32::try_from(degree).ok()?);
-        let legs = self.poles.windows(2).enumerate().map(|(index, leg)| {
-            let span = self.knots[index + degree + 1] - self.knots[index + 1];
-            let leg = combine(leg[1], -1.0, leg[0]);
-            if span > 0.0 {
-                leg.map(|value| value * factor / span)
-            } else {
-                [0.0; 3]
-            }
-        });
+        let legs = self
+            .poles
+            .windows(2)
+            .enumerate()
+            .map(|(index, leg)| {
+                let i1 = index.checked_add(1_usize)?;
+                let i2 = i1.checked_add(degree)?;
+                let span = *self.knots.get(i2)? - *self.knots.get(i1)?;
+                let leg = combine(leg[1], -1.0, leg[0]);
+                Some(if span > 0.0 {
+                    leg.map(|value| value * factor / span)
+                } else {
+                    [0.0; 3]
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let end = self.knots.len().checked_sub(1_usize)?;
         Some(Self {
-            poles: legs.collect(),
-            knots: self.knots[1..self.knots.len() - 1].to_vec(),
+            poles: legs,
+            knots: self.knots.get(1_usize..end)?.to_vec(),
         })
     }
 }
@@ -228,7 +255,10 @@ impl Track {
 
     /// The polynomial spline of `knots` and `poles` over its domain.
     pub(super) fn spline(knots: Vec<f64>, poles: Vec<Vector>) -> Option<Self> {
-        let degree = knots.len().checked_sub(poles.len() + 1)?;
+        let degree = poles
+            .len()
+            .checked_add(1_usize)
+            .and_then(|n| knots.len().checked_sub(n))?;
         let ends = [*knots.get(degree)?, *knots.get(poles.len())?];
         let place = Net { knots, poles };
         let first = place.derivative()?;
@@ -283,6 +313,86 @@ impl Track {
         })
     }
 
+    pub(super) fn of_spatial(curve: &SpatialCurve) -> Option<Self> {
+        let flat = |point: FinitePoint3| {
+            let point = point.get();
+            [point.x, point.y, point.z]
+        };
+        let curve = match curve {
+            SpatialCurve::Point(point) => return Some(Self::point(flat(*point))),
+            SpatialCurve::Bounded(curve) => curve,
+        };
+        let ends = curve.range.map(|range| [range.lower(), range.upper()]);
+        let round = |center, frame: &OrthonormalFrame3, radii: [f64; 2]| {
+            let reference = Vector3::from(*frame.reference());
+            let axes = [reference, Vector3::from(*frame.axis()).cross(reference)];
+            let axes = std::array::from_fn(|axis| {
+                let direction = axes[axis].scale(radii[axis]);
+                [direction.x, direction.y, direction.z]
+            });
+            Self::ellipse(flat(center), axes, ends)
+        };
+        Some(match &curve.carrier {
+            InlineCurve::Line(line) => {
+                let along = Vector3::from(line.direction());
+                let along = [along.x, along.y, along.z];
+                let origin = flat(line.origin());
+                let [start, stop] = ends?;
+                Self::line(combine(origin, start, along), combine(origin, stop, along))?
+            }
+            InlineCurve::Circle(circle) => {
+                round(circle.center(), circle.frame(), [circle.radius().get(); 2])
+            }
+            InlineCurve::Ellipse(ellipse) => {
+                let radii = [ellipse.major_radius().get(), ellipse.minor_radius().get()];
+                round(ellipse.center(), ellipse.frame(), radii)
+            }
+            InlineCurve::Nurbs(curve) => {
+                let NurbsPoles::Polynomial { points } = curve.pole_rows() else {
+                    return None;
+                };
+                let poles = points.iter().copied().map(flat);
+                let whole = Self::spline(curve.knots().to_vec(), poles.collect())?;
+                // The piece can end inside the domain of its carrier.
+                Self {
+                    ends: ends.or(whole.ends),
+                    ..whole
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether the curve is a line along `axis`, a unit vector.
+    pub(super) fn runs_along(&self, axis: Vector) -> bool {
+        let Form::Line { along, .. } = self.form else {
+            return false;
+        };
+        length(combine(along, -dot(along, axis), axis)) <= WIDEST_TANGENT_SINE
+    }
+
+    /// The radius of a circle.
+    fn radius(&self) -> Option<f64> {
+        let Form::Ellipse { axes, .. } = &self.form else {
+            return None;
+        };
+        let radii = axes.map(length);
+        let round = (radii[0] - radii[1]).abs() <= f64::EPSILON * radii[0];
+        round.then_some(radii[0])
+    }
+
+    /// Whether the two are circles or ellipses about one center, or one of them the center of the
+    /// other.
+    fn shares_center(&self, other: &Self) -> bool {
+        let center = |track: &Self| match track.form {
+            Form::Point(center) | Form::Ellipse { center, .. } => Some(center),
+            Form::Line { .. } | Form::Spline(_) => None,
+        };
+        let gap = Tolerances::default().linear.get();
+        let centers = center(self).zip(center(other));
+        centers.is_some_and(|(one, other)| apart(one, other) <= gap)
+    }
+
     /// The place of the curve at `parameter`. `None` where its tangent has no direction.
     fn frame(&self, parameter: f64) -> Option<Frame> {
         let (at, first, second) = match &self.form {
@@ -321,16 +431,6 @@ impl Track {
     fn end_frames(&self) -> impl Iterator<Item = Frame> + '_ {
         let ends = self.ends.into_iter().flatten();
         ends.filter_map(|parameter| self.frame(parameter))
-    }
-
-    /// The radius of a circle.
-    fn radius(&self) -> Option<f64> {
-        let Form::Ellipse { axes, .. } = &self.form else {
-            return None;
-        };
-        let radii = axes.map(length);
-        let round = (radii[0] - radii[1]).abs() <= f64::EPSILON * radii[0];
-        round.then_some(radii[0])
     }
 
     /// The parameters of the ends, or of one turn of a closed ellipse.
@@ -412,7 +512,7 @@ impl Track {
             Form::Ellipse { axes, .. } => {
                 let [x, y] = axes.map(|axis| dot(axis, direction));
                 let peak = y.atan2(x);
-                let held = |angle: &f64| (angle - ends[0]).rem_euclid(TAU) <= ends[1] - ends[0];
+                let held = |angle: &f64| f64::rem_euclid(angle - ends[0], TAU) <= ends[1] - ends[0];
                 [peak, peak + PI].into_iter().filter(held).collect()
             }
             Form::Spline(_) => extrema(along, ends)?,
@@ -465,7 +565,7 @@ impl Track {
         let far = dot(across(combine(*through, -1.0, *center)), normal);
         let away = dot(legs[1], normal).atan2(dot(legs[0], normal));
         let place = if far < 0.0 { away + PI } else { away };
-        let past = (place - from + WIDEST_TANGENT_SINE).rem_euclid(TAU);
+        let past = f64::rem_euclid(place - from + WIDEST_TANGENT_SINE, TAU);
         past <= to - from + 2.0 * WIDEST_TANGENT_SINE
     }
 
@@ -516,21 +616,24 @@ impl Track {
 /// The parameters inside `ends` at which `value` can have a minimum or a maximum. A turn between
 /// an end and the sample beside it shows in no three samples, so those cells give both.
 fn extrema(value: impl Fn(f64) -> Option<f64>, [low, high]: [f64; 2]) -> Option<Vec<f64>> {
+    const PREV_SAMPLE: u32 = SAMPLES - 1;
     let parameter = |step: u32| low + (high - low) * f64::from(step) / f64::from(SAMPLES);
     let values = (0..=SAMPLES).map(|step| value(parameter(step)));
     let values = values.collect::<Option<Vec<_>>>()?;
     let mut turns = Vec::new();
-    for cell in [[0, 1], [SAMPLES - 1, SAMPLES]] {
+    for cell in [[0, 1], [PREV_SAMPLE, SAMPLES]] {
         for peak in [false, true] {
             turns.push(narrow(&value, cell.map(parameter), peak)?);
         }
     }
-    for (step, sides) in (1..).zip(values.windows(3)) {
+    for (step, sides) in (1_u32..).zip(values.windows(3)) {
         if (sides[1] - sides[0]) * (sides[2] - sides[1]) > 0.0 {
             continue;
         }
         let peak = sides[1] >= sides[0];
-        let cell = [step - 1, step + 1].map(parameter);
+        let prev = step.checked_sub(1_u32)?;
+        let next = step.checked_add(1_u32)?;
+        let cell = [prev, next].map(parameter);
         turns.push(narrow(&value, cell, peak)?);
     }
     Some(turns)
@@ -727,6 +830,54 @@ mod tests {
             half.mul_add(-normal[1], on),
         );
         assert_eq!(slender.meets(&near), within);
+    }
+
+    #[test]
+    fn a_spline_in_space_ends_where_its_piece_does() {
+        use cadmpeg_ir::design::ops::sketch::BoundedCurve;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::IncreasingParameterInterval;
+
+        // (20 t, 0, 10 t^2), of which the piece ends at t = 1 / 2.
+        let points = [[0.0, 0.0], [10.0, 0.0], [20.0, 10.0]];
+        let points = points.map(|[x, z]| FinitePoint3::new(Point3::new(x, 0.0, z)));
+        let points = points.map(|point| point.expect("a point")).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let poles = NurbsPoles::Polynomial { points };
+        let carrier = NurbsCurve::new(2, knots, poles, false).expect("a spline");
+        let piece = SpatialCurve::Bounded(BoundedCurve {
+            range: IncreasingParameterInterval::new([0.0, 0.5]),
+            ..BoundedCurve::new(InlineCurve::Nurbs(carrier))
+        });
+        let piece = Track::of_spatial(&piece).expect("a track");
+        let on = piece.meets(&Track::point([10.0, 0.0, 2.5]));
+        assert_eq!(on, Some(Reach::Within));
+        assert_eq!(piece.meets(&Track::point([20.0, 0.0, 10.0])), None);
+        // Between its ends the piece touches the line through (5, 0, 0.625) with the slope 1 / 4.
+        let line = Track::line([2.5, 0.0, 0.0], [12.5, 0.0, 2.5]).expect("a line");
+        assert!(piece.touches(&line, false));
+    }
+
+    #[test]
+    fn a_line_runs_along_an_axis_in_either_direction() {
+        let line = Track::line([1.0, 2.0, 9.0], [1.0, 2.0, 3.0]).expect("a line");
+        assert!(line.runs_along([0.0, 0.0, 1.0]) && !line.runs_along([1.0, 0.0, 0.0]));
+        assert!(!circle([0.0; 2], 1.0, None).runs_along([0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn circles_in_space_share_a_center_or_a_radius() {
+        let upright = |center, radius: f64| {
+            Track::ellipse(center, [[radius, 0.0, 0.0], [0.0, 0.0, radius]], None)
+        };
+        let flat = circle([1.0, 2.0], 3.0, None);
+        assert!(flat.shares_center(&upright([1.0, 2.0, 0.0], 5.0)));
+        assert!(flat.shares_center(&Track::point([1.0, 2.0, 0.0])));
+        assert!(!flat.shares_center(&upright([1.0, 2.0, 1.0], 3.0)));
+        assert_eq!(upright([0.0; 3], 5.0).radius(), Some(5.0));
+        let ellipse = Track::ellipse([0.0; 3], [[4.0, 0.0, 0.0], [0.0, 2.0, 0.0]], None);
+        assert_eq!(ellipse.radius(), None);
     }
 
     #[test]

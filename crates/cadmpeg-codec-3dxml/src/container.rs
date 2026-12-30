@@ -2,6 +2,8 @@
 //! `3DXML` / `3DEXPERIENCE` `.3dxc` ZIP archive and standalone `XML`
 //! detection, opening, payload sniffing, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};

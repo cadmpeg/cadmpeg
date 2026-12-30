@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owners and next siblings of the bodies, regions and shells of a model.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -18,8 +20,10 @@ pub(super) fn first_positions<'a, K: Eq + Hash + 'a>(
     positions
 }
 
-pub(super) fn source_less_wire_count(shell: &Shell) -> usize {
-    usize::from(shell.wire_edges().next().is_some()) + shell.free_vertices().count()
+pub(super) fn source_less_wire_count(shell: &Shell) -> Result<usize, CodecError> {
+    usize::from(shell.wire_edges().next().is_some())
+        .checked_add(shell.free_vertices().count())
+        .ok_or_else(|| CodecError::NotImplemented("shell wire count overflows usize".into()))
 }
 
 pub(super) fn partial_owner(id: &str) -> CodecError {
@@ -83,7 +87,7 @@ impl OwnerLinks {
                             next: next_shell,
                         });
                     }
-                    if source_less_wire_count(shell) != 0 {
+                    if source_less_wire_count(shell)? != 0 {
                         first_wire_shell = Some(shell_position);
                     }
                     next_shell = Some(shell_position);

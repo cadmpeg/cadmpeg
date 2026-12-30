@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The seeds and the copies that the prologue of a component pattern lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::derived_instance::relations;
 use super::shared_frames::zero_run_end;
@@ -59,10 +60,14 @@ pub(super) fn run(
     let Some(listing) = listing(bytes, scope, types) else {
         return Ok(None);
     };
-    let pairs = listing.entries.iter().map(|entry| entry.pairs.len());
+    let pair_count = listing
+        .entries
+        .iter()
+        .map(|entry| entry.pairs.len())
+        .try_fold(0_usize, usize::checked_add)
+        .ok_or_else(|| CodecError::malformed("F3D component pattern storage overflows"))?;
     ctx.retain_bytes(
-        pairs
-            .sum::<usize>()
+        pair_count
             .checked_mul(std::mem::size_of::<DesignComponentPatternCopy>())
             .map(u64_from_index)
             .ok_or_else(|| CodecError::malformed("F3D component pattern storage overflows"))?,
@@ -100,7 +105,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
     let mut entries = Vec::new();
     for _ in 0..counted(prologue, &mut at, entry_layout::LEN)? {
         let key = u32::try_from(View::u64_le_at(prologue, at)?).ok()?;
-        at += entry_layout::PAIR_COUNT;
+        at = at.checked_add(entry_layout::PAIR_COUNT)?;
         let mut pairs = Vec::new();
         for _ in 0..counted(prologue, &mut at, 2 * GUID_LEN)? {
             pairs.push([guid(prologue, &mut at)?, guid(prologue, &mut at)?]);

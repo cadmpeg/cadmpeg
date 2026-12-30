@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face source groups, carriers, and reference headers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::parse_extrude_identity_member;
 use super::sketch_profiles::parse_sketch_profile;
@@ -89,8 +90,9 @@ pub(crate) fn decode_face_source_groups(
                 record_index: paired_record_index,
                 byte_offset: paired_byte_offset,
                 class_tag: paired_class_tag,
-            }) = reference_headers
-                .get(carrier_ordinal + 1)
+            }) = carrier_ordinal
+                .checked_add(1_usize)
+                .and_then(|next| reference_headers.get(next))
                 .and_then(Option::as_ref)
             else {
                 continue;
@@ -436,7 +438,12 @@ pub(super) fn parse_face_source_carrier_prefix(
         "F3D sheet-metal source-region references",
     )?;
     for (ordinal, slot) in references.iter_mut().enumerate() {
-        let offset = start + layout.source_reference_offset + ordinal * region_reference::LEN;
+        let Some(offset) = start
+            .checked_add(layout.source_reference_offset)
+            .and_then(|base| base.checked_add(ordinal.checked_mul(region_reference::LEN)?))
+        else {
+            return Ok(None);
+        };
         let Some(record) = marked_face_source_reference(bytes, offset) else {
             return Ok(None);
         };

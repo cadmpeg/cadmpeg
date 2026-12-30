@@ -4,6 +4,8 @@
 //! lighting environment (record 172) (f3d.md §3.1, "Named views",
 //! "`AssetSettings`", "Lighting environment").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::up_axis::UpAxis;
 
@@ -44,6 +46,7 @@ pub(super) struct View {
 
 impl View {
     pub(super) fn home(fitted: &BodyBox, axis: Option<UpAxis>) -> Self {
+        const CORNER_BITS: [u8; 3] = [1, 2, 4];
         let sqrt3 = 3f64.sqrt();
         let normal = oriented(axis, [1.0 / sqrt3, -1.0 / sqrt3, 1.0 / sqrt3]);
         let sqrt6 = 6f64.sqrt();
@@ -51,7 +54,7 @@ impl View {
         let right = oriented(axis, [1.0 / 2f64.sqrt(), 1.0 / 2f64.sqrt(), 0.0]);
         let corners = (0..8).map(|corner: u8| {
             [0, 1, 2].map(|axis| {
-                if (corner >> axis) & 1 == 0 {
+                if corner & CORNER_BITS[axis] == 0 {
                     fitted.min[axis]
                 } else {
                     fitted.max[axis]
@@ -93,6 +96,7 @@ pub(super) fn fitted_box(ctx: &Context<'_>) -> Option<BodyBox> {
 }
 
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
+    const VIEW_PAIRS: [(u32, u32); 4] = [(164, 165), (166, 167), (168, 169), (170, 171)];
     let fitted = fitted_box(ctx).unwrap_or(UNIT_BOX);
     let axis = ctx.values.up_axis;
     let home = View::home(&fitted, axis);
@@ -108,7 +112,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
         ("RIGHT", fixed([-1.0, 0.0, 0.0], UP)),
         ("HOME", home),
     ];
-    let names = [165, 167, 169, 171];
+    let names = VIEW_PAIRS.map(|(_, view_name)| view_name);
     ctx.templated(
         out,
         NAMED_VIEWS,
@@ -133,8 +137,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
             ),
         ],
     )?;
-    for ((name, view), view_name) in views.iter().zip(names) {
-        let camera = view_name - 1;
+    for ((name, view), (camera, view_name)) in views.iter().zip(VIEW_PAIRS) {
         ctx.templated(
             out,
             camera,
@@ -172,14 +175,19 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
         .sum::<f64>()
         .sqrt();
     let radius = RADIUS_MARGIN * diagonal / 2.0;
-    let settings = |block: usize| {
-        [
+    let settings = |block: usize| -> Result<[(usize, Bind<'_>); 5], CodecError> {
+        let offset = |delta: usize| {
+            block
+                .checked_add(delta)
+                .ok_or_else(|| CodecError::NotImplemented("AssetSettings offset overflow".into()))
+        };
+        Ok([
             (block, Bind::F64(home.extents[0])),
-            (block + 8, Bind::F64(home.extents[1])),
-            (block + 16, Bind::F64s(&home.eye)),
-            (block + 44, Bind::F64s(&home.target)),
-            (block + 68, Bind::F64s(&home.up)),
-        ]
+            (offset(8)?, Bind::F64(home.extents[1])),
+            (offset(16)?, Bind::F64s(&home.eye)),
+            (offset(44)?, Bind::F64s(&home.target)),
+            (offset(68)?, Bind::F64s(&home.up)),
+        ])
     };
     let pair = stored_pair(ctx.values.up_axis);
     let mut binds = vec![(
@@ -188,10 +196,10 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
     )];
     binds.extend(settings(
         layout::base_feature_asset_settings::VIEW_A_EXTENT_0,
-    ));
+    )?);
     binds.extend(settings(
         layout::base_feature_asset_settings::VIEW_B_EXTENT_0,
-    ));
+    )?);
     binds.extend([
         (
             layout::base_feature_asset_settings::FRONT_A,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters of attribute tables: a definition (Type 322) and the
 //! instances (Type 422) that state rows of its values.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
@@ -20,7 +21,11 @@ impl Attribute {
     pub(crate) fn values(self, form: i64) -> impl Iterator<Item = usize> {
         let width = value_width(form).unwrap_or(0);
         let count = if width == 0 { None } else { self.count };
-        (0..count.unwrap_or(0)).map(move |value| self.at + 3 + value * width)
+        (0..count.unwrap_or(0)).filter_map(move |value| {
+            self.at
+                .checked_add(3)?
+                .checked_add(value.checked_mul(width)?)
+        })
     }
 }
 
@@ -41,9 +46,9 @@ pub(crate) fn attributes(
     let width = value_width(form)?;
     let attribute_count = usize::try_from(record.integer(ATTRIBUTE_COUNT)?).ok()?;
     let mut attributes = Vec::new();
-    let mut at = ATTRIBUTE_COUNT + 1;
+    let mut at = ATTRIBUTE_COUNT.checked_add(1)?;
     for _ in 0..attribute_count {
-        let count = at + 2;
+        let count = at.checked_add(2)?;
         if count > end {
             return None;
         }
@@ -53,11 +58,15 @@ pub(crate) fn attributes(
                 .integer_or(count, 1)
                 .and_then(|count| usize::try_from(count).ok()),
         };
-        at = count + 1;
+        at = count.checked_add(1)?;
         if width > 0 {
             let values = attribute.count?.checked_mul(width)?;
             at = at.checked_add(values)?;
-            let held = if values == 0 { at } else { at - (width - 1) };
+            let held = if values == 0 {
+                at
+            } else {
+                at.checked_sub(width.checked_sub(1)?)?
+            };
             if held > end {
                 return None;
             }
@@ -143,7 +152,7 @@ pub(crate) fn instance_values(
     declared
         .checked_mul(values_per_row)
         .filter(|values| *values <= available)
-        .map(|values| start..start + values)
+        .and_then(|values| Some(start..start.checked_add(values)?))
         .ok_or(UnstatableAttributeTable::RowsNotHeld {
             declared,
             available,

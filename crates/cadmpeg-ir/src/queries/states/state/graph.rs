@@ -105,9 +105,14 @@ impl<'a> RefGraph<'a> {
         let workers = cadmpeg_core::parallelism();
         let (records, index, own) = build_dedup_index(&names, workers)?;
         drop(names);
+        let block = if workers > 1 && located.len() >= 1024 {
+            (located.len() / (workers * 4)).clamp(256, BLOCK)
+        } else {
+            BLOCK
+        };
         let blocks = (0..located.len())
-            .step_by(BLOCK)
-            .map(|start| start..located.len().min(start + BLOCK))
+            .step_by(block)
+            .map(|start| start..located.len().min(start + block))
             .collect::<Vec<_>>();
         let read = |ctx: &DecodeContext<'_>, block: &Range<usize>| -> Result<Block, CodecError> {
             let mut read = Block {
@@ -709,5 +714,27 @@ mod tests {
             assert_eq!(graph.own(slot), id);
             assert_eq!(graph.record_name(id), Some(pt.id.as_str()));
         }
+    }
+
+    #[test]
+    fn ref_graph_adaptive_blocks_match_serial_and_parallel() {
+        let mut topo = Topology::default();
+        for idx in 0..2048_usize {
+            let id = format!("test:brep/adaptive/brep:point#{idx:04}");
+            topo.points
+                .push(make_point(&id, f64::from(u32::try_from(idx).unwrap())));
+        }
+        let run = || {
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+            let graph = RefGraph::new(&ctx, std::iter::once(&topo), None).unwrap();
+            let count = u32::try_from(graph.record_count()).unwrap();
+            let targets: Vec<Vec<u32>> = (0..count).map(|s| graph.targets(s).to_vec()).collect();
+            let referrers: Vec<Vec<u32>> =
+                (0..count).map(|id| graph.referrers(id).to_vec()).collect();
+            (count, targets, referrers)
+        };
+        assert_eq!(cadmpeg_core::parallelism::serially(run), run());
     }
 }

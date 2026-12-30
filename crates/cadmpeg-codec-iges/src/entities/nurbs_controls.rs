@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The work limit of Bézier edits, and the active part of a surface.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -21,8 +23,12 @@ pub(crate) fn trim_surface(surface: &NurbsSurface, ranges: [[f64; 2]; 2]) -> Opt
     let break_at = |degree: u32, knots: &[f64], end: f64| {
         let after = knots.partition_point(|knot| *knot <= end);
         let before = knots.partition_point(|knot| *knot < end);
-        let pole = after.checked_sub(index_from_u32(degree) + 1)?;
-        (pole >= before.max(1)).then(|| [pole - 1, pole])
+        let pole = after.checked_sub(index_from_u32(degree).checked_add(1)?)?;
+        if pole >= before.max(1) {
+            Some([pole.checked_sub(1)?, pole])
+        } else {
+            None
+        }
     };
     let [u_end, v_end] = ranges.map(|range| range[1]);
     let breaks_u = u_end < u_domain_end

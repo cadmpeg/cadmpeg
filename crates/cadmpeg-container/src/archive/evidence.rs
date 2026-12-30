@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the first bytes of a ZIP show about one package format.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 

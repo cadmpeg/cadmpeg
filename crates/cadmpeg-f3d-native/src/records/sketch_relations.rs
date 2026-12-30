@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch constraints, relations and patterns.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -71,11 +72,14 @@ const SKETCH_CONSTRAINT_DEFINITIONS: [(u64, SketchConstraintKind); 20] = [
 ];
 
 const SKETCH_CONSTRAINT_MASK: u64 = {
-    let mut mask = 0;
-    let mut index = 0;
+    let mut mask: u64 = 0;
+    let mut index: usize = 0;
     while index < SKETCH_CONSTRAINT_DEFINITIONS.len() {
         mask |= SKETCH_CONSTRAINT_DEFINITIONS[index].0;
-        index += 1;
+        let Some(next) = index.checked_add(1) else {
+            break;
+        };
+        index = next;
     }
     mask
 };

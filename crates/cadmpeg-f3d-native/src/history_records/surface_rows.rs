@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fast_map::FastMap;
 use super::keyed_rows::unique_rows;

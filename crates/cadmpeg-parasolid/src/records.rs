@@ -5,6 +5,8 @@
 //! effective field list as an edit program over the base schema. Later
 //! occurrences reuse the established list.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
@@ -611,7 +613,7 @@ pub(crate) fn read_edit_program<S: SchemaSource>(
             fields.push(field);
         }
     } else if let Some(original) = original {
-        let mut cursor = 0;
+        let mut cursor = 0_usize;
         loop {
             let Some(opcode) = source.opcode()? else {
                 return Ok(None);
@@ -624,7 +626,10 @@ pub(crate) fn read_edit_program<S: SchemaSource>(
                     let Some(field) = original.get(cursor) else {
                         return Ok(None);
                     };
-                    cursor += 1;
+                    let Some(next_cursor) = cursor.checked_add(1) else {
+                        return Ok(None);
+                    };
+                    cursor = next_cursor;
                     if opcode == b'C' {
                         let Ok(field) = own_field(field) else {
                             return Ok(None);

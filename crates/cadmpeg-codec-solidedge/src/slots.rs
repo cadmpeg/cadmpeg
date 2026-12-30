@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The typed slots of feature objects (`docs/formats/solidedge.md` §6): the
 //! reference words, the stored scalars and vectors, and the side codes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
@@ -45,6 +46,9 @@ pub(crate) fn single_side(side: f64) -> Result<bool, String> {
         _ => Err(format!("the side value {side} is not 1 or 2")),
     }
 }
+
+/// The bytes of a slot before its identifier (§6.1).
+pub(crate) const SLOT_HEADER_LEN: usize = 8;
 
 pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
     View::u32_le_at(bytes, at) == Some(TAG_ONE)

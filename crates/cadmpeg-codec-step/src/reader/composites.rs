@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The layup of composite parts: the products and definitions that state it,
 //! and the records that only it uses.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,7 +104,7 @@ pub(super) fn find(
     let loss = StepLossCode::CompositeOmitted.note(format!(
         "the composite layup and the shapes that only it uses are not transferred: {plies} plies, \
          {} other constituents and stock materials, {} laminate tables, and {} layup sequences",
-        products.len() - plies,
+        products.len().abs_diff(plies),
         layup(Role::Table).chain(layup(Role::Zone)).count(),
         layup(Role::Sequence).count(),
     ));

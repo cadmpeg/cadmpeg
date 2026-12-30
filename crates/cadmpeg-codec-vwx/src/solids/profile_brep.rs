@@ -3,6 +3,8 @@
 //! sweeps (`34`), and proven polygonal multiple extrudes (`38`) that lack an
 //! embedded `Parasolid` section-19 cache.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
@@ -77,6 +79,13 @@ pub(crate) struct Grid42 {
     pub(crate) points: Vec<Point3>,
 }
 
+fn wrap_next(index: usize, len: usize) -> Result<usize, String> {
+    index
+        .checked_add(1)
+        .and_then(|v| v.checked_rem(len))
+        .ok_or_else(|| "loop index overflow".to_owned())
+}
+
 /// Parses a type-42 profile points grid record.
 ///
 /// `header_len` is `0x48` for format versions `195`/`199` and `0x50` for
@@ -102,10 +111,10 @@ pub(crate) fn parse_grid_42(raw: &[u8], header_len: usize, is_v195_or_199: bool)
     }
     let mut points = Vec::with_capacity(count);
     for i in 0..count {
-        let base = pts_off + i * 24;
+        let base = pts_off.checked_add(i.checked_mul(24)?)?;
         let x = View::f64_le_at(raw, base)?;
-        let y = View::f64_le_at(raw, base + 8)?;
-        let z = View::f64_le_at(raw, base + 16)?;
+        let y = View::f64_le_at(raw, base.checked_add(8)?)?;
+        let z = View::f64_le_at(raw, base.checked_add(16)?)?;
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return None;
         }
@@ -434,7 +443,7 @@ pub(crate) fn build_multiple_extrude(
     let mut locus_count = 0_usize;
     for shape in shapes {
         if shape.point.is_some() {
-            locus_count += 1;
+            locus_count = locus_count.checked_add(1).ok_or("locus count overflow")?;
             continue;
         }
         if !shape.is_closed || !shape.holes.is_empty() {
@@ -447,7 +456,7 @@ pub(crate) fn build_multiple_extrude(
         {
             return Ok(None);
         }
-        poly_count += 1;
+        poly_count = poly_count.checked_add(1).ok_or("poly count overflow")?;
     }
     if !((poly_count == 2 && locus_count == 0) || (poly_count == 1 && locus_count == 1)) {
         return Ok(None);
@@ -460,8 +469,14 @@ pub(crate) fn build_multiple_extrude(
         if !work.charge() {
             return Err("work budget exhausted while reading type-38 grid".into());
         }
-        top_pts.push(grid.points[2 * i]);
-        bot_pts.push(grid.points[2 * i + 1]);
+        let top_i = i.checked_mul(2).ok_or("grid index overflow")?;
+        let bot_i = top_i.checked_add(1).ok_or("grid index overflow")?;
+        let (&top_pt, &bot_pt) = (
+            grid.points.get(top_i).ok_or("grid index out of bounds")?,
+            grid.points.get(bot_i).ok_or("grid index out of bounds")?,
+        );
+        top_pts.push(top_pt);
+        bot_pts.push(bot_pt);
     }
     if !points_all_distinct(&bot_pts, work)? || !points_coplanar(&bot_pts) {
         return Ok(None);
@@ -492,7 +507,7 @@ pub(crate) fn build_multiple_extrude(
             return Ok(None);
         }
         for i in 0..n {
-            let next = (i + 1) % n;
+            let next = wrap_next(i, n)?;
             if quad_nonplanarity(bot_pts[i], bot_pts[next], top_pts[next], top_pts[i]) > PLANAR_TOL
             {
                 return Ok(None);
@@ -545,7 +560,7 @@ fn build_pyramid(
 
     let mut base_edges = Vec::with_capacity(n);
     for i in 0..n {
-        let j = (i + 1) % n;
+        let j = wrap_next(i, n)?;
         base_edges.push(b.push_line_edge(&base_verts[i], base[i], &base_verts[j], base[j])?);
     }
     let mut spoke_edges = Vec::with_capacity(n);
@@ -578,7 +593,7 @@ fn build_pyramid(
 
     // Side triangles: reverse base edge relative to base cap so edges pair opposite.
     for i in 0..n {
-        let j = (i + 1) % n;
+        let j = wrap_next(i, n)?;
         let (fnorm, fu) = triangle_frame(base[j], base[i], apex)?;
         let surf = b.push_surface(SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(
             base[j], fnorm, fu,
@@ -648,7 +663,7 @@ fn build_frustum(
     let mut top_edges = Vec::with_capacity(n);
     let mut side_edges = Vec::with_capacity(n);
     for i in 0..n {
-        let j = (i + 1) % n;
+        let j = wrap_next(i, n)?;
         bot_edges.push(b.push_line_edge(&bot_verts[i], bot[i], &bot_verts[j], bot[j])?);
         top_edges.push(b.push_line_edge(&top_verts[i], top[i], &top_verts[j], top[j])?);
         side_edges.push(b.push_line_edge(&bot_verts[i], bot[i], &top_verts[i], top[i])?);
@@ -710,7 +725,7 @@ fn build_frustum(
 
     // Side faces: walk (bot[j] -> bot[i] -> top[i] -> top[j]).
     for i in 0..n {
-        let j = (i + 1) % n;
+        let j = wrap_next(i, n)?;
         let (fnorm, fu) = triangle_frame(bot[j], bot[i], top[i])?;
         let surf = b.push_surface(SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(
             bot[j], fnorm, fu,
@@ -825,7 +840,7 @@ fn build_extrude_closed_loop(
     let mut bot_uses = Vec::with_capacity(m);
     let mut top_uses = Vec::with_capacity(m);
     for i in 0..m {
-        let j = (i + 1) % m;
+        let j = wrap_next(i, m)?;
         let seg = loop_2d.segments[i];
         let p0 = loop_2d.vertices[i];
         let p1 = loop_2d.vertices[j];
@@ -899,7 +914,7 @@ fn build_extrude_open_chain(
     }
 
     for (i, &seg) in chain.segments.iter().enumerate() {
-        let j = i + 1;
+        let j = i.checked_add(1).ok_or("vertex index overflow")?;
         let p0 = chain.vertices[i];
         let p1 = chain.vertices[j];
         let (e_bot, bot_fwd_sense) =
@@ -1317,7 +1332,11 @@ fn build_sweep_segmented(
 
         let mut built_any = false;
         for (i, &seg) in chain.segments.iter().enumerate() {
-            let j = if is_closed { (i + 1) % nv } else { i + 1 };
+            let j = if is_closed {
+                wrap_next(i, nv)?
+            } else {
+                i.checked_add(1).ok_or("vertex index overflow")?
+            };
             let (_, rmax) = segment_rho_range(seg.curve, axis_x, side_sign)?;
             if rmax <= AXIS_TOL {
                 continue;
@@ -1399,7 +1418,11 @@ fn build_sweep_segmented(
     let mut end_cap_uses = Vec::new();
     let mut built_any = false;
     for (i, &seg) in chain.segments.iter().enumerate() {
-        let j = if is_closed { (i + 1) % nv } else { i + 1 };
+        let j = if is_closed {
+            wrap_next(i, nv)?
+        } else {
+            i.checked_add(1).ok_or("vertex index overflow")?
+        };
         let (_, rmax) = segment_rho_range(seg.curve, axis_x, side_sign)?;
         let on_axis_seg = rmax <= AXIS_TOL;
         let p0 = chain.vertices[i];
@@ -1852,7 +1875,7 @@ fn chain_shape(
     let n = raw.len();
     let mut used: Vec<bool> = std::iter::repeat_n(false, n).collect();
     let mut ordered = Vec::with_capacity(n);
-    let mut verts = Vec::with_capacity(n + 1);
+    let mut verts = Vec::with_capacity(n.checked_add(1).ok_or("vertex capacity overflow")?);
 
     // Choose initial orientation of segment 0 to match segment 1 when possible.
     let (s0, e0) = curve_endpoints(raw[0]).ok_or_else(|| "missing endpoints".to_owned())?;
@@ -1884,7 +1907,9 @@ fn chain_shape(
             && grid_cell_i64(e[1], CHAIN_TOL, CHAIN_GRID_LIMIT).is_some()
     });
     let mut buckets: Option<EndpointBuckets> = if all_gridable {
-        let mut map: EndpointBuckets = std::collections::HashMap::with_capacity(n * 2);
+        let mut map: EndpointBuckets = std::collections::HashMap::with_capacity(
+            n.checked_mul(2).ok_or("bucket cap overflow")?,
+        );
         for (idx, &(si, ei)) in endpoints.iter().enumerate().skip(1) {
             if !work.charge() {
                 return Err("work budget exhausted while indexing profile segments".to_owned());
@@ -1913,7 +1938,7 @@ fn chain_shape(
             return Err("work budget exhausted while ordering profile segments".to_owned());
         }
         let mut best: Option<(usize, bool, f64)> = None;
-        let seq_idx = last_idx + 1;
+        let seq_idx = last_idx.checked_add(1).ok_or("segment index overflow")?;
         if seq_idx < n && !used[seq_idx] {
             let (si, ei) = endpoints[seq_idx];
             let df = dist2(cur_end, si);
@@ -1933,7 +1958,10 @@ fn chain_shape(
                 };
                 'search: for dx in -1_i64..=1 {
                     for dy in -1_i64..=1 {
-                        let Some(entries) = map.get_mut(&(cx + dx, cy + dy)) else {
+                        let (Some(gx), Some(gy)) = (cx.checked_add(dx), cy.checked_add(dy)) else {
+                            continue;
+                        };
+                        let Some(entries) = map.get_mut(&(gx, gy)) else {
                             continue;
                         };
                         let mut k = 0_usize;
@@ -1958,7 +1986,7 @@ fn chain_shape(
                                     break 'search;
                                 }
                             }
-                            k += 1;
+                            k = k.checked_add(1).ok_or("bucket cursor overflow")?;
                         }
                     }
                 }
@@ -2578,7 +2606,8 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
                 return Err("non-manifold edge with more than two coedges".to_owned());
             }
             for k in 0..n {
-                let next_id = self.topology.coedges[indices[(k + 1) % n]].id.clone();
+                let next_k = wrap_next(k, n)?;
+                let next_id = self.topology.coedges[indices[next_k]].id.clone();
                 self.topology.coedges[indices[k]].radial_next = next_id;
             }
         }
@@ -2638,7 +2667,7 @@ fn wrap_arc_interval(start: f64, end: f64) -> Result<ParameterInterval, String> 
     if sweep > TAU + FULL_CIRCLE_RAD_TOL {
         return Err("periodic arc sweep exceeds one turn".to_owned());
     }
-    let mut s = start.rem_euclid(TAU);
+    let mut s = f64::rem_euclid(start, TAU);
     if s >= TAU {
         s = 0.0;
     }
@@ -2651,7 +2680,7 @@ fn angle_in_range(target: f64, start: f64, end: f64) -> bool {
     if span >= TAU - FULL_CIRCLE_RAD_TOL {
         return true;
     }
-    let delta = (target - start).rem_euclid(TAU);
+    let delta = f64::rem_euclid(target - start, TAU);
     delta <= span + ZERO_ARC_RAD_TOL
 }
 
@@ -2711,7 +2740,8 @@ fn points_all_distinct(pts: &[Point3], work: &WorkBudget) -> Result<bool, String
     });
     if !all_gridable {
         for i in 0..pts.len() {
-            for j in (i + 1)..pts.len() {
+            let start_j = i.checked_add(1).ok_or("point index overflow")?;
+            for j in start_j..pts.len() {
                 if !work.charge() {
                     return Err(
                         "work budget exhausted while checking point distinctness".to_owned()
@@ -2740,7 +2770,12 @@ fn points_all_distinct(pts: &[Point3], work: &WorkBudget) -> Result<bool, String
         for dx in -1_i64..=1 {
             for dy in -1_i64..=1 {
                 for dz in -1_i64..=1 {
-                    if let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                    let (Some(gx), Some(gy), Some(gz)) =
+                        (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
+                    else {
+                        continue;
+                    };
+                    if let Some(bucket) = grid.get(&(gx, gy, gz)) {
                         for &j in bucket {
                             if !work.charge() {
                                 return Err(
@@ -2776,7 +2811,7 @@ fn polygon_normal(pts: &[Point3]) -> Result<Vector3, String> {
     let mut nz = 0.0;
     for i in 0..pts.len() {
         let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
+        let b = pts[wrap_next(i, pts.len())?];
         nx += (a.y - b.y) * (a.z + b.z);
         ny += (a.z - b.z) * (a.x + b.x);
         nz += (a.x - b.x) * (a.y + b.y);
@@ -2795,8 +2830,8 @@ fn polygon_signed_area_on_plane(pts: &[Point3], normal: Vector3) -> f64 {
     }
     let mut sum = Vector3::new(0.0, 0.0, 0.0);
     let o = pts[0];
-    for i in 1..(pts.len() - 1) {
-        let c = vec_sub(pts[i], o).cross(vec_sub(pts[i + 1], o));
+    for pair in pts.get(1..).unwrap_or(&[]).windows(2) {
+        let c = vec_sub(pair[0], o).cross(vec_sub(pair[1], o));
         sum = Vector3::new(sum.x + c.x, sum.y + c.y, sum.z + c.z);
     }
     0.5 * sum.dot(normal)

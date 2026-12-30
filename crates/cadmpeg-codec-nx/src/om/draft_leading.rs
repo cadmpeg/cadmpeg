@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft leading index frames with token positions derived from their encodings.
 
-use super::compact::{CompactIndexTarget, CountedIndexMembers, PositionedIndex};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::compact::{CheckedOffset, CompactIndexTarget, CountedIndexMembers, PositionedIndex};
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
-use std::ops::Add;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DraftLeadingLane<T = (), O = usize> {
     offset: O,
+    indices_offset: O,
     indices: CountedIndexMembers<CompactIndexTarget<T>, 1>,
 }
 
@@ -17,15 +19,20 @@ impl<T, O> DraftLeadingLane<T, O> {
         self.indices.declared_count()
     }
     fn byte_len(&self) -> u16 {
-        26 + super::compact::compact_targets_byte_len(self.indices.as_slice().iter().map(Some))
+        [
+            26_u16,
+            super::compact::compact_targets_byte_len(self.indices.as_slice().iter().map(Some)),
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u16>> DraftLeadingLane<T, O> {
+impl<T, O: CheckedOffset> DraftLeadingLane<T, O> {
     pub(crate) fn indices(&self) -> impl Iterator<Item = PositionedIndex<'_, T, O>> + Clone {
         super::compact::positioned_compact_stream(
             self.indices.as_slice(),
-            self.offset + O::from(24),
+            self.indices_offset,
             |token| token.atom.byte_len(),
             |token, offset| token.positioned(offset),
         )
@@ -39,7 +46,12 @@ macro_rules! checked_origin {
                 indices: CountedIndexMembers<CompactIndexTarget<T>, 1>,
                 offset: $offset,
             ) -> Option<Self> {
-                let lane = Self { offset, indices };
+                let indices_offset = offset.checked_add(24)?;
+                let lane = Self {
+                    offset,
+                    indices_offset,
+                    indices,
+                };
                 offset.checked_add(<$offset>::from(lane.byte_len()))?;
                 Some(lane)
             }
@@ -59,6 +71,7 @@ impl<O> DraftLeadingLane<(), O> {
     pub(crate) fn resolve<T>(self, mut resolve: impl FnMut(u32) -> T) -> DraftLeadingLane<T, O> {
         DraftLeadingLane {
             offset: self.offset,
+            indices_offset: self.indices_offset,
             indices: self.indices.map(|token| CompactIndexTarget {
                 atom: token.atom,
                 target: resolve(token.atom.value()),
@@ -72,6 +85,7 @@ impl<O> DraftLeadingLane<(), O> {
     ) -> Option<DraftLeadingLane<T, O>> {
         Some(DraftLeadingLane {
             offset: self.offset,
+            indices_offset: self.indices_offset,
             indices: self
                 .indices
                 .try_map(|token| token.try_resolve(|atom| resolve(atom.value())))?,
@@ -97,7 +111,7 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
     if declared_count < 2 {
         return None;
     }
-    let mut indices = Vec::with_capacity(usize::from(declared_count - 1));
+    let mut indices = Vec::with_capacity(usize::from(declared_count.checked_sub(1_u8)?));
     for _ in 1..declared_count {
         indices.push(r.compact()?.into());
     }

@@ -1,5 +1,7 @@
 //! The chamfer rule: its edges, lists, display objects and end block.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, Stop, WalkedChamfer, WalkedEntity, V};
 use super::feature::dimension::{displays, DISPLAY};
 use super::feature::{
@@ -12,29 +14,37 @@ use crate::layout::chamfer_surface_identity_lead as identity;
 /// [`CHAMFER_EDGE_LEAD`], with or without a leading u16 `0`; none; or a u32 from `1` to
 /// [`CHAMFER_WORD_LEAD_MAX`] and four zero bytes before an edge, face or loop.
 fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
+    let p = r.p;
     Ok(
-        if r.eq(r.p, &[0, 0])
-            && r.byte(r.p + 2)? <= 1
-            && r.eq(r.p + 3, &[0x0a, 0x01])
-            && objat(r, r.p + 5)
+        if r.eq(p, &[0, 0])
+            && p.checked_add(2)
+                .is_some_and(|at| r.byte(at).is_ok_and(|b| b <= 1))
+            && p.checked_add(3).is_some_and(|at| r.eq(at, &[0x0a, 0x01]))
+            && p.checked_add(5).is_some_and(|at| objat(r, at))
         {
             Some(5)
-        } else if r.eq(r.p, &[0, 0x0a, 0x01]) && objat(r, r.p + 3) {
+        } else if r.eq(p, &[0, 0x0a, 0x01]) && p.checked_add(3).is_some_and(|at| objat(r, at)) {
             Some(3)
-        } else if r.eq(r.p, &CHAMFER_EDGE_LEAD) && isclass(r, r.p + CHAMFER_EDGE_LEAD.len(), EF)? {
-            Some(CHAMFER_EDGE_LEAD.len())
-        } else if r.zeros(r.p, 2)
-            && r.eq(r.p + 2, &CHAMFER_EDGE_LEAD)
-            && isclass(r, r.p + 2 + CHAMFER_EDGE_LEAD.len(), EF)?
+        } else if r.eq(p, &CHAMFER_EDGE_LEAD)
+            && p.checked_add(CHAMFER_EDGE_LEAD.len())
+                .is_some_and(|at| isclass(r, at, EF).unwrap_or(false))
         {
-            Some(2 + CHAMFER_EDGE_LEAD.len())
-        } else if isclass(r, r.p, EF)? {
+            Some(CHAMFER_EDGE_LEAD.len())
+        } else if r.zeros(p, 2)
+            && p.checked_add(2)
+                .is_some_and(|at| r.eq(at, &CHAMFER_EDGE_LEAD))
+            && p.checked_add(const { 2 + CHAMFER_EDGE_LEAD.len() })
+                .is_some_and(|at| isclass(r, at, EF).unwrap_or(false))
+        {
+            Some(const { 2 + CHAMFER_EDGE_LEAD.len() })
+        } else if isclass(r, p, EF)? {
             Some(0)
         } else if r
-            .pu32(r.p)
+            .pu32(p)
             .is_ok_and(|word| (1..=CHAMFER_WORD_LEAD_MAX).contains(&word))
-            && r.zeros(r.p + 4, 4)
-            && isclass(r, r.p + 8, CHAMFER_WORD_LEAD_CLASSES)?
+            && p.checked_add(4).is_some_and(|at| r.zeros(at, 4))
+            && p.checked_add(8)
+                .is_some_and(|at| isclass(r, at, CHAMFER_WORD_LEAD_CLASSES).unwrap_or(false))
         {
             Some(8)
         } else {
@@ -45,7 +55,10 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
 
 fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
     for zeros in 1..=r.zero_run(r.p, CHAMFER_EDGE_ZEROS_MAX) {
-        if isclass(r, r.p + zeros, EF)? {
+        let Some(at) = r.p.checked_add(zeros) else {
+            break;
+        };
+        if isclass(r, at, EF)? {
             return Ok(Some(zeros));
         }
     }
@@ -77,11 +90,11 @@ fn note_edge_zero_runs(r: &mut Reader<'_>, at: usize, runs: &[usize]) {
 
 /// The flag byte of the edge lead of `len` bytes at the read position: the byte before `0a 01`.
 fn lead_flag(r: &Reader<'_>, len: usize) -> Option<u8> {
-    let tail = r.p + len.checked_sub(EDGE_LEAD_TAIL.len())?;
+    let tail = r.p.checked_add(len.checked_sub(EDGE_LEAD_TAIL.len())?)?;
     if tail == r.p || !r.eq(tail, &EDGE_LEAD_TAIL) {
         return None;
     }
-    r.byte(tail - 1).ok()
+    r.byte(tail.checked_sub(1)?).ok()
 }
 
 const EDGE_LEAD_TAIL: [u8; 2] = [0x0a, 0x01];
@@ -104,17 +117,17 @@ const CHAMFER_EDGE_ZEROS_MAX: usize = 64;
 /// Whether a chamfer's surface-identity lead stands at `p`: a u32, u32 `1` and the same u32, the
 /// zero run, the count of identity reps and the first rep's declaration.
 fn identity_lead(r: &Reader<'_>) -> Option<u32> {
-    let first = r.pu32(r.p + identity::FIRST_WORD).ok()?;
-    let second = r.pu32(r.p + identity::SECOND_WORD).ok()?;
-    let count = r.pu32(r.p + identity::REP_COUNT).ok()?;
-    let lead = r.pu32(r.p + identity::ONE).ok()? == identity::ONE_VALUE
+    let first = r.pu32(r.p.checked_add(identity::FIRST_WORD)?).ok()?;
+    let second = r.pu32(r.p.checked_add(identity::SECOND_WORD)?).ok()?;
+    let count = r.pu32(r.p.checked_add(identity::REP_COUNT)?).ok()?;
+    let one = r.pu32(r.p.checked_add(identity::ONE)?).ok()?;
+    let zero_run = r.p.checked_add(identity::ZERO_RUN)?;
+    let rep_at = r.p.checked_add(identity::LEN)?;
+    let lead = one == identity::ONE_VALUE
         && first == second
-        && r.zeros(
-            r.p + identity::ZERO_RUN,
-            identity::REP_COUNT - identity::ZERO_RUN,
-        )
+        && r.zeros(zero_run, identity::REP_COUNT - identity::ZERO_RUN)
         && count > 0
-        && super::feature::rep_declared_at(r, r.p + identity::LEN);
+        && super::feature::rep_declared_at(r, rep_at);
     lead.then_some(count)
 }
 
@@ -151,11 +164,13 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(PMARK))?;
     let lists_at = r.p;
     lists_lead(r)?;
-    let mut nulls = 0;
+    let mut nulls = 0_usize;
     while isclass(r, r.p, SUOBLIST)? {
         if let Some(V::List(entries)) = r.ptr(None)?.value() {
             let null = |entry: &&V| matches!(entry, V::Ptr(pointer) if pointer.is_null());
-            nulls += entries.iter().filter(null).count();
+            nulls = nulls
+                .checked_add(entries.iter().filter(null).count())
+                .ok_or_else(|| bad("chamfer null count"))?;
         }
     }
     let mut selected = r.entities_from(lists_at);
@@ -165,16 +180,28 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     if isclass(r, r.p, EF)? {
         let snapshot = r.snapshot();
         r.ptr(None)?;
-        if !(r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, SUOBLIST)?) {
+        let Some(sub_at) = r.p.checked_add(2) else {
+            r.restore(snapshot);
+            return Err(bad("chamfer sublist offset"));
+        };
+        if !(r.eq(r.p, &[0, 0]) && isclass(r, sub_at, SUOBLIST)?) {
             r.restore(snapshot);
         }
     }
-    if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, SUOBLIST)? {
+    if r.eq(r.p, &[0, 0])
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| isclass(r, at, SUOBLIST).unwrap_or(false))
+    {
         r.skip(2);
         r.ptr(None)?;
         displays(r, &mut dims)?;
     }
-    if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, DISPLAY)? {
+    if r.eq(r.p, &[0, 0])
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| isclass(r, at, DISPLAY).unwrap_or(false))
+    {
         // u16 `0` and further display objects.
         r.skip(2);
         displays(r, &mut dims)?;
@@ -197,12 +224,20 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         let at = r.p;
         r.ptr(None)?;
         first.get_or_insert_with(|| r.entity_in(at..r.p));
-        while r.zeros(r.p, 2) && isclass(r, r.p + 2, EF)? {
+        while r.zeros(r.p, 2)
+            && r.p
+                .checked_add(2)
+                .is_some_and(|at| isclass(r, at, EF).unwrap_or(false))
+        {
             // u16 `0` and a further chamfered edge.
             r.skip(2);
             r.ptr(None)?;
         }
-        if r.zeros(r.p, 2) && isclass(r, r.p + 2, SUOBLIST)? {
+        if r.zeros(r.p, 2)
+            && r.p
+                .checked_add(2)
+                .is_some_and(|at| isclass(r, at, SUOBLIST).unwrap_or(false))
+        {
             // u16 `0`, a list and display objects, then a further group of edges.
             r.skip(2);
             r.ptr(None)?;
@@ -245,10 +280,16 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
 /// Whether a u32 from `1` to [`CHAMFER_END_WORD_MAX`], four zero bytes and a display object stand
 /// at the read position.
 fn display_group(r: &Reader<'_>) -> Res<bool> {
+    let Some(z_at) = r.p.checked_add(4) else {
+        return Ok(false);
+    };
+    let Some(disp_at) = r.p.checked_add(8) else {
+        return Ok(false);
+    };
     Ok(r.pu32(r.p)
         .is_ok_and(|word| (1..=CHAMFER_END_WORD_MAX).contains(&word))
-        && r.zeros(r.p + 4, 4)
-        && isclass(r, r.p + 8, DISPLAY)?)
+        && r.zeros(z_at, 4)
+        && isclass(r, disp_at, DISPLAY)?)
 }
 
 /// The end of a chamfer after its last edge: a zero run, a little-endian u32 from `1` to
@@ -256,8 +297,10 @@ fn display_group(r: &Reader<'_>) -> Res<bool> {
 fn end(r: &mut Reader<'_>) -> Res<u32> {
     let short = !r.zeros(r.p, CHAMFER_END_ZEROS)
         && r.zeros(r.p, CHAMFER_END_ZEROS_SHORT)
-        && r.pu32(r.p + CHAMFER_END_ZEROS_SHORT)
-            .is_ok_and(|word| (1..=CHAMFER_END_WORD_MAX).contains(&word));
+        && r.p.checked_add(CHAMFER_END_ZEROS_SHORT).is_some_and(|at| {
+            r.pu32(at)
+                .is_ok_and(|word| (1..=CHAMFER_END_WORD_MAX).contains(&word))
+        });
     if short {
         r.skip(CHAMFER_END_ZEROS_SHORT);
     } else {
@@ -268,18 +311,21 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         return Err(bad(format!("chamfer u32 {word} at +{}", r.p)));
     }
     if !short {
-        if let Some(next) = object_after_zeros(r, r.p, FILLET_END.len() - 1) {
+        if let Some(next) = object_after_zeros(r, r.p, const { FILLET_END.len() - 1 }) {
             r.p = next;
             return Ok(word);
         }
     }
-    if r.eq(r.p, &FILLET_END_LEAD) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
+    let Some(end_head_at) = r.p.checked_add(CHAMFER_END_HEAD) else {
+        return Err(bad(format!("chamfer end block at +{}", r.p)));
+    };
+    if r.eq(r.p, &FILLET_END_LEAD) && isclass(r, end_head_at, DISPLAY)? {
         r.skip(CHAMFER_END_HEAD);
         let mut dims = Vec::new();
         displays(r, &mut dims)?;
         return Ok(word);
     }
-    if !r.eq(r.p, &FILLET_END_LEAD) || !r.zeros(r.p + CHAMFER_END_HEAD, 14) {
+    if !r.eq(r.p, &FILLET_END_LEAD) || !r.zeros(end_head_at, 14) {
         return Err(bad(format!("chamfer end block at +{}", r.p)));
     }
     r.skip(40);
@@ -291,7 +337,11 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         return Ok(word);
     }
     if short {
-        if r.zeros(r.p, CHAMFER_SHORT_TAIL) && objat(r, r.p + CHAMFER_SHORT_TAIL) {
+        if r.zeros(r.p, CHAMFER_SHORT_TAIL)
+            && r.p
+                .checked_add(CHAMFER_SHORT_TAIL)
+                .is_some_and(|at| objat(r, at))
+        {
             r.skip(CHAMFER_SHORT_TAIL);
             return Ok(word);
         }
@@ -299,13 +349,13 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
     }
     if let Some(zeros) = CHAMFER_END_TAILS
         .into_iter()
-        .find(|&zeros| r.zeros(r.p, zeros) && objat(r, r.p + zeros))
+        .find(|&zeros| r.zeros(r.p, zeros) && r.p.checked_add(zeros).is_some_and(|at| objat(r, at)))
     {
         r.skip(zeros);
         return Ok(word);
     }
     r.expect_bytes(&[1, 0, 0, 0, 0, 1], "chamfer 1 0 1")?;
-    if r.zeros(r.p, 4) && objat(r, r.p + 4) {
+    if r.zeros(r.p, 4) && r.p.checked_add(4).is_some_and(|at| objat(r, at)) {
         r.skip(4);
     }
     Ok(word)

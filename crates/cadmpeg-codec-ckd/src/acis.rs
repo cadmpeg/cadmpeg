@@ -7,6 +7,8 @@
 //! framing kind, and declared save-format version without performing full
 //! B-rep lowering.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{View, WorkBudget};
 
 const ACIS_BINARY_MAGIC: &[u8] = b"ACIS BinaryFile";
@@ -160,7 +162,10 @@ pub(crate) fn probe_stream(
 }
 
 fn is_sat_line_boundary(bytes: &[u8], offset: usize) -> bool {
-    offset == 0 || matches!(bytes[offset - 1], b'\n' | b'\r' | 0)
+    match offset.checked_sub(1) {
+        None => true,
+        Some(prev) => matches!(bytes.get(prev), Some(b'\n' | b'\r' | 0)),
+    }
 }
 
 fn probe_binary_segment(
@@ -176,7 +181,7 @@ fn probe_binary_segment(
         AcisSegmentKind::AcisBinary => ACIS_BINARY_MAGIC.len(),
         AcisSegmentKind::AsmBinary => {
             if remaining.get(ASM_BINARY_MAGIC.len()) == Some(&0) {
-                ASM_BINARY_MAGIC.len() + 1
+                ASM_BINARY_MAGIC.len().checked_add(1)?
             } else {
                 ASM_BINARY_MAGIC.len()
             }
@@ -202,7 +207,8 @@ fn probe_binary_segment(
         (remaining.len(), false)
     };
 
-    if save_format_version.is_none() && !terminated && end_rel < magic_len + 16 {
+    let min_unterminated_len = magic_len.checked_add(16)?;
+    if save_format_version.is_none() && !terminated && end_rel < min_unterminated_len {
         return None;
     }
 
@@ -271,10 +277,9 @@ fn next_line(bytes: &[u8]) -> Option<(&str, usize)> {
     let limit = bytes.len().min(MAX_SAT_LINE_BYTES);
     let window = &bytes[..limit];
     let nl = window.iter().position(|&b| b == b'\n')?;
-    let line_end = if nl > 0 && window[nl - 1] == b'\r' {
-        nl - 1
-    } else {
-        nl
+    let line_end = match nl.checked_sub(1) {
+        Some(prev) if window.get(prev) == Some(&b'\r') => prev,
+        _ => nl,
     };
     let text = std::str::from_utf8(&window[..line_end]).ok()?;
     let after = nl.checked_add(1)?;
@@ -337,8 +342,10 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn find_terminator_end(bytes: &[u8]) -> Option<usize> {
-    let acis_pos = find_subslice(bytes, END_OF_ACIS_DATA).map(|p| p + END_OF_ACIS_DATA.len());
-    let asm_pos = find_subslice(bytes, END_OF_ASM_DATA).map(|p| p + END_OF_ASM_DATA.len());
+    let acis_pos =
+        find_subslice(bytes, END_OF_ACIS_DATA).and_then(|p| p.checked_add(END_OF_ACIS_DATA.len()));
+    let asm_pos =
+        find_subslice(bytes, END_OF_ASM_DATA).and_then(|p| p.checked_add(END_OF_ASM_DATA.len()));
     match (acis_pos, asm_pos) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (Some(a), None) => Some(a),

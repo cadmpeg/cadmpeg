@@ -367,3 +367,26 @@ fn directional_thermal_expansion_rotates_and_respects_environment_interval() {
         }
     );
 }
+
+#[test]
+fn the_principal_axes_of_a_turned_box_are_the_axes_of_the_box() {
+    let [short, middle, long] = [6.5, 131.3, 135.2];
+    let turn = rotation_z(std::f64::consts::FRAC_PI_6);
+    let turned = SymmetricTensor3 {
+        entries: [middle, short, long, 0.0, 0.0, 0.0],
+    }
+    .rotate(turn);
+    let (moments, [first, second, third]) = turned.principal();
+    for (found, expected) in moments.into_iter().zip([short, middle, long]) {
+        assert!((found - expected).abs() < 1.0e-9);
+    }
+    let along = |axis: [f64; 3], column: usize| {
+        (0..3).map(|row| axis[row] * turn[row][column]).sum::<f64>()
+    };
+    assert!((along(first, 1).abs() - 1.0).abs() < 1.0e-9);
+    assert!((along(second, 0).abs() - 1.0).abs() < 1.0e-9);
+    let volume: f64 = (0..3)
+        .map(|at| cadmpeg_ir::math::array::cross(first, second)[at] * third[at])
+        .sum();
+    assert!((volume - 1.0).abs() < 1.0e-9);
+}

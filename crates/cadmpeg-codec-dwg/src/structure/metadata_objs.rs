@@ -3,6 +3,8 @@
 //! `APPID`, extended entity data (`EED`), reactors, header variables, and
 //! document/custom properties.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;

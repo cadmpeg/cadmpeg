@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
@@ -524,7 +526,10 @@ fn read_reference_slot<'a>(
     view: &mut View<'a>,
     field: &'static str,
 ) -> Result<MeshReference<'a>, MeshOperationFraming> {
-    let start = view.position() - view.start();
+    let start = view
+        .position()
+        .checked_sub(view.start())
+        .ok_or(MeshOperationFraming(field))?;
     let mut end = start;
     let reference = take_reference(view.window(), &mut end).ok_or(MeshOperationFraming(field))?;
     let at = view
@@ -532,7 +537,7 @@ fn read_reference_slot<'a>(
         .checked_add(end)
         .ok_or(MeshOperationFraming(field))?;
     view.seek(at).ok_or(MeshOperationFraming(field))?;
-    if end == start + 1 {
+    if Some(end) == start.checked_add(1) {
         return Ok(MeshReference::Null);
     }
     if let Some((target, inline_type)) = reference.into_local() {
@@ -711,11 +716,11 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     for _ in 0..2 {
         let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
             cursor.view.window(),
-            cursor.view.position() - cursor.view.start(),
+            cursor.view.position().checked_sub(cursor.view.start())?,
             36..=36,
         )?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
-        cursor.view.seek(cursor.view.start() + end)?;
+        cursor.view.seek(cursor.view.start().checked_add(end)?)?;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
 }
@@ -762,19 +767,27 @@ impl<'a> Cursor<'a> {
         &mut self,
         field: &'static str,
     ) -> Result<Option<u32>, MeshOperationFraming> {
-        let start = self.view.position() - self.view.start();
+        let start = self
+            .view
+            .position()
+            .checked_sub(self.view.start())
+            .ok_or(MeshOperationFraming(field))?;
         let mut at = start;
         let reference =
             take_reference(self.view.window(), &mut at).ok_or(MeshOperationFraming(field))?;
-        self.view
-            .seek(self.view.start() + at)
+        let next = self
+            .view
+            .start()
+            .checked_add(at)
             .ok_or(MeshOperationFraming(field))?;
-        if at == start + 1 {
+        self.view.seek(next).ok_or(MeshOperationFraming(field))?;
+        if Some(at) == start.checked_add(1) {
             return Ok(None);
         }
+        let expected_end = start.checked_add(header::LEN);
         reference
             .local()
-            .filter(|_| at == start + header::LEN)
+            .filter(|_| Some(at) == expected_end)
             .and_then(|(target, _)| u32::try_from(target).ok())
             .filter(|target| *target != 0)
             .map(Some)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern occurrence tables and smart-group entries (§8.1, §8.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -35,9 +36,13 @@ impl Occurrences {
     pub(super) fn copy_positions(&self) -> impl Iterator<Item = usize> + '_ {
         (1..self.total)
             .filter(|position| {
-                !self
-                    .suppressed
-                    .contains(&[position / self.counts[1], position % self.counts[1]])
+                let (Some(i), Some(j)) = (
+                    position.checked_div(self.counts[1]),
+                    position.checked_rem(self.counts[1]),
+                ) else {
+                    return false;
+                };
+                !self.suppressed.contains(&[i, j])
             })
             .filter_map(|position| usize::try_from(position).ok())
     }
@@ -141,7 +146,7 @@ pub(super) fn smart_entries(group: &Object<'_>) -> Option<(Occurrences, usize)> 
     }
     bounded_len(
         u64::from(total),
-        smart_pattern_occurrence::LEN + 1,
+        smart_pattern_occurrence::LEN.checked_add(1)?,
         bytes.len().checked_sub(at)?,
     )?;
     let mut suppressed = BTreeSet::new();
@@ -153,7 +158,10 @@ pub(super) fn smart_entries(group: &Object<'_>) -> Option<(Occurrences, usize)> 
         match (position, made) {
             (0, 0) | (1.., 1) => {}
             (1.., 0) => {
-                suppressed.insert([position / counts[1], position % counts[1]]);
+                suppressed.insert([
+                    position.checked_div(counts[1])?,
+                    position.checked_rem(counts[1])?,
+                ]);
             }
             _ => return None,
         }

@@ -899,18 +899,12 @@ fn expression(
     if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
         return Expression::Neutral(Neutral(literal));
     }
-    let node = match formula::parse(text) {
-        Ok(node) => node,
-        Err(unparsed) => {
-            if unparsed == Unparsed::Limit {
-                losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
-                    "FCStd parameter {} has a formula larger than the reader parses; its \
-                     dependencies are not stated",
-                    parameter.id.as_str()
-                )));
-            }
-            return Expression::source(ExpressionDialect::FreeCad, text, [], []);
-        }
+    let Ok(node) = neutral::parse_formula(
+        text,
+        format_args!("FCStd parameter {}", parameter.id.as_str()),
+        losses,
+    ) else {
+        return Expression::source(ExpressionDialect::FreeCad, text, [], []);
     };
     let mut lookup = Lookup {
         catalog: context.catalog,
@@ -1094,13 +1088,11 @@ fn translated(
             }
         }
     }
-    if !dropped.is_empty() {
-        losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
-            "FCStd parameter {} has dependencies in {} without source reference tokens",
-            parameter.id.as_str(),
-            dropped.join(", ")
-        )));
-    }
+    neutral::charge_dropped_dependencies(
+        format_args!("FCStd parameter {}", parameter.id.as_str()),
+        &dropped,
+        losses,
+    );
     let assigned = kind.map(|kind| Assigned {
         kind,
         unit: match kind {

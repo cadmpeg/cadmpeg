@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
@@ -589,7 +590,7 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             group: Some(group),
             ..named
         }));
-        if sets.len() - first > 1 {
+        if sets.get(first..).is_some_and(|added| added.len() > 1) {
             sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
@@ -611,7 +612,12 @@ fn paired<'a>(bevels: &[Bevel<'a>], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
         .count();
     let shared = match bevels {
-        [bevel] if groups.len() <= 1 || (faces != 0 && groups.len() - faces == 1) => Some(*bevel),
+        [bevel]
+            if groups.len() <= 1
+                || (faces != 0 && groups.len().checked_sub(faces) == Some(1_usize)) =>
+        {
+            Some(*bevel)
+        }
         _ => None,
     };
     if groups.is_empty() {

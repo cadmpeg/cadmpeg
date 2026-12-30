@@ -5,6 +5,8 @@
 //! component trees and attribute arrays cannot overflow the thread stack,
 //! while charging memory and entities before every allocation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attrs;
 mod dispatch;
 mod geometry;
@@ -13,7 +15,7 @@ mod scene;
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::bytes::{assemble_f64_le, assemble_u16_le, assemble_u32_le};
+use cadmpeg_core::bytes::{assemble_f64_le, assemble_u16_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -361,6 +363,19 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
         })
     }
 
+    pub(super) fn add_skipped(
+        &mut self,
+        field: impl FnOnce(&mut SkippedCounts) -> &mut u64,
+        delta: u64,
+    ) -> Result<(), WalkError> {
+        let target = field(&mut self.skipped);
+        let Some(next) = target.checked_add(delta) else {
+            return self.fail("classic skipped record counter overflows");
+        };
+        *target = next;
+        Ok(())
+    }
+
     pub(super) fn schema_of(&self, class_name: &str) -> u32 {
         self.version_map.get(class_name).copied().unwrap_or(0)
     }
@@ -660,14 +675,15 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
 
     fn read_pid(&mut self) -> Result<u64, WalkError> {
         let mask = self.u8()?;
-        let mut pid = 0_u64;
-        for bit in 0..8_u32 {
-            if (mask & (1_u8 << bit)) != 0 {
-                let byte = self.u8()?;
-                pid |= u64::from(byte) << (bit * 8);
+        let mut bytes = [0_u8; 8];
+        for (bit, slot) in (0_u32..8).zip(&mut bytes) {
+            if let Some(flag) = 1_u8.checked_shl(bit) {
+                if (mask & flag) != 0 {
+                    *slot = self.u8()?;
+                }
             }
         }
-        Ok(pid)
+        Ok(assemble_u64_le(bytes))
     }
 
     fn skip_pid(&mut self) -> Result<(), WalkError> {
@@ -731,8 +747,15 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
         expect: Option<&'static str>,
     ) -> Result<(), WalkError> {
         let Some(slot) = self.slot(slot_id) else {
-            let next = self.slots.len().checked_add(1).unwrap_or(0);
-            return self.fail(format!("back-ref to unknown slot {slot_id} (next={next})"));
+            return match self.slots.len().checked_add(1) {
+                Some(next) => {
+                    self.fail(format!("back-ref to unknown slot {slot_id} (next={next})"))
+                }
+                None => self.fail(format!(
+                    "back-ref to unknown slot {slot_id} (slot_count={})",
+                    self.slots.len()
+                )),
+            };
         };
         match slot {
             RawSlot::Class { name, .. } => {
@@ -896,8 +919,10 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
     fn step_frame(&mut self, frame: &ObjFrame) -> Result<(), WalkError> {
         match *frame {
             ObjFrame::CloseObject { depth_cost } => {
-                if depth_cost && self.obj_depth > 0 {
-                    self.obj_depth -= 1;
+                if depth_cost {
+                    if let Some(next) = self.obj_depth.checked_sub(1) {
+                        self.obj_depth = next;
+                    }
                 }
                 Ok(())
             }
@@ -1083,4 +1108,25 @@ pub(super) fn read_vec3_at(slice: &[u8], offset: usize) -> Result<[f64; 3], Walk
 pub(super) fn read_f64_opt(slice: &[u8], offset: usize) -> Option<f64> {
     let val = read_f64_at(slice, offset).ok()?;
     (val.is_finite() && val >= 0.0).then_some(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use super::Archive;
+
+    #[test]
+    fn read_pid_handles_empty_sparse_and_full_masks() {
+        let bytes = [
+            0x00, 0x81, 0x11, 0x88, 0xFF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut ar = Archive::new(&ctx, view, 17);
+        assert_eq!(ar.read_pid().unwrap(), 0);
+        assert_eq!(ar.read_pid().unwrap(), 0x8800_0000_0000_0011);
+        assert_eq!(ar.read_pid().unwrap(), 0x0807_0605_0403_0201);
+    }
 }

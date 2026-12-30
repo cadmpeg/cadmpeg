@@ -11,6 +11,8 @@
 //! attachment archive, so the codec stays out of the tie among generic ZIPs.
 //! The file extension never takes part.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::PackageEvidence;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -21,10 +23,12 @@ use crate::package::{has_archive_prefix, is_model_name, ARCHIVE_PREFIX_LEN};
 use crate::stream::{self, COMMENT_PREFIX};
 
 fn starts_with_prefix_head(bytes: &[u8]) -> bool {
+    let Some(label_end) = archive_prefix::LABEL.checked_add(archive_prefix::LABEL_VALUE.len())
+    else {
+        return false;
+    };
     bytes.starts_with(&archive_prefix::MAGIC_VALUE)
-        && bytes
-            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
-            == Some(&archive_prefix::LABEL_VALUE)
+        && bytes.get(archive_prefix::LABEL..label_end) == Some(&archive_prefix::LABEL_VALUE)
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {

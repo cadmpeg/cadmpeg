@@ -141,15 +141,16 @@ fn a_short_dimension_tail_ends_before_empty_relation_groups() {
 #[test]
 fn pntpntdist_records_a_layout_assumption_when_falling_back_to_34_bytes() {
     let mut bytes = Vec::new();
-    push_fields(&mut bytes, "00*4 00 00 11*40");
-    read_with_classes(&bytes, HashMap::new(), 2, Some(12_000), |reader| {
+    push_fields(&mut bytes, "00*4 01 80 00*4 11*40");
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(12_000), |reader| {
         reader.trace.push(crate::carchive::reader::Trace {
             class: "sgPntPntDist".into(),
             body: 0,
             at: 0,
         });
         pntpntdist(reader).expect("fallback dimension tail");
-        assert_eq!(reader.p, 40);
+        assert_eq!(reader.p, 44);
         assert_eq!(reader.layout_assumptions.len(), 1);
     });
 }
@@ -177,14 +178,19 @@ fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     let mut bytes = Vec::new();
-    push_fields(&mut bytes, "05 00 01 80");
+    // Inline moCompEntGroup_c (01 80) holding inline moUnitComponent_c (03 80, u16 2, u16 0, 39 lead bytes)
+    // followed by moCompEdge_c (02 80).
+    push_fields(&mut bytes, "01 80 03 80 u16:2 u16:0 00*39 00*4 u16:0 02 80");
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_entities = 0;
+    policy.limits.max_entities = 2;
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let classes = HashMap::from([(1, "moCompEdge_c".into())]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 6, Some(12_000));
-    reader.objs.insert(5, "moCompEntGroup_c".into());
+    let classes = HashMap::from([
+        (1, "moCompEntGroup_c".into()),
+        (2, "moCompEdge_c".into()),
+        (3, "moUnitComponent_c".into()),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 4, Some(9_000));
     reader.trace.push(crate::carchive::reader::Trace {
         class: "moGeneralCurveRef_w".into(),
         body: 0,

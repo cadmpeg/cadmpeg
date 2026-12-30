@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tolerance-zone constraints and their owning geometric tolerances.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -315,7 +316,7 @@ fn projection(
         } else if index < 2 {
             named_parameter(record, "TOLERANCE_ZONE_DEFINITION", index)
         } else {
-            named_parameter(record, "PROJECTED_ZONE_DEFINITION", index - 2)
+            named_parameter(record, "PROJECTED_ZONE_DEFINITION", index.abs_diff(2))
         }
     };
     let Some(zone) = parameter(0).and_then(ValueExt::reference) else {

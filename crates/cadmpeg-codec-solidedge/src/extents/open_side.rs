@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -79,7 +80,8 @@ fn chain_side(
         Chain::Branched(part) => {
             let mut at = part.iter().flat_map(|i| joints[*i]).collect::<Vec<_>>();
             at.sort_unstable();
-            at.chunk_by(|a, b| a == b).any(|at| at.len() % 2 == 1)
+            at.chunk_by(|a, b| a == b)
+                .any(|at| !at.len().is_multiple_of(2))
         }
     });
     if found.is_empty() {

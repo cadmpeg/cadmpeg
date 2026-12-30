@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base features, the body references they carry and the results they state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::transform::Transform;
 
@@ -662,23 +664,14 @@ pub enum DesignBaseFeatureResults {
 }
 
 impl DesignBaseFeatureResults {
-    fn len(&self) -> usize {
-        match self {
-            Self::WithoutRepeatedFields(bodies) => bodies.len(),
-            Self::WithRepeatedFields { rest, .. } => 1 + rest.len(),
-        }
-    }
-
-    fn at(&self, index: usize) -> &DesignBaseFeatureResultBody {
-        match self {
-            Self::WithoutRepeatedFields(bodies) => &bodies[index],
-            Self::WithRepeatedFields { first, .. } if index == 0 => &first.0,
-            Self::WithRepeatedFields { rest, .. } => &rest[index - 1].0,
-        }
-    }
-
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &DesignBaseFeatureResultBody> {
-        (0..self.len()).map(|index| self.at(index))
+        let items: Vec<&DesignBaseFeatureResultBody> = match self {
+            Self::WithoutRepeatedFields(bodies) => bodies.iter().collect(),
+            Self::WithRepeatedFields { first, rest } => std::iter::once(&first.0)
+                .chain(rest.iter().map(|(body, _)| body))
+                .collect(),
+        };
+        items.into_iter()
     }
 }
 
@@ -1323,23 +1316,22 @@ impl DesignBaseFeatureConstruction {
     }
 
     pub fn body_entity_suffixes(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
-        let count = match self {
+        let suffixes: Vec<u64> = match self {
             Self::BodySnapshot { bodies, .. }
             | Self::TimelineOwnedBodies { bodies, .. }
-            | Self::SuffixResultBodies { bodies, .. } => bodies.len(),
-            Self::BodyBasedOnFaces { .. } => 1,
-            Self::ResultBodies { bodies, .. } => bodies.len(),
-            Self::LegacyBodyBasedOnFaces { form, .. } => form.bodies().len(),
-        };
-        (0..count).map(move |index| match self {
-            Self::BodySnapshot { bodies, .. }
-            | Self::TimelineOwnedBodies { bodies, .. }
-            | Self::SuffixResultBodies { bodies, .. } => bodies[index].value,
-            Self::BodyBasedOnFaces { body, .. } => u64::from(body.value),
-            Self::ResultBodies { bodies, .. } => bodies.at(index).entity.value,
-            Self::LegacyBodyBasedOnFaces { form, .. } => {
-                u64::from(form.bodies()[index].entity.value)
+            | Self::SuffixResultBodies { bodies, .. } => {
+                bodies.iter().map(|body| body.value).collect()
             }
-        })
+            Self::BodyBasedOnFaces { body, .. } => vec![u64::from(body.value)],
+            Self::ResultBodies { bodies, .. } => {
+                bodies.iter().map(|body| body.entity.value).collect()
+            }
+            Self::LegacyBodyBasedOnFaces { form, .. } => form
+                .bodies()
+                .iter()
+                .map(|body| u64::from(body.entity.value))
+                .collect(),
+        };
+        suffixes.into_iter()
     }
 }

@@ -9,6 +9,8 @@
 //! inside it as a hole, followed by one face for each unselected loop inside
 //! the material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
@@ -139,20 +141,15 @@ fn nesting_of<T>(
     encloses: impl Fn(&[T], Point2) -> bool,
 ) -> Option<Nesting> {
     if rings.iter().any(|ring| {
-        let n = ring.len();
-        n >= 2
-            && ((0..n).any(|i| cross(&ring[i], &ring[(i + 1) % n]))
-                || (n >= 4
-                    && (0..n).any(|i| {
-                        ((i + 2)..n).any(|j| !(i == 0 && j == n - 1) && meet(&ring[i], &ring[j]))
-                    })))
-    }) || (0..rings.len()).any(|a| {
-        ((a + 1)..rings.len()).any(|b| {
-            rings[a]
-                .iter()
-                .any(|left| rings[b].iter().any(|right| pair_blocked(left, right)))
-        })
-    }) {
+        ring.len() >= 2
+            && (ring.windows(2).any(|pair| cross(&pair[0], &pair[1]))
+                || ring
+                    .last()
+                    .zip(ring.first())
+                    .is_some_and(|(last, first)| cross(last, first))
+                || has_non_adjacent_meet(ring, &meet))
+    }) || has_blocked_ring_pair(rings, &pair_blocked)
+    {
         return None;
     }
     Nesting::try_new(rings.len(), |outer, inner| {
@@ -173,6 +170,46 @@ fn nesting_of<T>(
         contained.ok_or(())
     })
     .ok()
+}
+
+fn has_non_adjacent_meet<T>(ring: &[T], meet: &impl Fn(&T, &T) -> bool) -> bool {
+    if ring.len() < 4 {
+        return false;
+    }
+    let mut is_first = true;
+    let mut iter = ring.iter();
+    while let Some(left) = iter.next() {
+        let Some((_, non_adjacent)) = iter.as_slice().split_first() else {
+            break;
+        };
+        let candidates = if is_first {
+            is_first = false;
+            let Some((_, interior)) = non_adjacent.split_last() else {
+                break;
+            };
+            interior
+        } else {
+            non_adjacent
+        };
+        if candidates.iter().any(|right| meet(left, right)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_blocked_ring_pair<T>(rings: &[Vec<T>], pair_blocked: &impl Fn(&T, &T) -> bool) -> bool {
+    let mut iter = rings.iter();
+    while let Some(left_ring) = iter.next() {
+        if iter.as_slice().iter().any(|right_ring| {
+            left_ring
+                .iter()
+                .any(|left| right_ring.iter().any(|right| pair_blocked(left, right)))
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn simple_nesting(
@@ -202,7 +239,8 @@ impl ProfileIndex<'_> {
         let count = table.len();
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
         if count > SPLIT_LOOP_LIMIT {
-            self.split_limit_hits.set(self.split_limit_hits.get() + 1);
+            self.split_limit_hits
+                .set(self.split_limit_hits.get().checked_add(1)?);
             return None;
         }
         let curves = table
@@ -255,7 +293,7 @@ impl ProfileIndex<'_> {
             });
             if has_covered {
                 self.split_refused_hits
-                    .set(self.split_refused_hits.get() + 1);
+                    .set(self.split_refused_hits.get().checked_add(1)?);
             }
             return None;
         };
@@ -309,7 +347,7 @@ impl ProfileIndex<'_> {
         });
         if outside || meets {
             self.split_refused_hits
-                .set(self.split_refused_hits.get() + 1);
+                .set(self.split_refused_hits.get().checked_add(1)?);
             return None;
         }
         Some(regions)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cable routes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::route::{CableRoute, CableSection, CableSpan, InstalledCable, RouteAnchor};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -84,7 +86,7 @@ fn route(records: &Records<'_>, record: &Value) -> Option<(CableRoute, Vec<Strin
     if route.anchors.len() < 2 {
         return None;
     }
-    let gaps = route.anchors.len() - 1;
+    let gaps = route.anchors.len().checked_sub(1)?;
     route.name = fields.text("name");
     route.section = fields.take("section", section);
     if route.section.is_none() {
@@ -99,11 +101,12 @@ fn route(records: &Records<'_>, record: &Value) -> Option<(CableRoute, Vec<Strin
             lengths.iter().map(length).collect::<Option<_>>()
         })
         .unwrap_or_default();
+    let expected_anchors = gaps.checked_add(1)?;
     route.installed = fields.take("accepted", |value| {
         installed(value).filter(|installed| {
             installed.spans.len() == gaps
-                && installed.anchors.len() == gaps + 1
-                && [0, gaps + 1].contains(&installed.directions.len())
+                && installed.anchors.len() == expected_anchors
+                && [0, expected_anchors].contains(&installed.directions.len())
         })
     });
     let stated = fields.rest();

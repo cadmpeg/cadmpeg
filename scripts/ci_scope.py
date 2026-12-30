@@ -55,7 +55,7 @@ PREFLIGHT_TOOL = re.compile(r'scripts/(?:preflight(?:_\w+)?|test_preflight\w*)\.
 STATIC_ONLY = {
     'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'LEGAL.md', 'LICENSE',
     'LICENSE-docs', 'README.md', 'SECURITY.md', '.gitignore',
-    'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
+    'docs/arithmetic-boundaries.toml', 'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
     'corpus/README.md', 'corpus/manifest.example.toml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml',
 }

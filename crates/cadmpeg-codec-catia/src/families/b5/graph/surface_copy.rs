@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`3d` surface copies.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::ConeSurface;
@@ -56,9 +58,9 @@ impl CopyTail {
         for value in &mut ordinals {
             *value = ordinal(bytes, &mut at)?;
         }
-        (bytes.len() == at.checked_add(tail::LEN - tail::IMAGE_X)?).then_some(())?;
+        (bytes.len() == at.checked_add(tail::LEN.checked_sub(tail::IMAGE_X)?)?).then_some(())?;
         let vector = |field: usize| {
-            let at = at + (field - tail::IMAGE_X);
+            let at = at.checked_add(field.checked_sub(tail::IMAGE_X)?)?;
             Some(Vector3::from(
                 read_f64_array::<3>(bytes, at)?.map(FiniteReal::get),
             ))

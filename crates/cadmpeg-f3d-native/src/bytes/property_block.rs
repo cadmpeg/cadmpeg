@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property block of a design record
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::utf16::Utf16View;
 use super::{
@@ -57,10 +58,13 @@ impl<'a> PropertyValue<'a> {
                     1 => true,
                     _ => return None,
                 };
-                (Self::Bool(value), at + 1)
+                (Self::Bool(value), at.checked_add(1)?)
             }
-            PropertyType::Unsigned => (Self::Unsigned(View::u64_le_at(bytes, at)?), at + 8),
-            PropertyType::Real => (Self::Real(View::f64_le_at(bytes, at)?), at + 8),
+            PropertyType::Unsigned => (
+                Self::Unsigned(View::u64_le_at(bytes, at)?),
+                at.checked_add(8)?,
+            ),
+            PropertyType::Real => (Self::Real(View::f64_le_at(bytes, at)?), at.checked_add(8)?),
             PropertyType::Text => {
                 let (text, end) = lp_u32_bytes_at(bytes, at)?;
                 (Self::Text(text), end)

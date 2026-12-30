@@ -2,7 +2,7 @@
 //! One unreadable part of a document costs that part (spec §3.3).
 
 use crate::test_support::container::{
-    cfb_sector_mut, compound_with_stream, make_block, sldprt_with_body,
+    cfb_sector_mut, compound_with_stream, make_block, native_envelope_fixture, sldprt_with_body,
 };
 use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
 use crate::SldprtCodec;
@@ -150,6 +150,204 @@ fn an_unterminated_cfb_stream_chain_is_read_and_reported() {
         panic!("a pinned decode refuses the compound deviation");
     };
     assert_eq!(rejection.loss().code, noncanonical);
+}
+
+const SECOND: &str = "Contents/CnfgObjs";
+
+/// A native file with a body, a second member that holds bytes, and `more`.
+fn directory_with(more: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x20, SECOND, b"second member"));
+    for (name, payload) in more {
+        source.extend(make_block(0x20, name, payload));
+    }
+    native_envelope_fixture(&source)
+}
+
+/// The local header and the directory entry of each member.
+fn member_headers(file: &[u8]) -> Vec<[usize; 2]> {
+    use crate::layout::{
+        outer_header as outer, zip_central_header as central, zip_eocd_header as eocd,
+    };
+    let root = file.len() - eocd::LEN;
+    let field = |at: usize| {
+        usize::try_from(u32::from_le_bytes(file[at..at + 4].try_into().unwrap())).unwrap()
+    };
+    let mut entry = field(root + eocd::CENTRAL_OFFSET) + outer::LEN;
+    let mut headers = Vec::new();
+    while entry < root {
+        // The marker follows the four signature bytes of the local header.
+        let local = field(entry + central::LOCAL_OFFSET) + outer::LEN + 4;
+        headers.push([local, entry + central::VERSION_NEEDED]);
+        entry += central::LEN + usize::from(file[entry + central::NAME_LEN]);
+    }
+    headers
+}
+
+fn set_checksums(file: &mut [u8], members: &[[usize; 2]], change: impl Fn(u32) -> u32) {
+    for at in members.iter().flatten() {
+        let field = at + crate::layout::block_frame_header::CRC32;
+        let stored = u32::from_le_bytes(file[field..field + 4].try_into().unwrap());
+        put_u32(file, field, change(stored));
+    }
+}
+
+/// `file` with no valid checksum on any member.
+fn without_checksums(mut file: Vec<u8>) -> Vec<u8> {
+    let headers = member_headers(&file);
+    set_checksums(&mut file, &headers, |stored| stored ^ 0x5a5a_5a5a);
+    file
+}
+
+fn noncanonical(decoded: &EditableDecodeResult) -> usize {
+    let code = crate::loss::SldprtLossCode::ContainerNoncanonical.kind();
+    let losses = decoded.report().losses.iter();
+    losses.filter(|loss| loss.code == code).count()
+}
+
+/// The body reads, and the file has one `container.noncanonical` and the given-up parts of `kinds`.
+fn assert_read_without_checksums(file: Vec<u8>, kinds: &[&str]) {
+    let baseline = decode(directory_with(&[]));
+    assert!(!baseline.ir().geometry.faces.is_empty());
+    assert_eq!(noncanonical(&baseline), 0);
+    let scan = crate::test_support::container::scan(&file);
+    let given_up: Vec<_> = scan
+        .given_up
+        .iter()
+        .map(cadmpeg_ir::unknown::part::GivenUpPart::kind)
+        .collect();
+    assert_eq!(given_up, kinds);
+    let decoded = decode(file);
+    assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
+    assert_eq!(unreadable(&decoded).len(), kinds.len());
+    assert_eq!(noncanonical(&decoded), 1);
+}
+
+/// The members are given up as a file with checksums gives them up.
+fn assert_not_read(file: Vec<u8>, given_up: usize) {
+    let decoded = decode(file);
+    assert!(decoded.ir().geometry.faces.is_empty());
+    assert_eq!(unreadable(&decoded).len(), given_up);
+    assert_eq!(noncanonical(&decoded), 0);
+}
+
+#[test]
+fn a_directory_without_payload_checksums_is_read_and_reported() {
+    let file = without_checksums(directory_with(&[]));
+    assert_read_without_checksums(file.clone(), &[]);
+    let Err(cadmpeg_ir::DecodeFailure::StrictRejected { rejection }) = SldprtCodec.decode(
+        &mut Cursor::new(file),
+        &crate::test_support::ir::strict_options(),
+    ) else {
+        panic!("a pinned decode refuses a directory without checksums");
+    };
+    assert_eq!(
+        rejection.loss().code,
+        crate::loss::SldprtLossCode::ContainerNoncanonical.kind()
+    );
+}
+
+#[test]
+fn an_empty_member_does_not_show_that_checksums_are_stored() {
+    let empty = "Contents/Empty";
+    let file = directory_with(&[(empty, b"")]);
+    let headers = member_headers(&file);
+    for change in [|_| 0, |_| u32::MAX, |stored: u32| stored ^ 0x5a5a_5a5a] {
+        let mut file = file.clone();
+        set_checksums(&mut file, &headers, change);
+        assert_read_without_checksums(file.clone(), &[]);
+        let scan = crate::test_support::container::scan(&file);
+        assert!(scan.sections().any(|section| section.name() == Some(empty)));
+    }
+    // One member that holds bytes and an empty one do not show it either.
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x20, empty, b""));
+    assert_not_read(without_checksums(native_envelope_fixture(&source)), 2);
+}
+
+#[test]
+fn a_cut_member_of_a_directory_without_checksums_costs_that_member() {
+    let mut file = without_checksums(directory_with(&[("Contents/Stamp", b"cut member")]));
+    for at in member_headers(&file)[2] {
+        file[at + crate::layout::block_frame_header::UNCOMP_SZ] += 1;
+    }
+    assert_read_without_checksums(file, &["native-block"]);
+}
+
+#[test]
+fn a_directory_with_one_valid_checksum_gives_up_the_member_that_fails() {
+    let mut file = directory_with(&[]);
+    let headers = member_headers(&file);
+    set_checksums(&mut file, &headers[..1], |stored| !stored);
+    assert_not_read(file, 1);
+}
+
+#[test]
+fn a_directory_without_checksums_and_with_a_wrong_size_is_not_read() {
+    let mut file = without_checksums(directory_with(&[]));
+    for at in member_headers(&file)[1] {
+        file[at + crate::layout::block_frame_header::UNCOMP_SZ] ^= 1;
+    }
+    assert_not_read(file, 2);
+}
+
+#[test]
+fn members_without_checksums_and_without_a_sound_directory_are_given_up() {
+    // The two members and the directory.
+    let mut longer = without_checksums(directory_with(&[]));
+    longer.push(0);
+    assert_not_read(longer, 3);
+    let mut local_only = directory_with(&[]);
+    let headers: Vec<_> = member_headers(&local_only)
+        .iter()
+        .map(|[local, _]| [*local; 2])
+        .collect();
+    set_checksums(&mut local_only, &headers, |stored| stored.rotate_left(1));
+    assert_not_read(local_only, 3);
+}
+
+#[test]
+fn marker_shaped_bytes_in_a_member_without_a_checksum_are_payload_bytes() {
+    use crate::test_support::container::{make_cache_cell, make_stored_block};
+    let frame = make_block(0x20, "Contents/Inner", b"inner payload");
+    let mut damaged = frame.clone();
+    damaged[crate::layout::block_frame_header::CRC32] ^= 1;
+    let mut oversized = frame.clone();
+    put_u32(
+        &mut oversized,
+        crate::layout::block_frame_header::UNCOMP_SZ,
+        u32::MAX,
+    );
+    let cell = make_cache_cell(500, "PreviewPNG");
+    for inner in [frame, damaged, oversized, cell] {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(0x20, SECOND, b"second member"));
+        source.extend(make_stored_block(0x20, "Contents/Outer", &inner));
+        let file = without_checksums(native_envelope_fixture(&source));
+        assert_read_without_checksums(file.clone(), &[]);
+        let scan = crate::test_support::container::scan(&file);
+        assert_eq!(scan.blocks.len(), member_headers(&file).len());
+        assert!(scan.cache_cells.is_empty());
+    }
+}
+
+#[test]
+fn members_without_checksums_expand_once() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let large: Vec<u8> = (0..100_000_u32)
+        .map(|at| at.wrapping_mul(2_654_435_761).to_be_bytes()[0])
+        .collect();
+    let file = directory_with(&[("Contents/Large", &large)]);
+    let members = crate::test_support::container::scan(&file).blocks;
+    let size: usize = members.iter().map(|block| block.payload.len()).sum();
+    let mut policy = DecodePolicy::service();
+    // The limit has room for the text of the envelope, not for a second expansion.
+    policy.limits.max_decompressed_bytes_total = u64::try_from(size + size / 2).unwrap();
+    for file in [file.clone(), without_checksums(file)] {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy).unwrap();
+        assert_eq!(crate::container::scan(&ctx, root).unwrap().blocks.len(), 3);
+    }
 }
 
 #[test]

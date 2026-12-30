@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The joint record of a version-3 `Assemble` scope at another index than the
 //! one before the scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -70,7 +71,10 @@ pub(in crate::design::decode::scopes) fn joint_claims(
             continue;
         }
         for &start in offsets {
-            let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+            let Some(next) = start.checked_add(1) else {
+                continue;
+            };
+            let end = records.next_offset(next).unwrap_or(bytes.len());
             let Some(record) = bytes.get(start..end) else {
                 continue;
             };
@@ -149,9 +153,9 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
     ));
     bound.joint_reference = Some(Located {
         value: grammar.joint,
-        offset: scope
-            .byte_offset()
-            .checked_add(u64_from_index(grammar.locator_offsets[1] + grammar.stride))?,
+        offset: scope.byte_offset().checked_add(u64_from_index(
+            grammar.locator_offsets[1].checked_add(grammar.stride)?,
+        ))?,
     });
     if valid_alignment(scope, &bound, types, owners) {
         *alignment = bound;
@@ -192,7 +196,7 @@ fn names_paths(
     {
         return None;
     }
-    view.skip(2 * size_of::<u32>())?;
+    view.skip(2_usize.checked_mul(size_of::<u32>())?)?;
     if flag(&mut view)? || usize::try_from(view.u32_le()?).ok()? != paths.len() {
         return None;
     }

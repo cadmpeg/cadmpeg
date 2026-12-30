@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SketchUp` `.skp` preamble detection, container opening, and inspection summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -229,7 +231,12 @@ pub(crate) fn summary(
                     scan.version_map.entry_count.to_string(),
                 ));
             }
-            let header_size = header.version_map_offset.abs_diff(root.start());
+            let header_size = header
+                .version_map_offset
+                .checked_sub(root.start())
+                .ok_or_else(|| {
+                    CodecError::malformed("classic CVersionMap offset precedes input start")
+                })?;
             let mut entries = vec![ContainerEntry {
                 name: "header".to_owned(),
                 role: ContainerRole::Metadata,
@@ -261,7 +268,9 @@ pub(crate) fn summary(
                     attributes: BTreeMap::new(),
                 });
             }
-            let model_size = root.end().abs_diff(scan.model_offset);
+            let model_size = root.end().checked_sub(scan.model_offset).ok_or_else(|| {
+                CodecError::malformed("classic model stream offset escapes input end")
+            })?;
             entries.push(ContainerEntry {
                 name: "model_stream".to_owned(),
                 role: ContainerRole::ModelData,

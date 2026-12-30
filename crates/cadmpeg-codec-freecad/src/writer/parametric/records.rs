@@ -94,10 +94,7 @@ impl<'a> Records<'a> {
 
     fn check_parameters(&self, ir: &CadIr) -> Result<(), CodecError> {
         let parameters = &ir.design.parameters;
-        let ids: BTreeSet<_> = parameters.iter().map(|parameter| &parameter.id).collect();
-        if ids.len() != parameters.len() {
-            return Err(CodecError::malformed("duplicate parameter id"));
-        }
+        let ids: BTreeSet<_> = check_unique_parameter_ids(parameters)?;
         for parameter in parameters {
             let owned = match &parameter.owner {
                 None => true,
@@ -113,15 +110,33 @@ impl<'a> Records<'a> {
                     parameter.id
                 )));
             }
-            if let Some(target) = targets(parameter).find(|target| !ids.contains(target)) {
-                return Err(CodecError::malformed(format_args!(
-                    "parameter {}: unresolved parameter reference to {target}",
-                    parameter.id
-                )));
-            }
+            check_local_targets(parameter, &ids)?;
         }
         Ok(())
     }
+}
+
+pub(super) fn check_unique_parameter_ids(
+    parameters: &[DesignParameter],
+) -> Result<BTreeSet<&ParameterId>, CodecError> {
+    let ids: BTreeSet<_> = parameters.iter().map(|parameter| &parameter.id).collect();
+    if ids.len() != parameters.len() {
+        return Err(CodecError::malformed("duplicate parameter id"));
+    }
+    Ok(ids)
+}
+
+pub(super) fn check_local_targets(
+    parameter: &DesignParameter,
+    known: &BTreeSet<&ParameterId>,
+) -> Result<(), CodecError> {
+    if let Some(target) = targets(parameter).find(|target| !known.contains(target)) {
+        return Err(CodecError::malformed(format_args!(
+            "parameter {}: unresolved parameter reference to {target}",
+            parameter.id
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses a sketch or a parameter that a walked record names and the document

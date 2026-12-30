@@ -373,6 +373,8 @@ pub(crate) enum ConversionRefusal {
     },
     StrictMeasureRejected {
         decode_report: Option<DecodeReport>,
+        /// What the loss is of: a measurement or a simulation.
+        operation: &'static str,
         loss: Box<LossNote>,
     },
     StaleStateRejected {
@@ -579,10 +581,11 @@ impl ConversionRefusal {
             ),
             Self::StrictMeasureRejected {
                 decode_report,
+                operation,
                 loss,
             } => strictness_evidence(
                 RefusalCode::StrictMeasureRejected,
-                "measurement",
+                operation,
                 loss,
                 RefusalReports {
                     decode: decode_report.as_ref(),

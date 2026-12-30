@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ULEB128 values (§2.2), string atoms (§2.3), and the string pool (§3.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{index_from_u64, DecodeContext, View};

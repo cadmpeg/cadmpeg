@@ -2,6 +2,8 @@
 //! Conversion of axes, guide lines, guide points, and section planes into
 //! CADIR design datums with O(V+E) scope reconciliation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
