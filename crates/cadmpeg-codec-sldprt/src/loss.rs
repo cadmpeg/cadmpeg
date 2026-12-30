@@ -324,6 +324,9 @@ pub(crate) enum SldprtLossCode {
     GeometryImportedBodiesNotTransferred,
     /// Stored face-bearing BODY identities have no transferred body.
     GeometryBodiesNotTransferred,
+    /// The active configuration's body section reads to its end and holds no
+    /// body (`sldprt.md` §3.3).
+    GeometryNoBodyStated,
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
     BodyResolutionInvalid,
@@ -905,6 +908,7 @@ impl SldprtLossCode {
                 "geometry.imported-bodies-not-transferred"
             }
             Self::GeometryBodiesNotTransferred => "geometry.bodies-not-transferred",
+            Self::GeometryNoBodyStated => "geometry.no-body-stated",
             Self::BodyResolutionInvalid => "body.resolution-invalid",
             Self::BodyResolutionUnread => "body.resolution-unread",
             Self::TopologyGraphNotTransferred => "topology.graph-not-transferred",
@@ -1633,7 +1637,8 @@ impl SldprtLossCode {
             | Self::DesignParameterClassUnread
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
-            | Self::HistorySummaryIgnored => Severity::Info,
+            | Self::HistorySummaryIgnored
+            | Self::GeometryNoBodyStated => Severity::Info,
         }
     }
 
@@ -1656,7 +1661,9 @@ impl SldprtLossCode {
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
-            Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
+            Self::BodyResolutionUnread | Self::GeometryNoBodyStated => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::WriterNativeEnvelopeAuxiliaryOmitted
             | Self::WriterHistoryNameNotWritten
             | Self::WriterHistoryRegenerationRefused => LossTaxonomy::MetadataNotTransferred,
@@ -2397,6 +2404,7 @@ mod tests {
                 "geometry.mesh-body-not-transferred",
                 "geometry.imported-bodies-not-transferred",
                 "geometry.bodies-not-transferred",
+                "geometry.no-body-stated",
                 "body.resolution-invalid",
                 "body.resolution-unread",
                 "topology.graph-not-transferred",
