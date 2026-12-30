@@ -14,3 +14,14 @@ pub(super) mod revolution_cap;
 pub(super) mod revolution_carriers;
 pub(super) mod stated;
 pub(super) mod surfaces;
+
+pub(in crate::decode) fn feature_brep_identity<I>(
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    feature_id: u32,
+    suffix: impl std::fmt::Display,
+) -> Result<I, cadmpeg_core::CodecError>
+where
+    I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
+{
+    crate::identity::compose_checked(namespace, format_args!("{feature_id}:{suffix}"))
+}
