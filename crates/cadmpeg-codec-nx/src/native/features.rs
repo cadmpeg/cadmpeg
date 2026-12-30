@@ -5747,7 +5747,7 @@ where
     Ok(output)
 }
 
-pub(super) fn single_store_payload_content<'a, C>(
+fn single_store_payload_content<'a, C>(
     operation_label: &'a str,
     maybe_blocks: impl IntoIterator<Item = Option<&'a str>>,
     blocks: &OffsetDataBlocks<'_>,

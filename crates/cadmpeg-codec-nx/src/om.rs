@@ -348,7 +348,7 @@ impl<'a> ColorNameRosters<'a> {
 }
 
 /// The palette whose entries start at `first`.
-pub(super) fn color_table_at<'a>(
+fn color_table_at<'a>(
     bytes: &'a [u8],
     rosters: &ColorNameRosters<'a>,
     first: usize,
@@ -440,6 +440,7 @@ pub(crate) fn color_tables_with_reverse(
     tables
 }
 
+#[cfg(test)]
 pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
     color_tables_with_reverse(bytes, false)
 }
