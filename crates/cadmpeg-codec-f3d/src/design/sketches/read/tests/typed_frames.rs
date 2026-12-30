@@ -441,14 +441,17 @@ fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     let [constraint] = constraints.as_slice() else {
         panic!("one frame relation: {constraints:?}");
     };
-    assert!(matches!(
-        &constraint.definition,
-        Definition::Offset { pairs, .. } if matches!(
-            pairs.as_slice(),
-            [pair] if pair.source == line_id(constraint, 40, 0)
-                && pair.result == line_id(constraint, 41, 7)
-        )
-    ));
+    assert!(
+        matches!(
+            &constraint.definition,
+            Definition::Offset { pairs, .. } if matches!(
+                pairs.as_slice(),
+                [pair] if pair.source == line_id(constraint, 40, 0)
+                    && pair.result == line_id(constraint, 41, 7)
+            )
+        ),
+        "{constraint:#?} {losses:?}"
+    );
     assert_eq!(constraint.native_ref.as_deref(), Some(frame.id.as_str()));
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");

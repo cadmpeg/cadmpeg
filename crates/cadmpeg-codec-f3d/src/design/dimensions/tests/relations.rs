@@ -1128,7 +1128,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             parameter_record_index: 12,
-            companion_record_index: 15,
+            companion_record_index: 14,
             ..crate::design::test_support::parameter_owner_wire(stream, 10, 13)
         },
     )
