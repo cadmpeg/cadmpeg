@@ -18,7 +18,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{
     clamped_edge_tolerance, sense_from_arc_length, EndMisses, EndOrder,
 };
-use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{mean_and_spread, turn_about};
