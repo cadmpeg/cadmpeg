@@ -1650,7 +1650,7 @@ fn read_mapping_tag(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<[u8; 16]>, SubdError> {
-    let (id, _) = read_versioned_chunk(
+    let (parsed, _) = read_versioned_chunk(
         parent,
         archive,
         "SubD texture mapping tag",
@@ -1660,20 +1660,16 @@ fn read_mapping_tag(
         |reader, minor| {
             let id = reader.array()?;
             reader.i32()?;
-            let transform = read_finite_values(reader, 16, "SubD mapping transform");
-            if warnings
-                .optional(transform, None, "SubD texture mapping tag dropped")?
-                .is_none()
-            {
-                return Ok(None);
+            if let Err(error) = read_finite_values(reader, 16, "SubD mapping transform") {
+                return Ok(Err(error));
             }
             if minor >= 1 {
                 reader.u32()?;
             }
-            Ok(Some(id))
+            Ok(Ok(id))
         },
     )?;
-    Ok(id)
+    warnings.optional(parsed, None, "SubD texture mapping tag dropped")
 }
 
 #[derive(Debug, Clone, Copy)]

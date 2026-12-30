@@ -1022,7 +1022,12 @@ impl<'a> DecodeContext<'a> {
             &mut hatch,
         ) {
             for error in errors {
-                let error = error.unless_limit()?;
+                if let crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                ) = error
+                {
+                    return Err(error);
+                }
                 self.scan_coded_warning(
                     source_order,
                     Some(RhinoLossCode::ObjectDecodeDiagnostic),

@@ -280,7 +280,7 @@ impl DecodeContext<'_> {
                 self.report.typed_losses.extend(repeated_userdata(
                     &object.userdata,
                     class,
-                    UserdataSource::Any,
+                    crate::class_wrapper::UserdataSource::Any,
                     format_args!("{label} object at offset {}", object.range.start),
                     "first serialized record wins",
                 ));

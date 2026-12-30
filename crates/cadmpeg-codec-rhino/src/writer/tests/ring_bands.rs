@@ -548,7 +548,7 @@ fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains(RhinoLossCode::WriterSeamEdgeAdded.kind().as_str())),
+            .any(|loss| loss.contains(&RhinoLossCode::WriterSeamEdgeAdded.kind().to_string())),
         "expected cylinder band seam edge to be added using edge tolerance: {losses:#?}"
     );
 }

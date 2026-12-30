@@ -1092,7 +1092,7 @@ fn parse_view_children(
                 .map_err(|_| FramingError::structural(offset, "view end marker is invalid"))?;
             terminated = true;
         }
-        let parsed = (|| {
+        let parsed = (|| -> Result<(), FramingError> {
             match child.typecode {
                 VIEW_CPLANE if !child.short() => {
                     construction_plane =

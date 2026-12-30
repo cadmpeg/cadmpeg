@@ -4234,15 +4234,15 @@ mod tests {
         let brep_chunk = rhinoio_square_brep();
         let parsed = chunk_at(&brep_chunk, 0, brep_chunk.len(), ArchiveVersion::V1, false)
             .expect("preclass chunk");
-        let mut brep = v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
+        let mut brep = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
         brep.faces.push(super::V1BrepFace {
             index: 1,
             loop_indices: Vec::new(),
             surface_index: 0,
             reversed: false,
         });
-        let validated =
-            super::preclass::brep(&brep, &parsed, MillimeterScale::IDENTITY).expect("valid brep");
+        let validated = super::preclass::brep(&brep, &parsed, super::MillimeterScale::IDENTITY)
+            .expect("valid brep");
         assert_eq!(validated.raw().faces.len(), 1);
         assert!(
             validated

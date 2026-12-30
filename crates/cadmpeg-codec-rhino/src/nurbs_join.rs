@@ -110,11 +110,12 @@ pub(crate) fn remap_nurbs_domain(
         curve.knots()[end_index],
     ];
     let source = crate::wire::increasing_interval(
-        cadmpeg_ir::scalar::FiniteVector::from(source),
+        cadmpeg_ir::scalar::FiniteVector::new(source)
+            .ok_or_else(|| error(offset, "curve domain is invalid"))?,
         offset,
         "curve domain is invalid",
     )?
-    .finite_components();
+    .get();
     let target = crate::wire::increasing_interval(
         cadmpeg_ir::scalar::FiniteVector::from(target),
         offset,
