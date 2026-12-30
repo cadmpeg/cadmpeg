@@ -241,7 +241,7 @@ pub(super) fn attach(
     );
     let length_scale = match unit {
         PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => 1.0,
-        PartLengthUnit::Inch => 25.4,
+        PartLengthUnit::Inch => cadmpeg_ir::design::units::UnitSymbol::In.canonical().0,
         PartLengthUnit::Mixed => {
             losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
                 "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: its length expressions declare both millimeters and inches. Their placement frames and component uses remain in the NX native namespace.",

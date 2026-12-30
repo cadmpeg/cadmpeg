@@ -67,11 +67,12 @@ impl VdaLengthUnit {
     }
 
     pub(crate) const fn to_mm_factor(self) -> f64 {
+        use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Mm, M};
         match self {
-            Self::Millimeter => 1.0,
-            Self::Centimeter => 10.0,
-            Self::Meter => 1_000.0,
-            Self::Inch => 25.4,
+            Self::Millimeter => Mm.canonical().0,
+            Self::Centimeter => Cm.canonical().0,
+            Self::Meter => M.canonical().0,
+            Self::Inch => In.canonical().0,
         }
     }
 }

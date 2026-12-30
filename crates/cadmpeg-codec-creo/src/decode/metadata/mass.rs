@@ -17,18 +17,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn unit(kind: i64, name: &[u8]) -> Option<(f64, Option<cadmpeg_ir::design::units::UnitSymbol>)> {
     use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Kg, Lb, Mm, G, M, S};
-    Some(match (kind, name) {
-        (0, b"MM") => (1.0, Some(Mm)),
-        (0, b"CM") => (10.0, Some(Cm)),
-        (0, b"M") => (1000.0, Some(M)),
-        (0, b"INCH") => (25.4, Some(In)),
-        (1, b"KILOGRAM") => (1.0, Some(Kg)),
-        (1, b"GRAM") => (0.001, Some(G)),
-        (1, b"LBM" | b"POUND") => (0.453_592_37, Some(Lb)),
-        (1, b"TONNE") => (1000.0, None),
-        (2, b"SECS") => (1.0, Some(S)),
+    let symbol = match (kind, name) {
+        (0, b"MM") => Mm,
+        (0, b"CM") => Cm,
+        (0, b"M") => M,
+        (0, b"INCH") => In,
+        (1, b"KILOGRAM") => Kg,
+        (1, b"GRAM") => G,
+        (1, b"LBM" | b"POUND") => Lb,
+        (1, b"TONNE") => return Some((1000.0, None)),
+        (2, b"SECS") => S,
         _ => return None,
-    })
+    };
+    Some((symbol.canonical().0, Some(symbol)))
 }
 fn material(
     ir: &mut CadIr,

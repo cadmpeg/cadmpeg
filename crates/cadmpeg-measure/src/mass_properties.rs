@@ -105,11 +105,12 @@ impl VolumeUnit {
     /// Canonical factor converting a value in this unit to `mm3`.
     #[must_use]
     pub const fn to_mm3(self) -> f64 {
+        let inch = UnitSymbol::In.canonical().0;
         match self {
             Self::CubicMillimetre => 1.0,
             Self::CubicMetre => 1.0e9,
             Self::CubicCentimetre => 1.0e3,
-            Self::CubicInch => 25.4 * 25.4 * 25.4,
+            Self::CubicInch => inch * inch * inch,
         }
     }
 
@@ -147,12 +148,14 @@ impl DensityUnit {
     /// Canonical factor converting a value in this unit to `kg/mm3`.
     #[must_use]
     pub const fn to_kg_per_mm3(self) -> f64 {
+        let inch = UnitSymbol::In.canonical().0;
+        let in3 = inch * inch * inch;
         match self {
             Self::KgPerMm3 => 1.0,
             Self::KgPerM3 => KG_PER_M3_TO_KG_PER_MM3,
             Self::GPerCm3 => G_PER_CM3_TO_KG_PER_MM3,
-            Self::KgPerIn3 => 1.0 / (25.4 * 25.4 * 25.4),
-            Self::LbPerIn3 => UnitSymbol::Lb.canonical().0 / (25.4 * 25.4 * 25.4),
+            Self::KgPerIn3 => 1.0 / in3,
+            Self::LbPerIn3 => UnitSymbol::Lb.canonical().0 / in3,
         }
     }
 

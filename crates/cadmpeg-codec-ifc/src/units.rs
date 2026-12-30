@@ -10,7 +10,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
-use std::f64::consts::PI;
 
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::part21::strings::DirectText;
@@ -290,40 +289,50 @@ fn resolve_conversion_unit(
     }
 
     // Fallback to standard named imperial/angular conversion units.
+    let inch_mm = UnitSymbol::In.canonical().0;
+    let foot_mm = UnitSymbol::Ft.canonical().0;
     match (unit_type, name.as_str()) {
-        ("LENGTHUNIT", "INCH") => Some(("LENGTHUNIT".to_owned(), 25.4, Some(UnitSymbol::In))),
+        ("LENGTHUNIT", "INCH") => Some(("LENGTHUNIT".to_owned(), inch_mm, Some(UnitSymbol::In))),
         ("LENGTHUNIT", "FOOT" | "FEET") => {
-            Some(("LENGTHUNIT".to_owned(), 304.8, Some(UnitSymbol::Ft)))
+            Some(("LENGTHUNIT".to_owned(), foot_mm, Some(UnitSymbol::Ft)))
         }
-        ("LENGTHUNIT", "YARD") => Some(("LENGTHUNIT".to_owned(), 914.4, Some(UnitSymbol::Yd))),
-        ("LENGTHUNIT", "MILE") => {
-            Some(("LENGTHUNIT".to_owned(), 1_609_344.0, Some(UnitSymbol::Mi)))
-        }
+        ("LENGTHUNIT", "YARD") => Some((
+            "LENGTHUNIT".to_owned(),
+            UnitSymbol::Yd.canonical().0,
+            Some(UnitSymbol::Yd),
+        )),
+        ("LENGTHUNIT", "MILE") => Some((
+            "LENGTHUNIT".to_owned(),
+            UnitSymbol::Mi.canonical().0,
+            Some(UnitSymbol::Mi),
+        )),
         ("AREAUNIT", "SQUARE INCH" | "SQUARE_INCH") => {
-            Some(("AREAUNIT".to_owned(), 25.4 * 25.4, None))
+            Some(("AREAUNIT".to_owned(), inch_mm * inch_mm, None))
         }
         ("AREAUNIT", "SQUARE FOOT" | "SQUARE_FOOT") => {
-            Some(("AREAUNIT".to_owned(), 304.8 * 304.8, None))
+            Some(("AREAUNIT".to_owned(), foot_mm * foot_mm, None))
         }
         ("VOLUMEUNIT", "CUBIC INCH" | "CUBIC_INCH") => {
-            Some(("VOLUMEUNIT".to_owned(), 25.4 * 25.4 * 25.4, None))
+            Some(("VOLUMEUNIT".to_owned(), inch_mm * inch_mm * inch_mm, None))
         }
         ("VOLUMEUNIT", "CUBIC FOOT" | "CUBIC_FOOT") => {
-            Some(("VOLUMEUNIT".to_owned(), 304.8 * 304.8 * 304.8, None))
+            Some(("VOLUMEUNIT".to_owned(), foot_mm * foot_mm * foot_mm, None))
         }
         ("PLANEANGLEUNIT", "DEGREE") => Some((
             "PLANEANGLEUNIT".to_owned(),
-            PI / 180.0,
+            UnitSymbol::Deg.canonical().0,
             Some(UnitSymbol::Deg),
         )),
         ("PLANEANGLEUNIT", "GRAD" | "GRADIAN") => Some((
             "PLANEANGLEUNIT".to_owned(),
-            PI / 200.0,
+            UnitSymbol::Grad.canonical().0,
             Some(UnitSymbol::Grad),
         )),
-        ("MASSUNIT", "POUND" | "LB") => {
-            Some(("MASSUNIT".to_owned(), 0.453_592_37, Some(UnitSymbol::Lb)))
-        }
+        ("MASSUNIT", "POUND" | "LB") => Some((
+            "MASSUNIT".to_owned(),
+            UnitSymbol::Lb.canonical().0,
+            Some(UnitSymbol::Lb),
+        )),
         _ => None,
     }
 }
