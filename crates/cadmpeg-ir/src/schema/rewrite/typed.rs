@@ -72,7 +72,8 @@ impl BijectivePrefix {
         {
             return None;
         }
-        let mut target_prefix = String::with_capacity(format_prefix.len() + inserted_prefix.len());
+        let cap = format_prefix.len().checked_add(inserted_prefix.len())?;
+        let mut target_prefix = String::with_capacity(cap);
         target_prefix.push_str(format_prefix);
         target_prefix.push_str(inserted_prefix);
         Some(Self {
@@ -83,7 +84,8 @@ impl BijectivePrefix {
 
     fn apply(&self, source: &str) -> Option<String> {
         let suffix = source.strip_prefix(&self.format_prefix)?;
-        let mut out = String::with_capacity(self.target_prefix.len() + suffix.len());
+        let cap = self.target_prefix.len().checked_add(suffix.len())?;
+        let mut out = String::with_capacity(cap);
         out.push_str(&self.target_prefix);
         out.push_str(suffix);
         Some(out)

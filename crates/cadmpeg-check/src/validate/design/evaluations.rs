@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positions, evaluations, and current geometry (§5.3, §5.4, §5.5, §5.10).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -565,7 +567,10 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
         for current in &scope.current {
             check_current_position(index, &current.at, entity, active, findings);
             for body in &current.bodies {
-                *listed.entry(body.as_str()).or_default() += 1;
+                let slot = listed.entry(body.as_str()).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 if !bodies.contains(body.as_str()) {
                     super::error(
                         findings,
@@ -590,12 +595,18 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 }
             }
             for path in current.poses.keys() {
-                *posed.entry(path).or_default() += 1;
+                let slot = posed.entry(path).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 check_path(index, Some(entity), path, moved, entity, findings);
             }
         }
         for body in &scope.unproduced {
-            *listed.entry(body.as_str()).or_default() += 1;
+            let slot = listed.entry(body.as_str()).or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
             if !bodies.contains(body.as_str()) {
                 super::error(
                     findings,

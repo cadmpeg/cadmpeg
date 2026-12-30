@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content hashing helpers shared by codecs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -24,7 +26,12 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 fn lower_hex<'o>(bytes: &[u8], out: &'o mut [u8]) -> &'o str {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let out = &mut out[..2 * bytes.len()];
+    let Some(out_len) = bytes.len().checked_mul(2_usize) else {
+        return "";
+    };
+    let Some(out) = out.get_mut(..out_len) else {
+        return "";
+    };
     for (pair, &byte) in out.chunks_exact_mut(2).zip(bytes) {
         pair[0] = DIGITS[usize::from(byte >> 4)];
         pair[1] = DIGITS[usize::from(byte & 0xf)];

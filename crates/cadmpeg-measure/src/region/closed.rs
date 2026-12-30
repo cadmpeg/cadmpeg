@@ -20,6 +20,8 @@
 //! cut-circle intervals that the crossing directions bound. A crossing in
 //! `−v` starts an interval in `+u`, a crossing in `+v` ends it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::topology::Face;
@@ -139,7 +141,9 @@ pub(super) fn classify(
     for ring in &active {
         loops[ring.index].factor = sign;
         for (axis, total) in shift.iter_mut().enumerate() {
-            *total += ring.resolved.net_shift[axis];
+            *total = total
+                .checked_add(ring.resolved.net_shift[axis])
+                .ok_or_else(|| invalid("torus net shift overflow"))?;
         }
     }
     if ring && shift != [0, 0] {
@@ -225,7 +229,10 @@ fn indicator_loops(
             }
         };
         for offset in 0..count {
-            let position = (start + offset) % count;
+            let position = start
+                .checked_add(offset)
+                .and_then(|sum| sum.checked_rem(count))
+                .ok_or_else(|| invalid("loop piece index overflow"))?;
             if seams.get(position).copied().unwrap_or(false) {
                 flush(&mut chain, &mut loops);
                 continue;
@@ -295,7 +302,7 @@ fn cut_level(active: &[Active<'_, '_>]) -> f64 {
             ring.shape
                 .points
                 .iter()
-                .map(|point| point[1].rem_euclid(TAU))
+                .map(|point| f64::rem_euclid(point[1], TAU))
         })
         .collect();
     values.sort_by(f64::total_cmp);
@@ -311,7 +318,7 @@ fn cut_level(active: &[Active<'_, '_>]) -> f64 {
         }
     }
     let level = best.1 + best.0 / 2.0;
-    (level + PI).rem_euclid(TAU) - PI
+    f64::rem_euclid(level + PI, TAU) - PI
 }
 
 #[derive(Clone, Copy)]
@@ -367,7 +374,7 @@ fn cut_crossings(
                     )?;
                     piece_breaks.push(parameter);
                     if !seam {
-                        let angle = piece.uv(eval, chart, parameter)?[0].rem_euclid(TAU);
+                        let angle = f64::rem_euclid(piece.uv(eval, chart, parameter)?[0], TAU);
                         let rising = (to_uv[1] > from_uv[1]) == (sign > 0.0);
                         crossings.push(Crossing {
                             u: angle,

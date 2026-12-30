@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+pub(super) mod chain;
 mod primitive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +49,8 @@ pub(super) enum PhysicsOwner {
 
 pub(super) struct PendingJoint {
     pub(super) path: String,
+    /// Whether a chain of joints states the joint.
+    pub(super) chained: bool,
     pub(super) data: JointData,
 }
 
@@ -102,10 +105,7 @@ fn report_physics_drops(out: &mut Vec<String>, path: &str, items: &[(&str, bool,
 
 impl super::Builder<'_, '_, '_, '_> {
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
-        let [x, y, z] = data.positions[side];
-        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
-        self.transform(rotation.with_translation(position).into())
+        self.transform(joint_frame(data, side)?.into())
     }
 
     /// which has no occurrences.
@@ -124,6 +124,7 @@ impl super::Builder<'_, '_, '_, '_> {
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(PendingJoint {
                 path: prim.path.clone(),
+                chained: false,
                 data,
             });
             return Ok(());
@@ -500,7 +501,15 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        let mut pending = pending;
+        let (mut pending, pairs) = self.chains.joined(pending);
+        let unread = chain::unread_filters(self.stage, &pairs);
+        if !unread.is_empty() {
+            let schema = crate::schema::physics::FILTERED_PAIRS_API.to_owned();
+            self.tallies.api_schemas.insert(schema, unread.len());
+            let property = crate::schema::physics::FILTERED_PAIRS;
+            let unread = unread.into_iter().map(|path| format!("{path}.{property}"));
+            self.tallies.physics_properties.extend(unread);
+        }
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
         });
@@ -512,7 +521,12 @@ impl super::Builder<'_, '_, '_, '_> {
         };
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
-        for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
+        for (joint, component) in pending.into_iter().zip(components) {
+            let PendingJoint {
+                path,
+                chained,
+                data,
+            } = joint;
             let id = crate::ids::joint(&path);
             let Some(bodies) = &data.bodies else {
                 self.reject_joint(id, JointRejection::BodyAmbiguous, &mut rejected);
@@ -692,7 +706,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 _ => {}
             }
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives, component);
+                let feature = self.joint_feature(&path, &data, chained, drives, component);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -751,7 +765,8 @@ impl super::Builder<'_, '_, '_, '_> {
             if target.is_some() {
                 self.admit("usd_joint_feature")?;
             }
-            if let Some(prim) = self.stage.find(&path).filter(|_| design) {
+            // The start of a chain is where its bodies stand.
+            if let Some(prim) = self.stage.find(&path).filter(|_| design && !chained) {
                 self.physx(
                     prim,
                     &[Holder::Joint],
@@ -803,6 +818,7 @@ impl super::Builder<'_, '_, '_, '_> {
         &mut self,
         path: &str,
         data: &JointData,
+        chained: bool,
         drives: Vec<JointDrive>,
         component: Option<JointComponent>,
     ) -> Option<FeatureId> {
@@ -817,7 +833,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let mut design = crate::joint::from_source(data, self.scale, sides, drives, &|id| {
             features.get(id).cloned()
         })?;
-        if data.kind == JointType::Generic {
+        if data.kind == JointType::Generic && !chained {
             design.native_options.insert(
                 cadmpeg_ir::codec_name!("usd:jointType"),
                 cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
@@ -877,6 +893,14 @@ impl super::Builder<'_, '_, '_, '_> {
         });
         Some(id)
     }
+}
+
+/// The frame of a side of a joint in its body, in scene units.
+fn joint_frame(data: &JointData, side: usize) -> Option<ProperRigidTransform> {
+    let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+    let [x, y, z] = data.positions[side];
+    let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+    Some(rotation.with_translation(position))
 }
 
 fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Prim<'l>> {

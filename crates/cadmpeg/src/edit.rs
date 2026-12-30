@@ -3,6 +3,8 @@
 //! configuration edit of a loaded document, and the report of its impact.
 //! `commands::convert` loads, checks, and writes the edited document.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
@@ -1069,7 +1071,9 @@ fn parse_number(name: &str, text: &str) -> Result<Literal, ApplicationError> {
     let syntax = || value_syntax(name, text, None);
     let bytes = text.as_bytes();
     let sign = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let index = sign + number_length(&bytes[sign..]).ok_or_else(syntax)?;
+    let index = sign
+        .checked_add(number_length(&bytes[sign..]).ok_or_else(syntax)?)
+        .ok_or_else(syntax)?;
     let number = &text[..index];
     let rest = text[index..].trim();
     let parsed: f64 = number.parse().map_err(|_| syntax())?;

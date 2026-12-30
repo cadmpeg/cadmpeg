@@ -9,6 +9,8 @@
 //! its boundary pieces' `u`-ranges. A loop that wraps the axis covers the
 //! full circle.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Face;
 
@@ -397,12 +399,14 @@ fn sweep_about_axis(
             }
         } else {
             let mut covered = ranges;
-            let count = boundary.intervals.len();
             for (index, interval) in boundary.intervals.iter().enumerate() {
-                let next = if index + 1 == count {
-                    boundary.intervals[0][0] + period
+                let next = if let Some(next_interval) = index
+                    .checked_add(1_usize)
+                    .and_then(|next_index| boundary.intervals.get(next_index))
+                {
+                    next_interval[0]
                 } else {
-                    boundary.intervals[index + 1][0]
+                    boundary.intervals[0][0] + period
                 };
                 if next > interval[1] && member([interval[1].midpoint(next), 0.0])? {
                     covered.push([interval[1], next]);
@@ -452,7 +456,7 @@ fn union_on_circle(
         if width >= period - tolerance {
             return full_sweep(period);
         }
-        let mut start = low.rem_euclid(period);
+        let mut start = f64::rem_euclid(low, period);
         if start > period - tolerance {
             start = 0.0;
         }

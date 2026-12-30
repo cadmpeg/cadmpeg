@@ -5,6 +5,7 @@
 //! A stated mass holds for all that is inside its target, so the outermost
 //! one inside a part counts. A stated density holds for each body inside its
 //! target that has no nearer one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -317,9 +318,11 @@ impl<'ir> Masses<'ir> {
     ) -> Option<Lump> {
         let whole = self.stated.part(part, target);
         let inner = |chain: &Chain| {
-            (part.chain.len() + 1..=chain.len())
-                .map(|depth| chain[..depth].to_vec())
-                .find(|outer| self.stated.component(outer).mass.is_some())
+            part.chain.len().checked_add(1_usize).and_then(|start| {
+                (start..=chain.len())
+                    .map(|depth| chain[..depth].to_vec())
+                    .find(|outer| self.stated.component(outer).mass.is_some())
+            })
         };
         let mut groups: BTreeMap<Chain, Vec<&PlacedBody>> = BTreeMap::new();
         for chain in part.components.iter().filter_map(inner) {

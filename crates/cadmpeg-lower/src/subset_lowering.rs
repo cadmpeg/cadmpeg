@@ -10,6 +10,8 @@
 //! on that source's parameter, and a subset that runs against that source also
 //! reverses the edges on it. A chain of lowered subsets composes into one map.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 

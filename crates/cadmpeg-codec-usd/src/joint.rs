@@ -26,6 +26,18 @@ pub(crate) fn source_axis(letter: char) -> FrameAxis {
     }
 }
 
+/// The step of a frame that slides by `length` millimetres along `axis`.
+pub(crate) fn slid(axis: FrameAxis, length: f64) -> Option<Transform> {
+    let mut rows = Transform::identity().affine_rows();
+    let row = match axis {
+        FrameAxis::X => 0,
+        FrameAxis::Y => 1,
+        FrameAxis::Z => 2,
+    };
+    rows[row][3] = length;
+    Transform::affine(rows)
+}
+
 pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
     match freedom {
         DriveAxis::Translation { axis } => match axis {

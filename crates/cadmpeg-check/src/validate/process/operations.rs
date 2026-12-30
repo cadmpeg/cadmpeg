@@ -3,6 +3,8 @@
 //! radial limits and the geometry slots they name, leads, plunge, cycles,
 //! tool axis control, WCS rules, and the ranges of the technology.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The radial rings that `Coedge::radial_next` states.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 

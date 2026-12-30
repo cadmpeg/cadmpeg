@@ -10,6 +10,22 @@ use crate::schema::physx::Freedom;
 use crate::schema::{boolean, choice, real, token, vector, Issues};
 use crate::stage::Prim;
 
+/// The schema of the body between two joints that together are one joint
+/// (spec §16.4).
+pub(crate) const LINK_API: &str = "CadmpegJointLinkAPI";
+/// The mass of a link in kilograms: small beside that of a part, and large
+/// enough for the solvers, which refuse a body without a mass.
+pub(crate) const LINK_MASS: f64 = 1e-6;
+/// The moments of inertia of a link in kilogram square millimetres.
+pub(crate) const LINK_INERTIA: f64 = 1e-4;
+/// The schema of a body that does not collide with the bodies it names.
+pub(crate) const FILTERED_PAIRS_API: &str = "PhysicsFilteredPairsAPI";
+pub(crate) const FILTERED_PAIRS: &str = "physics:filteredPairs";
+
+/// A joint coordinate that is smaller is zero, in degrees or millimetres: a
+/// source states placements with six digits.
+pub(crate) const STILL: f64 = 1e-3;
+
 /// The joint prim types (spec §16.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointType {
@@ -75,6 +91,15 @@ pub(crate) struct Limit {
 }
 
 impl Limit {
+    pub(crate) const FREE: Self = Self {
+        low: None,
+        high: None,
+    };
+    pub(crate) const LOCKED: Self = Self {
+        low: Some(1.0),
+        high: Some(-1.0),
+    };
+
     fn read(
         prim: &Prim<'_>,
         [low, high]: [&str; 2],
@@ -409,7 +434,8 @@ pub(crate) fn unread_body_properties(prim: &Prim<'_>) -> Vec<String> {
     }
     prim.property_names()
         .into_iter()
-        .filter(|name| name.starts_with("physics:"))
+        // A filter is read with the joints.
+        .filter(|name| name.starts_with("physics:") && *name != FILTERED_PAIRS)
         .filter(|name| !applied.iter().any(|properties| properties.contains(name)))
         .map(str::to_owned)
         .collect()
