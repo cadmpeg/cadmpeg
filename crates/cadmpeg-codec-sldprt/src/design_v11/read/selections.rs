@@ -388,6 +388,14 @@ impl Read<'_> {
         })
     }
 
+    /// The parts that the object of the structural member `record` holds.
+    pub(in crate::design_v11) fn member_parts(
+        &self,
+        record: &records::Feature,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        self.listed(record, ExactProfiles::member_parts)
+    }
+
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, ExactProfiles::combine_word)
     }

@@ -1287,6 +1287,24 @@ pub(crate) struct WalkedMirror {
     pub(crate) stored_plane: Option<([f64; 3], [f64; 3])>,
 }
 
+/// A part of the object of a structural member.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MemberPart {
+    /// The sketch lines that place the profile in a group of segments (`moContourOrientation_c`).
+    Alignment(Vec<WalkedLine>),
+    /// The line of a segment (`moWeldSegment_c`), and its u32 kind and the u32 of each end.
+    Segment(Option<(WalkedLine, [u32; 3])>),
+    /// The point of a trim (`moXPointRef_w`) in model coordinates, in metres, the f64 after it and
+    /// the line of the segment that trims.
+    Trim(Option<([f64; 3], f64, Option<WalkedLine>)>),
+}
+
+const ORIENTATION_CLASS: &str = "moContourOrientation_c";
+const SEGMENT_CLASS: &str = "moWeldSegment_c";
+const TRIM_POINT_CLASS: &str = "moXPointRef_w";
+/// The bytes of the seven f64 of a held line.
+const LINE_VALUES: usize = 7 * size_of::<f64>();
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct WalkedLine {
     pub(crate) at: usize,
@@ -1428,6 +1446,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) threads: Vec<WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     pub(crate) lines: Vec<WalkedLine>,
+    /// The parts of structural members, each with the place of its object, in stream order.
+    pub(crate) member_parts: Vec<(usize, MemberPart)>,
+    /// Where the next reference of the last of these starts.
+    member_next: Option<usize>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The motions of the moves and copies of bodies read, in stream order.
@@ -1683,6 +1705,7 @@ snapshot_fields! {
         fillet_end: Option<FilletEnd>,
         end_direction: Option<[f64; 3]>,
         last_tag: Option<(usize, u16)>,
+        member_next: Option<usize>,
     ],
     clone: [
         positions: LayeredMap<u32, usize>,
@@ -1712,6 +1735,7 @@ snapshot_fields! {
     vec: [
         reused_profiles,
         profile_names,
+        member_parts,
         slots,
         selections,
         contour_holders,
@@ -1836,6 +1860,8 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             flat_faces: Vec::new(),
             lines: Vec::new(),
+            member_parts: Vec::new(),
+            member_next: None,
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
             body_moves: Vec::new(),
@@ -2791,6 +2817,7 @@ impl<'b> Reader<'b> {
         }
         self.note_nested(&class, at);
         self.extend_datum(datum);
+        self.note_member_part(&class, at);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
@@ -3314,16 +3341,103 @@ impl<'b> Reader<'b> {
             return;
         };
         if let Some(held) = self.held_line(self.p) {
-            self.lines.push(WalkedLine {
+            let line = WalkedLine {
                 at,
                 sketch,
                 slot,
                 held,
-            });
+            };
+            self.lines.push(line);
+            self.note_member_line(line);
+        } else {
+            // The place of a trim names the line of its segment and holds a point of it.
+            self.note_member_point(at);
         }
     }
 
+    /// Keep that the weldment object of `class` at `at` was read. Its references follow it.
+    fn note_member_part(&mut self, class: &str, at: usize) {
+        let part = match class {
+            SEGMENT_CLASS => MemberPart::Segment(None),
+            ORIENTATION_CLASS => MemberPart::Alignment(Vec::new()),
+            TRIM_POINT_CLASS => MemberPart::Trim(None),
+            _ => return,
+        };
+        self.member_parts.push((at, part));
+        self.member_next = Some(self.p);
+    }
+
+    /// Add `line`, whose reference stands where the values of the last weldment object end, to
+    /// this object.
+    fn note_member_line(&mut self, line: WalkedLine) {
+        let reference = self.open.iter().rev().nth(1).map(|(_, at)| *at);
+        if reference.is_none() || reference != self.member_next {
+            return;
+        }
+        let Some(values) = self.held_values(self.p) else {
+            return;
+        };
+        self.member_next = None;
+        let after = values + LINE_VALUES + 1;
+        let word = |index: usize| self.pu32(after + index * size_of::<u32>()).ok();
+        let words = || Some([word(0)?, word(1)?, word(2)?]);
+        let words = words();
+        match self.member_parts.last_mut() {
+            Some((_, MemberPart::Alignment(lines))) => {
+                lines.push(line);
+                self.member_next = Some(after);
+            }
+            Some((_, MemberPart::Segment(segment))) => *segment = words.map(|words| (line, words)),
+            Some((_, MemberPart::Trim(Some((_, _, by))))) => *by = Some(line),
+            _ => {}
+        }
+    }
+
+    /// Set the point that the reference being read holds, where it stands right after the object of
+    /// a trim.
+    fn note_member_point(&mut self, at: usize) {
+        if self.member_next != Some(at) {
+            return;
+        }
+        self.member_next = None;
+        let values = self.held_point_at(self.p);
+        let value = |index: usize| {
+            let value = self.pf64(values? + index * size_of::<f64>()).ok()?;
+            value.is_finite().then_some(value)
+        };
+        let point = || Some(([value(0)?, value(1)?, value(2)?], value(3)?, None));
+        let point = point();
+        if let Some((_, MemberPart::Trim(trim))) = self.member_parts.last_mut() {
+            *trim = point;
+            // The f64 and a u32 stand before the reference to the line.
+            self.member_next = values.map(|values| values + 4 * size_of::<f64>() + 4);
+        }
+    }
+
+    /// Where the point starts that a reference holds after the handle block of its component.
+    fn held_point_at(&self, from: usize) -> Option<usize> {
+        use crate::layout::{held_point, held_point_old};
+
+        let reach = from + HELD_LINE_REACH;
+        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        if let Some(run) = self.find(&held_point::RUN_VALUE, from, reach) {
+            let holds = zeros(run, held_point::ZERO, held_point::VERSION)
+                && zeros(run, held_point::ZEROS, held_point::MINUS_ONE)
+                && self.eq(run + held_point::MINUS_ONE, &held_point::MINUS_ONE_VALUE);
+            return holds.then_some(run + held_point::POINT);
+        }
+        let run = self.find(&held_point_old::RUN_VALUE, from, reach)?;
+        let holds = zeros(run, held_point_old::ZERO, held_point_old::VERSION)
+            && zeros(run, held_point_old::ZEROS, held_point_old::POINT);
+        holds.then_some(run + held_point_old::POINT)
+    }
+
     fn held_line(&self, from: usize) -> Option<AxisTail> {
+        AxisTail::at(self.b, self.held_values(from)?)
+    }
+
+    /// Where the values start that a reference holds after the handle block of its component.
+    fn held_values(&self, from: usize) -> Option<usize> {
         use crate::layout::{held_line, held_line_old, held_line_short};
 
         let reach = from + HELD_LINE_REACH;
@@ -3352,7 +3466,7 @@ impl<'b> Reader<'b> {
             run + held_line_old::LINE
         };
         self.check_depth_stop().ok()?;
-        AxisTail::at(self.b, line)
+        Some(line)
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
