@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 
 use super::parameters;
 use super::selections::check_path;
+use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{builds_tool_body, Feature, FeatureOperation, NativeGeometry};
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -510,23 +510,12 @@ pub(super) fn is_stateless(
 ) -> Option<bool> {
     let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let chain = index.configuration_chain(scope, configuration)?;
-    let suppressed = chain
-        .iter()
-        .find_map(|configuration| {
-            configuration
-                .overrides
-                .features
-                .get(&feature.id)?
-                .suppressed
-        })
-        .or_else(|| match feature.suppressed.as_ref()? {
-            Dimension::Literal(value) => Some(*value),
-            Dimension::Parameter(parameter) => parameters::boolean_in(index, &chain, parameter),
-            Dimension::Negated(parameter) => {
-                parameters::boolean_in(index, &chain, parameter).map(|value| !value)
-            }
-        });
-    if suppressed == Some(true) {
+    let levels = chain.iter().map(|configuration| &configuration.overrides);
+    let suppressed: Result<_, std::convert::Infallible> = feature.suppressed_under(
+        Overrides::feature_states(levels, &feature.id),
+        |parameter| Ok(parameters::boolean_in(index, &chain, parameter)),
+    );
+    if suppressed == Ok(Some(true)) {
         return Some(true);
     }
     let definition = index.definition_in(feature, configuration, None)?;

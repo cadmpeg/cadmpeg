@@ -4,8 +4,9 @@
 //! (§5.4, §5.5).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::{Borrow, Cow};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasher, Hash};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::parallelism::Schedule;
@@ -54,14 +55,10 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
 }
 
 pub fn ids(topology: &Topology) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(found.extend(topology.$field.iter().map(|record| record.record_identity().to_owned()));)*
-        };
-    }
-    topology_arenas!(collect);
-    found
+    record_refs(topology)
+        .iter()
+        .map(|record| record.id().to_owned())
+        .collect()
 }
 
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
@@ -191,23 +188,68 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
         .collect()
 }
 
+/// An arena that records are written into: one topology's own, or a shared one
+/// that is copied when it is first written.
+pub(crate) trait Records<T> {
+    type Held: Borrow<T> + From<T>;
+
+    fn held(&self) -> &[Self::Held];
+
+    fn held_mut(&mut self) -> &mut Vec<Self::Held>;
+}
+
+impl<T> Records<T> for Vec<T> {
+    type Held = T;
+
+    fn held(&self) -> &[T] {
+        self
+    }
+
+    fn held_mut(&mut self) -> &mut Vec<T> {
+        self
+    }
+}
+
+/// Writes each record of `incoming` over the record of its id, which `at`
+/// places, or else after the records. A record equal to the one held is not
+/// written.
+pub(crate) fn upsert_records<'r, T, A, K, S>(
+    arena: &mut A,
+    at: &mut HashMap<K, usize, S>,
+    incoming: impl IntoIterator<Item = Cow<'r, T>>,
+) where
+    T: ArenaRecord + PartialEq + Clone + 'r,
+    A: Records<T>,
+    K: Borrow<str> + for<'a> From<&'a str> + Eq + Hash,
+    S: BuildHasher,
+{
+    for record in incoming {
+        if let Some(&slot) = at.get(record.record_identity()) {
+            if arena.held()[slot].borrow() != &*record {
+                arena.held_mut()[slot] = record.into_owned().into();
+            }
+        } else {
+            let slot = arena.held().len();
+            at.insert(K::from(record.record_identity()), slot);
+            arena.held_mut().push(record.into_owned().into());
+        }
+    }
+}
+
 pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
             $(
                 if !records.$field.is_empty() {
-                    let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
+                    let mut at: HashMap<String, usize, FastBuildHasher> = topology.$field.iter()
+                        .enumerate()
                         .map(|(index, record)| (record.record_identity().to_owned(), index))
                         .collect();
-                    for record in records.$field {
-                        match at.get(record.record_identity()) {
-                            Some(&index) => topology.$field[index] = record,
-                            None => {
-                                at.insert(record.record_identity().to_owned(), topology.$field.len());
-                                topology.$field.push(record);
-                            }
-                        }
-                    }
+                    upsert_records(
+                        &mut topology.$field,
+                        &mut at,
+                        records.$field.into_iter().map(Cow::Owned),
+                    );
                 }
             )*
         };
@@ -363,6 +405,7 @@ impl<'t> ExtentIndex<'t> {
             self.topology,
             &self.graph.record_slots,
             &walked.visited,
+            None,
         ))
     }
 
@@ -990,13 +1033,7 @@ impl<'t> ReachGraph<'t> {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
         let walked = walk_reach(indexed.len(), 0, seeds, |slot, push| {
             let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-            let mut edge = head[idx];
-            while edge != u32::MAX {
-                let e_idx =
-                    usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-                push(child_slots[e_idx]);
-                edge = next[e_idx];
-            }
+            push_children(head, next, child_slots, idx, push)?;
             let Indexed { record, parent } = indexed[idx];
             record
                 .names(&ctx, &mut |text| {
@@ -1018,6 +1055,23 @@ impl<'t> ReachGraph<'t> {
             hashed,
         })
     }
+}
+
+/// Pushes the records that name the record at `idx` as their parent.
+fn push_children(
+    head: &[u32],
+    next: &[u32],
+    child_slots: &[u32],
+    idx: usize,
+    push: &mut dyn FnMut(u32),
+) -> Result<(), EditError> {
+    let mut edge = head[idx];
+    while edge != u32::MAX {
+        let at = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
+        push(child_slots[at]);
+        edge = next[at];
+    }
+    Ok(())
 }
 
 fn reach_in_blocks<'t>(
@@ -1070,17 +1124,15 @@ fn reach_in_blocks<'t>(
         mut hashed,
     } = graph;
     let count = record_slots.len();
-    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
-    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    let mut seeds: Vec<u32> = Vec::with_capacity(bodies.len());
     for body in bodies {
         hashed = hashed
             .checked_add(1_usize)
             .ok_or_else(|| malformed("topology hash count overflow"))?;
         if let Some(&slot) = slots.get(body.as_str()) {
-            stack.push(slot);
+            seeds.push(slot);
         }
     }
-    let mut reached_count = 0_usize;
 
     let blocks = indexed
         .chunks(block)
@@ -1140,17 +1192,8 @@ fn reach_in_blocks<'t>(
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
-    while let Some(slot) = stack.pop() {
+    let walked = walk_reach(num_slots, 0, seeds, |slot, push| {
         let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-        let word = idx >> 6;
-        let mask = 1_u64 << (idx & 63);
-        if (visited[word] & mask) != 0 {
-            continue;
-        }
-        visited[word] |= mask;
-        reached_count = reached_count
-            .checked_add(1_usize)
-            .ok_or_else(|| malformed("reached record count overflow"))?;
         let blk_idx = idx
             .checked_div(block)
             .ok_or_else(|| malformed("dense block size is zero"))?;
@@ -1158,26 +1201,22 @@ fn reach_in_blocks<'t>(
             .checked_rem(block)
             .ok_or_else(|| malformed("dense block size is zero"))?;
         let blk = &named[blk_idx];
-        if !blk.failed.is_empty() {
-            if let Some((_, error)) = blk.failed.iter().find(|(failed, _)| *failed == at) {
-                return Err(malformed(error));
-            }
+        if let Some((_, error)) = blk.failed.iter().find(|(failed, _)| *failed == at) {
+            return Err(malformed(error));
         }
-        let mut edge = head[idx];
-        while edge != u32::MAX {
-            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-            stack.push(child_slots[e_idx]);
-            edge = next[e_idx];
-        }
+        push_children(&head, &next, &child_slots, idx, push)?;
         let start = at.checked_sub(1).map_or(0, |before| blk.ends[before]);
-        stack.extend_from_slice(&blk.names[start..blk.ends[at]]);
-    }
+        for &named_slot in &blk.names[start..blk.ends[at]] {
+            push(named_slot);
+        }
+        Ok(())
+    })?;
     Ok(Reach {
         slots,
         ids,
         record_slots,
-        visited,
-        whole: reached_count == num_slots,
+        visited: walked.visited,
+        whole: walked.reached.len() == num_slots,
         hashed,
     })
 }
@@ -1191,35 +1230,6 @@ struct NamedBlock {
 }
 
 type Named = Result<NamedBlock, CodecError>;
-
-fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) -> Topology {
-    let mut selected = Topology::default();
-    let mut offset = 0_usize;
-    macro_rules! copy {
-        ($($field:ident $arm:ident),*) => {
-            $(
-                let len = topology.$field.len();
-                let Some(end) = offset.checked_add(len) else {
-                    return selected;
-                };
-                let Some(arena_slots) = record_slots.get(offset..end) else {
-                    return selected;
-                };
-                offset = end;
-                selected.$field = topology.$field
-                    .iter()
-                    .zip(arena_slots)
-                    .filter_map(|(record, &slot)| slot_visited(visited, slot).then(|| record.clone()))
-                    .collect();
-            )*
-        };
-    }
-    topology_arenas!(copy);
-    if offset != record_slots.len() {
-        return selected;
-    }
-    selected
-}
 
 /// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
 /// [`topology_arenas!`] order.
@@ -1445,13 +1455,15 @@ fn empty_local_to_global() -> Box<[Vec<usize>; TopologyArena::COUNT]> {
     Box::new(std::array::from_fn(|_| Vec::new()))
 }
 
-fn select_records_with_map(
+/// The records of `topology` whose slot `visited` holds, in arena order, and
+/// for each arena the place in `topology` of each, where `map` is given.
+fn select_records(
     topology: &Topology,
     record_slots: &[u32],
     visited: &[u64],
-) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
+    mut map: Option<&mut [Vec<usize>; TopologyArena::COUNT]>,
+) -> Topology {
     let mut selected = Topology::default();
-    let mut map = empty_local_to_global();
     let mut offset = 0_usize;
     let mut arena_idx = 0_usize;
     macro_rules! copy {
@@ -1459,15 +1471,15 @@ fn select_records_with_map(
             $(
                 let len = topology.$field.len();
                 let Some(end) = offset.checked_add(len) else {
-                    return (selected, map);
+                    return selected;
                 };
                 let Some(arena_slots) = record_slots.get(offset..end) else {
-                    return (selected, map);
+                    return selected;
                 };
                 offset = end;
-                let arena_map = &mut map[arena_idx];
+                let mut arena_map = map.as_mut().map(|map| &mut map[arena_idx]);
                 let Some(next_arena_idx) = arena_idx.checked_add(1_usize) else {
-                    return (selected, map);
+                    return selected;
                 };
                 arena_idx = next_arena_idx;
                 selected.$field = topology.$field
@@ -1476,7 +1488,9 @@ fn select_records_with_map(
                     .zip(arena_slots)
                     .filter_map(|((global_index, record), &slot)| {
                         slot_visited(visited, slot).then(|| {
-                            arena_map.push(global_index);
+                            if let Some(arena_map) = arena_map.as_mut() {
+                                arena_map.push(global_index);
+                            }
                             record.clone()
                         })
                     })
@@ -1486,10 +1500,8 @@ fn select_records_with_map(
     }
     topology_arenas!(copy);
     debug_assert_eq!(arena_idx, TopologyArena::COUNT);
-    if offset != record_slots.len() {
-        return (selected, map);
-    }
-    (selected, map)
+    debug_assert_eq!(offset, record_slots.len());
+    selected
 }
 
 fn slot_visited(visited: &[u64], slot: u32) -> bool {
@@ -1551,7 +1563,9 @@ impl<'t> Reach<'t> {
             }));
             return (topology.clone(), map);
         }
-        select_records_with_map(topology, &self.record_slots, &self.visited)
+        let mut map = empty_local_to_global();
+        let selected = select_records(topology, &self.record_slots, &self.visited, Some(&mut map));
+        (selected, map)
     }
 
     fn held_ids(&self) -> Vec<&'t str> {

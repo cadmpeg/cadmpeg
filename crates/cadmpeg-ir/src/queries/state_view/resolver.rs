@@ -21,7 +21,7 @@ use crate::design::selection::OccurrencePath;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::ProductDefinition;
-use crate::queries::entities::{apply_map, State};
+use crate::queries::entities::{apply_map, upsert_records, Records, State};
 use crate::schema::ArenaRecord;
 use crate::topology_arenas;
 use crate::transform::Transform;
@@ -79,23 +79,11 @@ impl<T> Default for SharedArena<T> {
 }
 
 impl<T: Clone> SharedArena<T> {
-    fn from_slice(records: &[T]) -> Self {
-        if records.is_empty() {
+    fn from_exact(records: impl ExactSizeIterator<Item = T>) -> Self {
+        if records.len() == 0 {
             return Self::default();
         }
-        Self(Arc::new(
-            records
-                .iter()
-                .map(|record| Arc::new(record.clone()))
-                .collect(),
-        ))
-    }
-
-    fn from_vec(records: Vec<T>) -> Self {
-        if records.is_empty() {
-            return Self::default();
-        }
-        Self(Arc::new(records.into_iter().map(Arc::new).collect()))
+        Self(Arc::new(records.map(Arc::new).collect()))
     }
 
     fn to_vec(&self) -> Vec<T> {
@@ -211,22 +199,11 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
             }
             return;
         }
-        let mut vec = Vec::with_capacity(incoming.len());
-        let mut at = HashMap::with_capacity_and_hasher(incoming.len(), FastBuildHasher::default());
-        for record in incoming {
-            let id = record.record_identity();
-            bump_count(hashed, 1_usize);
-            if let Some(&slot) = at.get(id) {
-                vec[slot] = Arc::new(record.clone());
-            } else {
-                let slot = vec.len();
-                at.insert(Arc::from(id), slot);
-                vec.push(Arc::new(record.clone()));
-            }
-        }
-        arena.0 = Arc::new(vec);
-        *index = Some(at);
-        return;
+        arena.0 = Arc::new(Vec::with_capacity(incoming.len()));
+        *index = Some(HashMap::with_capacity_and_hasher(
+            incoming.len(),
+            FastBuildHasher::default(),
+        ));
     }
     if index.is_none() && incoming.len() == 1 && arena.0.len() <= LINEAR_UPSERT_LIMIT {
         let record = &incoming[0];
@@ -256,18 +233,19 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
         }
         map
     });
-    for record in incoming {
-        let id = record.record_identity();
-        bump_count(hashed, 1_usize);
-        if let Some(&slot) = at.get(id) {
-            if *arena.0[slot] != *record {
-                Arc::make_mut(&mut arena.0)[slot] = Arc::new(record.clone());
-            }
-        } else {
-            let slot = arena.0.len();
-            at.insert(Arc::from(id), slot);
-            Arc::make_mut(&mut arena.0).push(Arc::new(record.clone()));
-        }
+    bump_count(hashed, incoming.len());
+    upsert_records(arena, at, incoming.iter().map(Cow::Borrowed));
+}
+
+impl<T: Clone> Records<T> for SharedArena<T> {
+    type Held = Arc<T>;
+
+    fn held(&self) -> &[Arc<T>] {
+        &self.0
+    }
+
+    fn held_mut(&mut self) -> &mut Vec<Arc<T>> {
+        Arc::make_mut(&mut self.0)
     }
 }
 
@@ -300,13 +278,13 @@ macro_rules! shared_topology_impl {
         impl SharedTopology {
             fn from_topology_ref(topology: &Topology) -> Self {
                 Self {
-                    $($field: SharedArena::from_slice(&topology.$field),)*
+                    $($field: SharedArena::from_exact(topology.$field.iter().cloned()),)*
                 }
             }
 
             fn from_topology(topology: Topology) -> Self {
                 Self {
-                    $($field: SharedArena::from_vec(topology.$field),)*
+                    $($field: SharedArena::from_exact(topology.$field.into_iter()),)*
                 }
             }
 
@@ -1240,7 +1218,12 @@ impl<'a> EvaluationResolver<'a> {
                 ..SharedState::default()
             });
         }
-        self.ensure_body_owners();
+        ensure_first_owners(
+            &mut self.body_owners,
+            self.ir,
+            &mut self.stats.hashed_identities,
+            |definition| &definition.bodies,
+        );
         self.ensure_spanned_for(scope);
         let body_owners = self.body_owners.as_ref();
         let extent =
@@ -1261,24 +1244,6 @@ impl<'a> EvaluationResolver<'a> {
             },
             ..SharedState::from_state(extent.state)
         })
-    }
-
-    fn ensure_body_owners(
-        &mut self,
-    ) -> &HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher> {
-        let ir = self.ir;
-        let hashed = &mut self.stats.hashed_identities;
-        self.body_owners
-            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.bodies))
-    }
-
-    fn ensure_occurrence_owners(
-        &mut self,
-    ) -> &HashMap<&'a OccurrenceId, &'a ProductDefinitionId, FastBuildHasher> {
-        let ir = self.ir;
-        let hashed = &mut self.stats.hashed_identities;
-        self.occurrence_owners
-            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.occurrences))
     }
 
     fn ensure_spanned_for(&mut self, scope: &'a ProductDefinitionId) {
@@ -1306,12 +1271,22 @@ impl<'a> EvaluationResolver<'a> {
     ) -> ResolvedState {
         let records = std::mem::take(&mut state.records);
         if !records.bodies.is_empty() {
-            self.ensure_body_owners();
+            ensure_first_owners(
+                &mut self.body_owners,
+                self.ir,
+                &mut self.stats.hashed_identities,
+                |definition| &definition.bodies,
+            );
         }
         self.ensure_spanned_for(scope);
         let has_spanned_occurrences = !self.spanned_occurrences[scope.as_str()].is_empty();
         if has_spanned_occurrences || !state.members.is_empty() {
-            self.ensure_occurrence_owners();
+            ensure_first_owners(
+                &mut self.occurrence_owners,
+                self.ir,
+                &mut self.stats.hashed_identities,
+                |definition| &definition.occurrences,
+            );
         }
         let spanned_occurrences = &self.spanned_occurrences[scope.as_str()];
         let body_owners = self.body_owners.as_ref();
@@ -1345,17 +1320,20 @@ impl<'a> EvaluationResolver<'a> {
 #[cfg(test)]
 mod tests;
 
-fn first_owners<'a, K: Eq + std::hash::Hash>(
+fn ensure_first_owners<'a, K: Eq + std::hash::Hash>(
+    slot: &mut Option<HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher>>,
     ir: &'a CadIr,
     hashed: &mut usize,
     members: impl Fn(&'a ProductDefinition) -> &'a [K],
-) -> HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher> {
-    let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-    for definition in &ir.model.product_definitions {
-        for member in members(definition) {
-            bump_count(hashed, 1_usize);
-            owners.entry(member).or_insert(&definition.id);
+) {
+    slot.get_or_insert_with(|| {
+        let mut owners = HashMap::with_hasher(FastBuildHasher::default());
+        for definition in &ir.model.product_definitions {
+            for member in members(definition) {
+                bump_count(hashed, 1_usize);
+                owners.entry(member).or_insert(&definition.id);
+            }
         }
-    }
-    owners
+        owners
+    });
 }

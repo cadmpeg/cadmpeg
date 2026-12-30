@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
 use super::Literal;
+use crate::design::configuration::ParameterLookup;
 use crate::design::configuration::{
     ArrangementRef, DesignConfiguration, ParameterOverride, Stated,
 };
@@ -713,7 +714,7 @@ fn cache_over_levels(
     let record = records.parameter(parameter)?;
     cache_value(
         record.kind.as_ref()?,
-        records.cache_over(record, levels, stated)?,
+        records.cache_over(record, levels.iter().copied(), stated)?,
     )
 }
 

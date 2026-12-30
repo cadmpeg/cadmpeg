@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::configuration::{ArrangementRef, ParameterOverride};
+use super::configuration::{ArrangementRef, Overrides, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
 use super::refs::ConfigurationRef;
@@ -63,6 +63,20 @@ pub struct DesignScope {
 arena_record!(DesignScope, DesignScope, definition);
 
 impl DesignScope {
+    /// The configuration of its prototype that `occurrence` uses under
+    /// `levels`, nearest first: what the nearest of them states, else its
+    /// `OccurrenceDesign.configuration` (§5.11).
+    pub(crate) fn occurrence_configuration_under<'a>(
+        &'a self,
+        levels: impl IntoIterator<Item = &'a Overrides>,
+        occurrence: &OccurrenceId,
+    ) -> Option<&'a ConfigurationRef> {
+        levels
+            .into_iter()
+            .find_map(|level| level.occurrences.get(occurrence)?.configuration.as_ref())
+            .or_else(|| self.occurrences.get(occurrence)?.configuration.as_ref())
+    }
+
     /// The scope of `definition` with no design.
     #[must_use]
     pub fn new(definition: ProductDefinitionId) -> Self {

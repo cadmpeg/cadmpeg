@@ -26,16 +26,19 @@ pub(crate) fn by_id<'a, T>(
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
+use crate::design::configuration::{
+    Arrangement, DesignConfiguration, FeatureStateOverride, ParameterLookup,
+};
 use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::ids::FeatureId;
+use crate::design::ids::{FeatureId, ParameterId, ParameterProgramId};
 use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,
 };
 use crate::design::parameter::DesignParameter;
+use crate::design::program::ParameterProgram;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::document::CadIr;
@@ -168,6 +171,16 @@ pub fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<
     Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
         PositionKey::After(MemberKey::of(member))
     })
+}
+
+impl<'a> ParameterLookup<'a> for DesignRecords<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters.get(id.as_str()).copied()
+    }
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        (&self.ir.design).program(id)
+    }
 }
 
 impl<'a> DesignRecords<'a> {
@@ -479,13 +492,8 @@ impl<'a> DesignRecords<'a> {
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
     ) -> Option<&'f FeatureDefinition> {
-        let overrides = self.feature_overrides(&feature.id, configuration, arrangement)?;
-        Some(
-            overrides
-                .into_iter()
-                .find_map(|stated| stated.definition.as_ref())
-                .unwrap_or(&feature.definition),
-        )
+        let states = self.feature_overrides(&feature.id, configuration, arrangement)?;
+        Some(feature.definition_under(states))
     }
 
     fn holds_several_definitions(&self, scope: &str) -> bool {

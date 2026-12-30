@@ -24,7 +24,7 @@ use super::EditError;
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
-use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
+use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride};
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::parameter::ParameterValue;
 use crate::design::refs::{ConfigurationRef, StateRef};
@@ -983,30 +983,14 @@ impl PathResolver<'_> {
             (Some(stated), _) => Some(stated.clone()),
             (None, None) => None,
             (None, Some(scope)) => {
-                let from = |overrides: &Overrides| {
-                    overrides
-                        .occurrences
-                        .get(level.occurrence)
-                        .and_then(|state| state.configuration.clone())
+                let chain = match &level.configuration {
+                    Some(configuration) => self.design.configuration_chain(configuration)?,
+                    None => Vec::new(),
                 };
-                let arranged = level
-                    .arrangements
-                    .iter()
-                    .find_map(|arrangement| from(&arrangement.overrides));
-                let configured = match &level.configuration {
-                    Some(configuration) => self
-                        .design
-                        .configuration_chain(configuration)?
-                        .into_iter()
-                        .find_map(|state| from(&state.overrides)),
-                    None => None,
-                };
-                arranged.or(configured).or_else(|| {
-                    scope
-                        .occurrences
-                        .get(level.occurrence)
-                        .and_then(|design| design.configuration.clone())
-                })
+                let levels = occurrence_overrides(&level.arrangements, &chain);
+                scope
+                    .occurrence_configuration_under(levels, level.occurrence)
+                    .cloned()
             }
         })
     }

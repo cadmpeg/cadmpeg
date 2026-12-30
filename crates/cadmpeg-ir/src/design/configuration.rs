@@ -370,6 +370,50 @@ pub struct Overrides {
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
 }
 
+impl Overrides {
+    /// What each of `levels`, nearest first, states for the feature (§5.11).
+    pub fn feature_states<'a>(
+        levels: impl Iterator<Item = &'a Self> + Clone,
+        feature: &'a FeatureId,
+    ) -> impl Iterator<Item = &'a FeatureStateOverride> + Clone {
+        levels.filter_map(move |level| level.features.get(feature))
+    }
+}
+
+/// The override of the parameter at the nearest of `levels` that states one.
+#[must_use]
+pub fn nearest_parameter<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a ParameterOverride> {
+    levels.into_iter().find_map(|level| level.get(parameter))
+}
+
+/// Where a parameter's cache finds the records it reads.
+#[doc(hidden)]
+pub trait ParameterLookup<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter>;
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram>;
+
+    /// The cache of `record` under the parameter overrides `levels`, nearest
+    /// first, where `stated` says what the levels state (§5.13).
+    fn cache_over(
+        &self,
+        record: &'a DesignParameter,
+        levels: impl Iterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>> + Clone,
+        stated: Stated,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            stated,
+            &|target| nearest_parameter(levels.clone(), target),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
+    }
+}
+
 /// A configuration's own values of a definition's identity fields. A `None`
 /// field leaves the resolved value, and an absent `bom_properties` key leaves
 /// that property's resolved value.

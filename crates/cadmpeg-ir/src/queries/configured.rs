@@ -16,9 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::history::History;
 use super::resolve::ParameterRecords;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, ParameterCaches, Stated,
+    nearest_parameter, Arrangement, DesignConfiguration, Overrides, ParameterCaches,
+    ParameterLookup, Stated,
 };
-use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
@@ -99,7 +99,7 @@ struct Held<'a> {
 pub(super) fn occurrence_overrides<'a, 'b>(
     arrangements: &'b [&'a Arrangement],
     chain: &'b [&'a DesignConfiguration],
-) -> impl Iterator<Item = &'a Overrides> + 'b {
+) -> impl Iterator<Item = &'a Overrides> + Clone + 'b {
     arrangements
         .iter()
         .map(|level| &level.overrides)
@@ -107,7 +107,7 @@ pub(super) fn occurrence_overrides<'a, 'b>(
 }
 
 impl<'a> Levels<'a> {
-    pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
+    pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + Clone + '_ {
         occurrence_overrides(&self.arrangements, &self.chain)
     }
 
@@ -136,7 +136,7 @@ impl CadIr {
         let (levels, _) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
+        let stating = |target: &ParameterId| nearest_parameter(parameters.iter().copied(), target);
         let parameter = |target: &ParameterId| records.parameter(target);
         let program = |program: &ParameterProgramId| records.program(program);
         let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
@@ -193,7 +193,7 @@ impl CadIr {
         let (levels, held) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
+        let stating = |target: &ParameterId| nearest_parameter(parameters.iter().copied(), target);
         let parameter = |target: &ParameterId| records.parameter(target);
         let program = |program: &ParameterProgramId| records.program(program);
         let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
@@ -207,23 +207,15 @@ impl CadIr {
                 .overrides()
                 .filter_map(|level| level.features.get(id))
                 .collect();
-            let suppressed = match entries.iter().find_map(|entry| entry.suppressed) {
-                Some(suppressed) => Some(suppressed),
-                None => match &record.suppressed {
-                    None => None,
-                    Some(Dimension::Literal(value)) => Some(*value),
-                    Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
-                        let negated = matches!(record.suppressed, Some(Dimension::Negated(_)));
-                        let bound = records
-                            .parameter(parameter)
-                            .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
-                        match caches.of(bound) {
-                            Some(ParameterValue::Boolean(value)) => Some(*value != negated),
-                            _ => None,
-                        }
-                    }
-                },
-            };
+            let suppressed = record.suppressed_under(entries.iter().copied(), |parameter| {
+                let bound = records
+                    .parameter(parameter)
+                    .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
+                Ok::<_, EditError>(match caches.of(bound) {
+                    Some(ParameterValue::Boolean(value)) => Some(*value),
+                    _ => None,
+                })
+            })?;
             let definition = entries.iter().find_map(|entry| entry.definition.clone());
             states.insert(
                 id.clone(),
@@ -288,10 +280,11 @@ impl CadIr {
                     .iter()
                     .find_map(|entry| entry.transform)
                     .or(record.transform),
-                configuration: entries
-                    .iter()
-                    .find_map(|entry| entry.configuration.clone())
-                    .or_else(|| own.and_then(|own| own.configuration.clone())),
+                configuration: design
+                    .and_then(|design| {
+                        design.occurrence_configuration_under(levels.overrides(), id)
+                    })
+                    .cloned(),
                 prototype: entries
                     .iter()
                     .find_map(|entry| entry.prototype.clone())
