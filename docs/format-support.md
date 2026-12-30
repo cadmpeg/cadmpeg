@@ -82,7 +82,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | 3DXML (`.3dxml`)                                              | L0    |
 | SketchUp `.skp`                                               | L3    |
 | PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
-| Autodesk Revit `.rvt` and `.rfa`                              | L0    |
+| Autodesk Revit `.rvt` and `.rfa`                              | L3    |
 | Siemens JT `.jt`                                              | L1    |
 | AutoCAD `.dwg`                                                | L3    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                            | L0    |
@@ -1042,13 +1042,13 @@ See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats
 
 ## Autodesk Revit `.rvt` and `.rfa`
 
-**Container and kernel:** Microsoft Compound File Binary (CFB v4, 4096-byte sectors) container holding `BasicFileInfo`, `RevitPreview4.0`, `TransmissionData`, `Contents`, `ProjectInformation` (`.rvt`) or `PartAtom` (`.rfa`), and `Global`, `Formats`, and `Partitions` storages.
+**Container and kernel:** Microsoft Compound File Binary (CFB v4, 4096-byte sectors) container holding `BasicFileInfo`, `RevitPreview4.0`, `TransmissionData`, `Contents`, `ProjectInformation` (`.rvt`, `.rte`) or `PartAtom` (`.rfa`, `.rft`), and `Global`, `Formats`, and `Partitions` storages.
 
-**Primary envelope:** CFB containers carrying `BasicFileInfo` alongside Revit root streams (`RevitPreview4.0`, `TransmissionData`, `ProjectInformation`, `PartAtom`, `Global/Latest`, `Global/ElemTable`, `Global/History`, or `Formats/Latest`), classified as `rvt:project` (`.rvt`) or `rvt:family` (`.rfa`).
+**Primary envelope:** CFB containers carrying `BasicFileInfo` (or earlier Revit streams lacking `BasicFileInfo`) alongside Revit root streams (`RevitPreview4.0`, `TransmissionData`, `ProjectInformation`, `PartAtom`, `Global/Latest`, `Global/ElemTable`, `Global/History`, or `Formats/Latest`), classified as `rvt:project` (`.rvt`/`.rte`) or `rvt:family` (`.rfa`/`.rft`).
 
 <!-- generated: dialects rvt -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -1058,11 +1058,18 @@ See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats
 
 <!-- /generated: dialects rvt -->
 
-**Domain status:**
+Connected B-rep transfer with ownership, orientation, trimming, foot-to-millimetre scaling, placement transforms (including mirroring, nested relative transforms, and per-instance cut geometry), and structural validation establishes **L3** across `rvt:project` and `rvt:family` (mainstream releases 2015 through 2027, with legacy releases 2008 through 2014 supported with named gaps; release 2011 is untested). Family design records (parameters, type-table configurations, sketches, datums, constraints, formulas, and form features) reach L4-scope on `.rfa` families for supported constructs and transfer as partial design extras on `.rvt` projects via embedded and in-place families; incomplete building-element feature history, `size_lookup` tables, and unverified form options keep the combined format below L4. Unsupported surface/curve/mesh carriers (`OffsetSurf`, `TempImportNurbsSurf`, `GOffsetCurve`, extended `FacetedTopology*` variants) and records exceeding graph admission limits block L5.
 
-- **Container & detection (Inspect):** Detects Revit CFB containers without colliding with other CFB CAD codecs, classifies `rvt:project` and `rvt:family`, lists compound storages and streams with semantic roles, and reports recovered CFB deviations (`rvt:container.noncanonical`).
-- **Metadata & preview (Partial):** Extracts bounded document metadata from `BasicFileInfo`, `ProjectInformation` / `PartAtom`, and `TransmissionData` into `SourceMeta` attributes and dialect declared entries, and extracts the embedded PNG preview image from `RevitPreview4.0` as an `image/png` asset.
-- **Model, geometry & references (None):** Reports pending losses for `Global/*`, `Formats/*`, and `Contents` streams (`rvt:global.decode-pending`), `Partitions/*` streams (`rvt:partitions.decode-pending`), and external links declared in `TransmissionData` (`rvt:references.decode-pending`).
+No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover `inspect` and `decode` without committed binary fixtures, so `rvt:project` and `rvt:family` remain `detected`.
+
+### Read profile
+
+- **Container, streams, and metadata (L1):** Detects Revit CFB containers without colliding with other CFB CAD codecs, classifies `rvt:project` and `rvt:family` (reporting `rvt:container.extension-mismatch` when the saved path contradicts container streams), extracts `BasicFileInfo` (versions `1`, `2`, `3`, `6`, `9`, `10`, `13`, `14`), `ProjectInformation` / `PartAtom`, `TransmissionData`, `Contents` (`0x05221962` archive versions `0x16` through `0x1f`), and embedded PNG previews from `RevitPreview4.0`. Strips 353-byte page interstitials after every 64,896 bytes, verifies RFC 1952 gzip CRC-32 and `ISIZE` trailers, parses `Formats/Latest` schemas (pre-2014 and 2014+), `Global/*` tables, and `Partitions/*` headers `4` through `9` (32-bit and 64-bit element ids, plus live embedded family blocks by `ContentKey`).
+- **Geometry and topology (L3):** Converts saved channel-103 `Geometry` solids and sheets (`Plane`, `CylSurf`, `ConeSurf`, `SurfRev`, `RuledSurf`, `HermiteSurf`, `GLine`, `GArc`, `GEllipse`, `GHermiteSpline`, `GNurbSpline`, `GCylindricalHelix`) with connected loops, edges, welded vertices, exact pcurves, and `FacetedTopology0`/`8` triangle meshes. Excludes helper/opening/sketch wire clutter and unjoined wall reference planes.
+- **Product structure and building elements (Partial extra):** Builds placement trees with levels, families, symbols (resolving drawn symbol geometry for uncut instances and owned solids for cut instances), nested families, groups, assemblies, structural framing systems, external link references (never opened), shared coordinates, phases, design options, and worksets. Transfers walls, compound layers, openings, floors, roofs, ceilings, stairs (including multistory repeat levels), railings, framing, MEP segments, and rooms with boundary metadata.
+- **Family design records (Partial extra; L4-scope on `.rfa`):** Transfers family parameters, type-table configurations, formula ASTs (native text fallback for `size_lookup` and unknown opcodes), sketches, reference planes, alignments, labeled dimensions, extrusions, revolutions, blends, sweeps, swept blends, Boolean combinations, MEP connectors, and arrays.
+- **Parameters, appearances, and views (Partial extra):** Transfers element/type/shared/global parameters, extensible storage, display units (including discipline-specific Forge specs), categories, materials, structural and thermal physical property sets, appearance assets bound to faces/meshes (external textures remain named references), and views, cameras, sheets (with titleblock size where present), viewports, schedules, grids, dimensions, tags, and RTF/plain text notes.
+- **Gaps:** Release 2011 is untested; pre-2008 saves without `BasicFileInfo` lack table metadata; some Revit 2009 faces omit trim loops (`rvt:topology.face-boundary-unstated`); `ImportInstance` vector curves and sketch loops for filled regions, revision clouds, and matchlines remain pending; unverified form options (`RV-07` through `RV-11`) and unread classes emit structured losses.
 - **Write:** None.
 
 See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats/rvt-open-items.md).
