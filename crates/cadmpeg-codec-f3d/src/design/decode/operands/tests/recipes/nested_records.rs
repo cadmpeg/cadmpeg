@@ -500,21 +500,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     proven_operand.resolved_edge_slot = Some(17);
     let recovered_group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 1,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "288".to_owned(),
             )
             .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 100,
-                offset: 926,
-            }],
             lost_edge_references: vec!["f3d:Design/BulkStream.dat:lost-edge#1".into()],
-
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -525,14 +516,22 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
             role_offset: 960,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1_000,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                1,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 100,
+                    offset: 926,
+                }],
+                DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
+            )
         },
     )
     .unwrap();
@@ -1598,18 +1597,9 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     direct_face.resolved_face_slots.clear();
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: face_scope.record_index,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("306".to_owned())
                 .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: operand.record_index(),
-                offset: 924,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -1620,18 +1610,26 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-                encoding:
-                    cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
-                usage: DesignExtrudeFaceRole::Termination,
-            },
             role_offset: 946,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 980,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                face_scope.record_index,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: operand.record_index(),
+                    offset: 924,
+                }],
+                DesignConstructionOperandRole::ExtrudeFaces {
+                    encoding:
+                        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
+                    usage: DesignExtrudeFaceRole::Termination,
+                },
+            )
         },
     )
     .unwrap();

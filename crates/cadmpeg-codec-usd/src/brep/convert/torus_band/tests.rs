@@ -162,3 +162,12 @@ fn a_torus_with_no_outward_normal_does_not_decide_the_band() {
     let refused = band(&brep, &torus(MINOR, MAJOR)).unwrap_err();
     assert!(refused.contains("outward normal"), "{refused}");
 }
+
+#[test]
+fn a_gap_of_1e_7_tau_is_not_treated_as_a_zero_width_band() {
+    let gap = 1.0e-7 * TAU;
+    let brep = pieces_face(true, vec![circle(1.0, true), circle(1.0 + gap, false)]);
+    let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
+    assert_eq!(band, None);
+    assert!(turns.is_empty());
+}

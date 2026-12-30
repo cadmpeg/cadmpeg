@@ -175,22 +175,71 @@ fn push_procedural_surface(
     ctx: &DecodeContext<'_>,
     entry: &DirectoryEntry,
 ) -> Result<(SurfaceId, ProceduralSurfaceId), CodecError> {
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let surface_id = crate::ids::surface(&stem);
-    let procedural_id = crate::ids::procedural_surface(&stem);
-    sequences.record_surface(&surface_id, entry.sequence);
-    ctx.charge_entities(1, "iges_geometry_surfaces")?;
-    ir.geometry.surfaces.push(Surface {
-        source_object: Some(source_object(entry)?),
-        ..Surface::new(
-            surface_id.clone(),
-            SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
-        )
-    });
+    let procedural_id =
+        crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
+    let surface_id = super::push_surface(
+        ir,
+        sequences,
+        ctx,
+        entry,
+        SurfaceGeometry::Procedural {
+            construction: procedural_id.clone(),
+            cache: None,
+        },
+        "iges_geometry_surfaces",
+    )?;
     Ok((surface_id, procedural_id))
+}
+
+fn attach_extrusion(
+    ir: &mut CadIr,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
+    ctx: &DecodeContext<'_>,
+    (surface_id, procedural_id): (&SurfaceId, ProceduralSurfaceId),
+    directrix: CurveId,
+    (source_interval, bounds_interval): ([f64; 2], [f64; 2]),
+    (direction, target): (FiniteVector3, FinitePoint3),
+) -> Result<(), CodecError> {
+    let parameter_interval =
+        IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+            CodecError::malformed(
+                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                    "Extrusion.parameter_interval must be finite and strictly increasing",
+                ),
+            )
+        })?;
+    let bounds = RecordBounds::try_new([
+        Some(bounds_interval[0]),
+        Some(bounds_interval[1]),
+        None,
+        None,
+    ])
+    .map_err(|_| {
+        CodecError::malformed(
+            cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                "record bounds must be finite",
+            ),
+        )
+    })?;
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    let _attached = procedural_admission.add(
+        &mut ir.geometry,
+        surface_id,
+        ProceduralSurface::new(
+            procedural_id,
+            ProceduralSurfaceDefinition::Extrusion(
+                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
+                    directrix,
+                    Some(parameter_interval),
+                    direction,
+                    Some(target),
+                    None,
+                ),
+            ),
+            Some(bounds),
+        ),
+    )?;
+    Ok(())
 }
 
 /// The placed end of the generatrix of a tabulated cylinder, and its vector
@@ -1054,10 +1103,36 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let u_domain = [finite_u_knots[u_degree_usize], finite_u_knots[u_count]];
-    let v_domain = [finite_v_knots[v_degree_usize], finite_v_knots[v_count]];
-    let raw_u_knots = finite_u_knots.into_iter().map(FiniteReal::get).collect();
-    let raw_v_knots = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_u_knots: Vec<f64> = finite_u_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_v_knots: Vec<f64> = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let (Some(u_raw_domain), Some(v_raw_domain)) = (
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(u_degree, &raw_u_knots, u_count),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(v_degree, &raw_v_knots, v_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot vector has no active domain"),
+        );
+        return Ok((losses, None));
+    };
+    let (Some(u0), Some(u1), Some(v0), Some(v1)) = (
+        FiniteReal::new(u_raw_domain[0]),
+        FiniteReal::new(u_raw_domain[1]),
+        FiniteReal::new(v_raw_domain[0]),
+        FiniteReal::new(v_raw_domain[1]),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot domain is non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let u_domain = [u0, u1];
+    let v_domain = [v0, v1];
     let (Ok(u_knots), Ok(v_knots)) = (KnotVector::new(raw_u_knots), KnotVector::new(raw_v_knots))
     else {
         super::push_geometry_loss(
@@ -1581,21 +1656,16 @@ pub(super) fn project(
         let frame = OrthonormalFrame3::from_units(normal, u_axis).ok_or_else(|| {
             CodecError::malformed("PlaneSurface.normal/u_axis must form an orthonormal frame")
         })?;
-        sequences.record_surface(
-            &crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            entry.sequence,
-        );
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
-                )),
-            )
-        });
+        super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
+            )),
+            "iges_geometry_surfaces",
+        )?;
         decoded.insert(entry.sequence);
     }
 
@@ -1778,17 +1848,14 @@ pub(super) fn project(
         } else {
             second_id
         };
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         let _attached = procedural_admission.add(
@@ -1983,42 +2050,15 @@ pub(super) fn project(
                 directrix_id
             };
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
-            let parameter_interval =
-                IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
-                    CodecError::malformed(
-                        cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                            "Extrusion.parameter_interval must be finite and strictly increasing",
-                        ),
-                    )
-                })?;
-            let bounds = RecordBounds::try_new([
-                Some(carrier_interval[0]),
-                Some(carrier_interval[1]),
-                None,
-                None,
-            ])
-            .map_err(|_| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "record bounds must be finite",
-                    ),
-                )
-            })?;
-
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, ProceduralSurface::new(
-                    procedural_id,
-                    ProceduralSurfaceDefinition::Extrusion(
-                        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
-                            procedural_directrix,
-                            Some(parameter_interval),
-                            direction,
-                            Some(target),
-                            None,
-                        ),
-                    ),
-                    Some(bounds),
-                ))?;
+            attach_extrusion(
+                ir,
+                &mut procedural_admission,
+                ctx,
+                (&surface_id, procedural_id),
+                procedural_directrix,
+                (source_interval, carrier_interval),
+                (direction, target),
+            )?;
             decoded.insert(entry.sequence);
             continue;
         };
@@ -2086,7 +2126,6 @@ pub(super) fn project(
             );
             continue;
         };
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let construction = NurbsSurface::extruded(&placed_directrix, direction.get(), [0.0, 1.0]);
         let surface = match construction {
             Ok(nurbs) => nurbs,
@@ -2108,60 +2147,30 @@ pub(super) fn project(
             let placed = SolvedCurveGeometry::Nurbs(placed_directrix);
             push_derived_curve(ir, sequences, ctx, entry, Word::PlacedDirectrix, placed)?
         };
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
-        let parameter_interval =
-            IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval must be finite and strictly increasing",
-                    ),
-                )
-            })?;
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
         let directrix_bounds = if entry.transform == 0 {
             carrier_interval
         } else {
             cached_interval
         };
-        let bounds = RecordBounds::try_new([
-            Some(directrix_bounds[0]),
-            Some(directrix_bounds[1]),
-            None,
-            None,
-        ])
-        .map_err(|_| {
-            CodecError::malformed(
-                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                    "record bounds must be finite",
-                ),
-            )
-        })?;
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add(
-            &mut ir.geometry,
-            &surface_id,
-            ProceduralSurface::new(
+        attach_extrusion(
+            ir,
+            &mut procedural_admission,
+            ctx,
+            (
+                &surface_id,
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
-                ProceduralSurfaceDefinition::Extrusion(
-                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
-                        procedural_directrix,
-                        Some(parameter_interval),
-                        direction,
-                        Some(target),
-                        None,
-                    ),
-                ),
-                Some(bounds),
             ),
+            procedural_directrix,
+            (source_interval, directrix_bounds),
+            (direction, target),
         )?;
         decoded.insert(entry.sequence);
     }
@@ -2313,19 +2322,15 @@ pub(super) fn project(
                     );
                     continue;
                 };
-                procedural_axis =
-                    match placed_revolution_axis(transform, admitted_axis, orientation) {
-                        Ok(axis) => axis,
-                        Err(message) => {
-                            super::push_geometry_loss(
-                                &mut losses,
-                                entry,
-                                Cause::Undecoded,
-                                format_args!("{message}"),
-                            );
-                            continue;
-                        }
-                    };
+                let Some(axis) = super::admit_value(
+                    placed_revolution_axis(transform, admitted_axis, orientation),
+                    entry,
+                    super::LossDomain::Geometry,
+                    &mut losses,
+                ) else {
+                    continue;
+                };
+                procedural_axis = axis;
                 let placed = place_curve(placed_solved, transform)?;
                 procedural_directrix =
                     push_derived_curve(ir, sequences, ctx, entry, Word::PlacedGeneratrix, placed)?;
@@ -2400,7 +2405,6 @@ pub(super) fn project(
             );
             continue;
         }
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let mut construction = NurbsSurface::revolved(
             &generatrix,
             axis_origin,
@@ -2478,28 +2482,19 @@ pub(super) fn project(
         } else {
             Ok(None)
         };
-        let placed = match placed {
-            Ok(placed) => placed,
-            Err(message) => {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(placed) =
+            super::admit_value(placed, entry, super::LossDomain::Geometry, &mut losses)
+        else {
+            continue;
         };
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
         if let Some((procedural_axis, placed_generatrix)) = placed {
             let directrix_bounds = if placed_generatrix.is_some() {
                 cached_interval

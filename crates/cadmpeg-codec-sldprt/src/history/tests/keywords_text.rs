@@ -472,3 +472,30 @@ fn forms_the_history_drops_are_counted_once_per_member() {
         .iter()
         .all(|loss| loss.code != SldprtLossCode::HistoryXmlNormalised.kind()));
 }
+
+#[test]
+fn repeated_dimension_keeps_first_record_and_reports_loss() {
+    let decoded = decode(
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Feature id="1" Name="Boss"><Dimension Name="D1" Extra="first">10mm</Dimension><Dimension Name="D1">20mm</Dimension></Feature></Keywords>"#,
+    );
+    let feature = &decoded.histories[0].features[0];
+    assert_eq!(
+        feature.parameters.get("D1").map(String::as_str),
+        Some("10mm")
+    );
+    assert_eq!(
+        feature
+            .dimension_properties
+            .get("D1")
+            .and_then(|props| props.get("Extra"))
+            .map(String::as_str),
+        Some("first")
+    );
+    assert!(
+        decoded.losses.iter().any(|loss| loss.message.contains("D1")
+            && loss.code == crate::loss::SldprtLossCode::SourcePropertyKeyDuplicate.kind()),
+        "expected source.property-key-duplicate loss naming repeated dimension D1, got: {:?}",
+        decoded.losses
+    );
+}

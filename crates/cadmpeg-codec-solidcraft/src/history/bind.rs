@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::expr::{expression_text, Formula, Kind, Scope};
 use super::make;
-use super::RUN_FIELDS;
+use super::{pattern_keys, RUN_FIELDS};
 
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
@@ -191,7 +191,11 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
         match feature.get("type").and_then(Value::as_str) {
             Some("pattern") => {
                 if let Some(pattern) = feature.get("pattern") {
-                    for key in RUN_FIELDS.iter().map(|run| run.count).chain(["count"]) {
+                    for key in RUN_FIELDS
+                        .iter()
+                        .map(|run| run.count)
+                        .chain([pattern_keys::COUNT])
+                    {
                         if let Some(name) = count_name(scope, pattern.get(key)) {
                             counts.insert(name);
                         }

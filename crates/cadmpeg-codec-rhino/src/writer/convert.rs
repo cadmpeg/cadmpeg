@@ -762,11 +762,11 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
         PcurveGeometry::Line(_) => stated.or(edge_range) == Some(interval),
         PcurveGeometry::Nurbs { nurbs } => {
             !nurbs.periodic()
-                && usize::try_from(nurbs.degree()).is_ok_and(|degree| {
-                    let knots = nurbs.knots();
-                    knots.get(degree) == Some(&interval[0])
-                        && knots.get(nurbs.pole_rows().count()) == Some(&interval[1])
-                })
+                && cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    nurbs.pole_rows().count(),
+                ) == Some(interval)
         }
         _ => false,
     }
@@ -792,17 +792,9 @@ fn parameter_hull(splines: &[HomogeneousSpline]) -> Option<([f64; 2], [f64; 2])>
 pub(super) fn nurbs_surface_domain(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
 ) -> Option<([f64; 2], [f64; 2])> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
     Some((
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(surface.u_count())?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(surface.v_count())?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ))
 }
 
@@ -904,15 +896,15 @@ fn face_surface(
     }
 }
 
-struct CoedgePcurve {
-    id: String,
-    form: PcurveForm,
-    directed: bool,
+pub(super) struct CoedgePcurve {
+    pub(super) id: String,
+    pub(super) form: PcurveForm,
+    pub(super) directed: bool,
     /// The largest fit tolerance of the pcurves that the form joins.
-    fit_tolerance: Option<FitTolerance>,
+    pub(super) fit_tolerance: Option<FitTolerance>,
 }
 
-enum PcurveForm {
+pub(super) enum PcurveForm {
     AsIs,
     Stated(HomogeneousSpline),
     Patch(HomogeneousSpline),
@@ -2003,12 +1995,20 @@ pub(super) fn convert_scope(
                     PcurveForm::AsIs | PcurveForm::Patch(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let written = face_surface(
-                &surface.geometry,
-                &splines,
-                projected.hulls.get(face.id.as_str()).copied(),
-            )
-            .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
+            let stated_hull = projected.hulls.get(face.id.as_str()).copied().or_else(|| {
+                (rule == PcurveRule::Rebuilt)
+                    .then(|| {
+                        ring_band::sphere_cap_hull(
+                            &surface.geometry,
+                            face.sense,
+                            &face_pcurves,
+                            &loop_ranges,
+                        )
+                    })
+                    .flatten()
+            });
+            let written = face_surface(&surface.geometry, &splines, stated_hull)
+                .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
             let plane = match &written {
                 FaceSurface::AsIs => matches!(
                     &surface.geometry,
@@ -2238,7 +2238,7 @@ pub(super) fn convert_scope(
 }
 
 mod analytic_pcurves;
-mod ring_band;
+pub(super) mod ring_band;
 
 #[cfg(test)]
 mod tests;

@@ -61,8 +61,7 @@ impl Restated {
         }
         let omitted = F3dLossCode::FeatureNativeValueOmitted.kind();
         for id in &self.derived {
-            let prefix = format!("feature {id}: ");
-            losses.retain(|loss| loss.code != omitted || !loss.message.starts_with(&prefix));
+            losses.retain(|loss| loss.code != omitted || !loss.is_about(id));
         }
     }
 }
