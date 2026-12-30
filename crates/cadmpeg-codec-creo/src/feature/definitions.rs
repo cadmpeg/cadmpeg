@@ -3111,6 +3111,8 @@ fn trim_vertex_table(
                             segments,
                             variables,
                             reconciled.as_ref(),
+                            trim_entities,
+                            order_table,
                         ),
                         vertex_id,
                         entities,

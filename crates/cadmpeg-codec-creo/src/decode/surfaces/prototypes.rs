@@ -136,7 +136,7 @@ fn prototype_local_frame(
         record.family,
         crate::surface::SurfacePrototypeFamily::Torus(_)
     );
-    let mut second_candidates =
+    let second_candidates =
         [(middle, torus), (third, true)]
             .into_iter()
             .filter_map(|(candidate, eligible)| {

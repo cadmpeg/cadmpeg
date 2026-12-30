@@ -136,7 +136,7 @@ fn instruction(view: &mut View<'_>, attributes: usize) -> Option<Instruction> {
 }
 
 fn transform_start(data: &[u8]) -> Option<usize> {
-    let mut starts = (0..data.len()).filter(|offset| {
+    let starts = (0..data.len()).filter(|offset| {
         let mut view = View::over_retained(data);
         let mut read = || -> Option<()> {
             view.seek(*offset)?;

@@ -1145,7 +1145,7 @@ pub(crate) fn affected_ids(
         let Some(Some(datum)) = datums.get(&row.feature_id).copied() else {
             continue;
         };
-        let mut candidates = (8..row.body.len()).filter_map(|offset| {
+        let candidates = (8..row.body.len()).filter_map(|offset| {
             let prefix_start = offset.checked_sub(8)?;
             (row.body.get(offset) == Some(&psb::token::COMPOUND_CLOSE)
                 && row

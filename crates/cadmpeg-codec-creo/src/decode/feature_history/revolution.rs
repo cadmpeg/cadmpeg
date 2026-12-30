@@ -344,7 +344,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
             _ => None,
         }) {
-            let (curve_id, _) = crate::decode::sweep::surfaces::saved_spline_curve_id(
+            let (curve_id, suffix) = crate::decode::sweep::surfaces::saved_spline_curve_id(
                 &counts, definition, spline, &repeated,
             )?;
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix))) = exactly_one(

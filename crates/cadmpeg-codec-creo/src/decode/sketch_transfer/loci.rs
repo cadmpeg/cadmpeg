@@ -815,7 +815,7 @@ pub(in super::super) fn section_saved_entity(
     external_id: u32,
 ) -> Option<&crate::feature::definitions::FeatureSavedEntity> {
     let internal_id = definition.order_table.as_ref()?.internal_id(external_id)?;
-    let mut matches = saved_section_entities(definition).filter(|entity| match entity {
+    let matches = saved_section_entities(definition).filter(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line) => {
             line.entity_id == internal_id
         }

@@ -124,7 +124,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
         .then_some(())?;
     let v_count = nurbs.v_count();
     (v_count > 0).then_some(())?;
-    let mut candidates = boundaries.into_iter().filter(|boundary| {
+    let candidates = boundaries.into_iter().filter(|boundary| {
         boundary.control_indices.iter().all(|index| {
             index
                 .checked_div(v_count)

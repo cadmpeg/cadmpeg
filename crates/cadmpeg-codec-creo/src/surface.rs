@@ -4759,7 +4759,7 @@ fn first_coordinate_plane_corner_tokens(
     } else {
         body.len()
     };
-    let mut candidates = (0_usize..frame_end).filter_map(|start| {
+    let candidates = (0_usize..frame_end).filter_map(|start| {
         (body.get(start.checked_sub(3_usize)?..start) == Some(&[0x00, 0x0c, 0x9a])).then_some(())?;
         let (stored_first_x, first_end) =
             scalar::decode_tabulated_cylinder_first_coordinate(body, start, cache)?;
