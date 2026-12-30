@@ -445,6 +445,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         | "moSketchRegion_c"
         | "moSurfaceIdRep_c"
         | "moMirPatternSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
         | "moWzdHoleSurfIdRep_c"
         | "sgExtEnt_c" => NativeClassKind::Auxiliary,
         _ => NativeClassKind::Unknown,

@@ -408,3 +408,31 @@ fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
         .unwrap();
     assert_eq!(walk.top_references, [(start, 3), (start + 2, 2)]);
 }
+
+#[test]
+fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
+    use crate::classification::{native_object_class, NativeClassKind};
+
+    assert_eq!(
+        native_object_class("moMirPatternSurfIdRep2_c"),
+        NativeClassKind::Auxiliary
+    );
+    assert!(super::super::rules::rule("moMirPatternSurfIdRep2_c").is_some());
+    let mut bytes = Vec::new();
+    bytes.extend(declaration("moMirPatternSurfIdRep2_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // fid
+    bytes.extend_from_slice(&2_u32.to_le_bytes()); // ts
+    bytes.extend(declaration("moSurfaceIdRep_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&(0x8000_u16 | 4).to_le_bytes()); // moFR_c class tag
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&0x1122_3344_u32.to_le_bytes()); // one own word
+    let framed = stream(2, &bytes);
+    let walk = walk_with_known(&framed, &known(), 17_000);
+    assert_eq!(walk.status, Status::End, "{:?}", walk.stop_description());
+}

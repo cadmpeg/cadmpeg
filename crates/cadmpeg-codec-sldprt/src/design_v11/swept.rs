@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
-use super::profile_check::contours::{chosen_regions, NamedRegion};
+use super::profile_check::contours::{chosen_curves, chosen_regions, NamedRegion};
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{selection, Stored};
@@ -213,6 +213,9 @@ pub(super) fn profile(
 enum Taken {
     /// The regions, or none for the whole sketch, with whether a contour is passed over.
     Regions(Option<Vec<SketchRegion>>, bool),
+    /// Curves, where the feature makes a sheet or a thin wall, in the order of the chains, or none
+    /// for the whole sketch, with whether a contour is passed over.
+    Curves(Option<Vec<SketchEntityId>>, bool),
     /// Contours that match no region of the sketch.
     Unmatched,
 }
@@ -222,7 +225,7 @@ fn taken_regions(
     sketch: &SketchId,
     record: &str,
     context: &Context<'_>,
-    curves: &HashMap<&SketchEntityId, &PlanarCurve>,
+    (curves, solid): (&HashMap<&SketchEntityId, &PlanarCurve>, bool),
 ) -> Option<Taken> {
     let record = context.read.record_of_id(record)?;
     let feature = context.features.get(&record.id)?;
@@ -270,17 +273,34 @@ fn taken_regions(
     });
     let regions = regions.collect::<Vec<_>>();
     let chains = chains.collect::<Option<Vec<_>>>();
+    let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
+    let unmatched = || named.then_some(Taken::Unmatched);
+    if !solid {
+        let chosen = chains.and_then(|chains| chosen_curves(sketch, &regions, &chains, curves));
+        return match chosen {
+            Some(chosen) => Some(Taken::Curves(
+                (!chosen.whole).then_some(chosen.curves),
+                chosen.passed_over,
+            )),
+            None => unmatched(),
+        };
+    }
     let chosen = chains.and_then(|chains| chosen_regions(sketch, &regions, &chains, curves));
     match chosen {
         Some(chosen) => Some(Taken::Regions(
             (!chosen.whole).then_some(chosen.regions),
             chosen.passed_over,
         )),
-        None => {
-            let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
-            named.then_some(Taken::Unmatched)
-        }
+        None => unmatched(),
     }
+}
+
+fn region_targets(sketch: &SketchId, regions: Vec<SketchRegion>) -> Vec<PickTarget> {
+    let regions = regions.into_iter().map(|region| PickTarget::SketchRegion {
+        sketch: sketch.clone(),
+        region,
+    });
+    regions.collect()
 }
 
 fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: bool) -> Profiled {
@@ -291,16 +311,22 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
         let mut curves = profile_check::curves(sketch, context.entities)?;
         curves
             .retain(|id, _| !context.helper_curves.contains(*id) && !context.deleted.contains(*id));
-        let taken = record.and_then(|record| taken_regions(sketch, record, context, &curves));
+        let taken =
+            record.and_then(|record| taken_regions(sketch, record, context, (&curves, solid)));
         match taken {
-            Some(Taken::Regions(None, _)) if !solid => {}
-            // The regions are those of a solid. A sheet or a thin feature takes the whole sketch.
-            Some(_) if !solid => contours = Contours::Unmatched,
             Some(Taken::Regions(regions, passed_over)) => {
                 if passed_over {
                     contours = Contours::PassedOver;
                 }
-                return Ok((Vec::new(), regions));
+                let targets = regions.map(|regions| region_targets(sketch, regions));
+                return Ok((Vec::new(), targets));
+            }
+            Some(Taken::Curves(curves, passed_over)) => {
+                if passed_over {
+                    contours = Contours::PassedOver;
+                }
+                let targets = curves.map(|curves| curves.into_iter().map(PickTarget::SketchEntity));
+                return Ok((Vec::new(), targets.map(Iterator::collect)));
             }
             Some(Taken::Unmatched) => contours = Contours::Unmatched,
             None => {}
@@ -316,22 +342,15 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
         {
             return Ok((differences, None));
         }
+        let regions = profile_check::stored_regions(sketch, loops, &curves);
         Ok((
             differences,
-            profile_check::stored_regions(sketch, loops, &curves),
+            regions.map(|regions| region_targets(sketch, regions)),
         ))
     })();
     let (picks, differences) = match inspection {
-        Ok((_, Some(regions))) => (
-            regions
-                .into_iter()
-                .map(|region| {
-                    Picked::new(PickTarget::SketchRegion {
-                        sketch: sketch.clone(),
-                        region,
-                    })
-                })
-                .collect(),
+        Ok((_, Some(targets))) => (
+            targets.into_iter().map(Picked::new).collect(),
             Ok(Vec::new()),
         ),
         other => (

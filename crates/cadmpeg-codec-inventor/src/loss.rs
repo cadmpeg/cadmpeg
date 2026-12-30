@@ -87,6 +87,9 @@ pub(crate) enum InventorLossCode {
     FeatureProfileBodyUndecoded,
     /// Splitting a composite loop region exceeded `SPLIT_LOOP_LIMIT`.
     FeatureProfileSplitLoopLimitReached,
+    /// Splitting a composite loop region was refused because an unselected
+    /// or incomplete curve touched or lay inside the selected material.
+    FeatureProfileSplitRefused,
     /// A feature label name stores unpaired UTF-16 surrogates, which the
     /// neutral name replaces.
     FeatureLabelNameReplaced,
@@ -492,6 +495,7 @@ impl InventorLossCode {
             }
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureProfileSplitLoopLimitReached => "feature.profile-split-loop-limit-reached",
+            Self::FeatureProfileSplitRefused => "feature.profile-split-refused",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
@@ -1042,6 +1046,7 @@ impl InventorLossCode {
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::FeatureProfileSplitLoopLimitReached
+            | Self::FeatureProfileSplitRefused
             | Self::SketchConstructionUnresolved
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
@@ -1268,6 +1273,7 @@ mod tests {
                 "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
                 "feature.profile-split-loop-limit-reached",
+                "feature.profile-split-refused",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
                 "feature.edge-selection-empty-items-native",

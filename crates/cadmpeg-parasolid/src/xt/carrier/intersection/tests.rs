@@ -454,6 +454,42 @@ fn intersection_chart_reads_its_chart_count_rows_of_a_longer_hvec_array() {
 }
 
 #[test]
+fn xyz3_chart_with_null_base_scale_defaults_to_unit_and_marks_assumed() {
+    let mut bytes = three_row_chart(3, 0.000_01);
+    put_f64(&mut bytes, 16, crate::records::fields::NULL_REAL);
+
+    // Public scan stays strict so callers that do not report assumed parameters
+    // never silently default base_scale to 1.0.
+    assert!(
+        super::chart_source_records(&FIXTURE_LAYOUT, &bytes, super::ChartPointLayout::Xyz3)
+            .is_empty()
+    );
+
+    // XT's internal xyz3 path defaults null base_scale to 1.0 and marks it assumed.
+    let [chart] = super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Xyz3,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .try_into()
+    .expect("xyz3 chart with null base_scale");
+    assert_eq!(chart.preamble.base_scale(), 1.0);
+    assert!(chart.preamble.base_scale_assumed());
+
+    // Ext11 charts continue to reject null base_scale even when opted in.
+    assert!(super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Ext11,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .is_empty());
+}
+
+#[test]
 fn intersection_chart_scan_does_not_admit_nested_counted_candidates() {
     let mut nested = record(40, 108);
     nested[2..6].copy_from_slice(&2u32.to_be_bytes());
