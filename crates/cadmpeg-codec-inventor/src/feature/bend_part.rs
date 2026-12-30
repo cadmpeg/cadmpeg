@@ -6,7 +6,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{PmDcFeature, PmDcFeaturePropertyKind, ProjectionIndex};
+use super::{PmDcFeature, ProjectionIndex};
 
 #[derive(Debug, PartialEq)]
 struct BendPart {
@@ -94,18 +94,7 @@ fn admitted_options(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
 ) -> Result<NativeOptions, CodecError> {
-    let controls = std::array::from_fn(|i| {
-        let reference = source.properties.references().get(i + 4)?;
-        let property = super::resolve_property(
-            source.identity.segment_token.as_str(),
-            reference.index(),
-            index,
-        )?;
-        match property.kind {
-            PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-            _ => None,
-        }
-    });
+    let controls = std::array::from_fn(|i| index.slot_boolean(source, i + 4));
     let operands = BendPart {
         radius: super::length_parameter(source, 1, index),
         angle: super::angle_parameter(source, 2, index),

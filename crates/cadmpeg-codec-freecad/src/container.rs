@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 
-use crate::persistence::unique_section;
+use crate::native::unique_child_element;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::parallelism::Schedule;
 
@@ -713,8 +713,16 @@ pub(crate) fn parse_document(
     }
     let (declaration_tag, data_tag, record_tag) = vocabulary.tags();
     // discarded-value: the data section's uniqueness is the check; ? states its refusal and the node has no reader
-    let _ = unique_section(root, data_tag)?;
-    let declarations = unique_section(root, declaration_tag)?;
+    let _ = unique_child_element(
+        root,
+        data_tag,
+        format_args!("Document.xml has duplicate {data_tag} sections"),
+    )?;
+    let declarations = unique_child_element(
+        root,
+        declaration_tag,
+        format_args!("Document.xml has duplicate {declaration_tag} sections"),
+    )?;
     let mut object_count = 0;
     let mut domain_set = BTreeSet::new();
     for node in declarations

@@ -696,35 +696,66 @@ impl ConsolidatedRecord {
         self.payload_prefix(data, sources, usize::MAX)
     }
 
+    pub(crate) fn payload_bytes_charged<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &'a [u8],
+        sources: &[Vec<SourceExtent>],
+        operation: &'static str,
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, CodecError> {
+        self.payload_prefix_inner(Some((ctx, operation)), data, sources, usize::MAX)
+    }
+
     pub(crate) fn payload_prefix<'a>(
         &self,
         data: &'a [u8],
         sources: &[Vec<SourceExtent>],
         max_len: usize,
     ) -> Option<std::borrow::Cow<'a, [u8]>> {
+        self.payload_prefix_inner(None, data, sources, max_len)
+            .ok()
+            .flatten()
+    }
+
+    fn payload_prefix_inner<'a>(
+        &self,
+        charge: Option<(&DecodeContext<'_>, &'static str)>,
+        data: &'a [u8],
+        sources: &[Vec<SourceExtent>],
+        max_len: usize,
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, CodecError> {
         match &self.placement {
             ConsolidatedPlacement::Contiguous { payload, .. } => {
-                let slice = data.get(payload.clone())?;
-                Some(std::borrow::Cow::Borrowed(
-                    slice.get(..slice.len().min(max_len))?,
-                ))
+                let Some(slice) = data.get(payload.clone()) else {
+                    return Ok(None);
+                };
+                Ok(slice
+                    .get(..slice.len().min(max_len))
+                    .map(std::borrow::Cow::Borrowed))
             }
             ConsolidatedPlacement::Spanning { .. } => {
                 let header_len = match self.family {
                     ConsolidatedFamily::A => a_frame::LEN,
                     ConsolidatedFamily::B => b_frame::LEN,
                 };
-                let prefix = header_len.checked_add(self.token_len())?;
-                let payload_start = self.source_range.start.checked_add(prefix)?;
+                let Some(prefix) = header_len.checked_add(self.token_len()) else {
+                    return Ok(None);
+                };
+                let Some(payload_start) = self.source_range.start.checked_add(prefix) else {
+                    return Ok(None);
+                };
                 let full_end = self.source_range.end;
                 if payload_start > full_end {
-                    return None;
+                    return Ok(None);
                 }
                 let payload_end = payload_start
                     .checked_add(max_len)
                     .map_or(full_end, |end| full_end.min(end));
-                let extents = sources.get(self.source_index)?;
-                stream_bytes(
+                let Some(extents) = sources.get(self.source_index) else {
+                    return Ok(None);
+                };
+                stream_bytes_inner(
+                    charge,
                     data,
                     extents.iter().map(SourceExtent::range),
                     payload_start..payload_end,
@@ -972,19 +1003,39 @@ pub(crate) fn stream_bytes(
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
 ) -> Option<Cow<'_, [u8]>> {
-    let length = range.end.checked_sub(range.start)?;
+    stream_bytes_inner(None, data, extents, range)
+        .ok()
+        .flatten()
+}
+
+fn stream_bytes_inner<'a>(
+    charge: Option<(&DecodeContext<'_>, &'static str)>,
+    data: &'a [u8],
+    extents: impl IntoIterator<Item = Range<usize>>,
+    range: Range<usize>,
+) -> Result<Option<Cow<'a, [u8]>>, CodecError> {
+    let Some(length) = range.end.checked_sub(range.start) else {
+        return Ok(None);
+    };
     let mut pieces = image_ranges(extents, range);
-    let first = data.get(pieces.next().unwrap_or_default())?;
+    let Some(first) = data.get(pieces.next().unwrap_or_default()) else {
+        return Ok(None);
+    };
     if first.len() == length {
-        return Some(Cow::Borrowed(first));
+        return Ok(Some(Cow::Borrowed(first)));
     }
     if length > data.len() {
-        return None;
+        return Ok(None);
+    }
+    if let Some((ctx, operation)) = charge {
+        ctx.retain_bytes(u64_from_index(length), operation)?;
     }
     let mut bytes = Vec::with_capacity(length);
     bytes.extend_from_slice(first);
-    append_ranges(&mut bytes, data, pieces)?;
-    (bytes.len() == length).then_some(Cow::Owned(bytes))
+    if append_ranges(&mut bytes, data, pieces).is_none() || bytes.len() != length {
+        return Ok(None);
+    }
+    Ok(Some(Cow::Owned(bytes)))
 }
 
 #[must_use]
@@ -2150,5 +2201,36 @@ mod width_token_admission_tests {
         })
         .expect("contiguous multi-extent borrows");
         assert!(matches!(borrowed, std::borrow::Cow::Borrowed(b"123456")));
+    }
+
+    #[test]
+    fn spanning_payload_copy_charges_retained_budget() {
+        let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
+        let payload = [1_u8, 2, 3, 4, 5, 6, 7, 8];
+        let spanning_start = bytes.len();
+        bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
+        bytes.extend_from_slice(
+            &u32::try_from(payload.len())
+                .expect("payload len fits in u32")
+                .to_le_bytes(),
+        );
+        bytes.push(0x05);
+        bytes.extend_from_slice(&payload);
+        let split = spanning_start + 9;
+        let sources = vec![vec![
+            super::SourceExtent::within(&bytes, 0, split).expect("first extent"),
+            super::SourceExtent::within(&bytes, split, bytes.len()).expect("second extent"),
+        ]];
+        let records =
+            super::consolidated_records_in_sources(&bytes, &sources).expect("scan spanning");
+        assert_eq!(records.len(), 2);
+        let refused = crate::test_support::with_retained_limit(7, |ctx| {
+            records[1].payload_bytes_charged(ctx, &bytes, &sources, "catia_spanning_payload")
+        });
+        assert!(matches!(
+            refused,
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+                if limit.operation == "catia_spanning_payload"
+        ));
     }
 }

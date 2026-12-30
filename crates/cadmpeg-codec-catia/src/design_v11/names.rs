@@ -266,6 +266,11 @@ enum Sides {
     Planes(FeatureId, BTreeSet<PrincipalEntity>),
 }
 
+enum PatternStep {
+    Seed,
+    Instance(InstanceIndex),
+}
+
 impl<'r, 'a> Names<'r, 'a> {
     pub(super) fn new(
         ctx: &'r DecodeContext<'r>,
@@ -1346,11 +1351,11 @@ impl<'r, 'a> Names<'r, 'a> {
                 _ => self.partly(made_by, sources, room),
             };
         }
-        if let Some((first, second)) = key.split_once('-') {
+        if key.contains('-') {
             let ([_], []) = (faces.as_slice(), elements.as_slice()) else {
                 return None;
             };
-            return self.copied(record, feature, (first, second), &faces, room);
+            return self.copied(record, feature, key, &faces, room);
         }
         if class == "GSMBiDim" && sources.is_empty() {
             if let Some(index) = key.strip_prefix('*').and_then(|_| stored_index(key)) {
@@ -1374,6 +1379,18 @@ impl<'r, 'a> Names<'r, 'a> {
                     generated(Some(role.clone()), Some(of))
                 };
                 made_from(&faces, room, offset, offset)
+            }
+            (_, []) if faces.len() >= 2 && matches!(class, "Shell" | "ThickSurface") => {
+                let role = role(class, key, true).unwrap_or(other);
+                let merged_cell = merged(None, sources, room)?;
+                let Cell::Entity(merged_entity) = &merged_cell else {
+                    return None;
+                };
+                let offset = |mut names: Vec<TopoName>| {
+                    let of = Generator::Entity(Box::new(names.swap_remove(0)));
+                    generated(Some(role.clone()), Some(of))
+                };
+                made_from(&[merged_entity], room, offset, offset)
             }
             (_, []) if PATTERNS.contains(&class) => {
                 merged(Some(feature), sources, room).map(Cell::assume)
@@ -1429,8 +1446,8 @@ impl<'r, 'a> Names<'r, 'a> {
             (key, [Cell::Element(element)]) if numbered_role(key).is_some() => {
                 of_element(kind, feature, numbered_role(key), element.as_ref(), room)
             }
-            (key, [Cell::Entity(entity)]) if PATTERNS.contains(&class) => {
-                self.copied(record, feature, key.split_once('-')?, &[entity], room)
+            (key, [Cell::Entity(entity)]) if PATTERNS.contains(&class) && key.contains('-') => {
+                self.copied(record, feature, key, &[entity], room)
             }
             _ => self.partly(made_by, sources, room),
         }
@@ -1531,17 +1548,96 @@ impl<'r, 'a> Names<'r, 'a> {
         &self,
         record: &NamedRecord<'a>,
         feature: &FeatureId,
-        (first, second): (&str, &str),
+        key: &str,
         of: &[&Entity],
         room: &mut usize,
     ) -> Option<Cell> {
-        let instance = self.instance(record, first.parse().ok()?, second.parse().ok()?)?;
+        let parts = key.split('-').collect::<Vec<_>>();
+        let (first, second, inner) = match *parts.as_slice() {
+            [first, second] => (first, second, None),
+            [first, second, inner_first, inner_second] if record.class() == "RectPattern" => {
+                (first, second, Some((inner_first, inner_second)))
+            }
+            _ => return None,
+        };
+        let outer_instance = self.instance(record, first.parse().ok()?, second.parse().ok()?)?;
+        let inner_cell = if let Some((inner_first, inner_second)) = inner {
+            let (inner_record, inner_feature) = self.unique_rect_seed(record)?;
+            let inner_steps = (
+                inner_first.parse::<i32>().ok()?,
+                inner_second.parse::<i32>().ok()?,
+            );
+            match self.instance_or_seed(inner_record, inner_steps.0, inner_steps.1)? {
+                PatternStep::Instance(inner_instance) => {
+                    let copy = |mut names: Vec<TopoName>| TopoName::Instance {
+                        feature: inner_feature.clone(),
+                        instance: inner_instance.clone(),
+                        of: Box::new(names.swap_remove(0)),
+                    };
+                    Some(made_from(of, room, copy, copy)?)
+                }
+                PatternStep::Seed => None,
+            }
+        } else {
+            None
+        };
         let copy = |mut names: Vec<TopoName>| TopoName::Instance {
             feature: feature.clone(),
-            instance: instance.clone(),
+            instance: outer_instance.clone(),
             of: Box::new(names.swap_remove(0)),
         };
-        made_from(of, room, copy, copy)
+        match inner_cell.as_ref() {
+            Some(Cell::Entity(entity)) => made_from(&[entity], room, copy, copy),
+            _ => made_from(of, room, copy, copy),
+        }
+    }
+
+    /// The unique `RectPattern` seed feature of a `RectPattern`, when its
+    /// `ListSpec` and `Item` fields select a single stated `RectPattern`.
+    fn unique_rect_seed<'s>(
+        &'s self,
+        pattern: &NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, &'s FeatureId)> {
+        let mut seed_id = None;
+        for &id in pattern
+            .fields()
+            .entities("ListSpec")
+            .iter()
+            .chain(pattern.fields().entity("Item").iter())
+        {
+            match seed_id {
+                None => seed_id = Some(id),
+                Some(prev) if prev == id => {}
+                Some(_) => return None,
+            }
+        }
+        let seed_id = seed_id?;
+        let seed = self.named.record(self.graph, seed_id)?;
+        if seed.class() != "RectPattern" {
+            return None;
+        }
+        Some((seed, self.stated.features.get(&seed_id)?))
+    }
+
+    /// The instance index of a `RectPattern`, or `PatternStep::Seed` when
+    /// both step counts are zero (the seed position itself).
+    fn instance_or_seed(
+        &self,
+        pattern: &NamedRecord<'a>,
+        first: i32,
+        second: i32,
+    ) -> Option<PatternStep> {
+        if first == 0 && second == 0 {
+            let selects = |name| self.named.target(pattern, name);
+            let opens = |name| {
+                selects(name).is_none_or(|position| {
+                    matches!(position.value().and_then(|value| value.integer()), Some(1))
+                })
+            };
+            return (opens("i") && opens("j")).then_some(PatternStep::Seed);
+        }
+        self.instance(pattern, first, second)
+            .map(PatternStep::Instance)
     }
 
     fn instance(

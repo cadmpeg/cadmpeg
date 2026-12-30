@@ -754,3 +754,301 @@ pub(super) fn check_e4_non_uniform_zone_definition(
         }
     }
 }
+
+/// Edition-scoped standalone validation for AP242 locally refined spline
+/// entities (`LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_{CURVE,SURFACE,VOLUME}`,
+/// and `RATIONAL_LOCALLY_REFINED_SPLINE_*`).
+///
+/// Validates received Part 21 bytes directly against the declared edition
+/// without access to any source sidecar.
+pub(super) fn check_locally_refined_splines(
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    use crate::locally_refined::{
+        validate_domain, validate_knot_values, validate_local_basis, validate_scaling_factors,
+        validate_weights, LocalBSplineBasis, LocallyRefinedIssue, LocallyRefinedKind,
+    };
+    use crate::reader::ValueExt;
+
+    let rule = "locally_refined_spline_constraints";
+    let local_basis_ids = sorted_entity_ids(exchange, "LOCAL_B_SPLINE");
+    let families = [
+        (LocallyRefinedKind::Curve, "LOCALLY_REFINED_SPLINE_CURVE"),
+        (
+            LocallyRefinedKind::Surface,
+            "LOCALLY_REFINED_SPLINE_SURFACE",
+        ),
+        (LocallyRefinedKind::Volume, "LOCALLY_REFINED_SPLINE_VOLUME"),
+    ];
+    let mut spline_ids: Vec<(LocallyRefinedKind, &'static str, u64)> = Vec::new();
+    for (kind, entity_name) in families {
+        for id in sorted_entity_ids(exchange, entity_name) {
+            spline_ids.push((kind, entity_name, id));
+        }
+    }
+
+    if !edition.supports_locally_refined_splines() {
+        if local_basis_ids.is_empty() && spline_ids.is_empty() {
+            out.emit(
+                rule,
+                "LOCALLY_REFINED_SPLINE",
+                RuleOutcome::Unsupported,
+                format!(
+                    "locally refined spline entities are not defined in {}",
+                    edition.label()
+                ),
+            );
+            return;
+        }
+        for id in local_basis_ids {
+            out.emit(
+                rule,
+                path_of("LOCAL_B_SPLINE", id),
+                RuleOutcome::Fail,
+                format!(
+                    "LOCAL_B_SPLINE #{id} is not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        for (_, entity_name, id) in spline_ids {
+            out.emit(
+                rule,
+                path_of(entity_name, id),
+                RuleOutcome::Fail,
+                format!(
+                    "{entity_name} #{id} is not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        return;
+    }
+
+    if local_basis_ids.is_empty() && spline_ids.is_empty() {
+        out.emit(
+            rule,
+            "LOCALLY_REFINED_SPLINE",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no locally refined spline instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+
+    let parse_ints = |value: Option<&Value>| -> Option<Vec<i64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::integer)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_reals = |value: Option<&Value>| -> Option<Vec<f64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::number)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_refs = |value: Option<&Value>| -> Option<Vec<u64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::reference)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_domain = |value: Option<&Value>| -> Option<[f64; 2]> {
+        let list = value?.list()?;
+        if list.len() != 2 {
+            return None;
+        }
+        Some([list[0].number()?, list[1].number()?])
+    };
+
+    let mut bases = std::collections::BTreeMap::<u64, LocalBSplineBasis>::new();
+    for id in local_basis_ids {
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
+        let Some(partial) = record.partial("LOCAL_B_SPLINE") else {
+            continue;
+        };
+        let offset = usize::from(record.partials.len() == 1);
+        let (Some(degree), Some(knots), Some(multiplicities)) = (
+            partial.parameters.get(offset).and_then(Value::integer),
+            parse_ints(partial.parameters.get(offset + 1)),
+            parse_ints(partial.parameters.get(offset + 2)),
+        ) else {
+            out.emit(
+                rule,
+                path_of("LOCAL_B_SPLINE", id),
+                RuleOutcome::Fail,
+                format!("LOCAL_B_SPLINE #{id} is missing degree, knots, or multiplicities"),
+            );
+            continue;
+        };
+        bases.insert(
+            id,
+            LocalBSplineBasis {
+                name: String::new(),
+                degree,
+                knots,
+                multiplicities,
+            },
+        );
+    }
+
+    for (kind, entity_name, id) in spline_ids {
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
+        let Some(partial) = record.partial(entity_name) else {
+            continue;
+        };
+        let offset = usize::from(record.partials.len() == 1);
+        let path = path_of(entity_name, id);
+        let mut issues: Vec<LocallyRefinedIssue> = Vec::new();
+        let axis_count = kind.axis_count();
+
+        let (cp_idx, scale_idx, domain_idx, knot_start_idx) = match kind {
+            LocallyRefinedKind::Curve => (offset + 2, offset + 3, offset + 7, offset + 1),
+            LocallyRefinedKind::Surface => (offset + 4, offset + 5, offset + 11, offset + 2),
+            LocallyRefinedKind::Volume => (offset + 6, offset + 7, offset + 10, offset + 3),
+        };
+        let cp_count = parse_refs(partial.parameters.get(cp_idx)).map_or(0, |r| r.len());
+        if cp_count < kind.min_control_points() {
+            issues.push(LocallyRefinedIssue {
+                rule: "control_points_list.min_size",
+                position: "control_points_list".to_owned(),
+                message: format!(
+                    "{entity_name} requires at least {} control points, got {cp_count}",
+                    kind.min_control_points()
+                ),
+            });
+        }
+
+        for axis_idx in 0..axis_count {
+            let label = LocallyRefinedKind::axis_label(axis_idx);
+            let knot_field = if kind == LocallyRefinedKind::Curve {
+                "knot_values".to_owned()
+            } else {
+                format!("{label}_knots")
+            };
+            let knot_values = parse_reals(partial.parameters.get(knot_start_idx + axis_idx));
+            let knot_count = match knot_values.as_deref() {
+                Some(knots) => {
+                    validate_knot_values(knots, &knot_field, &mut issues);
+                    knots.len()
+                }
+                None => {
+                    issues.push(LocallyRefinedIssue {
+                        rule: "spline_knot_values.WR1",
+                        position: knot_field,
+                        message: "missing real knot list".to_owned(),
+                    });
+                    0
+                }
+            };
+            let domain_val = if kind == LocallyRefinedKind::Curve {
+                parse_domain(partial.parameters.get(domain_idx))
+            } else {
+                partial
+                    .parameters
+                    .get(domain_idx)
+                    .and_then(Value::list)
+                    .and_then(|list| list.get(axis_idx))
+                    .and_then(|v| parse_domain(Some(v)))
+            };
+            let domain_field = if kind == LocallyRefinedKind::Curve {
+                "domain".to_owned()
+            } else {
+                format!("domain[{axis_idx}]")
+            };
+            match domain_val {
+                Some(domain) => validate_domain(domain, &domain_field, &mut issues),
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "domain.increasing",
+                    position: domain_field,
+                    message: "missing [min, max] domain interval".to_owned(),
+                }),
+            }
+            match parse_refs(partial.parameters.get(offset + axis_idx)) {
+                Some(b_refs) => {
+                    if b_refs.len() != cp_count {
+                        issues.push(LocallyRefinedIssue {
+                            rule: "b_splines.size",
+                            position: format!("{label}_b_splines"),
+                            message: format!(
+                                "{label}_b_splines length ({}) must equal control_points_list length ({cp_count})",
+                                b_refs.len()
+                            ),
+                        });
+                    }
+                    for (b_idx, b_id) in b_refs.into_iter().enumerate() {
+                        if let Some(basis) = bases.get(&b_id) {
+                            validate_local_basis(basis, label, b_idx, knot_count, &mut issues);
+                        } else {
+                            issues.push(LocallyRefinedIssue {
+                                rule: "b_splines.ref",
+                                position: format!("{label}_b_splines[{b_idx}]"),
+                                message: format!(
+                                    "references missing or invalid LOCAL_B_SPLINE #{b_id}"
+                                ),
+                            });
+                        }
+                    }
+                }
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "b_splines.size",
+                    position: format!("{label}_b_splines"),
+                    message: "missing list of LOCAL_B_SPLINE references".to_owned(),
+                }),
+            }
+        }
+
+        match parse_reals(partial.parameters.get(scale_idx)) {
+            Some(scales) => validate_scaling_factors(&scales, cp_count, &mut issues),
+            None => issues.push(LocallyRefinedIssue {
+                rule: "scaling_factors.size",
+                position: "scaling_factors".to_owned(),
+                message: "missing scaling_factors list".to_owned(),
+            }),
+        }
+
+        if let Some(rat) = record.partial(kind.rational_entity_name()) {
+            match parse_reals(rat.parameters.first()) {
+                Some(weights) => validate_weights(&weights, cp_count, &mut issues),
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "weights_data.size",
+                    position: "weights_data".to_owned(),
+                    message: "missing weights_data list".to_owned(),
+                }),
+            }
+        }
+
+        if issues.is_empty() {
+            out.emit(
+                rule,
+                path,
+                RuleOutcome::Pass,
+                format!(
+                    "{entity_name} #{id} satisfies {} local spline constraints",
+                    edition.label()
+                ),
+            );
+        } else {
+            for issue in issues {
+                out.emit(
+                    rule,
+                    format!("{path}.{}", issue.position),
+                    RuleOutcome::Fail,
+                    format!("[{}] {}", issue.rule, issue.message),
+                );
+            }
+        }
+    }
+}

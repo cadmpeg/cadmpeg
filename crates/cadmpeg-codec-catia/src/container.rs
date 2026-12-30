@@ -31,7 +31,6 @@ use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
-use crate::wire::bytes::parse_count;
 use crate::wire::records::{
     LogicalExtents, SourceExtent, VERTEX_ROW, VERTEX_ROW_BYTES, VERTEX_TABLE,
 };
@@ -1451,9 +1450,8 @@ pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
 
 pub(crate) fn has_counted_vertex_table(data: &[u8]) -> bool {
     memchr::memmem::find_iter(data, &VERTEX_TABLE).any(|header| {
-        let mut position = header + VERTEX_TABLE.len();
-        parse_count(data, &mut position).is_some_and(|count| count >= 1)
-            && vertex_row_at(data, position)
+        crate::wire::records::vertex_table(data, header)
+            .is_some_and(|(points, _)| !points.is_empty())
     })
 }
 

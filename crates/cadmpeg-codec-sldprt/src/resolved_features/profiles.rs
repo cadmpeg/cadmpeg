@@ -1104,6 +1104,9 @@ impl<'a> SharedObject<'a> {
     ) -> SharedEntities {
         let payload = &self.lane.native_payload;
         let lane = self.lane.key();
+        let markers = self.lane.sketch_entities.iter();
+        let markers = markers.map(|marker| (marker.offset(), marker.id()));
+        let markers = markers.collect::<HashMap<_, _>>();
         let mut read = SharedEntities::default();
         for &(offset, _) in &self.sketch.records {
             if super::sketch_lists::external_record(payload, offset) {
@@ -1135,6 +1138,11 @@ impl<'a> SharedObject<'a> {
                 listed.construction,
             );
             let mut entity = SketchEntity::new(id, sketch.clone(), listed.geometry)
+                .with_native_ref(
+                    markers
+                        .get(&u64_from_index(offset))
+                        .map(|id| (*id).to_owned()),
+                )
                 .with_read_construction(construction);
             entity.helper = helper_record(payload, &self.lists, offset, self.classes);
             entity.list_record = Some(ListRecord {

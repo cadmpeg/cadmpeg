@@ -105,6 +105,10 @@ impl LaneRefusals {
         Self::default()
     }
 
+    pub(crate) fn has_given_up_at(&self, kind: &'static str, offset: usize) -> bool {
+        self.charged.contains(&(kind, offset))
+    }
+
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
         let mut notes = std::mem::take(&mut self.notes);

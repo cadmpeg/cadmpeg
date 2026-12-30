@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_asm::sab::Token;
 
 fn record(index: usize, name: &str, refs: &[(usize, i64)], len: usize) -> Record {
     let mut tokens = vec![Token::Ref(-1); len];

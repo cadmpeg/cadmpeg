@@ -3019,6 +3019,8 @@ grammar:
 - Form 1 stores the entries at offset 20. An entry is a `u32` byte count, the
   name in that number of bytes with its terminal zero byte, then the
   identifier. A count of `0` states no name.
+- Form 2 is an empty list. It stores no occurrence count: the bytes at offset
+  16 are not part of the list.
 
 The decoder reads another form as form 3 and charges
 `assembly.collection-form-assumed`. A count byte with bit `0x1` or `0x2` set
@@ -3153,45 +3155,53 @@ the definition has no path and states `unstated: members`.
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
 the assembly. A 20-byte header holds a `u32` item count `n` at offset 16. `n`
 items follow and end at the stream end. An item is an entry or a node. An
-entry is 20 bytes:
+occurrence of a subassembly is a node. An item starts with a 12-byte head:
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |
-| 4 | `u32` detail; bit `0x10000` is set where a property list follows the entry |
+| 0 | `u32` flags |
+| 4 | `u32` detail |
 | 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
-| 12 | `u32` `0x80000027` or `0x8000007E` |
-| 16 | `u32` |
+
+These flags are settled:
+
+| Flag | Meaning |
+| ---: | --- |
+| `0x80000000` | the item is a node; clear for an entry |
+| `0x00000002` | the occurrence is hidden |
+| `0x00008000` | on an entry, a placement block is present |
+| `0x00080000` | on an entry, one more `u32` is present |
+
+The other flags do not change the length of an item. After the head, an entry
+stores these fields in this order, each only on its condition:
+
+1. two `u32` where detail bit `0x400000` is set;
+2. one `u32` where flag `0x00080000` is set;
+3. a placement block where flag `0x00008000` is set;
+4. a property list where detail bit `0x10000` is set.
+
+A structure placement block has 160 bytes: two `u32` of value `1`, five `u32`,
+sixteen `f64` and one `u32`. It states no visibility. A block with other first
+words does not read.
 
 A property list is a `u32` count `p` and `p` pairs of two `u32`.
-The second value of a pair is `0`. A leaf entry stores the two words at offsets
-12 and 16 where bit `0x400000` of its detail word is set. When bit `0x400000`
-is clear, the leaf entry ends after its 12-byte head and its optional property
-list follows directly.
+The second value of a pair is `0`.
 
-An occurrence of a subassembly is a node. A node has a 12-byte head:
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u32` `0x80000000` |
-| 4 | `u32` detail; bit `0x10000` is set where a property list follows the head |
-| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
-
-The property list, where present, and a `u32` member count `m` follow the
-head. `m` items follow, each an entry or a node. The members state objects of
-the referenced document. A node states no flags. A stream with only entries
-that have no property list is 20 + 20·`n` bytes long.
+After the head, a node stores the property list on the same condition and a
+`u32` member count `m`. `m` items follow, each an entry or a node. The members
+state objects of the referenced document.
 
 An occurrence that the references collection (§9.1) lists and the stream
 does not list among its `n` items is suppressed. Its `CLSID_JAsmReference`
 object and the references collection are the same as for an active
-occurrence. A hidden occurrence keeps its entry.
+occurrence. A hidden occurrence keeps its item.
 
 ### 9.5 Relation list
 
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
 relation count `n`. The collection form byte selects the entry grammar.
+Form 2 is an empty list without a relation count, as in §9.1.
 Form 3 has the entries of form 3 of the occurrence list (§9.1), with a relation
 identifier in the place of the occurrence identifier. An entry that states no
 name is five bytes long: the identifier and a zero count byte. The decoder
