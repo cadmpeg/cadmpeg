@@ -166,14 +166,13 @@ impl Relations<'_> {
             constraint.driving,
             minted,
         );
-        let Some(binding) = binding else {
-            let value = source
-                .and_then(|source| source.stored(quantity))
-                .and_then(|value| ScalarDimension::literal(value, quantity));
-            return (value, None, true);
-        };
-        let value = ScalarDimension::bound(binding.0.clone(), quantity);
-        (value, Some(binding), false)
+        let value = ScalarDimension::or_stored(
+            binding.as_ref().map(|binding| &binding.0),
+            quantity,
+            source.and_then(|source| source.stored(quantity)),
+        );
+        let unbound = binding.is_none();
+        (value, binding, unbound)
     }
 
     fn record(&self, operand: &StoredOperand<'_>) -> Option<SketchEntityId> {

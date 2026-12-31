@@ -602,3 +602,20 @@ fn planar_curve_is_bounded_matches_spatial_carrier_forms() {
     )));
     assert!(curve.is_bounded());
 }
+
+#[test]
+fn a_dimension_takes_its_parameter_and_else_the_stored_literal() {
+    let parameter = ParameterId::mint("test:design:parameter#d1").expect("parameter");
+    let stored = FiniteReal::new(2.0).expect("finite");
+    let dimension =
+        |parameter, stored| ScalarDimension::or_stored(parameter, Quantity::LENGTH, stored);
+    assert_eq!(
+        dimension(Some(&parameter), Some(stored)),
+        ScalarDimension::bound(parameter.clone(), Quantity::LENGTH)
+    );
+    assert_eq!(
+        dimension(None, Some(stored)),
+        ScalarDimension::literal(stored, Quantity::LENGTH)
+    );
+    assert_eq!(dimension(None, None), None);
+}

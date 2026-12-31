@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -140,19 +140,16 @@ pub(super) fn project(
             == Some(SHEET)
     };
     let catalog = Catalog::new(&by_id, objects, properties);
-    let mut lists = BTreeMap::<&FeatureId, BTreeSet<(&FeatureId, List)>>::new();
-    let listed = by_id
-        .values()
-        .filter_map(|parameter| {
-            let list = list(parameter, &carriers)?;
-            let object = parameter.owner.as_ref()?;
-            lists
-                .entry(holder(object, &stages))
-                .or_default()
-                .insert((object, list));
-            Some(&parameter.id)
-        })
-        .collect::<BTreeSet<_>>();
+    let positions = listed_positions(by_id.values().filter_map(|parameter| {
+        let list = list(parameter, &carriers)?;
+        let object = parameter.owner.as_ref()?;
+        Some((
+            holder(object, &stages),
+            (object, list),
+            &parameter.id,
+            Some(parameter.position),
+        ))
+    }));
     let formulas = by_id
         .values()
         .filter(|parameter| is_cell(parameter))
@@ -176,12 +173,7 @@ pub(super) fn project(
             .native_ref
             .as_deref()
             .and_then(|property| carriers.get(property).copied());
-        let one_list = parameter
-            .owner
-            .as_ref()
-            .and_then(|owner| lists.get(holder(owner, &stages)))
-            .is_some_and(|lists| lists.len() == 1);
-        let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.position);
+        let position = positions.get(&parameter.id).copied();
         let sheet = carrier == Some(SHEET);
         let context = Context {
             catalog: &catalog,

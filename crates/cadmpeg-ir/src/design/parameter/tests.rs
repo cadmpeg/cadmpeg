@@ -32,3 +32,21 @@ fn a_limit_states_the_shortest_deviation_that_gives_it_back() {
         None
     );
 }
+
+#[test]
+fn an_owner_states_places_only_from_one_list_with_distinct_places() {
+    let rows = [
+        ("kept", 1, "a", Some(4)),
+        ("kept", 1, "b", Some(2)),
+        ("two lists", 1, "c", Some(0)),
+        ("two lists", 2, "d", Some(1)),
+        ("shared place", 1, "e", Some(3)),
+        ("shared place", 1, "f", Some(3)),
+        ("unplaced", 1, "g", Some(0)),
+        ("unplaced", 1, "h", None),
+    ];
+    assert_eq!(
+        listed_positions(rows),
+        BTreeMap::from([("a", 4), ("b", 2), ("g", 0)])
+    );
+}

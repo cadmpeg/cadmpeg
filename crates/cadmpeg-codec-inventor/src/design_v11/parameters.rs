@@ -12,7 +12,7 @@ use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
 use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::native::native_record_id;
@@ -188,15 +188,11 @@ fn positions<'a, T: RecordPayload>(
             Some((parameter, (*members.get(&key)?)?))
         })
         .collect::<Vec<_>>();
-    let mut sources = BTreeMap::<Option<&FeatureId>, BTreeSet<usize>>::new();
-    for (parameter, (table, _)) in &placed {
-        sources.entry(parameter.owner).or_default().insert(*table);
-    }
-    placed
-        .into_iter()
-        .filter(|(parameter, _)| sources[&parameter.owner].len() == 1)
-        .map(|(parameter, (_, place))| (parameter.id, place))
-        .collect()
+    listed_positions(
+        placed
+            .into_iter()
+            .map(|(parameter, (table, place))| (parameter.owner, table, parameter.id, Some(place))),
+    )
 }
 
 fn expression(

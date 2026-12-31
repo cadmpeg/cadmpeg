@@ -178,12 +178,15 @@ pub(super) fn restate(
         if dimension.is_some() && binding.is_none() {
             restated.unbound.push(id.clone());
         }
-        let value = dimension.and_then(|(parameter, quantity)| match &binding {
-            Some(_) => ScalarDimension::bound(parameter.clone(), quantity),
-            None => {
-                let source = context.records.parameter(parameter)?;
-                ScalarDimension::literal(source.stored(quantity)?, quantity)
-            }
+        let value = dimension.and_then(|(parameter, quantity)| {
+            ScalarDimension::or_stored(
+                binding.as_ref().map(|_| parameter),
+                quantity,
+                context
+                    .records
+                    .parameter(parameter)
+                    .and_then(|source| source.stored(quantity)),
+            )
         });
         if let Some(binding) = binding {
             minted.bind(binding, constraint.driving, context, out);

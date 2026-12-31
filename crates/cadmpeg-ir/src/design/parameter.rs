@@ -11,6 +11,7 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
@@ -163,6 +164,32 @@ impl DesignParameter {
             native_ref: None,
         }
     }
+}
+
+/// The place of each parameter in the list of its owner (CADIR §5.12).
+///
+/// Each row is an owner, the list that holds the parameter, a key and the place
+/// of the parameter in that list, `None` where the list gives it no place. An
+/// owner keeps its places only where all its rows name one list and no place
+/// occurs twice.
+pub fn listed_positions<O: Ord, L: PartialEq, K: Ord, P: Ord + Copy>(
+    rows: impl IntoIterator<Item = (O, L, K, Option<P>)>,
+) -> BTreeMap<K, P> {
+    let mut owners = BTreeMap::<O, Vec<(L, K, Option<P>)>>::new();
+    for (owner, list, key, place) in rows {
+        owners.entry(owner).or_default().push((list, key, place));
+    }
+    owners
+        .into_values()
+        .filter(|rows| {
+            let mut places = BTreeSet::new();
+            rows.iter().all(|(list, _, place)| {
+                *list == rows[0].0 && place.is_none_or(|place| places.insert(place))
+            })
+        })
+        .flatten()
+        .filter_map(|(_, key, place)| Some((key, place?)))
+        .collect()
 }
 
 /// Outcome of binding a sketch dimension to a parameter of a required quantity.

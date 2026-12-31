@@ -22,7 +22,8 @@ use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner,
+    ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -105,78 +106,58 @@ fn positions<'a>(
     parameters: &'a [Parameter],
     owners: &Owners<'_>,
 ) -> BTreeMap<&'a ParameterId, u32> {
-    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    #[derive(PartialEq)]
     enum Table<'a> {
         Dimension(u32),
         Assignment(&'a str),
     }
-    let rows = parameters
-        .iter()
-        .filter_map(|parameter| match &parameter.source {
-            ParameterSource::Dimension {
-                definition, row, ..
-            } => Some((parameter, *definition, u32::try_from(*row).ok()?)),
-            ParameterSource::Assignment { .. } => None,
-        })
-        .collect::<Vec<_>>();
-    let mut tables = BTreeMap::<&FeatureId, BTreeSet<Table<'_>>>::new();
-    for (parameter, table, _) in &rows {
-        tables
-            .entry(owners.stated(&parameter.owner))
-            .or_default()
-            .insert(Table::Dimension(*table));
-    }
+    let dimensions = parameters.iter().filter_map(|parameter| {
+        let ParameterSource::Dimension {
+            definition, row, ..
+        } = &parameter.source
+        else {
+            return None;
+        };
+        let row = u32::try_from(*row).ok()?;
+        let table = Table::Dimension(*definition);
+        Some((
+            owners.stated(&parameter.owner),
+            table,
+            &parameter.id,
+            Some(row),
+        ))
+    });
     let mut assignments = BTreeMap::<(&FeatureId, &str), Vec<(&ParameterId, usize)>>::new();
     for parameter in parameters {
-        let ParameterSource::Assignment { assignment, .. } = &parameter.source else {
-            continue;
-        };
-        let owner = owners.stated(&parameter.owner);
-        let table = parameter.native_ref.as_str();
-        tables
-            .entry(owner)
-            .or_default()
-            .insert(Table::Assignment(table));
-        assignments
-            .entry((owner, table))
-            .or_default()
-            .push((&parameter.id, assignment.offset));
-    }
-    let mut dims_by_owner = BTreeMap::<&FeatureId, Vec<(&ParameterId, u32)>>::new();
-    for (parameter, _, row) in &rows {
-        dims_by_owner
-            .entry(owners.stated(&parameter.owner))
-            .or_default()
-            .push((&parameter.id, *row));
-    }
-    let mut positions = BTreeMap::new();
-    for (owner, mut owner_rows) in dims_by_owner {
-        if tables[owner].len() != 1 {
-            continue;
-        }
-        owner_rows.sort_by_key(|(_, row)| *row);
-        if owner_rows.windows(2).any(|pair| pair[0].1 == pair[1].1) {
-            continue;
-        }
-        for (id, row) in owner_rows {
-            positions.insert(id, row);
+        if let ParameterSource::Assignment { assignment, .. } = &parameter.source {
+            assignments
+                .entry((
+                    owners.stated(&parameter.owner),
+                    parameter.native_ref.as_str(),
+                ))
+                .or_default()
+                .push((&parameter.id, assignment.offset));
         }
     }
-    for ((owner, _), mut rows) in assignments {
-        if tables[owner].len() != 1 {
-            continue;
-        }
-        rows.sort_by_key(|(_, offset)| *offset);
-        if rows.windows(2).any(|pair| pair[0].1 == pair[1].1) {
-            continue;
-        }
-        for (index, (id, _)) in rows.into_iter().enumerate() {
-            if let Ok(index) = u32::try_from(index) {
-                positions.insert(id, index);
-            }
-        }
-    }
-    positions
+    let assigned = assignments
+        .into_iter()
+        .flat_map(|((owner, table), mut rows)| {
+            rows.sort_by_key(|(_, offset)| *offset);
+            let places = rows
+                .iter()
+                .map(|(id, offset)| {
+                    let before = rows.partition_point(|(_, other)| other < offset);
+                    (
+                        owner,
+                        Table::Assignment(table),
+                        *id,
+                        u32::try_from(before).ok(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            places
+        });
+    listed_positions(dimensions.chain(assigned))
 }
 
 /// Clears the presentation of a parameter whose binding radial dimension

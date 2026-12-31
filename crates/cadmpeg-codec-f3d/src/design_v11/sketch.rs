@@ -1207,14 +1207,14 @@ fn dimension(
         }
         cadmpeg_ir::design::parameter::DimensionBinding::Unbound => false,
     };
-    let value = if bound {
-        ScalarDimension::bound(parameter.clone(), quantity)
-    } else if reference {
-        None
-    } else {
-        let stored = scope.records.stored_value(parameter, quantity);
-        stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
-    };
+    let value = ScalarDimension::or_stored(
+        bound.then_some(parameter),
+        quantity,
+        scope
+            .records
+            .stored_value(parameter, quantity)
+            .filter(|_| !reference),
+    );
     let valueless = reference
         && out
             .parameters

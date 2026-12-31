@@ -9,7 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
+use cadmpeg_ir::design::parameter::{listed_positions, DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -30,16 +30,14 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
-    let ranked = user
-        .values()
-        .map(|parameter| parameter.ordinal)
-        .collect::<BTreeSet<_>>()
-        .len()
-        == user.len();
+    let places = listed_positions(
+        user.values()
+            .map(|parameter| ((), (), &parameter.id, Some(parameter.ordinal))),
+    );
     for parameter in user.values() {
         ctx.charge_entities(1, "project a CATIA v11 parameter")?;
         ir.design.parameters.push(DesignParameter {
-            position: ranked.then_some(parameter.ordinal),
+            position: places.get(&parameter.id).copied(),
             name: NonBlankString::new(parameter.name.clone()),
             value: parameter.value.clone(),
             kind: Some(parameter.kind.clone()),

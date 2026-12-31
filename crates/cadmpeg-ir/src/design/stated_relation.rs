@@ -810,6 +810,20 @@ impl ScalarDimension {
         }
     }
 
+    /// The value of a dimension of `quantity`: the parameter it takes, or else
+    /// the literal that the source stores.
+    #[must_use]
+    pub fn or_stored(
+        parameter: Option<&ParameterId>,
+        quantity: Quantity,
+        stored: Option<FiniteReal>,
+    ) -> Option<Self> {
+        match parameter {
+            Some(parameter) => Self::bound(parameter.clone(), quantity),
+            None => Self::literal(stored?, quantity),
+        }
+    }
+
     /// The dimension of the canonical `value`, `None` where its `quantity` is
     /// no length, angle, or plain number.
     #[must_use]

@@ -709,20 +709,15 @@ pub(crate) fn expression_places(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<BTreeMap<String, u32>, cadmpeg_ir::native::NativeConvertError> {
     let mut expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
-    if expressions
-        .iter()
-        .any(|expression| expression.source_table != expressions[0].source_table)
-    {
-        return Ok(BTreeMap::new());
-    }
     expressions.sort_by(|left, right| {
         (left.source_offset, &left.id).cmp(&(right.source_offset, &right.id))
     });
-    Ok(expressions
-        .into_iter()
-        .zip(0..)
-        .map(|(expression, place)| (expression.id, place))
-        .collect())
+    Ok(cadmpeg_ir::design::parameter::listed_positions(
+        expressions
+            .into_iter()
+            .zip(0..)
+            .map(|(expression, place)| ((), expression.source_table, expression.id, Some(place))),
+    ))
 }
 
 pub(crate) struct StatedExpression {

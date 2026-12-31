@@ -1406,22 +1406,16 @@ fn entries<'a>(
             });
         }
     }
-    let mut lists = HashMap::<Option<&FeatureId>, HashSet<&str>>::new();
-    for entry in &entries {
-        lists
-            .entry(entry.owner.as_ref())
-            .or_default()
-            .insert(entry.feature.id.as_str());
-    }
-    let merged = lists
-        .into_iter()
-        .filter(|(_, features)| features.len() > 1)
-        .map(|(owner, _)| owner.cloned())
-        .collect::<HashSet<_>>();
-    for entry in &mut entries {
-        if merged.contains(&entry.owner) {
-            entry.position = None;
-        }
+    let positions = listed_positions(entries.iter().enumerate().map(|(index, entry)| {
+        (
+            entry.owner.as_ref(),
+            entry.feature.id.as_str(),
+            index,
+            entry.position,
+        )
+    }));
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.position = positions.get(&index).copied();
     }
     Ok(Entries {
         list: entries,

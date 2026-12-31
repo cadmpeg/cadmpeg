@@ -36,7 +36,8 @@ use cadmpeg_ir::design::expr::{parse, Node};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner,
+    ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -292,37 +293,24 @@ pub(crate) fn project(
                 .get(&parameter.record)
                 .is_some_and(OwnerPlace::is_unscoped)
     };
-    let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
-    for (parameter, scope, owner, _) in &scoped {
-        if let Some(owner) = owner.as_ref().filter(|_| !unplaced(parameter)) {
-            lists
-                .entry((*scope, *owner))
-                .or_default()
-                .push(places.get(&parameter.record));
-        }
-    }
-    let listed = lists
-        .into_iter()
-        .filter(|(_, members)| {
-            let ordinals = members
-                .iter()
-                .map(|place| place.map(|place| place.ordinal))
-                .collect::<Option<BTreeSet<_>>>();
-            ordinals.is_some_and(|ordinals| ordinals.len() == members.len())
-                && members.iter().all(|place| {
-                    place.map(|place| &place.list) == members[0].map(|place| &place.list)
-                })
-        })
-        .map(|(key, _)| key)
-        .collect::<BTreeSet<_>>();
+    let positions = listed_positions(scoped.iter().enumerate().filter_map(
+        |(index, (parameter, scope, owner, _))| {
+            let owner = (*owner).filter(|_| !unplaced(parameter))?;
+            let place = places.get(&parameter.record);
+            Some((
+                (*scope, owner),
+                place.map(|place| &place.list),
+                index,
+                place.map(|place| place.ordinal),
+            ))
+        },
+    ));
     let mut records = scoped
         .iter()
-        .map(|(parameter, scope, owner, name)| {
+        .enumerate()
+        .map(|(index, (parameter, scope, owner, name))| {
             let mut record = record(parameter, (*scope).clone(), *owner, name.clone());
-            record.position = owner
-                .filter(|owner| !unplaced(parameter) && listed.contains(&(*scope, *owner)))
-                .and_then(|_| places.get(&parameter.record))
-                .map(|place| place.ordinal);
+            record.position = positions.get(&index).copied();
             record
         })
         .collect::<Vec<_>>();
