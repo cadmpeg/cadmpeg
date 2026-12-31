@@ -169,6 +169,129 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
     assert_eq!(minor_radius, 0.249_999_999_951_747_04);
 }
 
+/// The close that leaves a named half-angle to the complete row grammar.
+const COMPLETE_ROW_CLOSE: &[u8] = &[0xf1, 0xf7, 0x0f, 0xe3];
+/// The close that leaves it to the named field alone.
+const NAMED_FIELD_CLOSE: &[u8] = &[0xf1, 0xf7, 0x0f, 0xe1, 0xe3];
+
+/// The decoded cone row 7 with `half_angle` as its last field, and `rows` after it.
+fn decode_cone_with_a_last_half_angle(
+    half_angle: &[u8],
+    close: &[u8],
+    rows: &[&[u8]],
+) -> cadmpeg_ir::codec::DecodeResult {
+    let count = u8::try_from(rows.len() + 1).expect("row count");
+    let mut payload = [&b"srf_array\0\xf8"[..], &[count]].concat();
+    payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"srf_prim_ptr(cone)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(b"\x18\xe4\x0f\x18\x0f\x18\x10\x18\xe4");
+    payload.extend_from_slice(b"\x2f\x34\x00\x2f\x34\x00\x2f\x34\x00");
+    payload.extend_from_slice(b"\xe0\x02half_angle\0");
+    payload.extend_from_slice(half_angle);
+    payload.extend_from_slice(close);
+    payload.extend(rows.concat());
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+    crate::test_support::decode_section("ND:0:VisibGeom:0", payload)
+}
+
+/// The signed half-angle of the cone with `half_angle` as its last field. A cone
+/// without one is charged, and the row after the field is always a row.
+#[track_caller]
+fn signed_half_angle(half_angle: &[u8], close: &[u8]) -> Option<f64> {
+    let two_rows = decode_cone_with_a_last_half_angle(
+        half_angle,
+        close,
+        &[&[8, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3]],
+    );
+    visible_surface(&two_rows.ir().geometry.surfaces, 8);
+    let result = decode_cone_with_a_last_half_angle(half_angle, close, &[]);
+    let surfaces = &result.ir().geometry.surfaces;
+    let code = crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.kind();
+    let charged = result.report().losses.iter().any(|loss| loss.code == code);
+    let Some(SolvedSurfaceGeometry::Cone(cone)) = visible_surface(surfaces, 7).geometry.solved()
+    else {
+        crate::test_support::assert_unknown_visible_surface(surfaces, 7);
+        assert!(charged, "{half_angle:02x?}");
+        return None;
+    };
+    assert!(!charged, "{half_angle:02x?}");
+    // The stored reference direction is (0, 0, -1). A negative angle turns it around.
+    let direction = cone.frame().reference().as_raw();
+    assert_eq!(
+        [direction.x, direction.y, direction.z.abs()],
+        [0.0, 0.0, 1.0]
+    );
+    Some(-direction.z * cone.half_angle().get())
+}
+
+#[test]
+fn a_lattice_half_angle_defines_its_cone_and_keeps_the_rows_after_it() {
+    let fifth = f64::from_bits(0x3fc9_4441_f8f7_260c);
+    let cases: [(&[u8], f64); 10] = [
+        // Without a width for the scalar, its byte `f8` reads as the head of an
+        // array, and row 8 belongs to the field.
+        (&[0x28, 0xc9, 0x44, 0x41, 0xf8, 0xf7, 0x26, 0x0c], fifth),
+        (&[0x41, 0xc9, 0x44, 0x41, 0xf8, 0xf7, 0x26, 0x0c], -fifth),
+        (&[0x29, 0xd0, 0x00], 0.25),
+        (&[0x42, 0xd0, 0x00], -0.25),
+        (&[0x2a, 0xd8, 0x00], 0.375),
+        (&[0x43, 0xd8, 0x00], -0.375),
+        (&[0x2b, 0xd8, 0x00, 0x00], 0.375),
+        (&[0x44, 0xd8, 0x00, 0x00], -0.375),
+        (&[0x2c, 0xd4, 0, 0, 0, 0, 0], 0.3125),
+        (&[0x45, 0xd4, 0, 0, 0, 0, 0], -0.3125),
+    ];
+    for (bytes, angle) in cases {
+        for close in [COMPLETE_ROW_CLOSE, NAMED_FIELD_CLOSE] {
+            let read = signed_half_angle(bytes, close);
+            assert_eq!(read, Some(angle), "{bytes:02x?} {close:02x?}");
+        }
+    }
+}
+
+#[test]
+fn a_dict_half_angle_of_the_named_field_keeps_its_sign() {
+    // The named field gives `b7` a positive value, and the frame-slot lane a
+    // negative one.
+    let cases = [
+        (0x4b, 0.0625),
+        (0x5b, 0.25),
+        (0xb7, 0.625),
+        (0xb3, -0.5),
+        (0xb8, -0.65625),
+    ];
+    for (prefix, angle) in cases {
+        let bytes = [prefix, 0, 0, 0, 0, 0, 0];
+        let read = signed_half_angle(&bytes, NAMED_FIELD_CLOSE);
+        assert_eq!(read, Some(angle), "{prefix:02x}");
+    }
+}
+
+#[test]
+fn a_lattice_value_that_is_no_half_angle_defines_no_cone_and_keeps_the_rows_after_it() {
+    let cases: [&[u8]; 4] = [
+        // A right angle.
+        &[0x41, 0xf9, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x18],
+        // The byte `f8` in these values would read as the head of an array.
+        &[0x41, 0xfc, 0xf8, 0xf7, 0x26, 0x0c, 0x44, 0x41],
+        &[0x28, 0xfc, 0xf8, 0xf7, 0x26, 0x0c, 0x44, 0x41],
+        &[0x2d, 0x10, 0xf8, 0xf7, 0x26, 0x0c, 0x44, 0x41],
+    ];
+    for bytes in cases {
+        for close in [COMPLETE_ROW_CLOSE, NAMED_FIELD_CLOSE] {
+            let read = signed_half_angle(bytes, close);
+            assert_eq!(read, None, "{bytes:02x?} {close:02x?}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_half_angle_defines_no_cone_and_keeps_the_rows_after_it() {
+    for close in [COMPLETE_ROW_CLOSE, NAMED_FIELD_CLOSE] {
+        assert_eq!(signed_half_angle(&[], close), None, "{close:02x?}");
+    }
+}
+
 #[test]
 fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
     let envelope = [

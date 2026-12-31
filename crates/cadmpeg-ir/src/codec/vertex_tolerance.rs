@@ -9,10 +9,9 @@
 //! positions compared with it. Only records the decoder read are measured: a
 //! record whose annotations mark it computed (any exactness but byte-exact,
 //! other than its `tolerance`) is not. A derived unit direction of a solved
-//! carrier's frame or a derived edge parameter range states a kernel
-//! convention the decoder converted on a record it read, and leaves the
-//! record measured. A vertex is left as stored where a
-//! missing position lies more than twice as far from it as the carrier
+//! carrier's frame or a derived edge parameter range leaves its record
+//! measured: the record still states the carrier. A vertex is left as stored
+//! where a missing position lies more than twice as far from it as the carrier
 //! itself does, or where that carrier distance can be neither measured nor
 //! bounded: there a range is off, not the vertex.
 //!
@@ -925,7 +924,7 @@ fn state_vertices(
 
 const TOLERANCE: FieldName = crate::field_name!("tolerance");
 
-const CONVERTED: [&str; 7] = [
+const MEASURED_WHEN_DERIVED: [&str; 7] = [
     "geometry.value.direction",
     "geometry.value.axis",
     "geometry.value.ref_direction",
@@ -942,7 +941,9 @@ fn note_is_computed(note: &ExactnessNote) -> bool {
             .iter()
             .any(|(field, exactness)| match exactness {
                 Exactness::ByteExact => false,
-                Exactness::Derived => *field != TOLERANCE && !CONVERTED.contains(&field.as_str()),
+                Exactness::Derived => {
+                    *field != TOLERANCE && !MEASURED_WHEN_DERIVED.contains(&field.as_str())
+                }
                 Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
             })
 }
