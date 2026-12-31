@@ -176,7 +176,7 @@ impl Symbols<'_> {
         }
         let word_count = degree.div_ceil(32);
         let Some(words) = take_at(
-            &self.attribute_masks.large_words,
+            self.attribute_masks.large_words,
             &mut self.large_mask_pos,
             word_count,
         ) else {
