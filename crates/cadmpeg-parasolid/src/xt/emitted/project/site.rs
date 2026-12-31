@@ -4654,14 +4654,7 @@ fn continued_columns(
     if !clamped || points.iter().all(|row| row[0] == row[count - 1]) {
         return None;
     }
-    let weights: Option<Vec<Vec<f64>>> = match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { .. } => None,
-        NurbsPoleGrid::Rational { rows } => Some(
-            rows.iter()
-                .map(|row| row.iter().map(|pole| pole.weight.get()).collect())
-                .collect(),
-        ),
-    };
+    let weights = surface.pole_grid().weights();
     let steps = surface.v_degree();
     // The poles of each row after `end` on the straight piece, nearest first,
     // and the span of the piece.
@@ -4786,10 +4779,7 @@ pub(crate) fn continued_straight(
     if !clamped || points[0] == points[count - 1] {
         return None;
     }
-    let weights: Option<Vec<_>> = match curve.pole_rows() {
-        NurbsPoles3::Rational { points } => Some(points.iter().map(|pole| pole.weight).collect()),
-        NurbsPoles3::Polynomial { .. } => None,
-    };
+    let weights = curve.weights();
     let steps = curve.degree();
     // The poles after `end` on the straight piece, nearest first, and its span.
     let piece = |end: usize, inner: usize, span: f64| -> Option<(Vec<Point3>, f64)> {

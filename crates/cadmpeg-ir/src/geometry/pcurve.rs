@@ -1399,13 +1399,18 @@ impl<P, S> PolarNurbsPoles<P, S> {
         }
     }
 
+    fn checked_weights(&self) -> Option<Vec<NonZeroReal>> {
+        match self {
+            Self::Polynomial { .. } => None,
+            Self::Rational { poles } => Some(poles.iter().map(|pole| pole.weight).collect()),
+        }
+    }
+
     /// Rational weights in pole order, absent on a polynomial curve.
     #[must_use]
     pub fn weights(&self) -> Option<Vec<f64>> {
-        match self {
-            Self::Polynomial { .. } => None,
-            Self::Rational { poles } => Some(poles.iter().map(|pole| pole.weight.get()).collect()),
-        }
+        self.checked_weights()
+            .map(|weights| weights.into_iter().map(NonZeroReal::get).collect())
     }
 
     /// Reverse the pole order.
@@ -1583,10 +1588,7 @@ impl PolarPcurveNurbs {
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        self.poles.weight_at(0)?;
-        (0..self.poles.count())
-            .map(|index| self.poles.weight_at(index))
-            .collect()
+        self.poles.checked_weights()
     }
 
     /// Whether the NURBS parameterization is periodic.

@@ -1119,17 +1119,26 @@ impl<P> NurbsPoleGrid<P> {
         }
     }
 
-    /// Rational weight rows, absent on a polynomial surface.
-    #[must_use]
-    pub fn weights(&self) -> Option<Vec<Vec<f64>>> {
+    fn checked_weights(&self) -> Option<Vec<Vec<NonZeroReal>>> {
         match self {
             Self::Polynomial { .. } => None,
             Self::Rational { rows } => Some(
                 rows.iter()
-                    .map(|row| row.iter().map(|pole| pole.weight.get()).collect())
+                    .map(|row| row.iter().map(|pole| pole.weight).collect())
                     .collect(),
             ),
         }
+    }
+
+    /// Rational weight rows, absent on a polynomial surface.
+    #[must_use]
+    pub fn weights(&self) -> Option<Vec<Vec<f64>>> {
+        let rows = self.checked_weights()?;
+        Some(
+            rows.into_iter()
+                .map(|row| row.into_iter().map(NonZeroReal::get).collect())
+                .collect(),
+        )
     }
 
     fn try_map_points<Q, E>(
@@ -1882,14 +1891,7 @@ impl NurbsSurface {
 
     /// Rational weight rows in control-grid order.
     pub fn weights(&self) -> Option<Vec<Vec<NonZeroReal>>> {
-        match &self.inner.poles {
-            NurbsPoleGrid::Polynomial { .. } => None,
-            NurbsPoleGrid::Rational { rows } => Some(
-                rows.iter()
-                    .map(|row| row.iter().map(|pole| pole.weight).collect())
-                    .collect(),
-            ),
-        }
+        self.inner.poles.checked_weights()
     }
 
     /// Rational weights in control-point order.
