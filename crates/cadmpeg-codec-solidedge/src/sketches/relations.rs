@@ -627,7 +627,7 @@ fn project_points(
         )?;
         return Ok(MemberOutcome::Emitted);
     }
-    if has_first ^ has_second {
+    if pair.form == Form::Full && has_first ^ has_second {
         let (curve_member, curve_sel, proxy_member, proxy_sel, proxy_first) = if has_first {
             (first, sel_a, second, sel_b, false)
         } else {
@@ -721,6 +721,11 @@ fn project_point_on(
             },
         )?;
         return Ok(MemberOutcome::Emitted);
+    }
+    if form == Form::Short {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[owner, curve]),
+        ));
     }
     if let Some(line) = origin_proxy::resolve_ref_plane_line(
         rctx.cluster,
