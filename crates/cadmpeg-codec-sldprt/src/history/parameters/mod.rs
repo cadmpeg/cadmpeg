@@ -29,8 +29,6 @@ use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
 
-const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
-
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
@@ -705,18 +703,16 @@ fn parameter_value_states(
 }
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs()
-            <= EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9 * (1.0 + left.abs().max(right.abs()))
-    };
     match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
-        (ParameterValue::Real(left), ParameterValue::Real(right)) => close(left.get(), right.get()),
+        (ParameterValue::Real(left), ParameterValue::Real(right)) => {
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
+        }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => left == right,
         (ParameterValue::Boolean(left), ParameterValue::Boolean(right)) => left == right,
         (ParameterValue::Integer(integer), ParameterValue::Real(real))

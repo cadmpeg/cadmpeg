@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
     curve_offset, line_or_arc_offset, offset_of_pairs, one_offset_distance, parallel_line_offset,
     CurveOffset, Round,
@@ -49,6 +48,7 @@ use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::scalar::scalar_close;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;

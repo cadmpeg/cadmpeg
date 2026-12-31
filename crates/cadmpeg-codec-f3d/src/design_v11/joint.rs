@@ -1537,7 +1537,7 @@ fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool
         return false;
     };
     place_limits(std::slice::from_mut(&mut placed), stated, opposed);
-    let same = crate::design::constraints::scalar_close;
+    let same = cadmpeg_ir::scalar::scalar_close;
     matches!(
         (stated_range(entry), stated_range(&placed)),
         (Some((minimum, maximum)), Some((low, high))) if same(minimum, low) && same(maximum, high)

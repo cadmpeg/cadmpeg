@@ -1093,5 +1093,22 @@ impl NonZeroReal {
         Self(-(-2.0 * self.0.abs()).portable_exp_m1())
     }
 }
+
+/// The part of the larger size by which two equal values may differ.
+const EPS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
+
+/// Whether two values are one value, to the rounding of a stored number.
+pub fn scalar_close(first: f64, second: f64) -> bool {
+    scalar_close_at(first, second, EPS_SCALAR_CLOSE_E9)
+}
+
+/// Whether two finite values differ by at most `eps` of one more than the
+/// larger of their sizes.
+pub fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
+    first.is_finite()
+        && second.is_finite()
+        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
+}
+
 #[cfg(test)]
 mod tests;

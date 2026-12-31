@@ -16,8 +16,8 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use super::constraints::scalar_close_at;
 use super::dimensions::measure::separation;
+use cadmpeg_ir::scalar::scalar_close_at;
 
 /// Shortest offset distance.
 const EPS_OFFSET_DISTANCE: f64 = 1.0e-9;

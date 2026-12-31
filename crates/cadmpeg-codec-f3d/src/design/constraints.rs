@@ -11,6 +11,7 @@ use crate::design::sketches::{
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::scalar_close;
 
 use crate::design::dimensions::{
     exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
@@ -32,7 +33,6 @@ use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
-const EPS_CONSTRAINTS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 
 pub(crate) fn project_sketch_constraints(
     ctx: &DecodeContext<'_>,
@@ -907,16 +907,6 @@ fn rotated_sketch_geometry_matches(
 
 fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
     scalar_close(first, second) || (first - second).abs() <= tolerance
-}
-
-pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
-    scalar_close_at(first, second, EPS_CONSTRAINTS_SCALAR_CLOSE_E9)
-}
-
-pub(crate) fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
-    first.is_finite()
-        && second.is_finite()
-        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
 }
 
 fn translated_sketch_geometry_matches(
