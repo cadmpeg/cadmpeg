@@ -3,6 +3,7 @@
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -327,7 +328,7 @@ pub(crate) fn emit_geometry_solid(
     let region_id = ids::region_id(doc, elem_id, body_ordinal);
 
     let mut vertices: Vec<WeldedPoint> = Vec::new();
-    let mut vertex_grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut vertex_grid = PointGrid::new(REVIT_VERTEX_TOL_MM);
     let mut revt_edge_map: HashMap<EdgeKey, usize> = HashMap::new();
     let mut edges: Vec<BuiltEdge> = Vec::new();
     let mut draft_coedges: Vec<DraftCoedge> = Vec::new();
@@ -2155,52 +2156,16 @@ fn emit_pcurve(
     PcurveUse::over(pc_id, [0.0, 1.0], false).ok()
 }
 
-fn weld_cell(pos_mm: [f64; 3]) -> Option<(i64, i64, i64)> {
-    let inv = 1.0 / REVIT_VERTEX_TOL_MM;
-    let cx = cadmpeg_core::convert::truncate_f64_to_i64((pos_mm[0] * inv).floor())?;
-    let cy = cadmpeg_core::convert::truncate_f64_to_i64((pos_mm[1] * inv).floor())?;
-    let cz = cadmpeg_core::convert::truncate_f64_to_i64((pos_mm[2] * inv).floor())?;
-    Some((cx, cy, cz))
-}
-
 fn weld_vertex(
     alloc: &mut GeomAlloc,
     vertices: &mut Vec<WeldedPoint>,
-    grid: &mut HashMap<(i64, i64, i64), Vec<usize>>,
+    grid: &mut PointGrid<[f64; 3], 3>,
     pos_mm: [f64; 3],
 ) -> (usize, f64) {
-    let cell = weld_cell(pos_mm);
-    let mut best: Option<(usize, f64)> = None;
-    if let Some((cx, cy, cz)) = cell {
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let (Some(nx), Some(ny), Some(nz)) =
-                        (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
-                    else {
-                        continue;
-                    };
-                    let Some(bucket) = grid.get(&(nx, ny, nz)) else {
-                        continue;
-                    };
-                    for &idx in bucket {
-                        let d = dist3(vertices[idx].pos_mm, pos_mm);
-                        if d <= REVIT_VERTEX_TOL_MM && best.as_ref().is_none_or(|(_, bd)| d < *bd) {
-                            best = Some((idx, d));
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        for (idx, existing) in vertices.iter().enumerate() {
-            let d = dist3(existing.pos_mm, pos_mm);
-            if d <= REVIT_VERTEX_TOL_MM && best.as_ref().is_none_or(|(_, bd)| d < *bd) {
-                best = Some((idx, d));
-            }
-        }
-    }
-    if let Some(hit) = best {
+    let nearest = grid
+        .nearby(pos_mm)
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    if let Some(hit) = nearest {
         return hit;
     }
     let pid = ids::point_id(alloc.doc, alloc.elem_id, alloc.next_point);
@@ -2214,9 +2179,7 @@ fn weld_vertex(
         vertex_id: vid,
         max_tol_mm: 0.0,
     });
-    if let Some(key) = cell {
-        grid.entry(key).or_default().push(idx);
-    }
+    grid.push(pos_mm);
     (idx, 0.0)
 }
 

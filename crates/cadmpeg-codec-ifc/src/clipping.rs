@@ -7,6 +7,7 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
@@ -16,19 +17,30 @@ use crate::geom_math::{
 };
 
 const PLANE_CLIP_EPS: f64 = 1e-6;
-const QUANTIZE_SCALE: f64 = 1e4; // 0.0001 mm snapping for manifold cut-edge matching.
+/// Cut-edge ends this close are one vertex.
+const CUT_WELD_MM: f64 = 1e-4;
 const MIN_LOOP_AREA: f64 = 1e-9;
 
-/// Quantized 3D key used to weld coincident cut-plane boundary vertices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct QKey([i64; 3]);
+/// An empty grid for the vertices on a cut boundary.
+pub(crate) fn cut_vertices() -> PointGrid<Vec3, 3> {
+    PointGrid::new(CUT_WELD_MM)
+}
 
-fn quantize(p: Vec3) -> Option<QKey> {
-    let q = |v: f64| -> Option<i64> {
-        let s = (v * QUANTIZE_SCALE).round();
-        cadmpeg_core::convert::truncate_f64_to_i64(s)
-    };
-    Some(QKey([q(p[0])?, q(p[1])?, q(p[2])?]))
+/// The number of the vertex that `point` welds to, which is added to `verts`
+/// where there is none. `None` for a point that is not finite.
+pub(crate) fn weld_vertex(
+    grid: &mut PointGrid<Vec3, 3>,
+    point: Vec3,
+    verts: &mut Vec<Vec3>,
+) -> Option<u32> {
+    if !point.iter().all(|coordinate| coordinate.is_finite()) {
+        return None;
+    }
+    let number = grid.weld(point);
+    if number == verts.len() {
+        verts.push(point);
+    }
+    u32::try_from(number).ok()
 }
 
 /// Clips `mesh` against the half-space `{ p | dot(p - plane_pt, keep_normal) >= 0 }`
@@ -41,17 +53,10 @@ pub(crate) fn clip_mesh_by_half_space(
 ) -> Result<RawMesh, &'static str> {
     let mut out_verts: Vec<Vec3> = Vec::new();
     let mut out_tris: Vec<[u32; 3]> = Vec::new();
-    let mut vert_map: BTreeMap<QKey, u32> = BTreeMap::new();
+    let mut welds = cut_vertices();
 
     let mut intern = |p: Vec3, verts: &mut Vec<Vec3>| -> Result<u32, &'static str> {
-        let key = quantize(p).ok_or("clipped vertex coordinate out of range")?;
-        if let Some(&idx) = vert_map.get(&key) {
-            return Ok(idx);
-        }
-        let idx = u32::try_from(verts.len()).map_err(|_| "clipped vertex index overflow")?;
-        verts.push(p);
-        vert_map.insert(key, idx);
-        Ok(idx)
+        weld_vertex(&mut welds, p, verts).ok_or("clipped vertex coordinate out of range")
     };
 
     let signed_dist = |p: Vec3| -> f64 { dot(sub(p, plane_pt), keep_normal) };
@@ -400,17 +405,10 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
 
     let mut out_verts: Vec<Vec3> = Vec::new();
     let mut out_tris: Vec<[u32; 3]> = Vec::new();
-    let mut vert_map: BTreeMap<QKey, u32> = BTreeMap::new();
+    let mut welds = cut_vertices();
 
     let mut intern = |p: Vec3, verts: &mut Vec<Vec3>| -> Result<u32, &'static str> {
-        let key = quantize(p).ok_or("clipped vertex coordinate out of range")?;
-        if let Some(&idx) = vert_map.get(&key) {
-            return Ok(idx);
-        }
-        let idx = u32::try_from(verts.len()).map_err(|_| "clipped vertex index overflow")?;
-        verts.push(p);
-        vert_map.insert(key, idx);
-        Ok(idx)
+        weld_vertex(&mut welds, p, verts).ok_or("clipped vertex coordinate out of range")
     };
 
     let signed_dist = |p: Vec3| -> f64 { dot(sub(p, plane_pt), keep_normal) };
@@ -721,17 +719,8 @@ fn slice_mesh_into_filled_triangles(
     off_outline: &std::cell::Cell<usize>,
 ) -> Vec<[Vec3; 3]> {
     let mut verts: Vec<Vec3> = Vec::new();
-    let mut vmap: BTreeMap<QKey, u32> = BTreeMap::new();
-    let mut intern = |p: Vec3| -> Option<u32> {
-        let key = quantize(p)?;
-        if let Some(&id) = vmap.get(&key) {
-            return Some(id);
-        }
-        let id = u32::try_from(verts.len()).ok()?;
-        verts.push(p);
-        vmap.insert(key, id);
-        Some(id)
-    };
+    let mut welds = cut_vertices();
+    let mut intern = |p: Vec3| weld_vertex(&mut welds, p, &mut verts);
 
     // Plane signed distance along `out_normal`.
     // Kept side of the solid is dot(p - plane_pt, out_normal) < 0.

@@ -21,6 +21,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, PointId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -490,16 +491,11 @@ fn split_edges_at_shared_vertices(
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
     split_points.sort_by(|a, b| super::point_order(*a, *b));
-    let mut dedup_points = Vec::<Point3>::with_capacity(split_points.len());
-    for pt in split_points {
-        let low = dedup_points.partition_point(|e| e.x < pt.x - EPS_POINT_DEDUP_MM);
-        if !dedup_points[low..]
-            .iter()
-            .any(|existing| existing.distance(pt) <= EPS_POINT_DEDUP_MM)
-        {
-            dedup_points.push(pt);
-        }
+    let mut welds = PointGrid::new(EPS_POINT_DEDUP_MM);
+    for point in split_points {
+        welds.weld(point);
     }
+    let dedup_points = welds.into_points();
 
     let edges: Vec<(usize, &EdgeId)> = ws.edges.keys().enumerate().collect();
     let splits: Vec<EdgeSplit> = ctx

@@ -12,7 +12,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::transform::Transform;
 
-use crate::clipping::{clip_mesh_by_half_space, clip_mesh_by_polygonal_bounded_half_space};
+use crate::clipping::{
+    clip_mesh_by_half_space, clip_mesh_by_polygonal_bounded_half_space, cut_vertices, weld_vertex,
+};
 use crate::csg_brep::{
     apply_dir, apply_pt, build_block_brep, build_cone_brep, build_cylinder_brep,
     build_pyramid_brep, build_sphere_brep, mesh_block, mesh_cone, mesh_cylinder, mesh_pyramid,
@@ -33,7 +35,6 @@ const NORMAL_ALIGN_EPS: f64 = 1e-6;
 const NORMAL_MATCH_DOT: f64 = 1.0 - NORMAL_ALIGN_EPS;
 const EXTRUSION_Z_EPS: f64 = 1e-9;
 const CONVEX_TURN_EPS: f64 = 1e-9;
-const QUANTIZE_SCALE: f64 = 1e4;
 
 /// Outcome of decoding an `IFCCSGSOLID` or `IFCCSGPRIMITIVE3D`.
 pub(crate) enum CsgOutcome {
@@ -712,24 +713,10 @@ pub(crate) fn convex_solid_boolean(
 ) -> Result<RawMesh, &'static str> {
     let mut out_verts: Vec<Vec3> = Vec::new();
     let mut out_tris: Vec<[u32; 3]> = Vec::new();
-    let mut vert_map: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+    let mut welds = cut_vertices();
 
     let mut intern = |p: Vec3, verts: &mut Vec<Vec3>| -> Result<u32, &'static str> {
-        let key = [
-            cadmpeg_core::convert::truncate_f64_to_i64((p[0] * QUANTIZE_SCALE).round())
-                .ok_or("vertex overflow")?,
-            cadmpeg_core::convert::truncate_f64_to_i64((p[1] * QUANTIZE_SCALE).round())
-                .ok_or("vertex overflow")?,
-            cadmpeg_core::convert::truncate_f64_to_i64((p[2] * QUANTIZE_SCALE).round())
-                .ok_or("vertex overflow")?,
-        ];
-        if let Some(&idx) = vert_map.get(&key) {
-            return Ok(idx);
-        }
-        let idx = u32::try_from(verts.len()).map_err(|_| "vertex index overflow")?;
-        verts.push(p);
-        vert_map.insert(key, idx);
-        Ok(idx)
+        weld_vertex(&mut welds, p, verts).ok_or("vertex overflow")
     };
 
     let parts = partition_mesh_by_convex_planes(mesh_a, planes_b);

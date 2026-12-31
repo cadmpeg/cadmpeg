@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId,
     PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
@@ -229,8 +230,7 @@ struct BodyBuilder<'a, 'b> {
     default_tol: Option<PositiveLength>,
     points: Vec<Point>,
     vertices: Vec<Vertex>,
-    vertex_coords: Vec<[f64; 3]>,
-    vertex_buckets: BTreeMap<(i64, i64, i64), Vec<usize>>,
+    welds: PointGrid<[f64; 3], 3>,
     curves: Vec<Curve>,
     edges: Vec<Edge>,
     edge_records: Vec<EdgeRecord>,
@@ -258,8 +258,7 @@ impl<'a, 'b> BodyBuilder<'a, 'b> {
             default_tol,
             points: Vec::new(),
             vertices: Vec::new(),
-            vertex_coords: Vec::new(),
-            vertex_buckets: BTreeMap::new(),
+            welds: PointGrid::new(dedup_tol),
             curves: Vec::new(),
             edges: Vec::new(),
             edge_records: Vec::new(),
@@ -277,33 +276,8 @@ impl<'a, 'b> BodyBuilder<'a, 'b> {
         pos: [f64; 3],
         tol: Option<PositiveLength>,
     ) -> Result<VertexId, CodecError> {
-        if let Some(bucket) = quantize_bucket(pos, self.dedup_tol) {
-            for dx in -1_i64..=1 {
-                for dy in -1_i64..=1 {
-                    for dz in -1_i64..=1 {
-                        let (Some(bx), Some(by), Some(bz)) = (
-                            bucket.0.checked_add(dx),
-                            bucket.1.checked_add(dy),
-                            bucket.2.checked_add(dz),
-                        ) else {
-                            continue;
-                        };
-                        if let Some(indices) = self.vertex_buckets.get(&(bx, by, bz)) {
-                            for &idx in indices {
-                                if dist3(self.vertex_coords[idx], pos) <= self.dedup_tol {
-                                    return Ok(self.vertices[idx].id.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            for (idx, &existing) in self.vertex_coords.iter().enumerate() {
-                if dist3(existing, pos) <= self.dedup_tol {
-                    return Ok(self.vertices[idx].id.clone());
-                }
-            }
+        if let Some(idx) = self.welds.first_near(pos) {
+            return Ok(self.vertices[idx].id.clone());
         }
 
         let idx = self.vertices.len();
@@ -318,10 +292,7 @@ impl<'a, 'b> BodyBuilder<'a, 'b> {
         let mut vertex = Vertex::new(vid.clone(), pid);
         vertex.tolerance = tol.or(self.default_tol);
         self.vertices.push(vertex);
-        self.vertex_coords.push(pos);
-        if let Some(bucket) = quantize_bucket(pos, self.dedup_tol) {
-            self.vertex_buckets.entry(bucket).or_default().push(idx);
-        }
+        self.welds.push(pos);
         Ok(vid)
     }
 
@@ -1584,18 +1555,6 @@ fn rounded_f64_to_i64(value: f64) -> Option<i64> {
     } else {
         Some(magnitude)
     }
-}
-
-fn quantize_bucket(pos: [f64; 3], tol: f64) -> Option<(i64, i64, i64)> {
-    let inv = 1.0 / (tol * 2.0);
-    if !inv.is_finite() {
-        return None;
-    }
-    Some((
-        rounded_f64_to_i64(pos[0] * inv)?,
-        rounded_f64_to_i64(pos[1] * inv)?,
-        rounded_f64_to_i64(pos[2] * inv)?,
-    ))
 }
 
 fn ordered_vid_pair(a: &VertexId, b: &VertexId) -> (String, String) {

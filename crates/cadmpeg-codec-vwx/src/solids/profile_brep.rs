@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
     VertexId,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -2721,69 +2722,21 @@ fn grid_cell_i64(value: f64, cell: f64, limit: f64) -> Option<i64> {
 }
 
 fn points_all_distinct(pts: &[Point3], work: &WorkBudget) -> Result<bool, String> {
-    const GRID_LIMIT: f64 = 1.0e9;
-    if pts.len() <= 1 {
-        return Ok(true);
-    }
-    let all_gridable = pts.iter().all(|p| {
-        grid_cell_i64(p.x, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
-            && grid_cell_i64(p.y, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
-            && grid_cell_i64(p.z, VERTEX_MATCH_TOL, GRID_LIMIT).is_some()
-    });
-    if !all_gridable {
-        for i in 0..pts.len() {
-            let start_j = i.checked_add(1).ok_or("point index overflow")?;
-            for j in start_j..pts.len() {
-                if !work.charge() {
-                    return Err(
-                        "work budget exhausted while checking point distinctness".to_owned()
-                    );
-                }
-                if dist3(pts[i], pts[j]) <= VERTEX_MATCH_TOL {
-                    return Ok(false);
-                }
-            }
-        }
-        return Ok(true);
-    }
-    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> =
-        std::collections::HashMap::with_capacity(pts.len());
-    for (i, &p) in pts.iter().enumerate() {
+    let exhausted = || "work budget exhausted while checking point distinctness".to_owned();
+    let mut grid = PointGrid::new(VERTEX_MATCH_TOL);
+    for &point in pts {
         if !work.charge() {
-            return Err("work budget exhausted while checking point distinctness".to_owned());
+            return Err(exhausted());
         }
-        let (Some(cx), Some(cy), Some(cz)) = (
-            grid_cell_i64(p.x, VERTEX_MATCH_TOL, GRID_LIMIT),
-            grid_cell_i64(p.y, VERTEX_MATCH_TOL, GRID_LIMIT),
-            grid_cell_i64(p.z, VERTEX_MATCH_TOL, GRID_LIMIT),
-        ) else {
-            return Err("point coordinate out of distinctness grid range".to_owned());
-        };
-        for dx in -1_i64..=1 {
-            for dy in -1_i64..=1 {
-                for dz in -1_i64..=1 {
-                    let (Some(gx), Some(gy), Some(gz)) =
-                        (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
-                    else {
-                        continue;
-                    };
-                    if let Some(bucket) = grid.get(&(gx, gy, gz)) {
-                        for &j in bucket {
-                            if !work.charge() {
-                                return Err(
-                                    "work budget exhausted while checking point distinctness"
-                                        .to_owned(),
-                                );
-                            }
-                            if dist3(p, pts[j]) <= VERTEX_MATCH_TOL {
-                                return Ok(false);
-                            }
-                        }
-                    }
-                }
+        for other in grid.around(point) {
+            if !work.charge() {
+                return Err(exhausted());
+            }
+            if point.distance(grid.points()[other]) <= VERTEX_MATCH_TOL {
+                return Ok(false);
             }
         }
-        grid.entry((cx, cy, cz)).or_default().push(i);
+        grid.push(point);
     }
     Ok(true)
 }
