@@ -77,6 +77,12 @@ fn settled_names_follow_pinned_tool_bodies_without_leaking_unrelated_bodies() {
             placement: None,
         },
     ];
+    part.design.scopes[0].roots = part
+        .design
+        .containers
+        .iter()
+        .map(|container| container.id().clone())
+        .collect();
     part.design.scopes[0].current = vec![CurrentState {
         bodies: vec![body_id],
         ..CurrentState::new(

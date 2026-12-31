@@ -445,17 +445,18 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
 }
 
 impl Source<'_> {
-    fn hole_standard(&self) -> Option<(&str, &Value)> {
-        features::standard_row(self.record).or_else(|| {
-            let row = features::parameter(self.record, "isoHoleTableEx").ok()?;
-            let value = row.get("value").filter(|value| !value.is_null())?;
-            Some(("isoHoleTableEx", value))
-        })
+    fn tapped_hole(&self) -> bool {
+        features::standard_row(self.record)
+            .is_some_and(|(_, standard)| standard["type"] == "Tapped")
     }
 
-    fn tapped_hole(&self) -> bool {
-        self.hole_standard()
-            .is_some_and(|(_, standard)| standard["type"] == "Tapped")
+    /// Whether the thread runs through the whole of a through hole, which
+    /// leaves the tapped depth without use.
+    fn tapped_through(&self) -> Reading<bool> {
+        Ok(
+            matches!(self.peek_tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
+                && self.peek_flag("isTappedThrough")?,
+        )
     }
 
     fn hole_diameter_key(&self) -> &'static str {
@@ -530,9 +531,7 @@ impl Source<'_> {
             (Some("hole"), "majorDiameter") => self.tapped_hole(),
             (Some("hole"), "tapDrillDiameter" | "holeDiameter") => key == self.hole_diameter_key(),
             (Some("hole"), "tappedDepth") => {
-                self.tapped_hole()
-                    && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
-                        && flag("isTappedThrough"))
+                self.tapped_hole() && self.tapped_through() != Ok(true)
             }
             (Some("transform"), "dx" | "dy" | "dz") => {
                 tag("transformType") == Some("TRANSLATION_3D")

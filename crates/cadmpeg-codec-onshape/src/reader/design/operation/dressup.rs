@@ -609,7 +609,7 @@ const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
 
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let mut defaulted = false;
-    let source_standard = source.hole_standard();
+    let source_standard = features::standard_row(source.record);
     let tapped = source.tapped_hole();
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
@@ -916,11 +916,11 @@ fn standard(
                 .is_ok()
                 .then(|| length("majorDiameter", "MajorDiameter"))
                 .transpose()?;
-            let through = matches!(source.peek_tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"));
-            if !through {
-                source.usage.account(&["isTappedThrough"]);
-            }
-            let depth = if through && source.flag("isTappedThrough")? {
+            let through = source.tapped_through()?;
+            source
+                .usage
+                .account(&["isTappedThrough", source.hole_key("isTappedThrough")]);
+            let depth = if through {
                 ThreadLength::Full
             } else if features::parameter(source.record, source.hole_key("tappedDepth")).is_err() {
                 *defaulted = true;

@@ -1218,7 +1218,7 @@ pub(super) fn map(
         "isTappedThrough",
         "depthToTip",
     ] {
-        enabled(feature, key)?;
+        enabled(feature, hole_key(feature, key))?;
     }
     for (key, cause) in [
         (
@@ -1615,6 +1615,11 @@ pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
     lookups()
         .find(|(id, _)| *id == "standardTappedOrClearance")
         .or_else(|| lookups().next())
+        .or_else(|| {
+            let row = parameter(feature, "isoHoleTableEx").ok()?;
+            let value = row.get("value").filter(|value| !value.is_null())?;
+            Some(("isoHoleTableEx", value))
+        })
 }
 
 fn report_standard_rows(feature: &Value, report: &mut Report) -> Reading<()> {

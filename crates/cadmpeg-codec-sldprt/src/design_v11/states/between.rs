@@ -1370,9 +1370,14 @@ fn generated_names(
 ) -> BTreeMap<Option<Reverse<usize>>, Vec<EntityRef>> {
     let mut generated = BTreeMap::<_, Vec<_>>::new();
     for (entity, entry) in names {
-        if let Some(TopoName::Generated { feature, .. }) = &entry.name {
+        let mentioned = entry.name.iter().flat_map(TopoName::features);
+        // An unranked feature is out of order at every mark, so it sorts first.
+        let latest = mentioned
+            .map(|feature| prefix.rank(feature))
+            .reduce(|latest, rank| latest.zip(rank).map(|(latest, rank)| latest.max(rank)));
+        if let Some(latest) = latest {
             generated
-                .entry(prefix.rank(feature).map(Reverse))
+                .entry(latest.map(Reverse))
                 .or_default()
                 .push(entity.clone());
         }

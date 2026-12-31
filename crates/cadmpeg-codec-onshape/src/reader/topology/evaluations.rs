@@ -418,6 +418,9 @@ fn resolve_feature_picks(
             }
         }
         FeatureOperation::Fillet(fillet) => {
+            if let Some(keep) = &mut fillet.controls.keep {
+                resolve_selection(keep, Some(EntityKind::Edge), names)?;
+            }
             for set in &mut fillet.sets {
                 match set {
                     FilletSet::Edges { edges, hold, .. } => {

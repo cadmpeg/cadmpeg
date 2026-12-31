@@ -168,7 +168,7 @@ fn an_end_of_an_edge_is_a_vertex_of_the_later_feature() {
     use cadmpeg_ir::design::names::TopoName;
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
-    let list = |fid| vec![74, fid, 7, 0, 1];
+    let list = |fid, local| vec![74, fid, 7, 0, local];
     let hop = |class: &str, fid| WalkedFaceHop {
         class: class.to_owned(),
         fid,
@@ -176,7 +176,8 @@ fn an_end_of_an_edge_is_a_vertex_of_the_later_feature() {
         own: vec![1, 0, 0, 0],
         wraps: None,
     };
-    let edge = |fids: [u32; 2]| WalkedEntity::Edge(fids.map(list).to_vec());
+    let edge =
+        |[first, second]: [u32; 2]| WalkedEntity::Edge(vec![list(first, 1), list(second, 2)]);
     let beside = |fids: [u32; 2]| {
         WalkedEntity::Beside(fids.map(|fid| hop("moExtensionSurfIdRep_c", fid)).to_vec())
     };

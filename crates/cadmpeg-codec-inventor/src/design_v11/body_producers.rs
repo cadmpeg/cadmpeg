@@ -198,6 +198,13 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                 }
             }
             FeatureOperation::Thicken(v) => resolve_boolean(&mut v.boolean, &resolve)?,
+            FeatureOperation::Pattern(v) => {
+                if let cadmpeg_ir::design::ops::body::PatternSeeds::Bodies { bodies, .. } =
+                    &mut v.seeds
+                {
+                    resolve(bodies)?;
+                }
+            }
             _ => {}
         }
     }
