@@ -1093,8 +1093,12 @@ pub(crate) fn own_once(
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
-    if !identity_map.is_empty() && ir.native.own(token).is_some() {
-        let rename = |id: &str| identity_map.get(id).cloned();
+    if identity_map.keys().any(|id| !folded.contains_key(id)) && ir.native.own(token).is_some() {
+        let rename = |id: &str| {
+            (!folded.contains_key(id))
+                .then(|| identity_map.get(id).cloned())
+                .flatten()
+        };
         let ambiguous: BTreeSet<&str> = ambiguous_scope_placements
             .iter()
             .map(String::as_str)

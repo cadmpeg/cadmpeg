@@ -1002,39 +1002,27 @@ fn state_root_definition_reports_conflicting_root_version_and_fills_absent() {
 
 #[test]
 fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
-    use cadmpeg_f3d_native::records::feature::position::{
-        DesignCapturedPosition, DesignCapturedPositions, DesignCapturedPrefix,
-        DesignPositionVersion,
-    };
-    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use cadmpeg_f3d_native::records::identity::Located;
     let mut ir = shared_bracket();
-    let mut scope = DesignParameterScope::try_empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-        DesignFeatureKind::native("Position"),
-        10,
-    )
-    .unwrap();
-    scope.captured_positions = Some(Box::new(DesignCapturedPositions {
-        class_version: DesignPositionVersion::V6,
-        operation_base_version: None,
-        prefix: Some(DesignCapturedPrefix::default()),
-        rows: vec![DesignCapturedPosition {
-            flag: false,
-            target: Located {
-                value: 700,
-                offset: 0,
-            },
-            matrix: None,
-            path_index: None,
-            occurrence: Some(occurrence_id("f3d:model:occurrence#b:bolt")),
-        }],
-        paths: Vec::new(),
-    }));
+    let (mut bytes, mut scope, mut types) = crate::test_support::position::fixture(&[None]);
+    crate::test_support::position::append_identity_locator_path(
+        &mut bytes,
+        &mut types,
+        6,
+        &["11111111-2222-4333-8444-555555555555"],
+    );
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut captured = crate::design::decode::scopes::position::decode(
+        &ctx, &bytes, &records, &scope, &types, None,
+    )
+    .unwrap()
+    .unwrap()
+    .0;
+    captured.rows[0].occurrence = Some(occurrence_id("f3d:model:occurrence#b:bolt"));
+    scope.captured_positions = Some(Box::new(captured));
     cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &ctx,
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
@@ -1051,7 +1039,7 @@ fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
         &BTreeMap::new(),
     )
     .unwrap();
-    let stored: Vec<DesignParameterScope> =
+    let stored: Vec<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> =
         cadmpeg_f3d_native::native::load_design_parameter_scopes(
             &ctx,
             ir.native.namespace_any("f3d").unwrap(),
@@ -1059,7 +1047,9 @@ fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
         .unwrap();
     let row = &stored[0].captured_positions.as_ref().unwrap().rows[0];
     assert_eq!(
-        row.occurrence.as_ref().map(|id| id.as_str()),
+        row.occurrence
+            .as_ref()
+            .map(cadmpeg_ir::ids::OccurrenceId::as_str),
         Some("f3d:model:occurrence#bolt")
     );
 }

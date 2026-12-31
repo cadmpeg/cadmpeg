@@ -522,7 +522,10 @@ fn f3z_session_reports_conflicting_archive_identity_and_fills_absent() {
         panic!("expected Storage::File root");
     };
     assert_eq!(
-        document.version.as_ref().map(|v| v.as_str()),
+        document
+            .version
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("urn:adsk.wipprod:fs.file:vf.RootKey?version=1")
     );
     assert!(

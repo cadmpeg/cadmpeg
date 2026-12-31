@@ -1096,14 +1096,21 @@ fn origin(
     };
     let offset = stored.and_then(|offset| match facing {
         Some((outward, normal)) => {
-            let length = Length::new(offset.value)?;
-            crate::history::extrude_face_offset::along_travel(
-                length,
-                outward,
-                normal.scale(sign),
-                EPS_PARALLEL,
-            )
-            .map(Dimension::Literal)
+            if crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL)
+                .is_some()
+            {
+                let cosine = outward.dot(normal);
+                offset.length((cosine * sign).signum())
+            } else {
+                let length = Length::new(offset.value)?;
+                crate::history::extrude_face_offset::along_travel(
+                    length,
+                    outward,
+                    normal.scale(sign),
+                    EPS_PARALLEL,
+                )
+                .map(Dimension::Literal)
+            }
         }
         None => offset.length(1.0),
     });

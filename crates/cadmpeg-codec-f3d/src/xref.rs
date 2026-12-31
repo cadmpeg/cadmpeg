@@ -2242,7 +2242,10 @@ fn repeated_target_occurrence_placement_details(
         true,
         decode_matrix::<XrefPlacementTransform>,
     ));
-    let transform = matrix.map(|matrix| (at + 1, matrix));
+    let transform = match matrix {
+        Some(matrix) => Some((xref_some!(at.checked_add(1)), matrix)),
+        None => None,
+    };
     at = next;
     if xref_some!(View::u32_le_at(body, at)) != 0 {
         return Ok(None);
