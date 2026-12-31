@@ -427,9 +427,13 @@ pub(super) fn link_annot_view_pmi(ir: &mut CadIr, pending: &[(usize, String)]) {
     };
     let mut by_view_id: BTreeMap<String, Vec<PmiId>> = BTreeMap::new();
     for ann in &ir.model.pmi {
-        if let Some(NativeOption::Text(Dimension::Literal(val))) = ann.native_options.get(&key) {
+        if let Some(val) = ann
+            .native_options
+            .get(&key)
+            .and_then(NativeOption::literal_text)
+        {
             by_view_id
-                .entry(val.as_str().to_owned())
+                .entry(val.to_owned())
                 .or_default()
                 .push(ann.id.clone());
         }

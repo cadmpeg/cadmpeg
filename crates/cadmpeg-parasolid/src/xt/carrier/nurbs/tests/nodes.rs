@@ -365,3 +365,42 @@ fn lanes_require_the_declared_field_type() {
     }
     assert!(decoded.is_empty(), "{decoded:?}");
 }
+
+#[test]
+fn early_stop_keeps_pre_stop_curve_payload() {
+    let mut bytes = curve_stream();
+    bytes.truncate(bytes.len() - END.len());
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    with_decode_context(|_ctx| {
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
+        assert_eq!(parsed.curves.len(), 1, "refusals: {:?}", parsed.refusals);
+        assert!(parsed.unresolved_controls.is_empty());
+    });
+}
+
+#[test]
+fn early_stop_joins_descriptor_before_stop_with_payload_behind_stop() {
+    let mut data = vec![0];
+    data.extend(pointers(&[1]));
+    let mut bytes = header();
+    bytes.extend(carrier(134, 10, 11, 12));
+    bytes.extend(curve_descriptor(11, 13));
+    bytes.extend(fixed(135, 12, &data));
+    bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
+    bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
+    // Unknown node forces PrimaryRecords::read to stop before BSPLINE_VERTICES (type 45).
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    bytes.extend(counted_node(
+        45,
+        6,
+        13,
+        &reals(&[0.0, 0.0, 0.0, 0.001, 0.002, 0.003]),
+    ));
+    with_decode_context(|_ctx| {
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
+        assert_eq!(parsed.curves.len(), 1, "refusals: {:?}", parsed.refusals);
+        assert!(parsed.unresolved_controls.is_empty());
+    });
+}

@@ -442,3 +442,62 @@ fn blind_extrusion_direction_agrees_with_its_caps() {
         ));
     }
 }
+
+#[test]
+fn fillet_keeps_readable_edges_and_marks_unreadable_signature_native() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, root) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(T01A, &arena, &policy).unwrap();
+    let container = crate::container::AlibreContainer::open(&ctx, root).unwrap();
+    let step = container
+        .stream(&ctx, crate::container::STEP_STREAM)
+        .unwrap();
+    let part = crate::part21::parse(&ctx, step.window()).unwrap();
+    let mut history = crate::history::read(&part).unwrap().unwrap();
+    let fillet = history
+        .features
+        .iter_mut()
+        .find(|f| f.name == "Fillet3")
+        .expect("Fillet3");
+    let crate::history::Operation::Fillet {
+        edge_signatures, ..
+    } = &mut fillet.operation
+    else {
+        panic!("expected fillet");
+    };
+    edge_signatures.push("bad:signature".to_owned());
+
+    let decoded = decode(T01A);
+    let mut ir = decoded.ir().clone();
+    ir.design = CadIr::empty().design;
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    );
+    let autograph = container
+        .stream(&ctx, crate::container::AUTOGRAPH_STREAM)
+        .ok()
+        .and_then(crate::autograph::Autograph::parse);
+    let mut losses = Vec::new();
+    crate::design::project(&ctx, &mut ir, &history, autograph, &definition, &mut losses).unwrap();
+    let FeatureOperation::Fillet(fillet) = operation(&ir, "Fillet3") else {
+        panic!("expected fillet");
+    };
+    let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("expected edge set");
+    };
+    let Picks::Named(members) = &edges.picks else {
+        panic!("expected named picks, got {:?}", edges.picks);
+    };
+    let picks = members.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert!(matches!(picks[0].target, PickTarget::Entity(_)));
+    assert!(matches!(
+        picks[1].target,
+        PickTarget::Native { within: None }
+    ));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == AlibreLossCode::HistoryEdgeSelectionUnresolved.kind()));
+}

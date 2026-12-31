@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use crate::design::pipe::{ReadOrientation, ReadPipe, ReadTransformation, ReadTransition};
 use cadmpeg_ir::design::ops::swept::{
-    CornerTransition, Loft, LoftShape, Section, SectionForm, Spine, SpineLimits, Sweep,
-    SweepControls, SweepOrientation, SweepSection,
+    CornerTransition, Loft, LoftShape, Section, Spine, SpineLimits, Sweep, SweepControls,
+    SweepOrientation, SweepSection,
 };
 
 use super::{
@@ -99,10 +99,7 @@ pub(super) fn state(
         }
         let path = stating.path(&read.path);
         FeatureOperation::Loft(Box::new(Loft {
-            sections: sections
-                .into_iter()
-                .map(|selection| Section::new(SectionForm::Profile(selection)))
-                .collect(),
+            sections: sections.into_iter().map(Section::of).collect(),
             spine: Some(Spine::Path {
                 path,
                 controls: Box::new(SweepControls {
