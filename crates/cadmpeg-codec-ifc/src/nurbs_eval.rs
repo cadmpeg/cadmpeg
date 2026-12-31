@@ -19,8 +19,6 @@ pub(crate) const MAX_NURBS_POLES: usize = 100_000;
 // resource-cap: MAX_BSPLINE_DEGREE = 1
 const MAX_BSPLINE_DEGREE: usize = 32;
 
-const MIN_BASIS_DENOM: f64 = 1e-18;
-
 #[derive(Debug, Clone)]
 pub(crate) enum CurveMeta {
     Line {
