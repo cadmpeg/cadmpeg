@@ -580,6 +580,7 @@ fn append_path(
     {
         lp_utf16(&mut path, text);
     }
+    path.extend_from_slice(&2_u32.to_le_bytes());
     records.append_unpaired(
         (
             cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
