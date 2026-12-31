@@ -405,6 +405,32 @@ fn the_loop_around_all_others_comes_first() {
 }
 
 #[test]
+fn a_face_with_a_self_crossing_loop_is_not_ordered() {
+    let loops: Vec<_> = (0..2)
+        .map(|loop_index| {
+            crate::test_support::closed_loop(
+                std::num::NonZeroU32::new(5),
+                (0..4)
+                    .map(|index| crate::topology::HalfEdgeId {
+                        curve_id: 10 * loop_index + index,
+                        side: crate::topology::Side::Zero,
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let ordered = |polygons: &[Vec<[f64; 2]>]| {
+        super::ordered_parameter_face_loops(loops.iter().collect(), polygons).is_some()
+    };
+    let bow = vec![[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 8.0]];
+    let square = vec![[7.0, 4.0], [9.0, 4.0], [9.0, 6.0], [7.0, 6.0]];
+    assert!(!ordered(&[bow, square.clone()]));
+    let outer = vec![[0.0, 0.0], [12.0, 0.0], [12.0, 12.0], [0.0, 12.0]];
+    let crossed_hole = vec![[2.0, 2.0], [6.0, 6.0], [6.0, 2.0], [2.0, 5.0]];
+    assert!(!ordered(&[outer, crossed_hole]));
+}
+
+#[test]
 fn topology_bound_cylinder_winding_marks_a_positive_loop_reversed() {
     let face = 7u32;
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(

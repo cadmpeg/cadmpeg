@@ -88,3 +88,14 @@ fn nesting_checks_all_overlapping_periods_on_a_helical_patch() {
     let found = super::nesting(&[ribbon, hole], [Some(std::f64::consts::TAU), None]).unwrap();
     assert!(found.contains(0, 1));
 }
+
+#[test]
+fn trim_loops_that_cross_are_refused() {
+    let crossing = vec![square(0.0, 0.6, true), square(0.4, 1.0, true)];
+    assert!(faces(crossing, true).is_err(), "two loops");
+    let corners = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.8]];
+    let bow: Vec<Nurbs<2>> = (0..4)
+        .map(|side| segment(corners[side], corners[(side + 1) % 4]))
+        .collect();
+    assert!(faces(vec![bow], true).is_err(), "one loop");
+}

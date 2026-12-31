@@ -856,3 +856,21 @@ fn a_transformed_nurbs_face_matches_through_proper_rigid_placement() {
             .unwrap());
     });
 }
+
+#[test]
+fn a_profile_with_crossing_loops_has_no_boundary() {
+    let crossed = vec![
+        rectangle([0.0, 0.0], [10.0, 5.0]),
+        rectangle([5.0, 2.0], [15.0, 8.0]),
+    ];
+    assert!(stated(&along(crossed, 0.0, 3.0)).is_none(), "two loops");
+    let points = [
+        [0.0, 0.0],
+        [10.0, 10.0],
+        [10.0, 0.0],
+        [0.0, 8.0],
+        [0.0, 0.0],
+    ];
+    let bow = vec![chain(&points, &[0.0; 4])];
+    assert!(stated(&along(bow, 0.0, 3.0)).is_none(), "one loop");
+}
