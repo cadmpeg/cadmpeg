@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadExtent, ReadMultiFace, ReadProfile,
-    ReadTermination,
+    ReadSelection, ReadTermination,
 };
 use super::{DesignReferenceGraph, PropertyRecord};
 
