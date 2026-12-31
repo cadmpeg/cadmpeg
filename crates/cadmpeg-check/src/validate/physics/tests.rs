@@ -259,6 +259,9 @@ fn mass_properties_and_rigid_body_missing_targets_are_reported_once() {
             body: cadmpeg_ir::ids::BodyId::mint("test:model:body#missing-rigid").unwrap(),
         }
         .into(),
+        false,
+        true,
+        false,
     ));
     let findings = referential_findings(&ir);
     let missing: Vec<_> = findings
