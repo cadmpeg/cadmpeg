@@ -1,7 +1,7 @@
 //! Where a sketch's record list, a dimension's parameter and a plane's trailer end.
 
 use super::super::{dimension_groups, list_trailer, planetrailer, pntpntdist};
-use crate::carchive::reader::{WalkedSketch, V};
+use crate::carchive::reader::{Stop, WalkedSketch, V};
 use crate::test_support::carchive::{inline_declaration, read_with, read_with_classes};
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
@@ -300,6 +300,12 @@ const CHOOSER_CHAIN: &str =
 /// Where the chain array of the chooser of `head` ends before `ending` and a further object, where
 /// the chooser ends, and its value.
 fn chooser_end_before(head: &str, ending: &str) -> (usize, usize, V) {
+    let (chains_end, read) = read_chooser_before(head, ending);
+    let (end, value) = read.expect("the chooser");
+    (chains_end, end, value)
+}
+
+fn read_chooser_before(head: &str, ending: &str) -> (usize, Result<(usize, V), Stop>) {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, head);
     push_fields(&mut bytes, CHOOSER_CHAIN);
@@ -310,12 +316,12 @@ fn chooser_end_before(head: &str, ending: &str) -> (usize, usize, V) {
         (1, "moProfileFeature_c".into()),
         (5, "suObArray".into()),
         (6, "moSketchChain_c".into()),
+        (7, "sgLineHandle".into()),
     ]);
-    let (end, value) = read_with_classes(&bytes, classes, 7, None, |reader| {
-        let value = super::super::contourchooser(reader).expect("the chooser");
-        (reader.p, value)
+    let read = read_with_classes(&bytes, classes, 8, None, |reader| {
+        super::super::contourchooser(reader).map(|value| (reader.p, value))
     });
-    (chains_end, end, value)
+    (chains_end, read)
 }
 
 #[test]
@@ -330,6 +336,12 @@ fn a_chooser_ends_after_a_group_block_without_groups() {
             let ending = format!("{words} u16:0 u32:100000 u16:0");
             let (chains_end, end, value) = chooser_end_before(head, &ending);
             assert_eq!(end, chains_end + 14, "{head} {words}");
+            assert_eq!(value, expected, "{head} {words}");
+
+            // A handle object in place of the null handle.
+            let ending = format!("{words} 07 80 u16:4 ff*4 00*4 u32:100000 u16:0");
+            let (chains_end, end, value) = chooser_end_before(head, &ending);
+            assert_eq!(end, chains_end + 24, "{head} {words}");
             assert_eq!(value, expected, "{head} {words}");
         }
     }
@@ -356,12 +368,26 @@ fn a_chooser_with_empty_hop_lists_ends_after_them() {
     }
 }
 
+/// The u16 before the handle object then counts hops that the bytes do not hold.
+#[test]
+fn a_chooser_with_a_handle_object_before_another_word_is_refused() {
+    for word in [99_999, 104_097] {
+        let ending = format!("u32:0 u16:18 07 80 u16:4 ff*4 00*4 u32:{word} u16:0");
+        let (_, read) = read_chooser_before(CHOOSER_HEADS[0], &ending);
+        assert!(matches!(read, Err(Stop::Bad(_))), "{word}");
+    }
+}
+
 /// The block of a loft cut with two sketches, each of which reuses the sketch of an earlier
 /// profile feature and ends with a contour chooser.
 #[test]
 fn a_loft_cut_reads_both_sketches_whose_choosers_have_no_groups() {
     let block_end = "00*12 00*35 ff fe ff 00 00 ff ff 00*51 02 00 00*8";
-    for ending in ["u16:0 u16:0", "u32:0 u16:18 u16:0 u32:100000 u16:0"] {
+    for ending in [
+        "u16:0 u16:0",
+        "u32:0 u16:18 u16:0 u32:100000 u16:0",
+        "u32:0 u16:18 07 80 u16:4 ff*4 00*4 u32:100000 u16:0",
+    ] {
         let mut bytes = Vec::new();
         push_fields(&mut bytes, "00*4 u16:0 u16:2");
         for _ in 0..2 {
@@ -383,6 +409,7 @@ fn a_loft_cut_reads_both_sketches_whose_choosers_have_no_groups() {
             (3, "moContourChooser_c".into()),
             (5, "suObArray".into()),
             (6, "moSketchChain_c".into()),
+            (7, "sgLineHandle".into()),
         ]);
         let (kids, end) = read_with_classes(&bytes, classes, 20, Some(10_000), |reader| {
             let kids = crate::carchive::rules::feature::block(reader, "moBlendCut_c", false)

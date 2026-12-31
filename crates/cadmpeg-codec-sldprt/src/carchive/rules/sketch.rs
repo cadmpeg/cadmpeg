@@ -7097,8 +7097,15 @@ fn read_chooser_bid(r: &mut Reader<'_>) -> Res<u32> {
 fn read_chooser_chain_arrays(r: &mut Reader<'_>, skip_hop_lead: bool) -> Res<()> {
     r.ptr(Some(&["suObArray"]))?;
     skip_ob_arrays(r)?;
-    if skip_hop_lead
-        && off(r.p, 2).is_some_and(|p| r.pu16(p).ok() == Some(0) && !objat(r, p))
+    if skip_hop_lead {
+        skip_chooser_hop_lead(r);
+    }
+    Ok(())
+}
+
+/// Skips the u32 below 65536 that a chooser can write before a u16 count and that many objects.
+fn skip_chooser_hop_lead(r: &mut Reader<'_>) {
+    if off(r.p, 2).is_some_and(|p| r.pu16(p).ok() == Some(0) && !objat(r, p))
         && off(r.p, 4).is_some_and(|p| {
             r.pu16(p)
                 .is_ok_and(|n| (1..=CONTOUR_HOP_LIMIT).contains(&n))
@@ -7107,7 +7114,6 @@ fn read_chooser_chain_arrays(r: &mut Reader<'_>, skip_hop_lead: bool) -> Res<()>
     {
         r.skip(4);
     }
-    Ok(())
 }
 
 fn contours_boxed(r: &mut Reader<'_>, g: u16, cs: &mut usize) -> Res<V> {
@@ -7243,26 +7249,40 @@ fn contour_boxes(r: &mut Reader<'_>, g: u16, cs: usize) -> Res<V> {
 
 const CONTOUR_GROUP_LEADS: [usize; 3] = [0, 4, 8];
 
-/// The bytes of a chooser's ending without groups: u32, u16, a null handle, u32 `100000` and u16
-/// `0`.
-const CHOOSER_NO_GROUPS: usize = 14;
+/// The bytes of a contour group block without groups: u32 `100000` and u16 `0`.
+const NO_GROUPS: usize = 6;
 
-/// Skips the ending that a chooser without boxes can write after its chain arrays in place of its
-/// hop lists: a small u32, a small nonzero u16, a null handle and a contour group block without
-/// groups.
-fn skip_chooser_no_groups(r: &mut Reader<'_>) -> bool {
+/// Reads the ending that a chooser without boxes can write after its chain arrays in place of its
+/// hop lists: a small u32, a small nonzero u16, a null handle or a handle object and a contour
+/// group block without groups. Gives whether the chooser has it.
+fn read_chooser_no_groups(r: &mut Reader<'_>) -> Res<bool> {
     let words = r.pu32(r.p).is_ok_and(|w| w <= CHOOSER_WORD_MAX)
         && off(r.p, 4).is_some_and(|p| {
             r.pu16(p)
                 .is_ok_and(|w| (1..=CONTOUR_HOP_LIMIT).contains(&w))
-        })
-        && off(r.p, CHOOSER_PAIR).is_some_and(|p| r.zeros(p, 2));
-    let empty = off(r.p, 8).is_some_and(|p| contour_group_at(r, p) == Some(0))
-        && off(r.p, 12).is_some_and(|p| r.zeros(p, 2));
-    if words && empty {
-        r.skip(CHOOSER_NO_GROUPS);
+        });
+    let Some(handle) = off(r.p, CHOOSER_PAIR).filter(|_| words) else {
+        return Ok(false);
+    };
+    let end = if r.zeros(handle, 2) {
+        off(handle, 2)
+    } else if known_handle_at(r, handle) {
+        handle_end(r, handle)
+    } else {
+        None
+    };
+    let Some(block) = end.filter(|&end| {
+        contour_group_at(r, end) == Some(0) && off(end, 4).is_some_and(|p| r.zeros(p, 2))
+    }) else {
+        return Ok(false);
+    };
+    r.skip(CHOOSER_PAIR);
+    r.ptr(None)?;
+    if r.p != block {
+        return Err(bad(format!("chooser handle end at +{}", r.p)));
     }
-    words && empty
+    r.skip(NO_GROUPS);
+    Ok(true)
 }
 
 /// The bytes of a contour chooser's word head before its `suObArray`: u32 `0`,
@@ -7277,10 +7297,11 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
     {
         r.skip(4);
         let bid = read_chooser_bid(r)?;
-        read_chooser_chain_arrays(r, true)?;
-        if skip_chooser_no_groups(r) {
+        read_chooser_chain_arrays(r, false)?;
+        if read_chooser_no_groups(r)? {
             return Ok(V::List(vec![V::Int(0), V::List(vec![triple(bid, 0, 0)])]));
         }
+        skip_chooser_hop_lead(r);
         chooser_handle(r)?;
         skip_chooser_group_id(r)?;
         skip_chooser_tail_word(r);
@@ -7297,7 +7318,7 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         let bid = r.u32()?;
         r.u16()?;
         read_chooser_chain_arrays(r, false)?;
-        if skip_chooser_no_groups(r) {
+        if read_chooser_no_groups(r)? {
             return Ok(V::List(vec![
                 V::Int(0),
                 V::from(count),
