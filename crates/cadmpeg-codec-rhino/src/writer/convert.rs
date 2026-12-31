@@ -281,7 +281,7 @@ impl<'a> CompoundIndex<'a> {
         }
         solved_curve(&curve.geometry)
             .and_then(SolvedCurveGeometry::closed_traversal_range)
-            .map(|domain| domain.endpoints())
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .ok_or_else(|| {
                 format!(
                     "component {} states no parameter interval",
