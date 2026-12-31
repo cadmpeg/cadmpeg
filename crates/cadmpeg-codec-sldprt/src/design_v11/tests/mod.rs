@@ -814,13 +814,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     let [sketch] = sketches.records.as_slice() else {
         panic!("one sketch");
     };
-    let feature = |name: &str| {
-        timeline
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap()
-    };
+    let feature = |name: &str| member(&timeline, name);
     assert_eq!(
         feature("Sketch1").definition.operation,
         FeatureOperation::Sketch(sketch.id.clone())
@@ -1505,12 +1499,20 @@ fn a_sketch_left_unresolved_is_reported_and_its_extrude_states_an_unread_profile
     assert_eq!(boss.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
 }
 
-fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
+pub(super) fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
     timeline
         .features
         .iter()
         .position(|feature| feature.name.as_deref() == Some(name))
         .unwrap()
+}
+
+/// The feature of the timeline that has the name `name`.
+pub(super) fn member<'a>(
+    timeline: &'a super::tree::Timeline,
+    name: &str,
+) -> &'a cadmpeg_ir::design::feature::Feature {
+    &timeline.features[member_position(timeline, name)]
 }
 
 fn picks(

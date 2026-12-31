@@ -187,13 +187,7 @@ fn flange_outcome(
         &timeline,
     )
     .unwrap();
-    let by_name = |timeline: &super::super::tree::Timeline, name: &str| {
-        timeline
-            .features
-            .iter()
-            .position(|feature| feature.name.as_deref() == Some(name))
-            .expect("a feature of that name")
-    };
+    use super::super::tests::member_position as by_name;
     let (base, edge, bend, outline) = (
         by_name(&timeline, "Base"),
         by_name(&timeline, "Edge"),
@@ -565,11 +559,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
     )
     .unwrap();
     let d7 = |name: &str| {
-        let feature = timeline
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("missing {name}"));
+        let feature = super::super::tests::member(&timeline, name);
         entries
             .owned(&feature.id, "D7")
             .unwrap_or_else(|| panic!("{name} has no D7"))

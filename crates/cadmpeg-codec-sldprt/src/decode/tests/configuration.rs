@@ -554,15 +554,14 @@ fn active_configuration_partition_disagreement_is_reported() {
     let mut ir = Fixture::empty();
     ir.source = Some(active_source(3, None));
     ir.read.configurations.push(Configuration {
-        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(5),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
+        ..plain_configuration(
+            "synthetic:test:id#configuration",
+            0,
+            true,
+            Some(5),
+            Some("Default".to_string()),
+        )
     });
     let report = design_losses(&ir, true);
 
@@ -635,15 +634,14 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         native_ref: None,
     });
     ir.read.configurations.push(Configuration {
-        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
+        ..plain_configuration(
+            "synthetic:test:id#configuration",
+            0,
+            true,
+            Some(0),
+            Some("Default".to_string()),
+        )
     });
     ir.read.values.insert(
         ir.read.configurations[0].id.clone(),
