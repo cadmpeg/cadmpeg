@@ -44,7 +44,7 @@ pub(super) fn read(
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<ReadCurve>, CodecError> {
-    let scalar = |name: &str| super::scalar_named(ctx, properties, name);
+    let scalar = |name: &str| Ok::<_, CodecError>(super::scalar_named(properties, name));
     let point = |names: [&str; 3]| -> Result<Option<FinitePoint3>, CodecError> {
         Ok(Some(FinitePoint3::from_coordinates(
             required!(scalar(names[0])?),
@@ -91,8 +91,8 @@ pub(super) fn read(
         },
         "Part::RegularPolygon" => ReadCurve::RegularPolygon {
             sides: required!(u32::try_from(required!(super::integer_property(
-                ctx, properties, "Polygon"
-            )?))
+                properties, "Polygon"
+            )))
             .ok()),
             circumradius: required!(radius("Circumradius")?),
         },
@@ -136,7 +136,7 @@ pub(super) fn read_helix(
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadHelix>, CodecError> {
-    let scalar = |name: &str| super::scalar_named(ctx, properties, name);
+    let scalar = |name: &str| Ok::<_, CodecError>(super::scalar_named(properties, name));
     let length = |name: &str| -> Result<Option<PositiveLength>, CodecError> {
         Ok(scalar(name)?.and_then(PositiveLength::from_assigned_real))
     };
@@ -255,14 +255,14 @@ pub(super) fn read_projection(
         _ => return Ok(None),
     };
     let height = match crate::native::property(properties, "Height") {
-        Some(_) => Some(required!(super::scalar_named(ctx, properties, "Height")?
+        Some(_) => Some(required!(super::scalar_named(properties, "Height")
             .and_then(NonNegativeLength::from_finite_assigned_real))),
         None => None,
     };
     let offset = match crate::native::property(properties, "Offset") {
         Some(_) => Some(Length::from_assigned_real(required!(super::scalar_named(
-            ctx, properties, "Offset"
-        )?))),
+            properties, "Offset"
+        )))),
         None => None,
     };
     let direction = required!(super::vector_property(ctx, properties, "Direction")?

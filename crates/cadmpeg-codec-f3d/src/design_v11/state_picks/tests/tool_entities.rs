@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Combine` tools whose selections store the entities of their bodies.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::options::BooleanOp;
@@ -146,7 +147,7 @@ fn bound(entities: Vec<DesignCombineToolEntity>, map: &[usize], held: &[&str]) -
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

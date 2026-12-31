@@ -12,7 +12,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -359,11 +359,10 @@ pub(in super::super) fn new_sheet_output_surface_id(
     surface_rows: &[crate::surface::SurfaceRow],
 ) -> Option<u32> {
     let unique_table = |class_id| {
-        let mut matches = tables
+        let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        let table = matches.next()?;
-        matches.next().is_none().then_some(table)
+        cadmpeg_core::decode::exactly_one(matches)
     };
     let [owner] = unique_table(67)?.entries.as_slice() else {
         return None;
@@ -380,11 +379,10 @@ pub(in super::super) fn new_sheet_output_surface_id(
             .iter()
             .any(|entry| entry.entity_id == output.class_id() && entry.class_id() == 200))
     .then_some(())?;
-    let mut surfaces = surface_rows
+    let surfaces = surface_rows
         .iter()
         .filter(|row| row.id == output.class_id() && row.feature_id == feature_id);
-    let surface = surfaces.next()?;
-    surfaces.next().is_none().then_some(surface.id)
+    cadmpeg_core::decode::exactly_one(surfaces).map(|surface| surface.id)
 }
 
 pub(in super::super) fn sweep_output_kind(

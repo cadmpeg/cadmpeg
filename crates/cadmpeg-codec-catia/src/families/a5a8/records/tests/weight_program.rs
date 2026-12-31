@@ -170,8 +170,8 @@ fn direct_nonpositive_weight_refuses_the_surface_with_a_loss() {
         .expect("refused weight grid")
         .is_empty());
         assert!(
-            !refusal.take_notes().is_empty(),
-            "refused mode 0x05 weight program must record a loss note"
+            refusal.holds(super::super::A5_NURBS_SURFACE_PART, 0),
+            "refused mode 0x05 weight program must record a give-up"
         );
     }
 }

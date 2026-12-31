@@ -16,7 +16,7 @@ use crate::container::ContainerScan;
 use crate::curve::{ChartPaths, CurveTopologyRow};
 use crate::decode::analytic::carriers::valid_parameter_polygon;
 use crate::topology::{HalfEdgeId, HalfEdgeVertexIncidence, Loop, Side};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 type ChartPath = Vec<[f64; 2]>;
 
@@ -169,8 +169,7 @@ fn traversed_path(
     accuracy: f64,
     stored_reversed: Option<bool>,
 ) -> Result<Option<ChartPath>, CodecError> {
-    let mut paths = paths.into_iter();
-    let (Some(mut path), None) = (paths.next(), paths.next()) else {
+    let Some(mut path) = cadmpeg_core::decode::exactly_one(paths.into_iter()) else {
         return Ok(None);
     };
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else {

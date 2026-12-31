@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
@@ -70,7 +71,7 @@ use cadmpeg_f3d_native::records::{
         historical_context::AsmFaceBoundary,
     },
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) struct DesignInputs<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
@@ -109,7 +110,7 @@ pub(super) enum DesignPath {
 pub(super) struct DesignNative {
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
-    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    pub(super) scope_histories: ScopeHistories,
     pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
@@ -1142,8 +1143,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         foot_origin_placements,
         timeline_scopes,
         mut own_names,
-        mut scope_histories,
-        mut inferred_histories,
+        mut history_draft,
         scope_history_losses,
         shell_wall_selections,
         surface_trim_operations,
@@ -1208,8 +1208,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     losses: profile_losses,
                     own_names,
                     given_up: related_given_up,
-                    scope_histories,
-                    inferred_histories,
+                    history_draft,
                     scope_history_losses,
                     shell_wall_selections,
                 } = extend_related_design_records(
@@ -1611,8 +1610,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     foot_origin_placements,
                     timeline_scopes,
                     own_names,
-                    scope_histories,
-                    inferred_histories,
+                    history_draft,
                     scope_history_losses,
                     shell_wall_selections,
                     surface_trim_operations,
@@ -1634,7 +1632,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_edge_operands,
         &design.design_sheet_metal_settings,
         &design.asm_histories,
-        &scope_histories,
+        &history_draft,
     );
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
@@ -1753,7 +1751,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
             boundaries: &design.asm_face_boundaries,
         },
-        (&design.asm_histories, &scope_histories),
+        (&design.asm_histories, &history_draft),
         &mut losses,
     );
 
@@ -1792,16 +1790,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
                 &mut edge_groups.treatments,
                 asm_histories_mut,
-                &scope_histories,
+                &history_draft,
             );
             pre_group_losses.extend(fillet_bindings.notes);
-            inferred_histories.extend(
-                fillet_bindings
-                    .inferred_scope_histories
-                    .iter()
-                    .map(|(scope, _)| scope.clone()),
-            );
-            scope_histories.extend(fillet_bindings.inferred_scope_histories);
+            for (scope, history) in fillet_bindings.inferred_scope_histories {
+                history_draft.infer(scope, history);
+            }
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
                 edge_operands_ref,
@@ -1821,7 +1815,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             crate::design::feature_project::linked_items::release_parts(
                 &mut ordinals,
                 scopes_ref,
-                &scope_histories,
+                |scope| history_draft.of(scope),
             );
             let producers = crate::design::stored_results::read(
                 scopes_ref,
@@ -1829,13 +1823,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &ordinals,
                 &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
-            // A derived base group is one feature.
-            for producer in &producers {
-                let mut group = producer.group.iter().flatten();
-                if group.any(|scope| inferred_histories.contains(&scope.id)) {
-                    inferred_histories.insert(producer.scope.id.clone());
-                }
-            }
+            let scope_histories = history_draft.settle(&producers);
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
@@ -2481,7 +2469,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
-        scope.history_inferred = inferred_histories.contains(&scope.id);
+        scope.history_inferred = scope_histories.is_inferred(&scope.id);
         if timeline_scopes.contains(&scope.id) {
             continue;
         }
@@ -2728,9 +2716,7 @@ struct RelatedDesignOutcome {
     losses: Vec<LossNote>,
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    scope_histories: HashMap<String, String>,
-    /// The scopes whose history in `scope_histories` is an inference.
-    inferred_histories: std::collections::HashSet<String>,
+    history_draft: HistoryDraft,
     scope_history_losses: Vec<LossNote>,
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
@@ -3617,10 +3603,7 @@ fn extend_related_design_records(
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
-    let crate::history::scope_histories::ScopeHistories {
-        bound: mut scope_histories,
-        inferred: mut inferred_histories,
-    } = crate::history::scope_histories::read_scope_histories(
+    let mut history_draft = crate::history::scope_histories::read(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
         &design.design_body_recipe_operands,
@@ -3646,13 +3629,12 @@ fn extend_related_design_records(
             histories: asm_histories,
             primary_brep: geometry.primary_brep,
         },
-        &mut scope_histories,
+        &mut history_draft,
     );
-    inferred_histories.extend(lineage_scopes.iter().cloned());
     crate::history::selection::bind_circular_pattern_axes(
         &mut design.design_parameter_scopes,
         asm_histories,
-        &scope_histories,
+        &history_draft,
     );
     let (vertex_setup_res, face_setup_res, placement_setup_res) = cadmpeg_f3d_native::scoped::scope(
         |scope| {
@@ -3705,7 +3687,7 @@ fn extend_related_design_records(
                 crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
                     &mut face_operands,
                     scopes,
-                    &scope_histories,
+                    &history_draft,
                     recipes,
                     (subentity_tags, geometry.replaced_subentity_tags),
                 );
@@ -3748,7 +3730,7 @@ fn extend_related_design_records(
             operand_groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             histories: asm_histories,
-            scope_histories: &scope_histories,
+            scope_histories: &history_draft,
             lineage_scopes: &lineage_scopes,
         },
     );
@@ -3763,7 +3745,7 @@ fn extend_related_design_records(
         timelines,
         &prereqs.construction_recipes,
         asm_histories,
-        &scope_histories,
+        &history_draft,
         geometry.faces.iter().any(|face| {
             crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
         }),
@@ -3841,7 +3823,7 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             design_types: &prereqs.design_types,
             histories: asm_histories,
-            scope_histories: &scope_histories,
+            scope_histories: &history_draft,
             model_blobs: &model.blob_names,
         },
     )?;
@@ -3904,8 +3886,7 @@ fn extend_related_design_records(
         losses: profile_losses,
         own_names: face_history_losses.own_names,
         given_up,
-        scope_histories,
-        inferred_histories,
+        history_draft,
         scope_history_losses,
         shell_wall_selections,
     })

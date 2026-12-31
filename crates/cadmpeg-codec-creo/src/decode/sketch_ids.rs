@@ -13,7 +13,7 @@ use crate::container::ContainerScan;
 
 use super::feature_history::outputs::{has_rejected_state, owned_section_feature_id};
 use super::native_records::{CreoSketchBucketHeader, CreoSketchTableHeader, CreoSketchTableKind};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 pub(super) fn feature_definition_has_sketch_design(
     definition: &crate::feature::definitions::FeatureDefinition,

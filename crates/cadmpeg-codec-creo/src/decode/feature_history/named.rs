@@ -295,7 +295,7 @@ fn surface_intersect_operation(
     kind: &str,
 ) -> Option<Operation> {
     numbered_feature_name_has_family(kind, "Intersect").then_some(())?;
-    let mut surface_tables = scan.features.entity_tables.iter().filter(|table| {
+    let surface_tables = scan.features.entity_tables.iter().filter(|table| {
         table.feature_id == feature_id
             && table.table_class_id == 29
             && table.surface_ids_iter().next().is_some()
@@ -305,8 +305,7 @@ fn surface_intersect_operation(
                     .is_some_and(|surface| surface.feature_id == feature_id)
             })
     });
-    surface_tables.next()?;
-    surface_tables.next().is_none().then_some(())?;
+    cadmpeg_core::decode::exactly_one(surface_tables)?;
     Some(Operation::Intersect)
 }
 

@@ -5,7 +5,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use std::collections::HashMap;
 
 #[test]
 fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
@@ -83,7 +82,10 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
                 parameters: &[],
                 boundaries: &[],
             },
-            (&[], &HashMap::new()),
+            (
+                &[],
+                &crate::design::scope_histories::HistoryDraft::default(),
+            ),
             &mut losses,
         )
         .into_groups();
