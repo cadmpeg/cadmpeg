@@ -34,9 +34,7 @@ use super::transforms::{marker_entities, sort_marker_entity_ids, MarkerEntityFil
 use super::{
     LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER, SKETCH_POINT_TOLERANCE,
 };
-use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
-};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchNativeOperand};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use crate::sole::{only_match, sole};
@@ -46,6 +44,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::stated_relation::{FixedCoordinate, SameCoordinate};
 use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
 
@@ -59,10 +58,10 @@ enum SingleEntityRelation {
 }
 
 impl SingleEntityRelation {
-    fn axes(self) -> Option<(SketchCoordinateAxis, ProfileAxis)> {
+    fn axes(self) -> Option<(FixedCoordinate, ProfileAxis)> {
         match self {
-            Self::Horizontal => Some((SketchCoordinateAxis::V, ProfileAxis::U)),
-            Self::Vertical => Some((SketchCoordinateAxis::U, ProfileAxis::V)),
+            Self::Horizontal => Some((FixedCoordinate::V, ProfileAxis::U)),
+            Self::Vertical => Some((FixedCoordinate::U, ProfileAxis::V)),
             Self::Fixed => None,
         }
     }
@@ -462,14 +461,12 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 {
                     if first != second {
                         return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
-                            relation: marker_resolved_or_none!(
-                                crate::design_read::relations::SketchSameCoordinate::try_new(
-                                    first,
-                                    second,
-                                    same_coordinate,
-                                )
-                                .ok()
-                            ),
+                            relation: marker_resolved_or_none!(SameCoordinate::try_new(
+                                first,
+                                second,
+                                same_coordinate,
+                            )
+                            .ok()),
                         }));
                     }
                 }
@@ -489,14 +486,12 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                     loci_by_marker,
                 )? {
                     return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
-                        relation: marker_resolved_or_none!(
-                            crate::design_read::relations::SketchSameCoordinate::try_new(
-                                first,
-                                second,
-                                same_coordinate,
-                            )
-                            .ok()
-                        ),
+                        relation: marker_resolved_or_none!(SameCoordinate::try_new(
+                            first,
+                            second,
+                            same_coordinate,
+                        )
+                        .ok()),
                     }));
                 }
             }
@@ -523,14 +518,12 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                         {
                             if let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) {
                                 return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
-                                    relation: marker_resolved_or_none!(
-                                        crate::design_read::relations::SketchSameCoordinate::try_new(
-                                            first,
-                                            second,
-                                            same_coordinate,
-                                        )
-                                        .ok()
-                                    ),
+                                    relation: marker_resolved_or_none!(SameCoordinate::try_new(
+                                        first,
+                                        second,
+                                        same_coordinate,
+                                    )
+                                    .ok()),
                                 }));
                             }
                         }
@@ -648,11 +641,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
                     return Ok(Some(native()?));
                 };
-                match crate::design_read::relations::SketchSameCoordinate::try_new(
-                    first,
-                    second,
-                    same_coordinate,
-                ) {
+                match SameCoordinate::try_new(first, second, same_coordinate) {
                     Ok(relation) => SketchConstraintDefinitionInput::SameCoordinate { relation },
                     Err(_) => native()?,
                 }
@@ -865,13 +854,13 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
                 return Ok(Some(native()?));
             };
-            match crate::design_read::relations::SketchSameCoordinate::try_new(
+            match SameCoordinate::try_new(
                 first,
                 second,
                 if kind == HorizontalPoints {
-                    SketchCoordinateAxis::V
+                    FixedCoordinate::V
                 } else {
-                    SketchCoordinateAxis::U
+                    FixedCoordinate::U
                 },
             ) {
                 Ok(relation) => SketchConstraintDefinitionInput::SameCoordinate { relation },

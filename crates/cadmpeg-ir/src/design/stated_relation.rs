@@ -6,7 +6,7 @@
 //! of its sketch through [`SketchPlaces`]. A relation whose places or value do
 //! not allow a typed relation becomes a native one with the same places.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
 
 use cadmpeg_core::text::{CodecId, NonBlankString};
@@ -116,6 +116,71 @@ impl SketchLocus {
 
 /// What a relation names: an entity, or a point of a curve.
 pub type Place<'a, E> = (&'a E, Option<CurvePoint>);
+
+/// The places that name the whole `entities`.
+pub fn whole_places<E>(entities: &[E]) -> Vec<Place<'_, E>> {
+    entities.iter().map(|entity| (entity, None)).collect()
+}
+
+/// The places that name the whole of two entities.
+pub const fn whole_pair<'a, E>(first: &'a E, second: &'a E) -> [Place<'a, E>; 2] {
+    [(first, None), (second, None)]
+}
+
+/// The coordinate that two loci of a planar sketch share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedCoordinate {
+    /// The first coordinate: one locus lies above the other.
+    U,
+    /// The second coordinate: the loci have one height.
+    V,
+}
+
+/// Two distinct loci that share one coordinate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SameCoordinate {
+    first: SketchLocus,
+    second: SketchLocus,
+    fixed: FixedCoordinate,
+}
+
+impl SameCoordinate {
+    /// The relation of `first` and `second`.
+    ///
+    /// # Errors
+    ///
+    /// The two loci are one.
+    pub fn try_new(
+        first: SketchLocus,
+        second: SketchLocus,
+        fixed: FixedCoordinate,
+    ) -> Result<Self, &'static str> {
+        if first == second {
+            return Err("a shared coordinate requires distinct loci");
+        }
+        Ok(Self {
+            first,
+            second,
+            fixed,
+        })
+    }
+
+    /// The coordinate that the loci share.
+    #[must_use]
+    pub const fn fixed(&self) -> FixedCoordinate {
+        self.fixed
+    }
+
+    /// What the relation states.
+    #[must_use]
+    pub fn stated(&self) -> StatedRelation<'_, Planar> {
+        let (first, second) = (self.first.place(), Some(self.second.place()));
+        match self.fixed {
+            FixedCoordinate::U => StatedRelation::Vertical(first, second),
+            FixedCoordinate::V => StatedRelation::Horizontal(first, second),
+        }
+    }
+}
 
 impl From<Place<'_, SketchEntityId>> for SketchLocus {
     fn from((entity, point): Place<'_, SketchEntityId>) -> Self {
@@ -362,6 +427,71 @@ impl<'a, S: SketchSpace + Clone> StatedRelation<'a, S>
 where
     S::Entity: Eq + Hash,
 {
+    /// The unsigned distance of the two places.
+    #[must_use]
+    pub const fn unsigned_distance(
+        between: [Place<'a, S::Entity>; 2],
+        along: DistanceAxis<S>,
+    ) -> Self {
+        Self::Distance {
+            between,
+            along,
+            doubled: false,
+            signed: false,
+        }
+    }
+
+    /// The radius or the diameter of each of the curves.
+    pub fn radial(of: impl IntoIterator<Item = &'a S::Entity>, measure: RadialMeasure) -> Self {
+        Self::Radial {
+            of: of.into_iter().collect(),
+            measure,
+        }
+    }
+
+    /// The word for the relation, for a codec that has no word of its own.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Coincident(_) => "coincident",
+            Self::Concentric(_) => "concentric",
+            Self::Coradial(_) => "coradial",
+            Self::Collinear(_) => "collinear",
+            Self::Parallel(_) => "parallel",
+            Self::Perpendicular(_) => "perpendicular",
+            Self::Tangent(_) => "tangent",
+            Self::Curvature(_) => "curvature",
+            Self::Horizontal(..) => "horizontal",
+            Self::Vertical(..) => "vertical",
+            Self::Midpoint { .. } => "midpoint",
+            Self::Symmetric { .. } => "symmetric",
+            Self::Equal(_) => "equal",
+            Self::EqualDistance(_) => "equal_distance",
+            Self::Fixed(_) => "fixed",
+            Self::Distance { along, .. } => match along {
+                DistanceAxis::Horizontal => "horizontal_distance",
+                DistanceAxis::Vertical => "vertical_distance",
+                DistanceAxis::Aligned | DistanceAxis::Along(_) => "distance",
+            },
+            Self::Length(_) => "length",
+            Self::Radial { measure, .. } => match measure {
+                RadialMeasure::Radius => "radius",
+                RadialMeasure::Diameter => "diameter",
+                RadialMeasure::MajorRadius => "major_radius",
+                RadialMeasure::MinorRadius => "minor_radius",
+            },
+            Self::Angle(_) | Self::AngleToAxis(..) => "angle",
+            Self::Sweep(_) => "sweep",
+            Self::Other(_) => "other",
+        }
+    }
+
+    /// The relation with its word.
+    #[must_use]
+    pub const fn named(self) -> (&'static str, Self) {
+        (self.name(), self)
+    }
+
     /// The quantity that the relation measures, where it is a dimension.
     #[must_use]
     pub const fn quantity(&self) -> Option<Quantity> {
@@ -883,13 +1013,27 @@ impl StoredOperand<'_> {
         )))
     }
 
-    /// What the record stores of `operands` beside the records that they
-    /// name, each under its position.
-    pub fn options(codec: &CodecId, operands: impl IntoIterator<Item = Self>) -> NativeOptions {
-        operands
+    /// What the record of a native relation stores beside its code and the
+    /// records that it names: `texts`, the `words` that it has, and what
+    /// `operands` store, each under its position.
+    pub fn options<'t>(
+        codec: &CodecId,
+        operands: impl IntoIterator<Item = Self>,
+        words: impl IntoIterator<Item = (&'static str, Option<u64>)>,
+        texts: impl IntoIterator<Item = (&'t String, &'t String)>,
+    ) -> NativeOptions {
+        let named =
+            |name: &str, value: Option<NativeOption>| CodecName::new(codec, name).zip(value);
+        let texts = texts
+            .into_iter()
+            .filter_map(|(name, value)| named(name, Some(NativeOption::text(value))));
+        let words = words
+            .into_iter()
+            .filter_map(|(name, value)| named(name, value.map(NativeOption::unsigned)));
+        let operands = operands
             .into_iter()
             .enumerate()
-            .flat_map(move |(position, operand)| {
+            .flat_map(|(position, operand)| {
                 let text =
                     |text: &NonBlankString| NativeOption::Text(Dimension::Literal(text.clone()));
                 let integer = |value| NativeOption::Integer(Dimension::Literal(i64::from(value)));
@@ -900,13 +1044,10 @@ impl StoredOperand<'_> {
                     ("index", operand.index.map(integer)),
                 ]
                 .into_iter()
-                .filter_map(|(name, value)| {
-                    let name = CodecName::new(codec, &format!("operand.{position}.{name}"))?;
-                    Some((name, value?))
-                })
+                .filter_map(|(name, value)| named(&format!("operand.{position}.{name}"), value))
                 .collect::<Vec<_>>()
-            })
-            .collect()
+            });
+        texts.chain(words).chain(operands).collect()
     }
 }
 

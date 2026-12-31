@@ -18,7 +18,8 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
 use cadmpeg_ir::design::stated_relation::{
-    Place, SketchLocus, SketchPlaces, StatedRelation, Statement, StoredOperand,
+    whole_pair, whole_places, Place, SketchLocus, SketchPlaces, StatedRelation, Statement,
+    StoredOperand,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -33,90 +34,51 @@ use crate::design::sketches::{
 
 pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
     use StatedRelation as Stated;
-    fn entities(ids: &[SketchEntityId]) -> Vec<Place<'_, SketchEntityId>> {
-        ids.iter().map(|id| (id, None)).collect()
-    }
-    fn pair<'a>(
-        first: &'a SketchEntityId,
-        second: &'a SketchEntityId,
-    ) -> [Place<'a, SketchEntityId>; 2] {
-        [(first, None), (second, None)]
-    }
-    fn distance(
-        between: [Place<'_, SketchEntityId>; 2],
-        along: DistanceAxis<Planar>,
-    ) -> StatedRelation<'_, Planar> {
-        StatedRelation::Distance {
-            between,
-            along,
-            doubled: false,
-            signed: false,
-        }
-    }
-    fn radial<'a>(
-        of: impl IntoIterator<Item = &'a SketchEntityId>,
-        measure: RadialMeasure,
-    ) -> StatedRelation<'a, Planar> {
-        StatedRelation::Radial {
-            of: of.into_iter().collect(),
-            measure,
-        }
-    }
     match kind {
-        Kind::Coincident { entities: ids } => ("coincident", Stated::Coincident(entities(ids))),
+        Kind::Coincident { entities: ids } => Stated::Coincident(whole_places(ids)).named(),
         Kind::CoincidentLoci { loci } => (
             "coincident_loci",
             Stated::Coincident(loci.iter().map(SketchLocus::place).collect()),
         ),
-        Kind::Midpoint { point, entity: of } => (
-            "midpoint",
-            Stated::Midpoint {
-                point: point.place(),
-                of,
-            },
-        ),
-        Kind::Concentric { first, second } => {
-            ("concentric", Stated::Concentric(pair(first, second)))
+        Kind::Midpoint { point, entity: of } => Stated::Midpoint {
+            point: point.place(),
+            of,
         }
-        Kind::Coradial { first, second } => ("coradial", Stated::Coradial(pair(first, second))),
-        Kind::Collinear { first, second } => ("collinear", Stated::Collinear(pair(first, second))),
+        .named(),
+        Kind::Concentric { first, second } => Stated::Concentric(whole_pair(first, second)).named(),
+        Kind::Coradial { first, second } => Stated::Coradial(whole_pair(first, second)).named(),
+        Kind::Collinear { first, second } => Stated::Collinear(whole_pair(first, second)).named(),
         Kind::Symmetric {
             first,
             second,
             axis,
-        } => (
-            "symmetric",
-            Stated::Symmetric {
-                members: [first.place(), second.place()],
-                about: (axis, None),
-            },
-        ),
-        Kind::Horizontal { entity } => ("horizontal", Stated::Horizontal((entity, None), None)),
-        Kind::Vertical { entity } => ("vertical", Stated::Vertical((entity, None), None)),
-        Kind::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
+        } => Stated::Symmetric {
+            members: [first.place(), second.place()],
+            about: (axis, None),
+        }
+        .named(),
+        Kind::Horizontal { entity } => Stated::Horizontal((entity, None), None).named(),
+        Kind::Vertical { entity } => Stated::Vertical((entity, None), None).named(),
+        Kind::Fixed { entity } => Stated::Fixed((entity, None)).named(),
         Kind::SameCoordinate {
             first,
             second,
             axis,
         } => match axis {
-            SketchAxis::Horizontal => (
-                "horizontal",
-                Stated::Horizontal(first.place(), Some(second.place())),
-            ),
-            SketchAxis::Vertical => (
-                "vertical",
-                Stated::Vertical(first.place(), Some(second.place())),
-            ),
+            SketchAxis::Horizontal => {
+                Stated::Horizontal(first.place(), Some(second.place())).named()
+            }
+            SketchAxis::Vertical => Stated::Vertical(first.place(), Some(second.place())).named(),
         },
-        Kind::Parallel { first, second } => ("parallel", Stated::Parallel(pair(first, second))),
+        Kind::Parallel { first, second } => Stated::Parallel(whole_pair(first, second)).named(),
         Kind::Perpendicular { first, second } => {
-            ("perpendicular", Stated::Perpendicular(pair(first, second)))
+            Stated::Perpendicular(whole_pair(first, second)).named()
         }
-        Kind::Tangent { first, second } => ("tangent", Stated::Tangent(pair(first, second))),
-        Kind::Curvature { first, second } => ("curvature", Stated::Curvature(pair(first, second))),
-        Kind::Equal { first, second } => ("equal", Stated::Equal(pair(first, second))),
-        Kind::Polygon { entities: ids } => ("polygon", Stated::Other(entities(ids))),
-        Kind::SplineGroup { entities: ids } => ("spline_group", Stated::Other(entities(ids))),
+        Kind::Tangent { first, second } => Stated::Tangent(whole_pair(first, second)).named(),
+        Kind::Curvature { first, second } => Stated::Curvature(whole_pair(first, second)).named(),
+        Kind::Equal { first, second } => Stated::Equal(whole_pair(first, second)).named(),
+        Kind::Polygon { entities: ids } => ("polygon", Stated::Other(whole_places(ids))),
+        Kind::SplineGroup { entities: ids } => ("spline_group", Stated::Other(whole_places(ids))),
         Kind::RectangularPattern { pattern } => (
             "rectangular_pattern",
             Stated::Other(
@@ -124,7 +86,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
                     .rows
                     .iter()
                     .flatten()
-                    .flat_map(|instance| entities(instance))
+                    .flat_map(|instance| whole_places(instance))
                     .collect(),
             ),
         ),
@@ -132,12 +94,12 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             "circular_pattern",
             Stated::Other(
                 std::iter::once((&pattern.center, None))
-                    .chain(entities(&pattern.seed))
+                    .chain(whole_places(&pattern.seed))
                     .chain(
                         pattern
                             .instances
                             .iter()
-                            .flat_map(|instance| entities(&instance.entities)),
+                            .flat_map(|instance| whole_places(&instance.entities)),
                     )
                     .collect(),
             ),
@@ -146,27 +108,29 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             "text_frame",
             Stated::Other(
                 std::iter::once((text, None))
-                    .chain(entities(frame))
+                    .chain(whole_places(frame))
                     .collect(),
             ),
         ),
         Kind::TextPath { text, path, .. } => {
-            ("text_path", Stated::Other(pair(text, path).to_vec()))
+            ("text_path", Stated::Other(whole_pair(text, path).to_vec()))
         }
         Kind::Offset { pairs, .. } => (
             "offset",
             Stated::Other(
                 pairs
                     .iter()
-                    .flat_map(|offset| pair(&offset.source, &offset.result))
+                    .flat_map(|offset| whole_pair(&offset.source, &offset.result))
                     .collect(),
             ),
         ),
         Kind::Distance { entities: ids, .. } => (
             "distance",
             match ids.as_slice() {
-                [first, second] => distance(pair(first, second), DistanceAxis::Aligned),
-                ids => Stated::Other(entities(ids)),
+                [first, second] => {
+                    Stated::unsigned_distance(whole_pair(first, second), DistanceAxis::Aligned)
+                }
+                ids => Stated::Other(whole_places(ids)),
             },
         ),
         Kind::LinearDiameter {
@@ -175,7 +139,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
         } => (
             "linear_diameter",
             Stated::Distance {
-                between: pair(first, second),
+                between: whole_pair(first, second),
                 along: DistanceAxis::Aligned,
                 doubled: true,
                 signed: false,
@@ -183,16 +147,16 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
         ),
         Kind::DistanceLoci { first, second, .. } => (
             "distance_loci",
-            distance([first.place(), second.place()], DistanceAxis::Aligned),
+            Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Aligned),
         ),
-        Kind::HorizontalDistance { first, second, .. } => (
-            "horizontal_distance",
-            distance([first.place(), second.place()], DistanceAxis::Horizontal),
-        ),
-        Kind::VerticalDistance { first, second, .. } => (
-            "vertical_distance",
-            distance([first.place(), second.place()], DistanceAxis::Vertical),
-        ),
+        Kind::HorizontalDistance { first, second, .. } => {
+            Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Horizontal)
+                .named()
+        }
+        Kind::VerticalDistance { first, second, .. } => {
+            Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Vertical)
+                .named()
+        }
         Kind::RepeatedDistance { measurements, .. } => (
             "repeated_distance",
             Stated::Other(
@@ -204,13 +168,13 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             ),
         ),
         Kind::RepeatedLength { entities: ids, .. } => {
-            ("repeated_length", Stated::Other(entities(ids)))
+            ("repeated_length", Stated::Other(whole_places(ids)))
         }
         Kind::ParallelLineSetDistance { first, second, .. } => (
             "parallel_line_set_distance",
             Stated::Other(first.iter().chain(second).map(|id| (id, None)).collect()),
         ),
-        Kind::Angle { first, second, .. } => ("angle", Stated::Angle(pair(first, second))),
+        Kind::Angle { first, second, .. } => Stated::Angle(whole_pair(first, second)).named(),
         Kind::AngleToAxis { entity, axis, .. } => (
             "angle_to_axis",
             Stated::AngleToAxis(
@@ -221,25 +185,27 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
                 },
             ),
         ),
-        Kind::Radius { entity, .. } => ("radius", radial([entity], RadialMeasure::Radius)),
-        Kind::RepeatedRadius { entities: ids, .. } => {
-            ("repeated_radius", radial(ids, RadialMeasure::Radius))
-        }
-        Kind::Diameter { entity, .. } => ("diameter", radial([entity], RadialMeasure::Diameter)),
+        Kind::Radius { entity, .. } => Stated::radial([entity], RadialMeasure::Radius).named(),
+        Kind::RepeatedRadius { entities: ids, .. } => (
+            "repeated_radius",
+            Stated::radial(ids, RadialMeasure::Radius),
+        ),
+        Kind::Diameter { entity, .. } => Stated::radial([entity], RadialMeasure::Diameter).named(),
         Kind::MajorRadius { entity, .. } => {
-            ("major_radius", radial([entity], RadialMeasure::MajorRadius))
+            Stated::radial([entity], RadialMeasure::MajorRadius).named()
         }
         Kind::MinorRadius { entity, .. } => {
-            ("minor_radius", radial([entity], RadialMeasure::MinorRadius))
+            Stated::radial([entity], RadialMeasure::MinorRadius).named()
         }
-        Kind::RepeatedDiameter { entities: ids, .. } => {
-            ("repeated_diameter", radial(ids, RadialMeasure::Diameter))
-        }
+        Kind::RepeatedDiameter { entities: ids, .. } => (
+            "repeated_diameter",
+            Stated::radial(ids, RadialMeasure::Diameter),
+        ),
         Kind::Native {
             native_kind,
             entities: ids,
             ..
-        } => (native_kind.as_str(), Stated::Other(entities(ids))),
+        } => (native_kind.as_str(), Stated::Other(whole_places(ids))),
     }
 }
 
@@ -603,37 +569,26 @@ pub(super) fn qualified(name: &str) -> NonBlankString {
 }
 
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    if let Kind::Native {
-        native_state,
-        native_properties,
-        operands,
-        ..
-    } = kind
-    {
-        for (name, value) in native_properties {
-            insert(&mut options, name, Some(NativeOption::text(value)));
-        }
-        stored_options(*native_state, operands, &mut options);
+    match kind {
+        Kind::Native {
+            native_state,
+            native_properties,
+            operands,
+            ..
+        } => stored_options(*native_state, operands, native_properties),
+        _ => NativeOptions::new(),
     }
-    options
 }
 
-pub(super) fn stored_options(
+pub(super) fn stored_options<'a>(
     state: Option<u64>,
     operands: &[SketchNativeOperand],
-    options: &mut NativeOptions,
-) {
-    options.extend(StoredOperand::options(
+    texts: impl IntoIterator<Item = (&'a String, &'a String)>,
+) -> NativeOptions {
+    StoredOperand::options(
         &cadmpeg_ir::codec_id!("f3d"),
         operands.iter().map(StoredOperand::from),
-    ));
-    insert(options, "native_state", state.map(NativeOption::unsigned));
-}
-
-fn insert(options: &mut NativeOptions, name: &str, value: Option<NativeOption>) {
-    if let (Some(name), Some(value)) = (CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name), value)
-    {
-        options.insert(name, value);
-    }
+        [("native_state", state)],
+        texts,
+    )
 }

@@ -273,31 +273,16 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
 }
 
 /// What the row of a native relation stores beside its code and the records that it names.
-pub(in crate::design_v11) fn stored_options(
-    native_properties: &BTreeMap<String, String>,
+pub(in crate::design_v11) fn stored_options<'a>(
+    native_properties: impl IntoIterator<Item = (&'a String, &'a String)>,
     native_flags: Option<u64>,
     operands: &[SketchNativeOperand],
 ) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    let mut state = |name: &str, value| {
-        if let Some((name, value)) =
-            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).zip(value)
-        {
-            options.insert(name, value);
-        }
-    };
-    for (name, value) in native_properties {
-        state(name, Some(NativeOption::text(value)));
-    }
-    state("native_flags", native_flags.map(NativeOption::unsigned));
-    options.extend(operand_options(operands));
-    options
-}
-
-pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions {
     StoredOperand::options(
         &cadmpeg_ir::codec_id!("sldprt"),
         operands.iter().map(StoredOperand::from),
+        [("native_flags", native_flags)],
+        native_properties,
     )
 }
 

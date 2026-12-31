@@ -28,7 +28,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::records::{self, Records};
-use super::relations::{self, native_name, operand_options, Minted};
+use super::relations::{self, native_name, stored_options, Minted};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -236,7 +236,7 @@ pub(super) fn restate(
                     operands.iter().map(StoredOperand::from),
                     |operand| Some(Operand::Entity((*carried.get(operand.record?)?).clone())),
                 ),
-                operand_options(operands),
+                stored_options([], None, operands),
             ),
         };
         let statement = stated

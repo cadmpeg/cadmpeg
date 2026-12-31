@@ -11,7 +11,10 @@ use cadmpeg_ir::design::ids::{
     SpatialSketchId,
 };
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
-use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
+use cadmpeg_ir::design::stated_relation::{
+    whole_pair, whole_places, FixedCoordinate, SameCoordinate, SketchLocus, StatedRelation,
+    StoredOperand,
+};
 use cadmpeg_ir::scalar::PositiveAngle;
 
 use crate::carchive::reader::{WalkedGroup, WalkedProjection};
@@ -24,12 +27,6 @@ pub(crate) struct SketchConstraint {
     pub(crate) definition: SketchConstraintDefinition,
     pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SketchCoordinateAxis {
-    U,
-    V,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,48 +49,12 @@ impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchSameCoordinate {
-    first: SketchLocus,
-    second: SketchLocus,
-    axis: SketchCoordinateAxis,
-}
-
-impl SketchSameCoordinate {
-    pub(crate) fn try_new(
-        first: SketchLocus,
-        second: SketchLocus,
-        axis: SketchCoordinateAxis,
-    ) -> Result<Self, &'static str> {
-        if first == second {
-            return Err("first and second require distinct loci");
-        }
-        Ok(Self {
-            first,
-            second,
-            axis,
-        })
-    }
-
-    pub(crate) fn first(&self) -> &SketchLocus {
-        &self.first
-    }
-
-    pub(crate) fn second(&self) -> &SketchLocus {
-        &self.second
-    }
-
-    pub(crate) fn axis(&self) -> SketchCoordinateAxis {
-        self.axis
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintDefinitionInput {
     CoincidentLoci {
         loci: Vec<SketchLocus>,
     },
     SameCoordinate {
-        relation: SketchSameCoordinate,
+        relation: SameCoordinate,
     },
     PointOnObject {
         point: SketchLocus,
@@ -214,58 +175,27 @@ pub(crate) const NOT_APPLIED_ROW_FLAG: u64 = 1;
 impl SketchConstraintDefinitionInput {
     pub(crate) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
         use StatedRelation as Stated;
-        fn entities(ids: &[SketchEntityId]) -> Vec<Place<'_, SketchEntityId>> {
-            ids.iter().map(|id| (id, None)).collect()
-        }
-        fn pair<'a>(
-            first: &'a SketchEntityId,
-            second: &'a SketchEntityId,
-        ) -> [Place<'a, SketchEntityId>; 2] {
-            [(first, None), (second, None)]
-        }
-        fn distance(
-            between: [Place<'_, SketchEntityId>; 2],
-            along: DistanceAxis<Planar>,
-        ) -> StatedRelation<'_, Planar> {
-            StatedRelation::Distance {
-                between,
-                along,
-                doubled: false,
-                signed: false,
-            }
-        }
-        fn radial<'a>(
-            of: impl IntoIterator<Item = &'a SketchEntityId>,
-            measure: RadialMeasure,
-        ) -> StatedRelation<'a, Planar> {
-            StatedRelation::Radial {
-                of: of.into_iter().collect(),
-                measure,
-            }
-        }
         match self {
             Self::CoincidentLoci { loci } => (
                 "coincident_loci",
                 Stated::Coincident(loci.iter().map(SketchLocus::place).collect()),
             ),
             Self::SameCoordinate { relation } => {
-                let (first, second) = (relation.first().place(), Some(relation.second().place()));
-                match relation.axis() {
-                    SketchCoordinateAxis::U => ("vertical", Stated::Vertical(first, second)),
-                    SketchCoordinateAxis::V => ("horizontal", Stated::Horizontal(first, second)),
-                }
+                let name = match relation.fixed() {
+                    FixedCoordinate::U => "vertical",
+                    FixedCoordinate::V => "horizontal",
+                };
+                (name, relation.stated())
             }
             Self::PointOnObject { point, entity } => (
                 "point_on_object",
                 Stated::Coincident(vec![point.place(), (entity, None)]),
             ),
-            Self::Midpoint { point, entity: of } => (
-                "midpoint",
-                Stated::Midpoint {
-                    point: point.place(),
-                    of,
-                },
-            ),
+            Self::Midpoint { point, entity: of } => Stated::Midpoint {
+                point: point.place(),
+                of,
+            }
+            .named(),
             Self::AtIntersection {
                 point,
                 first,
@@ -275,69 +205,71 @@ impl SketchConstraintDefinitionInput {
                 Stated::Coincident(vec![point.place(), (first, None), (second, None)]),
             ),
             Self::Concentric { first, second } => {
-                ("concentric", Stated::Concentric(pair(first, second)))
+                Stated::Concentric(whole_pair(first, second)).named()
             }
-            Self::Coradial { first, second } => ("coradial", Stated::Coradial(pair(first, second))),
+            Self::Coradial { first, second } => Stated::Coradial(whole_pair(first, second)).named(),
             Self::Collinear { first, second } => {
-                ("collinear", Stated::Collinear(pair(first, second)))
+                Stated::Collinear(whole_pair(first, second)).named()
             }
             Self::Symmetric {
                 first,
                 second,
                 axis,
-            } => (
-                "symmetric",
-                Stated::Symmetric {
-                    members: [first.place(), second.place()],
-                    about: (axis, None),
-                },
-            ),
-            Self::Horizontal { entity } => ("horizontal", Stated::Horizontal((entity, None), None)),
-            Self::Vertical { entity } => ("vertical", Stated::Vertical((entity, None), None)),
-            Self::Parallel { first, second } => ("parallel", Stated::Parallel(pair(first, second))),
-            Self::Perpendicular { first, second } => {
-                ("perpendicular", Stated::Perpendicular(pair(first, second)))
+            } => Stated::Symmetric {
+                members: [first.place(), second.place()],
+                about: (axis, None),
             }
-            Self::Tangent { first, second } => ("tangent", Stated::Tangent(pair(first, second))),
-            Self::Equal { first, second } => ("equal", Stated::Equal(pair(first, second))),
-            Self::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
+            .named(),
+            Self::Horizontal { entity } => Stated::Horizontal((entity, None), None).named(),
+            Self::Vertical { entity } => Stated::Vertical((entity, None), None).named(),
+            Self::Parallel { first, second } => Stated::Parallel(whole_pair(first, second)).named(),
+            Self::Perpendicular { first, second } => {
+                Stated::Perpendicular(whole_pair(first, second)).named()
+            }
+            Self::Tangent { first, second } => Stated::Tangent(whole_pair(first, second)).named(),
+            Self::Equal { first, second } => Stated::Equal(whole_pair(first, second)).named(),
+            Self::Fixed { entity } => Stated::Fixed((entity, None)).named(),
             Self::ArcAngle { entity, .. } => ("arc_angle", Stated::Sweep(entity)),
             Self::EllipseAngle { entity, .. } => ("ellipse_angle", Stated::Sweep(entity)),
             Self::Distance { entities: ids, .. } => (
                 "distance",
                 match ids.as_slice() {
-                    [first, second] => distance(pair(first, second), DistanceAxis::Aligned),
-                    ids => Stated::Other(entities(ids)),
+                    [first, second] => {
+                        Stated::unsigned_distance(whole_pair(first, second), DistanceAxis::Aligned)
+                    }
+                    ids => Stated::Other(whole_places(ids)),
                 },
             ),
             Self::DistanceLoci { first, second, .. } => (
                 "distance_loci",
-                distance([first.place(), second.place()], DistanceAxis::Aligned),
+                Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Aligned),
             ),
-            Self::HorizontalDistance { first, second, .. } => (
-                "horizontal_distance",
-                distance([first.place(), second.place()], DistanceAxis::Horizontal),
-            ),
-            Self::VerticalDistance { first, second, .. } => (
-                "vertical_distance",
-                distance([first.place(), second.place()], DistanceAxis::Vertical),
-            ),
-            Self::Angle { first, second, .. } => ("angle", Stated::Angle(pair(first, second))),
-            Self::Radius { entity, .. } => ("radius", radial([entity], RadialMeasure::Radius)),
-            Self::RepeatedRadius { entities: ids, .. } => {
-                ("repeated_radius", radial(ids, RadialMeasure::Radius))
+            Self::HorizontalDistance { first, second, .. } => {
+                Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Horizontal)
+                    .named()
             }
+            Self::VerticalDistance { first, second, .. } => {
+                Stated::unsigned_distance([first.place(), second.place()], DistanceAxis::Vertical)
+                    .named()
+            }
+            Self::Angle { first, second, .. } => Stated::Angle(whole_pair(first, second)).named(),
+            Self::Radius { entity, .. } => Stated::radial([entity], RadialMeasure::Radius).named(),
+            Self::RepeatedRadius { entities: ids, .. } => (
+                "repeated_radius",
+                Stated::radial(ids, RadialMeasure::Radius),
+            ),
             Self::Diameter { entity, .. } => {
-                ("diameter", radial([entity], RadialMeasure::Diameter))
+                Stated::radial([entity], RadialMeasure::Diameter).named()
             }
-            Self::RepeatedDiameter { entities: ids, .. } => {
-                ("repeated_diameter", radial(ids, RadialMeasure::Diameter))
-            }
+            Self::RepeatedDiameter { entities: ids, .. } => (
+                "repeated_diameter",
+                Stated::radial(ids, RadialMeasure::Diameter),
+            ),
             Self::Native {
                 native_kind,
                 entities: ids,
                 ..
-            } => (native_kind.as_str(), Stated::Other(entities(ids))),
+            } => (native_kind.as_str(), Stated::Other(whole_places(ids))),
         }
     }
 

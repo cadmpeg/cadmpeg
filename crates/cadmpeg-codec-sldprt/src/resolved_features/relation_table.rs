@@ -30,13 +30,14 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
+use cadmpeg_ir::design::stated_relation::{FixedCoordinate, SameCoordinate};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
     class_tag_property, native_operand, ArrayKind, RecordDimension, RecordOperand, RecordOrigin,
     RecordRelation, RowDimension, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchSameCoordinate, UnownedRow,
+    SketchConstraintDefinitionInput, UnownedRow,
 };
 use crate::design_read::sketches::{ListRecord, SketchEntity, SketchGeometryDefinition};
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -1080,15 +1081,15 @@ fn typed_definition(
             .collect::<Vec<_>>()
     };
     let same_coordinate = |axis| {
-        SketchSameCoordinate::try_new(locus(0)?, locus(1)?, axis)
+        SameCoordinate::try_new(locus(0)?, locus(1)?, axis)
             .ok()
             .map(|relation| Def::SameCoordinate { relation })
     };
     match (code, kinds.as_slice()) {
         (4, [Line]) => Some(Def::Horizontal { entity: entity(0)? }),
         (5, [Line]) => Some(Def::Vertical { entity: entity(0)? }),
-        (4 | 25, [Point, Point]) => same_coordinate(SketchCoordinateAxis::V),
-        (5 | 26, [Point, Point]) => same_coordinate(SketchCoordinateAxis::U),
+        (4 | 25, [Point, Point]) => same_coordinate(FixedCoordinate::V),
+        (5 | 26, [Point, Point]) => same_coordinate(FixedCoordinate::U),
         (6 | EQUAL_TANGENT, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
             first: entity(0)?,
             second: entity(1)?,

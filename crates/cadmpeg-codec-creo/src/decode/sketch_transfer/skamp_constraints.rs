@@ -2,7 +2,7 @@
 //! SKAMP solver constraint emission and locus compatibility.
 
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
-use crate::decode::section::relation::{SameCoordinate, SectionRelation, SectionRelationKind};
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
@@ -17,6 +17,7 @@ use crate::decode::sketch_transfer::loci::{
 use crate::feature::definitions::SolverSubtable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SameCoordinate;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::BTreeMap;
@@ -344,7 +345,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         let second = SketchLocus::End(entity);
                         let axis = section_skamp_same_coordinate_axis(skamp)?;
                         SectionRelationKind::SameCoordinate {
-                            relation: SameCoordinate::try_new(first, second, axis).ok()?,
+                            relation: SameCoordinate::try_new(first, second, axis.into()).ok()?,
                         }
                     }
                     (37, [source, result])
@@ -419,7 +420,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             resolved_points,
                         ) {
                             SectionRelationKind::SameCoordinate {
-                                relation: SameCoordinate::try_new(first, second, axis).ok()?,
+                                relation: SameCoordinate::try_new(first, second, axis.into())
+                                    .ok()?,
                             }
                         } else if !active {
                             match skamp.items.as_slice() {
@@ -429,7 +431,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                     section_skamp_same_coordinate_axis(skamp),
                                 ) {
                                     (Some(first), Some(second), Some(axis)) => {
-                                        match SameCoordinate::try_new(first, second, axis) {
+                                        match SameCoordinate::try_new(first, second, axis.into()) {
                                             Ok(relation) => {
                                                 SectionRelationKind::SameCoordinate { relation }
                                             }

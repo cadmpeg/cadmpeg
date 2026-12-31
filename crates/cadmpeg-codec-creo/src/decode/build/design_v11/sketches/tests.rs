@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::decode::section::relation::SameCoordinate;
 use crate::decode::section::test_support;
 use crate::decode::section::SectionEntity;
+use cadmpeg_ir::design::stated_relation::SameCoordinate;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_test_support::ids::mint;
 

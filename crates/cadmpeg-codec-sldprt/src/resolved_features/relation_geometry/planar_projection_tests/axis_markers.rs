@@ -2,24 +2,23 @@ use super::{
     assert_owned_loci_refusal, nested_axis_markers, planar_fixture, planar_marker,
     planar_point_marker, project_relation_bindings, sketch_entity,
 };
-use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchSameCoordinate,
-};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::stated_relation::{FixedCoordinate, SameCoordinate};
 
 fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (sketch, feature, mut lane) = planar_fixture();
     let entities = nested_axis_markers(&mut lane, &sketch, 0);
     let expected = SketchConstraintDefinitionInput::SameCoordinate {
-        relation: SketchSameCoordinate::try_new(
+        relation: SameCoordinate::try_new(
             SketchLocus::Entity(entities[0].id().clone()),
             SketchLocus::Entity(entities[1].id().clone()),
-            SketchCoordinateAxis::V,
+            FixedCoordinate::V,
         )
         .unwrap(),
     };

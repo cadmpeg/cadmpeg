@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::stated_relation::FixedCoordinate;
+
 use crate::feature::definitions::VariableType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +46,15 @@ impl SectionAxis {
             1 => Some(Self::V),
             2 => Some(Self::U),
             _ => None,
+        }
+    }
+}
+
+impl From<SectionAxis> for FixedCoordinate {
+    fn from(axis: SectionAxis) -> Self {
+        match axis {
+            SectionAxis::U => Self::U,
+            SectionAxis::V => Self::V,
         }
     }
 }

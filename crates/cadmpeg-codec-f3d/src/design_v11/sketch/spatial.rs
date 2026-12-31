@@ -521,16 +521,14 @@ fn values(kind: &Kind, value: Option<ScalarDimension>) -> Vec<ScalarDimension> {
 }
 
 fn options(kind: &Kind) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    if let Kind::Native {
-        native_state,
-        operands,
-        ..
-    } = kind
-    {
-        stored_options(*native_state, operands, &mut options);
+    match kind {
+        Kind::Native {
+            native_state,
+            operands,
+            ..
+        } => stored_options(*native_state, operands, []),
+        _ => NativeOptions::new(),
     }
-    options
 }
 
 fn components(direction: &UnitVector3) -> Option<ScalarDimension> {

@@ -539,7 +539,6 @@ fn stored_operand(operand: &NativeOperand) -> StoredOperand<'_> {
 }
 
 fn relation_options(decision: &RelationDecision) -> NativeOptions {
-    let mut options = NativeOptions::new();
     let RelationDecision::Native {
         native_state,
         native_flags,
@@ -547,22 +546,17 @@ fn relation_options(decision: &RelationDecision) -> NativeOptions {
         ..
     } = decision
     else {
-        return options;
+        return NativeOptions::new();
     };
-    let codec = cadmpeg_ir::codec_id!("inventor");
-    options.extend(StoredOperand::options(
-        &codec,
+    StoredOperand::options(
+        &cadmpeg_ir::codec_id!("inventor"),
         operands.iter().map(stored_operand),
-    ));
-    for (name, value) in [
-        ("native_state", *native_state),
-        ("native_flags", *native_flags),
-    ] {
-        if let Some((name, value)) = CodecName::new(&codec, name).zip(value) {
-            options.insert(name, NativeOption::unsigned(value));
-        }
-    }
-    options
+        [
+            ("native_state", *native_state),
+            ("native_flags", *native_flags),
+        ],
+        [],
+    )
 }
 
 fn constraint_loss(

@@ -923,7 +923,7 @@ pub(in super::super) fn section_equation_same_coordinate_constraints(
         |equation| {
             let (first, second) =
                 section_point_locus_pair(definition, sketch, equation.first, equation.second)?;
-            let relation = SameCoordinate::try_new(first, second, equation.axis).ok()?;
+            let relation = SameCoordinate::try_new(first, second, equation.axis.into()).ok()?;
             Some((
                 equation.equation_id,
                 SectionRelationKind::SameCoordinate { relation },
