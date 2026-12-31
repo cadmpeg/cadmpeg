@@ -1453,7 +1453,7 @@ use super::super::reader::{
     ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
-    up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
+    face_section, up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
@@ -4627,17 +4627,28 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     if (cls == "moSweepCut_c" || cls == "moSweep_c")
         && reader.eq(reader.p, &[1, 0])
-        && at_class(reader, reader.p, 2, &["moGeneralCurveRef_w"])?
+        && at_class(
+            reader,
+            reader.p,
+            2,
+            &["moGeneralCurveRef_w", "moSingleFaceRef_w"],
+        )?
     {
         reader.skip(2);
-        let section = reader.ptr(None)?;
+        let on_face = isclass(reader, reader.p, &["moSingleFaceRef_w"])?;
+        let section = if on_face {
+            face_section(reader)?
+        } else {
+            reader.ptr(None)?
+        };
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
         let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep =
-            sweep_options::note_sweep(reader, &count, Some(&section), (&path, path_at), options);
+        // A face is no sketch or curve feature.
+        let sketched = (!on_face).then_some(&section);
+        let sweep = sweep_options::note_sweep(reader, &count, sketched, (&path, path_at), options);
         let mark = reader
             .p
             .checked_add(SWEEP_GUIDE_REACH)
