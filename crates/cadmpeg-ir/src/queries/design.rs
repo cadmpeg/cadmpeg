@@ -264,7 +264,7 @@ impl<'a> DesignRecords<'a> {
     /// design has containers.
     pub fn containers_above<'b>(
         &'b self,
-        member: MemberKey<'a>,
+        member: MemberKey<'b>,
     ) -> impl Iterator<Item = &'a str> + 'b {
         std::iter::successors(self.parents.get(&member).copied(), |container| {
             self.parents.get(&MemberKey::Container(container)).copied()

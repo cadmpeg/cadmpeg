@@ -3,7 +3,6 @@
 //! one ordered timeline, one feature for each state, sketches, and parameters.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -32,9 +31,9 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
-    PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
-    Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
+    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial,
+    SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
     CornerTransition, Correspondence, CouplingMode, Extrude, ExtrudeDirection, ExtrudeOrigin, Loft,

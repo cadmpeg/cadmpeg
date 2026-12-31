@@ -32,9 +32,7 @@ use super::super::sketch::equations_scalar::{
 use super::super::sketch::radii::section_radius_relation_arc;
 use super::super::sketch::skamp::{section_segment_rows, unique_decoded_section_segment};
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
-use crate::decode::section::relation::{
-    LocusPair, SameCoordinate, SectionRelation, SectionRelationKind,
-};
+use crate::decode::section::relation::{LocusPair, SectionRelation, SectionRelationKind};
 use crate::decode::sketch_transfer::identity::{
     opaque_section_segment_identity_suffix, section_entity_external_ids,
     section_entity_identity_suffix, section_segment_identity_suffix,
@@ -44,6 +42,7 @@ use crate::decode::sketch_transfer::loci::{
     section_point_locus, section_point_locus_pair, section_skamp_active, section_skamp_locus,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SameCoordinate;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::{
     design::ids::ParameterId,
