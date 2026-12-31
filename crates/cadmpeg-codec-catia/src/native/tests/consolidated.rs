@@ -1039,18 +1039,27 @@ fn an_edge_run_without_typed_side_uses_is_reported() {
 fn an_edge_run_whose_pcurve_ranges_differ_is_reported() {
     let agreeing = a5_native_edge_run_stream(6, 139, 142);
     let mut differing = agreeing.clone();
-    let range: Vec<u8> = [0.0_f64, 1.0]
+    // The second pcurve states its range as its two knots and again before its
+    // closing byte; both change, so that the pcurve itself stays readable.
+    let knots: Vec<u8> = [0.0_f64, 1.0]
         .into_iter()
         .flat_map(f64::to_le_bytes)
         .collect();
-    let second = differing
-        .windows(range.len())
-        .enumerate()
-        .filter(|(_, window)| *window == range)
-        .map(|(at, _)| at)
-        .nth(1)
-        .expect("the knots of the second pcurve");
-    differing[second + 8..second + 16].copy_from_slice(&2.0_f64.to_le_bytes());
+    let record_len = crate::test_support::test_a5a8::a5_pcurve_stream_with_support_and_uv(
+        0x1234,
+        [0.0, 1.0],
+        [0.0, 1.0],
+    )
+    .len();
+    for follows in [&[9_u8, 2][..], &[0x07][..]] {
+        let pattern = [knots.as_slice(), follows].concat();
+        let at = differing[record_len..]
+            .windows(pattern.len())
+            .position(|window| window == pattern)
+            .expect("a range of the second pcurve");
+        let upper = record_len + at + 8;
+        differing[upper..upper + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    }
     let native = crate::native::CatiaNative::decode(&differing);
     assert_eq!(native.consolidated_pcurves.len(), 2);
     assert!(native.consolidated_edge_runs.is_empty());
