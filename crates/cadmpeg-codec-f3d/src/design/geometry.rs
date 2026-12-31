@@ -5,7 +5,6 @@
 
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
@@ -4168,23 +4167,21 @@ fn sketch_arrangement_faces_with_nodes(
         let sorted = order.iter().map(|index| uses[*index]).collect::<Vec<_>>();
         *uses = sorted;
     }
-    let mut component = ctx.alloc_filled(nodes.len(), usize::MAX, "f3d arrangement components")?;
+    let mut parents = ctx.alloc_filled(nodes.len(), 0_usize, "f3d arrangement components")?;
+    for (node, parent) in parents.iter_mut().enumerate() {
+        *parent = node;
+    }
+    for edge in &edges {
+        cadmpeg_ir::disjoint_set::union_to_least(&mut parents, edge.nodes[0], edge.nodes[1]);
+    }
+    // A component is named by its least node; a node without an edge has none.
+    let mut component = cadmpeg_ir::disjoint_set::roots(parents);
     let mut component_roots = Vec::new();
-    for root in 0..nodes.len() {
-        if component[root] != usize::MAX || outgoing[root].is_empty() {
-            continue;
-        }
-        component[root] = root;
-        component_roots.push(root);
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            for (edge_index, reverse, _) in &outgoing[node] {
-                let next = edges[*edge_index].nodes[usize::from(!*reverse)];
-                if component[next] == usize::MAX {
-                    component[next] = root;
-                    pending.push(next);
-                }
-            }
+    for (node, owner) in component.iter_mut().enumerate() {
+        if outgoing[node].is_empty() {
+            *owner = usize::MAX;
+        } else if *owner == node {
+            component_roots.push(node);
         }
     }
     let mut visited = ctx.alloc_filled(edges.len(), [false; 2], "f3d arrangement edge visits")?;
@@ -5594,10 +5591,13 @@ pub(super) fn sketch_geometry_parameter_range(
             end: end_angle,
             ..
         }) => Some([start_angle.get(), end_angle.get()]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => Some([
-            curve.knots()[index_from_u32(curve.degree())],
-            curve.knots()[curve.pole_rows().count()],
-        ]),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+            cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                curve.degree(),
+                curve.knots(),
+                curve.pole_rows().count(),
+            )
+        }
         _ => None,
     }
 }

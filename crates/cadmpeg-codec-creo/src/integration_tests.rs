@@ -17,6 +17,7 @@ mod revolved_rows;
 mod row_owners;
 mod ruled_surfaces;
 mod sketch_arc_sense;
+mod step_names;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
@@ -110,6 +111,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     datum_steps::nist_ctc_01_lists_every_datum_row(result.ir());
     let base = design::extrude(design::feature(result.ir(), 103));
     assert_eq!(base.output.boolean, Some(Boolean::NewBody));
+    step_names::nist_ctc_01_steps_have_their_stored_names(result.ir());
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 

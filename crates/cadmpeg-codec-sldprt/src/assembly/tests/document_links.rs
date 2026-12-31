@@ -2,7 +2,7 @@
 
 use super::{
     ctx, decoded_without_a_model, definition, owned, placed, project_of, reference, tree, IDENTITY,
-    SHIFTED_X,
+    ROTATED, SHIFTED_X,
 };
 use crate::assembly::project;
 use crate::loss::SldprtLossCode;
@@ -49,7 +49,7 @@ fn assert_link_unread(projection: &crate::assembly::AssemblyProjection, definiti
     assert_eq!(
         losses_of(projection, SldprtLossCode::AssemblyDocumentLinkUnread),
         [format!(
-            "1 sub-assembly definition(s) name no readable document path; their document \
+            "1 component or sub-assembly definition(s) name no readable document path; their document \
              identity is not transferred: {definitions}."
         )]
     );
@@ -210,4 +210,27 @@ fn subassembly_links_reach_the_decoded_native_namespace() {
         fields["document"],
         cadmpeg_core::json!({"path": r"C:\work\Sub.SLDASM", "object": "Default"})
     );
+}
+
+#[test]
+fn components_without_a_file_path_keep_one_definition_each_model() {
+    let models = r#"<swModel id="5" swConfigurationName="Default"/><swModel id="6" swConfigurationName="Default"/>"#;
+    let references = [
+        reference("4", "5", IDENTITY),
+        reference("10", "6", SHIFTED_X),
+        reference("11", "6", ROTATED),
+    ]
+    .concat();
+    let projection = project_of(&references, models);
+    let prototypes = projection
+        .occurrences()
+        .iter()
+        .map(|occurrence| occurrence.prototype.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(prototypes.len(), 2);
+    assert_eq!(
+        losses_of(&projection, SldprtLossCode::AssemblyDocumentLinkUnread).len(),
+        1
+    );
+    assert!(losses_of(&projection, SldprtLossCode::AssemblyComponentsExternal).is_empty());
 }

@@ -226,6 +226,7 @@ dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
  "encoding_rs",
  "libm",
  "memchr",
@@ -279,6 +280,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -322,6 +324,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -363,6 +366,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -441,6 +445,7 @@ version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
  "serde",
 ]
 
@@ -714,6 +719,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
  "encoding_rs",
  "memchr",
  "serde_json",

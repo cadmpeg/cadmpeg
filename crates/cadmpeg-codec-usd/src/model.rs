@@ -317,7 +317,6 @@ struct Builder<'s, 'l, 'c, 'a> {
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
-    transferred: bool,
     design_beyond_depth: bool,
     /// The path of the first prim of each definition key.
     first_paths: BTreeMap<String, String>,
@@ -333,7 +332,7 @@ pub(crate) fn build<'a>(
     metrics: &Metrics,
     ir: &mut CadIr,
     body: &mut DecodeBody,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let stage = crate::stage::compose(ctx, layers)?;
     let admitted = u64_from_index(ir.entity_count());
     let mut builder = Builder {
@@ -363,7 +362,6 @@ pub(crate) fn build<'a>(
         joint_features: BTreeMap::new(),
         pending_physx: Vec::new(),
         admitted,
-        transferred: false,
         design_beyond_depth: false,
         first_paths: BTreeMap::new(),
         joint_paths: BTreeMap::new(),
@@ -479,7 +477,6 @@ pub(crate) fn build<'a>(
     if builder.reads_design() {
         builder.design()?;
     }
-    let transferred = builder.transferred;
     let design_beyond_depth = builder.design_beyond_depth;
     let mut issues = std::mem::take(&mut builder.issues);
     for entry in std::mem::take(&mut builder.breps).into_values() {
@@ -520,7 +517,7 @@ pub(crate) fn build<'a>(
     if design_beyond_depth {
         body.source_holds(ArenaClass::Design);
     }
-    Ok(transferred)
+    Ok(())
 }
 
 impl Builder<'_, '_, '_, '_> {
@@ -1083,7 +1080,6 @@ impl Builder<'_, '_, '_, '_> {
         for subset in &mesh.subsets {
             self.subset_material(&subset.path, key)?;
         }
-        self.transferred = true;
         self.admit("usd_mesh")?;
         Ok(None)
     }
@@ -1746,7 +1742,6 @@ impl Builder<'_, '_, '_, '_> {
             body.name = Some(definition_name(prim, key).to_owned());
             body.color = color;
         }
-        self.transferred = true;
         self.admit("usd_curves")?;
         Ok(Some(crate::ids::body(key)))
     }
@@ -1864,7 +1859,6 @@ impl Builder<'_, '_, '_, '_> {
             vec![shell],
         ));
         self.body(prim, key, BodyKind::Sheet);
-        self.transferred = true;
         self.admit("usd_patch")?;
         Ok(Some(crate::ids::body(key)))
     }

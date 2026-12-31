@@ -5566,7 +5566,7 @@ pub(crate) mod thread_compact_construction_tail {
 /// Spec §3.1. Record length 42 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard one-group reference table, the compact scalar lanes, and the counted face-group trailer.
+/// Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard reference table, the compact scalar lanes, and the counted face-group trailer.
 /// ```
 pub(crate) mod thread_standard_legacy_construction_tail {
     /// Offset of `counted_trailer` (`bytes[4]`). Spec §3.1.

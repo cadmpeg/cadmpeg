@@ -589,3 +589,41 @@ fn enabled_unknown_switch_and_unrelated_parameter_report_unresolved_limits() {
         );
     }
 }
+
+#[test]
+fn a_component_that_states_only_triangles_counts_as_transferred_geometry() {
+    let tetrahedron = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('tessellated part'),'2;1');
+FILE_NAME('part','2026-11-16T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');
+FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));
+ENDSEC;
+DATA;
+#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#11=COORDINATES_LIST('corners',4,((0.,0.,0.),(10.,0.,0.),(0.,10.,0.),(0.,0.,10.)));
+#12=TRIANGULATED_SURFACE_SET('tetrahedron',#11,4,(),(),((1,3,2),(1,2,4),(2,3,4),(3,1,4)));
+#13=TESSELLATED_SHAPE_REPRESENTATION('mesh',(#12),#2);
+#20=APPLICATION_CONTEXT('managed model based 3d engineering');
+#21=PRODUCT_CONTEXT('',#20,'mechanical');
+#22=PRODUCT('tetrahedron','tetrahedron','',(#21));
+#23=PRODUCT_DEFINITION_FORMATION('','',#22);
+#24=PRODUCT_DEFINITION_CONTEXT('part definition',#20,'design');
+#25=PRODUCT_DEFINITION('design','',#23,#24);
+#26=PRODUCT_DEFINITION_SHAPE('','',#25);
+#27=SHAPE_DEFINITION_REPRESENTATION(#26,#13);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let members = json!({
+        "manifest.json":{"schema":"dutchman.onshape-bundle/1","document":{"id":"document","microversion":"microversion"},"root_element":"assembly","elements":[{"id":"assembly","type":"ASSEMBLY"},{"id":"studio","type":"PARTSTUDIO"}]},
+        "assemblies/assembly/definition.json":{"rootAssembly":{"instances":[],"occurrences":[],"features":[]},"subAssemblies":[],"parts":[]},
+        "assemblies/assembly/features.json":{"features":[]},
+        "partstudios/studio/features.json":{"features":[]},
+        "partstudios/studio/bodydetails/index.json":[]
+    });
+    let (model, _) = decode(&pack_studio(&members, tetrahedron.as_bytes(), None));
+    assert!(model.ir.geometry.bodies.is_empty());
+    assert!(!model.ir.model.tessellations.is_empty());
+    assert!(model.body.transfer.geometry_transferred());
+}
