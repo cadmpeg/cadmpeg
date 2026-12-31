@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
 use crate::design::construction::{kinds, Construction, PlaneValue};
-use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ids::FeatureId;
 use crate::design::names::InstanceIndex;
@@ -81,11 +80,7 @@ fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
     let FeatureOperation::Place(place) = operation else {
         return None;
     };
-    matches!(
-        place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
-        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
-    )
-    .then_some(&place.occurrence)
+    place.is_cut_paste().then_some(&place.occurrence)
 }
 
 /// The features that create each occurrence (§6.7, Existence): of the
@@ -181,6 +176,18 @@ pub struct Place {
     /// Source options with no design meaning.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
+}
+
+impl Place {
+    /// Whether this placement is a Fusion `CutPaste` move, which transfers an
+    /// existing occurrence to another owner rather than creating one.
+    #[must_use]
+    pub fn is_cut_paste(&self) -> bool {
+        self.source_settings
+            .get(&crate::codec_name!("f3d:item_kind"))
+            .and_then(NativeOption::literal_text)
+            == Some("CutPaste")
+    }
 }
 
 /// What a `Place` feature's `placement` is relative to.

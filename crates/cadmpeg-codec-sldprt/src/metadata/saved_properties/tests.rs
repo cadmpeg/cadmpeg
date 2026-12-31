@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_container::property_set::value::VT_FILETIME;
+use cadmpeg_container::property_set::value::{VT_FILETIME, VT_I2, VT_I4, VT_LPSTR};
 use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
@@ -12,10 +12,7 @@ const ROOT: Root = Root {
 };
 pub(in crate::metadata) const UTF8: u16 = 65001;
 const UTF16: u16 = 1200;
-const VT_I2: u16 = 2;
-const VT_I4: u16 = 3;
 pub(in crate::metadata) const VT_BOOL: u16 = 11;
-const VT_LPSTR: u16 = 30;
 
 fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
     while !bytes.len().is_multiple_of(4) {
