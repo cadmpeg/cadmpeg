@@ -26,17 +26,12 @@ fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
             1,
             &[10, 11],
             &cadmpeg_core::json!({
-                    "record_index": 2,
-                    "class_tag": "300",
-                    "frame": {
-                "layout": "counted", "member_count_offset": 0,
-                "identity_record_index": 9, "identity_record_offset": 0,
-                "opaque_index": 1, "opaque_index_offset": 18,
-                "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false
-            },
-                    "paired_class_tag": "258",
-                    "paired_byte_offset": 0,
-                }),
+                "record_index": 2,
+                "class_tag": "300",
+                "frame": crate::test_support::history::counted_operand_group_frame_wire(),
+                "paired_class_tag": "258",
+                "paired_byte_offset": 0,
+            }),
         ))
         .expect("synthetic group");
     let selected = [(group.id.clone(), GroupEdges::state(4, [7, 5]))].into();

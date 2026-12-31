@@ -11,9 +11,9 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+    DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame,
+    DesignConstructionOperandRole,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -26,14 +26,7 @@ pub(crate) fn operand_group_wire(
     scope_record_index: u32,
     members: &[u32],
 ) -> serde_json::Value {
-    let members = members
-        .iter()
-        .zip(0_u64..)
-        .map(|(&value, ordinal)| Located {
-            value,
-            offset: ordinal * 11,
-        })
-        .collect();
+    let members = crate::design::test_support::located_members(members, 0);
     let mut draft = crate::design::test_support::operand_group_draft(
         id.to_owned(),
         scope_record_index,
@@ -45,6 +38,31 @@ pub(crate) fn operand_group_wire(
     draft.paired_class_tag = "266".to_owned().try_into().unwrap();
     draft.paired_byte_offset = 200;
     json::to_value(DesignConstructionOperandGroup::try_from(draft).unwrap()).unwrap()
+}
+
+/// The stored form of `operand_group_frame`.
+pub(crate) fn operand_group_frame_wire(
+    member_count_offset: u64,
+    opaque_index_offset: u64,
+) -> serde_json::Value {
+    json::to_value(
+        DesignConstructionOperandGroupFrame::try_from(crate::test_support::operand_group_frame(
+            member_count_offset,
+            opaque_index_offset,
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The stored form of a counted frame whose identity record is record 9.
+pub(crate) fn counted_operand_group_frame_wire() -> serde_json::Value {
+    cadmpeg_core::json!({
+        "layout": "counted", "member_count_offset": 0,
+        "identity_record_index": 9, "identity_record_offset": 0,
+        "opaque_index": 1, "opaque_index_offset": 18,
+        "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false,
+    })
 }
 
 /// `operand_group_wire` with the fields of `stated` in place of its own.

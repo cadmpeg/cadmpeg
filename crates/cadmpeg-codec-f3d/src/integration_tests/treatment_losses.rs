@@ -32,10 +32,7 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
             &cadmpeg_core::json!({
                 "record_index": 2,
                 "class_tag": "300",
-                "frame": { "layout": "counted", "member_count_offset": 0,
-                "identity_record_index": 9, "identity_record_offset": 0,
-                "opaque_index": 1, "opaque_index_offset": 18,
-                "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false },
+                "frame": crate::test_support::history::counted_operand_group_frame_wire(),
                 "paired_class_tag": "258",
                 "paired_byte_offset": 0,
             }),

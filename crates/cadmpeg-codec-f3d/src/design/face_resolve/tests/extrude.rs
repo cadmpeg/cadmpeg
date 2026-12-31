@@ -238,22 +238,6 @@ fn target_face_group() -> DesignConstructionOperandGroup {
         &cadmpeg_core::json!({
             "record_index": 150,
             "class_tag": "338",
-            "frame": {
-            "member_count_offset": 0,
-            "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [],
-            "auxiliary_paths": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "trailing_transforms": [],
-            "trailing_dual_transforms": [],
-            "trailing_flags": [],
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
             "role": DesignOperandRole::FACES.raw(),
             "extrude_role": "faces",
             "extrude_face_role": "termination",
@@ -373,14 +357,7 @@ fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGr
                 "byte_offset": 1000,
                 "class_tag": "332",
                 "member_offsets": [1026],
-                "frame": {
-                "member_count_offset": 1021,
-                "opaque_index": 1,
-                "opaque_index_offset": 1072,
-                "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 1076,
-                "variant": false
-            },
+                "frame": crate::test_support::history::operand_group_frame_wire(1021, 1072),
                 "role": DesignOperandRole::PROFILE.raw(),
                 "extrude_role": "profile",
                 "role_offset": 1054,

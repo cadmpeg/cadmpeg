@@ -3,6 +3,7 @@ use super::project_dimension_constraints;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
+use crate::design::test_support::millimetre_parameter;
 use crate::record_ids::neutral_sketch_id;
 use cadmpeg_f3d_native::ids::neutral_parameter_id_parts;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus;
@@ -902,38 +903,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
 
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: "f3d:A:design-parameter#1".into(),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 1,
-            source_ordinal: 1,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-2".into(),
-                Some(2),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: "2 mm".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 0.2,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = millimetre_parameter(1, "Linear Dimension-2", "2 mm", "d1", 0.2);
     assert!(matches!(
         crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, parameter.evaluated_value().get(), &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
         Some(SketchConstraintDefinition::Distance {
@@ -1096,38 +1066,7 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
 #[test]
 fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: "f3d:A:design-parameter#1".into(),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 1,
-            source_ordinal: 1,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-2".into(),
-                Some(2),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: "2 mm".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 0.2,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = millimetre_parameter(1, "Linear Dimension-2", "2 mm", "d1", 0.2);
     let circle = |name: &str, center, radius| {
         SketchEntity::new(
             SketchEntityId::mint(name).unwrap(),

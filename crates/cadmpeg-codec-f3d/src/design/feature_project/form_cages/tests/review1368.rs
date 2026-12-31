@@ -18,14 +18,14 @@ fn review1368_tracking_variable_width_and_unreadable_prefixes() {
     let mut typed = vec![1];
     typed.extend_from_slice(&230u64.to_le_bytes());
     typed.extend_from_slice(&36u32.to_le_bytes());
-    typed.extend_from_slice(b"C46D3EEB-40E1-43FA-83DC-9CB204335417");
+    typed.extend_from_slice(crate::design::registrations::TRACKED_RECORD_TYPE.as_bytes());
     typed.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
     assert_eq!(typed.len(), 55);
     for (payload, count, expected) in [(many_nulls, 7, 6), (typed, 5, 0)] {
         let bytes = build(&payload, count);
         let meta = form_meta(&[
             ("E079B079-016A-43C2-ACC7-9627B32A8960", 0, &[226]),
-            ("C46D3EEB-40E1-43FA-83DC-9CB204335417", 1, &[230]),
+            (crate::design::registrations::TRACKED_RECORD_TYPE, 1, &[230]),
         ]);
         let result = body_construction(&bytes, &meta, &form_scope(220, vec![226]), &[]);
         let list = &result.inputs().lists[0];

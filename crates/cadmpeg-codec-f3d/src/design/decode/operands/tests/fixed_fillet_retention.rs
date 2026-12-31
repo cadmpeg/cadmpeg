@@ -34,9 +34,7 @@ fn fixed_fillet_unassigned_groups_emit_one_scope_loss() {
                 "role_offset": 40,
                 "paired_class_tag": "258",
                 "paired_byte_offset": 80,
-                "frame": {"member_count_offset": 21, "opaque_index": 1,
-                "opaque_index_offset": 58, "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 62, "variant": false},
+                "frame": crate::test_support::history::operand_group_frame_wire(21, 58),
             }),
         ))
         .unwrap();
@@ -93,9 +91,7 @@ fn fixed_fillet_laws_pair_with_the_edge_groups_and_not_with_all_groups() {
                 "role_offset": 40,
                 "paired_class_tag": "258",
                 "paired_byte_offset": 80,
-                "frame": {"member_count_offset": 21, "opaque_index": 1,
-                "opaque_index_offset": 58, "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 62, "variant": false},
+                "frame": crate::test_support::history::operand_group_frame_wire(21, 58),
             }),
         ))
         .unwrap()

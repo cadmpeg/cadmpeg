@@ -182,14 +182,6 @@ fn bound_start(
             "scope_reference_ordinal": 2,
             "record_index": 20,
             "class_tag": "338",
-            "frame": {
-            "member_count_offset": 0, "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [], "auxiliary_paths": [],
-            "trailing_record_indices": [], "trailing_record_offsets": [],
-            "trailing_transforms": [], "trailing_dual_transforms": [], "trailing_flags": [],
-            "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        },
             "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
             "extrude_role": "faces",
             "extrude_face_role": "start",
