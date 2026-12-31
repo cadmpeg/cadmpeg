@@ -465,7 +465,7 @@ fn decode_stream(
             }
             continue;
         };
-        let Some(&joint_start) = records.offsets(joint_index).first() else {
+        let Some(joint_start) = records.sole_start(bytes, joint_index) else {
             continue;
         };
         let (freedoms, words): (Vec<_>, Vec<_>) = entries
@@ -527,7 +527,7 @@ fn decode_stream(
         .collect();
     joints.sort_unstable();
     for joint_index in joints {
-        let Some(&joint_start) = records.offsets(joint_index).first() else {
+        let Some(joint_start) = records.sole_start(bytes, joint_index) else {
             continue;
         };
         let joint = JointRecord::read(bytes, joint_start, record_end(joint_start), joint_index);
@@ -698,15 +698,11 @@ fn registered_records(
 ) -> (Vec<EntryRecord>, Vec<u32>) {
     let mut registered = Vec::new();
     let mut ungrammatical = Vec::new();
-    for (entity, (_, version)) in as_built
-        .types
-        .iter()
-        .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(MOTION_TYPE_GUID))
-    {
+    for (entity, version) in as_built.types.of_type(MOTION_TYPE_GUID) {
         let Ok(index) = u32::try_from(entity) else {
             continue;
         };
-        let Some(&start) = records.offsets(index).first() else {
+        let Some(start) = records.sole_start(bytes, index) else {
             continue;
         };
         let motion =
@@ -938,9 +934,8 @@ fn motion_joint(
 ) -> Option<u32> {
     let references = |index: u32, target: u32| {
         records
-            .offsets(index)
-            .first()
-            .is_some_and(|&start| contains_reference(bytes, start, record_end(start), target))
+            .sole_start(bytes, index)
+            .is_some_and(|start| contains_reference(bytes, start, record_end(start), target))
     };
     if let Some(joint) = motion
         .start

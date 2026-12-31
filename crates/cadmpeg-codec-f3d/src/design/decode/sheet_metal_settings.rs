@@ -120,10 +120,10 @@ pub(crate) fn decode_settings(
         };
         let mut rules = HashMap::new();
         for frame in &frames {
-            let Some((guid, version)) = by_entity.get(frame.entity_id) else {
+            let Some(version) = by_entity.version_of(frame.entity_id, SETTINGS_GUID) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
+            if !SETTINGS_VERSIONS.contains(&version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
@@ -271,9 +271,7 @@ impl SettingsStream<'_> {
             u64_from_index(frame.start),
         );
         let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
-            self.by_entity
-                .get(record)
-                .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
+            self.by_entity.is(record, guid)
         });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
             id,

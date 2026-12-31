@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::derived_instance::{relations, Relation};
 use super::occurrence_transfer::scope_prefix;
@@ -138,7 +139,10 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
     let at = |offset: usize| start.checked_add(offset);
     let prologue_end = empty_prologue_end(bytes, start)?;
-    let zero_word_to = |end: usize| Some(bytes.get(prologue_end..at(end)?)? == [0; 4]);
+    let zero_word_to = |end: usize| {
+        let end = at(end)?;
+        Some(end.checked_sub(prologue_end) == Some(4) && zeros_in(bytes, prologue_end..end))
+    };
     let (head, identity_at, relation_at) =
         if prologue_end == at(component_identity_shifted::OCCURRENCE_IDENTITY)? {
             if zero_word_to(identity_insert::OCCURRENCE_IDENTITY)?

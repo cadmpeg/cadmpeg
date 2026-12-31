@@ -57,10 +57,7 @@ fn record_body<'a>(
     if types.version_of(index, guid) != Some(version) {
         return None;
     }
-    let start = *records.offsets(index).first()?;
-    let end = records
-        .next_offset(start.checked_add(1)?)
-        .unwrap_or(bytes.len());
+    let (start, end) = records.open_frame(bytes, index)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
     zeros(&mut view, zero_run)?;

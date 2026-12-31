@@ -33,7 +33,7 @@ fn relief(
     if types.version_of(record, CORNER_GUID) != Some(1) {
         return None;
     }
-    let (start, end) = records.frames(record).next()?;
+    let (start, end) = records.sole_frame(bytes, record)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
     zeros(&mut view, RELIEF_ZEROS)?;

@@ -167,7 +167,7 @@ fn selection(
 
 /// The start and the bytes of the frame between the two headers of
 /// `record_index`.
-fn paired_frame<'a>(
+pub(super) fn paired_frame<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     record_index: u32,

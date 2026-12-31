@@ -280,8 +280,8 @@ pub(super) fn bind(
         return Ok(());
     }
     let mut groups = Vec::new();
-    for (index, (guid, version)) in types {
-        if !guid.eq_ignore_ascii_case(GROUP_GUID) || version != 0 {
+    for (index, version) in types.of_type(GROUP_GUID) {
+        if version != 0 {
             continue;
         }
         let Ok(index) = u32::try_from(index) else {

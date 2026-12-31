@@ -578,6 +578,7 @@ fn read_streams(
             &stream_types,
             scan,
             &mut out[stream_scope_start..],
+            &mut losses,
         )?;
         bind_reciprocal_hole_thread_suppression(
             bytes,
@@ -930,8 +931,7 @@ fn decode_header_chunk(
             | scope::DesignScopePayloadMut::CombineFaceGroups(slot) => *slot = face_groups,
             _ => {}
         }
-        if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
-        {
+        if stream_types.is(scope.record_index, super::position::TYPE_GUID) {
             let captured = super::position::decode(
                 ctx,
                 bytes,
@@ -1214,6 +1214,15 @@ fn decode_header_chunk(
                     envelope,
                     class_types,
                 );
+                if let Some(operation) = &envelope.motion {
+                    losses.extend(marked_move_transform_loss(
+                        bytes,
+                        records,
+                        &scope,
+                        operation,
+                        class_types,
+                    ));
+                }
             }
             if let scope::DesignScopePayloadMut::Align(slot) = scope.payload_mut() {
                 *slot = envelope;

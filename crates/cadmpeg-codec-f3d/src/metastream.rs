@@ -947,6 +947,21 @@ impl IndexedRecordOffsets {
         }
     }
 
+    /// The bytes of a record that has one frame and no paired header: from its
+    /// start to the next header.
+    pub(crate) fn open_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        let start = self.sole_start(bytes, record_index)?;
+        let end = self.next_offset(start.checked_add(1)?);
+        Some((start, end.unwrap_or(bytes.len())))
+    }
+
+    /// The bytes of a record that has one frame: from its start to its paired
+    /// header.
+    pub(crate) fn sole_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        self.sole_start(bytes, record_index)?;
+        self.frames(record_index).next()
+    }
+
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)

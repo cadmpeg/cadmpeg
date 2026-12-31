@@ -145,10 +145,7 @@ pub(in crate::design::decode) fn rule_values(
 ) -> Option<RuleValues> {
     let version = types.version_of(index, RULE_GUID)?;
     let frame = |index: u32| {
-        let start = *records.offsets(index).first()?;
-        let end = records
-            .next_header(start.checked_add(1)?)
-            .map_or(bytes.len(), |header| header.offset);
+        let (start, end) = records.open_frame(bytes, index)?;
         View::over_retained(bytes).child(start, end)
     };
     let mut result = None;

@@ -2,6 +2,7 @@
 //! Parse typed Design body-presentation and browser-node records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::meta::StreamTypes;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -338,10 +339,8 @@ fn asset_manager_reference(bytes: &[u8], at: usize) -> Option<u32> {
     local_reference_target(bytes, at, false).filter(|target| *target != 0)
 }
 
-fn may_be_asset_manager(entity_types: &HashMap<u64, (&str, u32)>, target: u32) -> bool {
-    entity_types
-        .get(&u64::from(target))
-        .is_none_or(|(guid, _)| guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID))
+fn may_be_asset_manager(entity_types: &StreamTypes<'_>, target: u32) -> bool {
+    !entity_types.is_other(target, PROTEIN_ASSET_MANAGER_TYPE_GUID)
 }
 
 struct MaterialEnvelopePrefix {
@@ -466,7 +465,7 @@ pub(super) fn body_presentations(
     primary_frames: &[DesignPrimaryFrame<'_>],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<BodyPresentation>, CodecError> {
-    let entity_types = entity_types(meta);
+    let entity_types = StreamTypes::of(&meta.types);
     let mut materials = Vec::new();
     let read = read_registered(
         meta,
@@ -483,7 +482,7 @@ fn body_presentation(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
     nodes: &[BrowserNodeRecord],
-    entity_types: &HashMap<u64, (&str, u32)>,
+    entity_types: &StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<BodyPresentation>, CodecError> {
     if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
@@ -636,13 +635,6 @@ fn valid_body_scene_node(
             == Some(scene_node_entity)
 }
 
-fn entity_types(meta: &crate::metastream::MetaStream) -> HashMap<u64, (&str, u32)> {
-    crate::metastream::sole_types(&meta.types)
-        .into_iter()
-        .map(|(entity, row)| (entity, (row.type_guid.as_str(), row.version)))
-        .collect()
-}
-
 /// The marker strings of the material libraries that an envelope names.
 struct LibraryMarkers {
     physical: Vec<u8>,
@@ -727,7 +719,7 @@ fn presentation_material(
     start: usize,
     end: usize,
     entity_suffix: u64,
-    entity_types: &HashMap<u64, (&str, u32)>,
+    entity_types: &StreamTypes<'_>,
     nodes: &[BrowserNodeRecord],
 ) -> Result<Option<PresentationMaterial>, CodecError> {
     let Some(bytes) = bytes.get(..end) else {
@@ -794,7 +786,7 @@ fn bare_presentation_material(
     start: usize,
     end: usize,
     entity_suffix: u64,
-    entity_types: &HashMap<u64, (&str, u32)>,
+    entity_types: &StreamTypes<'_>,
     nodes: &[BrowserNodeRecord],
 ) -> Result<Option<PresentationMaterial>, CodecError> {
     let Some(bytes) = bytes.get(..end) else {
@@ -866,12 +858,10 @@ struct StoredBodyName {
 fn stored_body_name(
     bytes: &[u8],
     mut at: usize,
-    entity_types: &HashMap<u64, (&str, u32)>,
+    entity_types: &StreamTypes<'_>,
 ) -> Option<StoredBodyName> {
     let has_type = |entity: u64, type_guid: &str, type_version: u32| {
-        entity_types.get(&entity).is_some_and(|(guid, version)| {
-            guid.eq_ignore_ascii_case(type_guid) && *version == type_version
-        })
+        entity_types.version_of(entity, type_guid) == Some(type_version)
     };
     let is_scene_node = |entity| {
         has_type(
@@ -894,9 +884,7 @@ fn stored_body_name(
         LocalReference::Null | LocalReference::Target(_) => {
             let slot_read = match slot {
                 LocalReference::Null => true,
-                LocalReference::Target(target) => entity_types
-                    .get(&target)
-                    .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)),
+                LocalReference::Target(target) => entity_types.is(target, EXTERNAL_DERIVE_TYPE),
             };
             let scene_node =
                 local_reference(bytes, &mut at).filter(|target| is_scene_node(*target))?;
@@ -920,7 +908,7 @@ pub(crate) fn scan_names_without_material(
     presentations: &[BodyPresentation],
 ) -> Result<Vec<(u64, Option<String>)>, CodecError> {
     let primary_frames = scan_design_primary_frames(scan, entry_name, meta)?;
-    let entity_types = entity_types(meta);
+    let entity_types = StreamTypes::of(&meta.types);
     let read = presentations
         .iter()
         .filter(|presentation| presentation.material.is_some())
@@ -1149,7 +1137,7 @@ pub(crate) fn collect_body_presentation_names(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use crate::design::decode::meta::StreamTypes;
 
     use super::{BodyPresentation, BodyPresentationOwner};
     use crate::design::decode::meta::design_primary_frames;
@@ -1194,8 +1182,15 @@ mod tests {
         end: usize,
         entity_suffix: u64,
     ) -> Option<super::PresentationMaterial> {
-        super::bare_presentation_material(bytes, start, end, entity_suffix, &HashMap::new(), &[])
-            .unwrap()
+        super::bare_presentation_material(
+            bytes,
+            start,
+            end,
+            entity_suffix,
+            &StreamTypes::default(),
+            &[],
+        )
+        .unwrap()
     }
 
     fn named_frame(body_tag: u32, entity: u64) -> Vec<u8> {
@@ -1508,7 +1503,7 @@ mod tests {
                 15,
                 twice.len(),
                 entity,
-                &HashMap::new(),
+                &StreamTypes::default(),
                 &[]
             )
             .is_err(),

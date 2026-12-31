@@ -2,6 +2,7 @@
 //! Exact direct-face, move and scale operation scopes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::scopes::prologue_fields::nullable_slots;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
 
@@ -1062,17 +1063,7 @@ fn matrix_scale(
     let mut at = view.position();
     let center_record_index = marked_record_reference(bytes, at)?;
     at = at.checked_add(11)?;
-    let mut slots = [None; 4];
-    for slot in &mut slots {
-        match *bytes.get(at)? {
-            0 => at = at.checked_add(1)?,
-            1 => {
-                *slot = Some(marked_record_reference(bytes, at)?);
-                at = at.checked_add(11)?;
-            }
-            _ => return None,
-        }
-    }
+    let (slots, mut at) = nullable_slots::<4>(bytes, at, false)?;
     if bytes.get(at) != Some(&0) {
         return None;
     }
@@ -1430,7 +1421,7 @@ fn plain_group_member_indices(
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<Vec<u32>> {
-    let (start, paired) = records.frames(record_index).next()?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
     let mut view = View::over_retained(bytes.get(..paired)?);
     view.seek(start.checked_add(21)?)?;
     marked_references(&mut view).filter(|members| !members.is_empty())
@@ -1443,7 +1434,7 @@ fn group_member_indices(
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<Vec<u32>> {
-    let (start, paired) = records.frames(record_index).next()?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
     let bytes = bytes.get(..paired)?;
     let mut cursor = payload_prologue(bytes, start.checked_add(indexed_header::LEN + 8)?, paired)?;
     let count = View::u32_le_at(bytes, cursor)?;

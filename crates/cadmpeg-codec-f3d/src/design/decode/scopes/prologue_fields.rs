@@ -46,13 +46,13 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
     ])
 }
 
-pub(super) fn nullable_slots(
+pub(super) fn nullable_slots<const N: usize>(
     bytes: &[u8],
     at: usize,
     typed: bool,
-) -> Option<([Option<u32>; 7], usize)> {
+) -> Option<([Option<u32>; N], usize)> {
     let mut cursor = at;
-    let mut slots = [None; 7];
+    let mut slots = [None; N];
     for slot in &mut slots {
         (*slot, cursor) = nullable_reference(bytes, cursor, typed)?;
     }
@@ -95,12 +95,12 @@ pub(super) fn reference_slots_end(
     presence: [bool; 7],
     members: &[u32],
 ) -> Option<usize> {
-    let (slots, end) = nullable_slots(bytes, at, false)?;
+    let (slots, end) = nullable_slots::<7>(bytes, at, false)?;
     (slots.map(|slot| slot.is_some()) == presence && all_members(&slots, members)).then_some(end)
 }
 
 pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Option<usize> {
-    let (slots, end) = nullable_slots(bytes, at, false)?;
+    let (slots, end) = nullable_slots::<7>(bytes, at, false)?;
     all_members(&slots, members).then_some(end)
 }
 

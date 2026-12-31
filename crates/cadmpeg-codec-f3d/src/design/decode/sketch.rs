@@ -889,7 +889,7 @@ fn parse_member_run_head_placement(
         {
             return None;
         }
-        let head_at = records.offsets(head_index).first().copied()?;
+        let head_at = records.sole_start(bytes, head_index)?;
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, head_at, 0..=2000, u8::is_ascii_graphic)?;
         let class_tag = crate::design::decode::text::class_tag_from_view(class_tag).ok()?;
@@ -967,7 +967,7 @@ fn parse_member_run_head_placement(
                     ),
                 };
                 let closing_at = at_head(closing_reference)?;
-                if span(zero_run, transform_at).is_none_or(|run| run.iter().any(|byte| *byte != 0))
+                if !zeros_in(bytes, at_head(zero_run)?..at_head(transform_at)?)
                     || (frame_length == typed_head::LEN
                         && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                             bytes, closing_at,
@@ -1954,19 +1954,32 @@ fn decode_headers_for_indices(
     }) {
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let records = scan.design_record_offsets(&entry.name)?;
-        let first = out.len();
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let frames = super::meta::scan_cached_primary_frames(scan, &entry.name)?;
+        let named: HashMap<u32, &super::meta::CachedDesignPrimaryFrame> = frames
+            .iter()
+            .flat_map(|frames| frames.iter())
+            .filter_map(|frame| Some((u32::try_from(frame.entity_id).ok()?, frame)))
+            .collect();
         for &(wanted_scope, record_index) in wanted {
             if wanted_scope != scope {
                 continue;
             }
-            let Some(&position) = records.offsets(record_index).first() else {
-                continue;
-            };
-            let Some(raw) = records.header_at(position) else {
-                continue;
-            };
-            let Some(class_tag) = raw.design_class_tag() else {
-                continue;
+            // The primary index names the live record. A record that it does
+            // not name is read only where the stream stores it once.
+            let (position, class_tag) = if let Some(frame) = named.get(&record_index) {
+                (frame.start, frame.class_tag.clone())
+            } else {
+                let Some(position) = records.sole_start(bytes, record_index) else {
+                    continue;
+                };
+                let Some(class_tag) = records
+                    .header_at(position)
+                    .and_then(|raw| raw.design_class_tag())
+                else {
+                    continue;
+                };
+                (position, class_tag)
             };
             out.push(DesignRecordHeader {
                 id: design_record_id(
@@ -1978,25 +1991,6 @@ fn decode_headers_for_indices(
                 class_tag,
                 byte_offset: u64_from_index(position),
             });
-        }
-        if out.len() == first {
-            continue;
-        }
-        if let Some(frames) = super::meta::scan_cached_primary_frames(scan, &entry.name)? {
-            let mut by_index: HashMap<u32, &super::meta::CachedDesignPrimaryFrame> = HashMap::new();
-            for frame in frames.iter() {
-                if let Ok(index) = u32::try_from(frame.entity_id) {
-                    by_index.insert(index, frame);
-                }
-            }
-            for header in &mut out[first..] {
-                if let Some(frame) = by_index.get(&header.record_index) {
-                    header.byte_offset = u64_from_index(frame.start);
-                    header.class_tag = frame.class_tag.clone();
-                    header.id =
-                        design_record_id(&entry.name, ":design-record-header#", header.byte_offset);
-                }
-            }
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -4068,6 +4062,7 @@ const DERIVED_SKETCH_POINT_TYPE: (&str, u32, &str) =
     ("00D157C2-2332-4BD5-BB53-048C4081D1C3", 0, "MSketch");
 pub(crate) const SKETCH_POINT_COMPANION_TYPE: (&str, u32, &str) =
     ("362B7EC3-0F09-47C8-A3BE-DC066715CDAE", 0, "Geometry");
+const SKETCH_SURFACE_TYPE_GUID: &str = "9D2F94E6-034B-447D-8337-F1087C092825";
 pub(crate) const SKETCH_CONTAINER_TYPE_GUID: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 pub(crate) const CURRENT_SKETCH_LINE_TYPE: (&str, u32, &str) =
     ("DCA267ED-D615-4934-B64F-AD805E8003E2", 2, "Geometry");
@@ -4486,20 +4481,23 @@ fn sketch_scalar_values(payload: &[u8], offset: usize, count: usize) -> Option<V
         .collect()
 }
 
+/// A record is a sketch surface where the type table registers it as one or
+/// where it stores a surface tag.
 fn parse_sketch_surface(
     payload: &[u8],
     record_at: usize,
+    registered: bool,
 ) -> Result<Option<ParsedSketchSurface>, CodecError> {
-    let Some((properties, persistent_id)) = PropertyBlock::read(payload, 20).and_then(|block| {
-        let tag = std::num::NonZeroU64::new(block.unsigned("surface_tag")?)?;
-        Some((block, tag))
-    }) else {
-        return Ok(None);
-    };
     let unread = || {
         crate::design::text::malformed_design(format_args!(
             "F3D sketch surface at byte {record_at} does not read"
         ))
+    };
+    let Some((properties, persistent_id)) = PropertyBlock::read(payload, 20).and_then(|block| {
+        let tag = std::num::NonZeroU64::new(block.unsigned("surface_tag")?)?;
+        Some((block, tag))
+    }) else {
+        return if registered { Err(unread()) } else { Ok(None) };
     };
     let frame =
         parse_sketch_surface_frame(payload, &properties, persistent_id).ok_or_else(unread)?;
@@ -4555,6 +4553,15 @@ pub(crate) fn decode_sketch_surfaces(
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let offsets = scan.design_record_offsets(&entry.name)?;
+        let mut registered = HashSet::new();
+        if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
+            registered.extend(
+                scan_design_primary_frames(scan, &entry.name, &meta)?
+                    .into_iter()
+                    .filter(|frame| frame.design_type.is_type(SKETCH_SURFACE_TYPE_GUID))
+                    .map(|frame| frame.start),
+            );
+        }
         for &header in offsets.headers() {
             let record_at = header.offset;
             let Some((class_tag, after_tag)) =
@@ -4567,15 +4574,17 @@ pub(crate) fn decode_sketch_surfaces(
             };
             let payload = &bytes[record_at..];
             let Some((surface, class_tag)) = super::record::recover(
-                parse_sketch_surface(payload, record_at).and_then(|surface| {
-                    surface
-                        .map(|surface| {
-                            crate::design::decode::text::class_tag_from_view(class_tag)
-                                .map_err(CodecError::Malformed)
-                                .map(|class_tag| (surface, class_tag))
-                        })
-                        .transpose()
-                }),
+                parse_sketch_surface(payload, record_at, registered.contains(&record_at)).and_then(
+                    |surface| {
+                        surface
+                            .map(|surface| {
+                                crate::design::decode::text::class_tag_from_view(class_tag)
+                                    .map_err(CodecError::Malformed)
+                                    .map(|class_tag| (surface, class_tag))
+                            })
+                            .transpose()
+                    },
+                ),
                 losses,
                 Cause::Undecoded,
                 DesignRecord::entity(&entry.name, record_index).at(record_at),

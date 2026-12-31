@@ -1164,7 +1164,7 @@ pub(crate) fn generated_design_base_flange_bulkstream() -> (Vec<u8>, Vec<(u64, u
     thickness[24] = 1;
     thickness[25..29].copy_from_slice(&scope_record.to_le_bytes());
     thickness[40..48].copy_from_slice(&0.2_f64.to_le_bytes());
-    indexed_header(&mut thickness, *b"270", thickness_record);
+    indexed_header(&mut thickness, *b"259", thickness_record);
     out.extend_from_slice(&thickness);
 
     let mut settings = Vec::new();

@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::typed_reference_to;
 
 pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
@@ -653,12 +654,8 @@ impl PrologueForm {
         let any_direction = self.spelling == PrologueSpelling::PlainAnyDirection;
         refusal.reach(Check::Prefix);
         let names_construction_group = |at: usize| {
-            cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at).is_some_and(
-                |(record_index, guid)| {
-                    guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                        && reference_members.contains(&record_index)
-                },
-            )
+            typed_reference_to(bytes, at, "2CA5A1CD-C99B-4C9B-91AF-57989148E841")
+                .is_some_and(|record_index| reference_members.contains(&record_index))
         };
         let names_operation = |at: usize| extrude_operation_at(bytes, at).is_some();
         let two_sided = |prefix: usize| -> Option<bool> {
@@ -791,7 +788,7 @@ impl PrologueForm {
         }
         unit_normal_at(bytes, profile_normal_offset)?;
         refusal.reach(Check::Slots);
-        let (slots, mut extent_cursor) = nullable_slots(
+        let (slots, mut extent_cursor) = nullable_slots::<7>(
             bytes,
             operation_offset.checked_add(extrude_fields::LEN)?,
             typed,

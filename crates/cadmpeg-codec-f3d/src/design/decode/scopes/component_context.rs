@@ -94,8 +94,8 @@ fn owners(
     types: &StreamTypes<'_>,
 ) -> HashMap<u64, u32> {
     let mut owners = HashMap::new();
-    for (context, (kind, version)) in types {
-        if !kind.eq_ignore_ascii_case(CONTEXT_TYPE) || version != CONTEXT_VERSION {
+    for (context, version) in types.of_type(CONTEXT_TYPE) {
+        if version != CONTEXT_VERSION {
             continue;
         }
         let Ok(context) = u32::try_from(context) else {

@@ -7,7 +7,7 @@ fn tested_parse_sketch_surface(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<crate::design::decode::sketch::ParsedSketchSurface>, cadmpeg_core::CodecError> {
-    parse_sketch_surface(payload, record_at)
+    parse_sketch_surface(payload, record_at, false)
 }
 
 fn canonical_surface_payload() -> Vec<u8> {
@@ -78,6 +78,11 @@ fn a_surface_whose_grid_does_not_hold_its_points_is_reported() {
     });
 }
 
+#[test]
+fn a_surface_without_its_persistent_tag_is_reported() {
+    assert_sibling_kept(|payload| payload[91] = b'x');
+}
+
 /// Decode a surface that `damage` leaves unreadable beside a whole one.
 fn assert_sibling_kept(damage: fn(&mut [u8])) {
     use std::io::{Cursor, Write};
@@ -94,7 +99,7 @@ fn assert_sibling_kept(damage: fn(&mut [u8])) {
     unreadable.extend_from_slice(&sibling);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
-            "00000000-0000-0000-0000-000000000001",
+            "9D2F94E6-034B-447D-8337-F1087C092825",
             "",
             0,
             "MSketch",

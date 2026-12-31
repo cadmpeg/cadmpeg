@@ -91,10 +91,7 @@ fn record<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(usize, &'a [u8])> {
-    let start = *records.offsets(index).first()?;
-    let end = records
-        .next_offset(start.checked_add(1)?)
-        .unwrap_or(bytes.len());
+    let (start, end) = records.open_frame(bytes, index)?;
     Some((start, bytes.get(start..end)?))
 }
 

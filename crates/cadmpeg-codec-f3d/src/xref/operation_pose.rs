@@ -209,12 +209,11 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     if !name.is_ascii() {
         return None;
     }
-    if cadmpeg_core::bytes::take_at(body, &mut at, prefix)?
-        .iter()
-        .any(|b| *b != 0)
-    {
+    let end = at.checked_add(prefix)?;
+    if !cadmpeg_f3d_native::bytes::zeros_in(body, at..end) {
         return None;
     }
+    at = end;
     let deps = View::u32_le_at(body, at)?;
     at = at.checked_add(4)?;
     bounded_len(u64::from(deps), 1, body.len().checked_sub(at)?)?;

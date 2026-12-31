@@ -5,6 +5,7 @@
 
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::{exact_fixed_scalar, zero_run_end};
+use crate::design::decode::scopes::prologue_fields::nullable_reference;
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -269,17 +270,8 @@ struct WallSlotFrame {
 }
 
 fn wall_slot(bytes: &[u8], at: usize, typed: bool) -> Option<(Option<(u32, usize)>, usize)> {
-    match bytes.get(at)? {
-        0 => Some((None, at.checked_add(1)?)),
-        1 => Some((
-            Some((
-                cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)?,
-                at,
-            )),
-            at.checked_add(local_reference_len(typed))?,
-        )),
-        _ => None,
-    }
+    let (target, end) = nullable_reference(bytes, at, typed)?;
+    Some((target.map(|target| (target, at)), end))
 }
 
 fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {

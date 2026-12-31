@@ -914,7 +914,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
     if !owner_text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let &scope_at = records.offsets(scope_index).first()?;
+    let scope_at = records.sole_start(bytes, scope_index)?;
     let chain_marker_at = scope_at.checked_add(chain_marker)?;
     let sketch_reference_at = scope_at.checked_add(sketch_reference)?;
     if bytes.get(scope_at.checked_add(chain_zero)?..chain_marker_at) != Some(&[0; 14][..])
@@ -923,11 +923,11 @@ pub(super) fn parse_profile_curve_selection_prefix(
         return None;
     }
     let (sketch_scope_record_index, _) = reference_target(sketch_reference_at)?;
-    let scope_sketch_containers = match records.offsets(sketch_scope_record_index).first() {
-        Some(&at) if typed => typed_sketch_container_references(bytes, at),
+    let scope_sketch_containers = match records.sole_start(bytes, sketch_scope_record_index) {
+        Some(at) if typed => typed_sketch_container_references(bytes, at),
         _ => Vec::new(),
     };
-    let &identity_at = records.offsets(identity_index).first()?;
+    let identity_at = records.sole_start(bytes, identity_index)?;
     let identity_zero_at = identity_at.checked_add(identity_zero)?;
     let selection_back_at = identity_at.checked_add(selection_back_reference)?;
     let (identity_target, groups_start) = reference_target(selection_back_at)?;
@@ -944,7 +944,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
     let lost_reference_records = if typed {
         record_index
             .checked_add(2)
-            .and_then(|status_index| records.offsets(status_index).first().copied())
+            .and_then(|status_index| records.sole_start(bytes, status_index))
             .map(|status_at| {
                 lost_references(bytes, records, status_at)
                     .into_iter()
@@ -1232,7 +1232,7 @@ fn sketchless_profile_selection(
     {
         return None;
     }
-    let &chain_at = records.offsets(chain_index).first()?;
+    let chain_at = records.sole_start(bytes, chain_index)?;
     let chain_marker_at = chain_at.checked_add(marker)?;
     let chain_selection_at = chain_at.checked_add(selection_reference)?;
     let chain_reference = local_target(chain_selection_at)?;
@@ -1447,7 +1447,7 @@ fn sketchless_rings_span(
     record_index: u32,
 ) -> Option<(usize, usize)> {
     let identity_index = record_index.checked_add(3)?;
-    let &identity_at = records.offsets(identity_index).first()?;
+    let identity_at = records.sole_start(bytes, identity_index)?;
     let zeros = identity_at.checked_add(compact_profile_identity::ZERO_RUN_10)?;
     let mut start = identity_at.checked_add(compact_profile_identity::SELECTION_REFERENCE)?;
     if bytes.get(zeros..start) != Some(&[0; 10][..]) {

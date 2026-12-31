@@ -6,6 +6,7 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
+use crate::design::decode::scopes::prologue_fields::nullable_slots;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
@@ -215,20 +216,10 @@ fn reference_aware_lane_owners(
     ) {
         return None;
     }
-    let mut at = usize::try_from(operation_offset)
+    let slots_at = usize::try_from(operation_offset)
         .ok()?
         .checked_add(const { extrude_fields::PROFILE_NORMAL + 3 * 8 })?;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        match bytes.get(at)? {
-            0 => at = at.checked_add(1)?,
-            1 => {
-                *slot = Some(marked_record_reference(bytes, at)?);
-                at = at.checked_add(11)?;
-            }
-            _ => return None,
-        }
-    }
+    let (slots, at) = nullable_slots::<7>(bytes, slots_at, false)?;
     if u64::try_from(at).ok()? != side_extent_discriminator_offsets[0] {
         return None;
     }

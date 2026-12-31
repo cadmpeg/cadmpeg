@@ -75,12 +75,8 @@ pub(super) fn after_properties<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
-    let start = records.sole_start(bytes, index)?;
-    let record = bytes.get(
-        ..records
-            .next_offset(start.checked_add(1)?)
-            .unwrap_or(bytes.len()),
-    )?;
+    let (start, end) = records.open_frame(bytes, index)?;
+    let record = bytes.get(..end)?;
     let mut view = View::over_retained(record);
     view.seek(start)?;
     view.skip(crate::layout::indexed_design_record_header::LEN)?;

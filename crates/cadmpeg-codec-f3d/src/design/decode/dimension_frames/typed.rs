@@ -112,9 +112,7 @@ impl StreamContext<'_> {
 
     fn typed_reference(&self, bytes: &[u8], at: usize) -> Option<u32> {
         let (target, type_guid) = typed_local_reference(bytes, at)?;
-        self.record_type(target)
-            .is_some_and(|registered| registered.eq_ignore_ascii_case(type_guid))
-            .then_some(target)
+        self.record_types.is(target, type_guid).then_some(target)
     }
 
     fn geometry_reference(&self, bytes: &[u8], at: usize) -> Option<NonZeroU32> {

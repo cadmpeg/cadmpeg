@@ -105,6 +105,13 @@ impl<'a> StreamTypes<'a> {
             .is_none_or(|(inline, (registered, _))| inline.eq_ignore_ascii_case(registered))
     }
 
+    /// The entities that the table gives the type `guid`, with their versions.
+    pub(crate) fn of_type<'s>(&'s self, guid: &'s str) -> impl Iterator<Item = (u64, u32)> + 's {
+        self.iter()
+            .filter(move |(_, (stored, _))| stored.eq_ignore_ascii_case(guid))
+            .map(|(entity, (_, version))| (entity, version))
+    }
+
     pub(crate) fn iter(&self) -> StreamTypesIter<'_, 'a> {
         match self {
             Self::Owned(map) => StreamTypesIter::Owned(map.iter()),

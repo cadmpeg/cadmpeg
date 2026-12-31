@@ -189,11 +189,7 @@ pub(crate) fn decode_construction_operand_groups(
                 continue;
             }
             if scope.kind_name() == PLANE_CUT_KIND
-                && registered
-                    .get(u64::from(record_index))
-                    .is_none_or(|(type_guid, _)| {
-                        type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
-                    })
+                && !registered.is_other(record_index, MESH_OPERATION_GROUP_TYPE_GUID)
             {
                 continue;
             }
