@@ -3794,6 +3794,16 @@ fn named_dimension_reference(
     ))
 }
 
+/// The first byte after any `f1`, `f2` and `f3` wrappers at `start`.
+fn after_wrappers(payload: &[u8], start: usize, end: usize) -> Option<usize> {
+    let wrappers = payload
+        .get(start..end)?
+        .iter()
+        .take_while(|byte| matches!(byte, 0xf1..=0xf3))
+        .count();
+    start.checked_add(wrappers)
+}
+
 fn dimension_reference_table(
     payload: &[u8],
     start: usize,
@@ -3801,15 +3811,7 @@ fn dimension_reference_table(
 ) -> Option<FeatureDimensionReferenceTable> {
     let table = find_bytes(payload, b"dim_ref\0", start, end)?;
     let after_label = table.checked_add(b"dim_ref\0".len())?;
-    let mut view = View::over_retained(payload).child(after_label, end)?;
-    loop {
-        let before = view.read_len();
-        psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[])?;
-        if view.read_len() == before {
-            break;
-        }
-    }
-    let cursor = after_label.checked_add(view.read_len())?;
+    let cursor = after_wrappers(payload, after_label, end)?;
     let (declared_count, entity_ref_info, mut cursor) =
         array_count_and_entity_ref(payload, cursor)?;
     let (entity_ref, reference_bytes) = match entity_ref_info {
@@ -4016,15 +4018,7 @@ fn dimension_table(
 ) -> Option<FeatureDimensionTable> {
     let table = find_bytes(payload, b"dimtab_ptr\0", start, end)?;
     let after_label = table.checked_add(b"dimtab_ptr\0".len())?;
-    let mut view = View::over_retained(payload).child(after_label, end)?;
-    loop {
-        let before = view.read_len();
-        psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[])?;
-        if view.read_len() == before {
-            break;
-        }
-    }
-    let cursor = after_label.checked_add(view.read_len())?;
+    let cursor = after_wrappers(payload, after_label, end)?;
     let (declared_count, entity_ref_info, cursor) = array_count_and_entity_ref(payload, cursor)?;
     let (entity_ref, reference_bytes) = match entity_ref_info {
         Some((value, bytes)) => (Some(value), Some(bytes)),
