@@ -17,10 +17,17 @@ Synthetic bytes cover both header forms, ND section names, successor bounds,
 wide plane identifiers, datum joins, conflicting origins, incomplete frames,
 and reflected bases. Dimensions and relations retain their existing readers.
 
-Copy transforms, sweep start-cap frames, owner-less internal sections, and
-additional datum-plane productions remain outside this addition. SP-08,
-SP-09, SP-10, and SP-23 retain their unresolved owner and placement rules.
-The enclosing feature record guards copied and header-less sections. The
+The reader applies the positional copy transform of the enclosing feature, or
+the type-20 row of the labelled `trf_arr` array of the definition, to the
+section location, and requires the feature placement to confirm the result.
+It also reads section locations whose axes are not parallel to a model axis.
+Synthetic bytes and records cover a reflected copy, a start offset, a placement
+that disagrees, and absent, unreadable, and repeated copy rows.
+
+Sweep start-cap frames, owner-less internal sections, and additional
+datum-plane productions remain outside this addition. SP-08, SP-09, SP-10, and
+SP-23 retain their unresolved owner and placement rules.
+The enclosing feature record confirms copied and header-less sections. The
 datum-plane work adds charts that this rule can reconcile when their stored
 owner joins are available.
 
@@ -847,7 +854,7 @@ that gate.
 - Feature-local pre-rollback, post-rollback, and post-regeneration outlines
   retain each of their six exact scalar bodies independently of numeric decode.
 - Bare `Body`, `Körper`, and `Surface` operation states without a recipe,
-  schema row, or feature reference name transfer as solid-body and surface-body
+  schema row, or operation-selecting reference name transfer as solid-body and surface-body
   model-tree nodes. Recipe-, schema-, and reference-backed records retain their
   modeling-operation precedence.
 - Every decoded section-dimension row transfers as a definition-scoped design
@@ -895,6 +902,12 @@ that gate.
   line.
 - `line3d` and `arc_z` rows use their next validated row or list-block end as
   the complete body bound; no fixed byte window truncates candidate geometry.
+- `MdlRefInfo` reference lists name the step of every feature that they list. A
+  step keeps the name of its operation state when it has one, and stays unnamed
+  when the reference names of its feature disagree, with
+  `creo/feature.reference-names-differ`. A list that breaks off before its stored
+  count emits `creo/reference.list-incomplete`. A section step without a feature
+  identifier stays unnamed.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.

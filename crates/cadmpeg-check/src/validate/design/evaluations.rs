@@ -522,15 +522,13 @@ pub(super) fn is_stateless(
         .ok()
 }
 
-pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_current_geometry(
+    index: &DesignRecords<'_>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = index.ir;
     let moved = index.moved_occurrences();
-    let bodies: BTreeSet<&str> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect();
     let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
     for scope in &ir.design.scopes {
         let entity = scope.definition.as_str();
@@ -569,7 +567,10 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 if let Some(next) = slot.checked_add(1_usize) {
                     *slot = next;
                 }
-                if !bodies.contains(body.as_str()) {
+                if ids
+                    .bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)
+                    .is_none()
+                {
                     super::error(
                         findings,
                         entity,
@@ -605,7 +606,10 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             if let Some(next) = slot.checked_add(1_usize) {
                 *slot = next;
             }
-            if !bodies.contains(body.as_str()) {
+            if ids
+                .bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_none()
+            {
                 super::error(
                     findings,
                     entity,
@@ -655,7 +659,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             );
         }
     }
-    check_stored_features(index, findings);
+    check_stored_features(index, ids, findings);
 }
 
 /// A current state names an existing position, and one inside an ordered
@@ -718,14 +722,12 @@ fn check_current_position(
 /// A stored-geometry definition's tessellations exist, and a current state
 /// after a feature whose definition in its scope's active configuration is
 /// stored holds each body that definition names (§5.10).
-fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+fn check_stored_features(
+    index: &DesignRecords<'_>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = index.ir;
-    let tessellations: BTreeMap<&str, &Meshed> = ir
-        .model
-        .tessellations
-        .iter()
-        .map(|tessellation| (tessellation.id.as_str(), &tessellation.of))
-        .collect();
     for (holder, feature, definition) in ir.design.feature_definitions() {
         let FeatureOperation::Stored {
             tessellations: named,
@@ -737,7 +739,10 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         let scope = index.scope_of(MemberKey::Feature(feature));
         for tessellation in named {
             let id = tessellation.as_str();
-            match tessellations.get(id) {
+            match ids
+                .tessellations(id, cadmpeg_ir::index::StandardIndex)
+                .map(|t| &t.of)
+            {
                 None => super::missing_record(
                     findings,
                     holder,

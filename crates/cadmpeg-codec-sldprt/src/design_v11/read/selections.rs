@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
-use crate::carchive::reader::WalkedSelection;
+use crate::carchive::lofts;
+use crate::carchive::reader::{WalkedEntity, WalkedSelection};
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
@@ -31,7 +32,7 @@ use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
-use crate::word::{is_class_token, CLASS_TAG_BIT};
+use crate::word::{class_tag_at, class_tag_before};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -536,6 +537,25 @@ impl Read<'_> {
             let count = boxes.first()?.count?;
             (usize::from(count) == boxes.len()).then_some(boxes)
         })
+    }
+
+    /// What each guide of the loft `record` names, where its counts cover all its references.
+    pub(in crate::design_v11) fn loft_guides(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<Option<&WalkedEntity>>> {
+        self.held(record, |exact, lane, span| {
+            lofts::guides(exact.loft_parts(lane, span))
+        })
+    }
+
+    /// Whether each reference of the boundary feature `record` is part of a section or of a
+    /// connector.
+    pub(in crate::design_v11) fn covers_boundary(&self, record: &records::Feature) -> bool {
+        let covers = |exact: &ExactProfiles, lane: &str, span: &Range<usize>| {
+            lofts::covers_boundary(exact.loft_parts(lane, span)).then_some(())
+        };
+        self.held(record, covers).is_some()
     }
 
     /// The boxes of the pieces that the object of `record` holds after its
@@ -1210,16 +1230,14 @@ fn post_stop_plane_face_markers(
             .filter(|&from| from >= start)
             .and_then(|from| payload.get(from..h))
             == Some(INLINE_FACE_REF);
-        let tag_before = h
-            .checked_sub(2)
-            .filter(|&at| at >= start)
-            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
-            .filter(|&tag| is_class_token(tag));
+        let tag_before = class_tag_before(payload, h)
+            .filter(|&(_, at)| at >= start)
+            .map(|(index, _)| index);
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
+            if let Some(known_name) = u16::try_from(tag).ok().and_then(|tag| classes.get(&tag)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1237,9 +1255,8 @@ fn post_stop_plane_face_markers(
                 )
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
-                cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| is_class_token(tag))
-                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
+                class_tag_at(payload, pos)
+                    .and_then(|(index, _)| classes.get(&u16::try_from(index).ok()?))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })

@@ -38,7 +38,6 @@ use cadmpeg_ir::AnnotationBuilder;
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::loss::CatiaLossCode;
 use crate::nurbs::support_context;
-use crate::places::first_by_id;
 
 mod exact;
 mod fit;
@@ -178,16 +177,11 @@ fn complete_curves(
     let left = u64_from_index(missing.len().checked_sub(completed.len()).ok_or_else(|| {
         CodecError::malformed("CATIA edge section completed count exceeds missing edges")
     })?);
-    let constructions = first_by_id(
-        ir.geometry
-            .procedural_curves
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (&item.id, index)),
-    )
-    .into_iter()
-    .map(|(id, index)| (id.clone(), index))
-    .collect::<HashMap<_, _>>();
+    let constructions = cadmpeg_ir::queries::design::first_by(
+        &ir.geometry.procedural_curves,
+        |item| item.id.clone(),
+        |index, _| index,
+    );
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     for found in completed {
         store(ir, &mut builder, &constructions, found)?;
@@ -302,16 +296,11 @@ pub(crate) fn upgrade_sampled(
     }
     let upgraded_count = u64_from_index(upgraded.len());
     let assumed_added = u64_from_index(upgraded.iter().filter(|found| found.assumed).count());
-    let constructions = first_by_id(
-        ir.geometry
-            .procedural_curves
-            .iter()
-            .enumerate()
-            .map(|(position, item)| (&item.id, position)),
-    )
-    .into_iter()
-    .map(|(id, position)| (id.clone(), position))
-    .collect::<HashMap<_, _>>();
+    let constructions = cadmpeg_ir::queries::design::first_by(
+        &ir.geometry.procedural_curves,
+        |item| item.id.clone(),
+        |position, _| position,
+    );
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     for found in upgraded {
         store(ir, &mut builder, &constructions, found)?;
@@ -433,18 +422,16 @@ fn missing_edges(ir: &CadIr) -> Vec<usize> {
 
 fn targets<'ir>(ir: &'ir CadIr, missing: &[usize]) -> Vec<Target<'ir>> {
     let geometry = &ir.geometry;
-    let curves = first_by_id(
-        geometry
-            .curves
-            .iter()
-            .enumerate()
-            .map(|(index, curve)| (&curve.id, index)),
+    let curves = cadmpeg_ir::queries::design::first_by(
+        &geometry.curves,
+        |curve| &curve.id,
+        |index, _| index,
     );
     let records = TopologyRecords::new(geometry);
-    let mut wanted = first_by_id(
-        missing
-            .iter()
-            .map(|&edge| (&geometry.edges[edge].id, Vec::<Use<'ir>>::new())),
+    let mut wanted = cadmpeg_ir::queries::design::first_by(
+        missing,
+        |&edge| &geometry.edges[edge].id,
+        |_, _| Vec::<Use<'ir>>::new(),
     );
     for (index, coedge) in geometry.coedges.iter().enumerate() {
         if let (Some(uses), Some(owner)) = (
