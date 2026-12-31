@@ -1940,10 +1940,17 @@ fn derived_guide(
             // A start on a seam takes the side that the walk leaves it on.
             None => {
                 let inward = sample(1)?;
-                project(surface, inward, grid_nearest(surface, inward)?)?
+                let grid = grid_nearest(surface, inward)?;
+                let foot = project(surface, inward, grid);
+                eprintln!("DBG fwd {forward} inward {inward:?} grid {grid:?} foot {foot:?}");
+                foot?
             }
         };
-        points.push(project(surface, point, start)?);
+        let foot = project(surface, point, start);
+        if foot.is_none() || index < 2 || index > 30 {
+            eprintln!("DBG {index} {point:?} from {start:?} -> {foot:?}");
+        }
+        points.push(foot?);
     }
     let domain = surface_domain(surface)?;
     for axis in 0..2 {
