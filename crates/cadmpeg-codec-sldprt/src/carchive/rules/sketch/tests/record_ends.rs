@@ -288,6 +288,63 @@ fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
     });
 }
 
+/// The fields of a contour chooser without boxes up to the end of its one chain array, in the form
+/// with a null box and in the form with a u32 count.
+const CHOOSER_HEADS: [&str; 2] = [
+    "u16:0 u32:1 u16:42 u32:1 u32:2 u16:1",
+    "u16:0 u32:0 u32:1 u32:42 u16:1",
+];
+const CHOOSER_CHAIN: &str =
+    "05 80 u16:1 06 80 u16:1 u32:7 u16:0 00*24 ff fe ff 00 u16:0 u32:1 u32:0 00*12 u32:0";
+
+/// Where the chooser of `head` ends before `ending` and a further object.
+fn chooser_end_before(head: &str, ending: &str) -> (usize, usize) {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, head);
+    push_fields(&mut bytes, CHOOSER_CHAIN);
+    let chains_end = bytes.len();
+    push_fields(&mut bytes, ending);
+    push_fields(&mut bytes, "01 80");
+    let classes = HashMap::from([
+        (1, "moProfileFeature_c".into()),
+        (5, "suObArray".into()),
+        (6, "moSketchChain_c".into()),
+    ]);
+    let end = read_with_classes(&bytes, classes, 7, None, |reader| {
+        super::super::contourchooser(reader).expect("the chooser");
+        reader.p
+    });
+    (chains_end, end)
+}
+
+#[test]
+fn a_chooser_ends_after_a_group_block_without_groups() {
+    for head in CHOOSER_HEADS {
+        for word in [0, 2] {
+            let ending = format!("u32:{word} u16:18 u16:0 u32:100000 u16:0");
+            let (chains_end, end) = chooser_end_before(head, &ending);
+            assert_eq!(end, chains_end + 14, "{head} {word}");
+        }
+    }
+}
+
+#[test]
+fn a_chooser_with_empty_hop_lists_ends_after_them() {
+    for head in CHOOSER_HEADS {
+        for ending in [
+            "u16:0 u16:0",
+            // The words before and after the identifier of a block without groups.
+            "u16:0 u16:0 u16:18 u16:0 u32:100001 u16:0",
+            "u16:0 u16:0 u16:18 u16:0 u32:99999 u16:0",
+            // The u16 `0` of the group block is not zero.
+            "u16:0 u16:0 u16:18 u16:0 u32:100000 u16:1",
+        ] {
+            let (chains_end, end) = chooser_end_before(head, ending);
+            assert_eq!(end, chains_end + 4, "{head} {ending}");
+        }
+    }
+}
+
 #[test]
 fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
     use super::super::sketchextref;

@@ -7243,6 +7243,28 @@ fn contour_boxes(r: &mut Reader<'_>, g: u16, cs: usize) -> Res<V> {
 
 const CONTOUR_GROUP_LEADS: [usize; 3] = [0, 4, 8];
 
+/// The bytes of a chooser's ending without groups: u32, u16, a null handle, u32 `100000` and u16
+/// `0`.
+const CHOOSER_NO_GROUPS: usize = 14;
+
+/// Skips the ending that a chooser without boxes can write after its chain arrays in place of its
+/// hop lists: a small u32, a small nonzero u16, a null handle and a contour group block without
+/// groups.
+fn skip_chooser_no_groups(r: &mut Reader<'_>) -> bool {
+    let words = r.pu32(r.p).is_ok_and(|w| w <= CHOOSER_WORD_MAX)
+        && off(r.p, 4).is_some_and(|p| {
+            r.pu16(p)
+                .is_ok_and(|w| (1..=CONTOUR_HOP_LIMIT).contains(&w))
+        })
+        && off(r.p, CHOOSER_PAIR).is_some_and(|p| r.zeros(p, 2));
+    let empty = off(r.p, 8).is_some_and(|p| contour_group_at(r, p) == Some(0))
+        && off(r.p, 12).is_some_and(|p| r.zeros(p, 2));
+    if words && empty {
+        r.skip(CHOOSER_NO_GROUPS);
+    }
+    words && empty
+}
+
 /// The bytes of a contour chooser's word head before its `suObArray`: u32 `0`,
 /// two u32 and a u16.
 const CHOOSER_WORD_HEAD: usize = 14;
@@ -7256,6 +7278,9 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4);
         let bid = read_chooser_bid(r)?;
         read_chooser_chain_arrays(r, true)?;
+        if skip_chooser_no_groups(r) {
+            return Ok(V::List(vec![V::Int(0), V::List(vec![triple(bid, 0, 0)])]));
+        }
         chooser_handle(r)?;
         skip_chooser_group_id(r)?;
         skip_chooser_tail_word(r);
@@ -7272,6 +7297,13 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         let bid = r.u32()?;
         r.u16()?;
         read_chooser_chain_arrays(r, false)?;
+        if skip_chooser_no_groups(r) {
+            return Ok(V::List(vec![
+                V::Int(0),
+                V::from(count),
+                V::List(vec![triple(bid, 0, 0)]),
+            ]));
+        }
         skip_chooser_tail_word(r);
         if chooser_word_one_at(r) || chooser_word_before_handle_block_at(r) {
             // A small u32 in place of the hop lists, then the next object or a handle block.
