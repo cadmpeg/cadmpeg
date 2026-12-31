@@ -586,6 +586,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternAxisContradicted,
     DesignPatternAxisFromCopies,
     DesignPlanarBoundaryDefiningPaths,
+    /// The members of a composite curve come from the first of two different lists.
+    DesignCompositeCurveListAssumed,
     DesignExtensionMethodAssumed,
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
@@ -1151,6 +1153,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
+            Self::DesignCompositeCurveListAssumed => "design.composite-curve-list-assumed",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
@@ -1590,6 +1593,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignCompositeCurveListAssumed
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
@@ -1891,6 +1895,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignCompositeCurveListAssumed
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
@@ -2638,6 +2643,7 @@ mod tests {
                 "design.pattern-axis-contradicted",
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
+                "design.composite-curve-list-assumed",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
