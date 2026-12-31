@@ -45,13 +45,18 @@ fn a_type_5_leader_uses_the_targets_of_its_dimension_slot() {
     );
 
     let mut uses = TargetUses::default();
-    uses.record(&target, "A");
+    uses.of(&target).push(("A".to_owned(), tag_id()));
     let notes = uses.notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(
         notes[0].code,
         crate::loss::CreoLossCode::PmiDatumTargetInferred.kind()
     );
+    assert_eq!(notes[0].entity.as_deref(), Some(tag_id().as_str()));
+}
+
+fn tag_id() -> cadmpeg_ir::ids::PmiId {
+    cadmpeg_ir::ids::PmiId::try_from("creo:annotation:pmi#tag:test:1".to_owned()).unwrap()
 }
 
 #[test]
@@ -67,7 +72,7 @@ fn a_type_5_leader_without_dimension_targets_stays_unresolved() {
     assert_eq!(target, DatumTarget::Unresolved);
 
     let mut uses = TargetUses::default();
-    uses.record(&target, "A");
+    uses.of(&target).push(("A".to_owned(), tag_id()));
     assert_eq!(
         uses.notes()[0].code,
         crate::loss::CreoLossCode::PmiDatumTargetUnresolved.kind()

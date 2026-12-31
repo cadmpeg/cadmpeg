@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -487,7 +481,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -747,36 +740,6 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "rhino:object:body#record-000000-offset-177": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:coedge#record-000000-offset-177.slot-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:coedge#record-000000-offset-177.slot-1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:coedge#record-000000-offset-177.slot-2": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:coedge#record-000000-offset-177.slot-3": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:curve#record-000000-offset-177.c3-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
         "rhino:object:edge#record-000000-offset-177.singular-0": {
           "entity": "derived",
           "fields": {},
@@ -787,67 +750,7 @@
           "fields": {},
           "kind": "entity"
         },
-        "rhino:object:edge#record-000000-offset-177.slot-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:face#record-000000-offset-177.slot-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:loop#record-000000-offset-177.slot-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:pcurve#record-000000-offset-177.trim-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:pcurve#record-000000-offset-177.trim-1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:pcurve#record-000000-offset-177.trim-2": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:pcurve#record-000000-offset-177.trim-3": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:point#record-000000-offset-177.vertex-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:point#record-000000-offset-177.vertex-1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:region#record-000000-offset-177.slot-1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
         "rhino:object:shell#record-000000-offset-177.component-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:vertex#record-000000-offset-177.slot-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:vertex#record-000000-offset-177.slot-1": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"

@@ -1791,7 +1791,12 @@ complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
 defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+finite `half_angle` with an absolute value in `(0, pi/2)` is the cone
+half-angle. A named `half_angle` stores a DICT scalar or a lattice scalar
+`19..4a` of §9.1: `28 <tail7>` gives `3f <tail7>`, and `41 <tail7>` gives
+`bf <tail7>`. A lattice scalar whose value is no cone half-angle still ends its
+field, and defines no cone. The points of a type-25 surface below give the
+meaning of a negative half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -6069,7 +6074,22 @@ an independent body has new-body semantics. Prior material exists only after
 an unsuppressed feature has a body output or an unsuppressed earlier sweep has
 new-body semantics. A hole,
 round, chamfer, or joining sweep without a body output does not establish a
-body for subsequent Boolean classification.
+body for subsequent Boolean classification. A feature of root schema class 923,
+926, 931, 949, or 979 is reference geometry and establishes no body, also when
+its definition is unread. Any other feature with an unread operation can have
+made a body, so a `prot` sweep after it joins. An import, a thicken, and a flat
+sheet wall can have made a body also when their body output is unread. The same
+holds for a sweep whose Boolean effect is unread, unless its class is 916, which
+removes material. A class-942 sheet extrusion makes a quilt. It establishes no
+body for a `prot` sweep, also when its sheet body is an output.
+
+A geometry generator with neither a row nor an operation has no stored place
+in the history. When no other feature before a `prot` sweep can have made a
+body and the identifier of every such generator is greater than that of the
+sweep, the sweep creates a new body. Assumption: a generator with a greater
+identifier follows the sweep. This path charges
+`creo/feature.first-body-assumed`. A generator with a smaller identifier can
+have made a body.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.

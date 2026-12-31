@@ -26,6 +26,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod boundary;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
@@ -109,7 +110,7 @@ pub(crate) struct Walk {
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<reader::FixedFace>)>,
     pub(crate) flange_edges: Vec<(String, Option<reader::WalkedEntity>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,

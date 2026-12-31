@@ -5,7 +5,10 @@ use cadmpeg_ir::ids::OccurrenceId;
 
 use super::flexible::two_instances_of_one_part;
 use super::{ctx, named_block, synthetic_scan};
-use crate::assembly::flexible_shape::{FlexiblePart, Sections};
+use crate::assembly::flexible_shape::{FlexiblePart, Sections, ShapeReference};
+use crate::test_support::stored_face::{
+    compressed, curved_sheet, flat_sheet, stored, stored_with_lengths,
+};
 use crate::test_support::tessellation::descriptor;
 
 const DECLARED: &[u8] = b"\xff\xff\x01\x00\x1a\x00moFlexiblePartExtRefData_c";
@@ -32,6 +35,15 @@ fn circle(center: [f64; 3], radius: f64) -> Vec<u8> {
     bytes
 }
 
+/// The straight edge block: its values are in metres. The caller appends what
+/// ends it.
+fn line(range: [f64; 2], point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
+    let mut bytes = vec![0xff; 4];
+    let values = range.into_iter().chain(point).chain(direction);
+    bytes.extend(values.flat_map(f64::to_le_bytes));
+    bytes
+}
+
 fn reference(tag: &[u8], feature: &str, entity: &str, geometry: &[u8]) -> Vec<u8> {
     [
         tag,
@@ -48,6 +60,20 @@ fn reference(tag: &[u8], feature: &str, entity: &str, geometry: &[u8]) -> Vec<u8
 /// The configuration manager's record of a component.
 fn component(name: &str, shape: &str, count: u16, references: &[Vec<u8>]) -> Vec<u8> {
     [
+        component_without_display_state(name, shape, count, references),
+        text("<Default>_Display State 1"),
+    ]
+    .concat()
+}
+
+/// The record of the last component, which can lack the display state name.
+fn component_without_display_state(
+    name: &str,
+    shape: &str,
+    count: u16,
+    references: &[Vec<u8>],
+) -> Vec<u8> {
+    [
         text(name),
         vec![0; 4],
         text(""),
@@ -57,7 +83,6 @@ fn component(name: &str, shape: &str, count: u16, references: &[Vec<u8>]) -> Vec
         vec![0; 12],
         count.to_le_bytes().to_vec(),
         references.concat(),
-        text("<Default>_Display State 1"),
     ]
     .concat()
 }
@@ -293,7 +318,7 @@ fn the_search_for_the_meshes_grows_with_the_section_and_not_with_its_square() {
             .collect::<Vec<_>>();
         let work = WorkBudget::new(limit);
         let parts = sections
-            .read_within(&ctx(), &instances, &work)
+            .read_within(&ctx(), &instances, &work, &WorkBudget::new(0))
             .expect("read");
         assert_eq!(parts.len(), count);
         let meshes = parts.iter().filter(|part| part.mesh.is_some()).count();
@@ -308,4 +333,316 @@ fn the_search_for_the_meshes_grows_with_the_section_and_not_with_its_square() {
     assert_eq!(read_parts(count, enough).0, count);
     // A part that is not reached has no mesh.
     assert_eq!(read_parts(count, length / 2).0, 0);
+}
+
+/// The scan for the geometry of the references has its own budget: it does not
+/// change how many parts the search reaches.
+#[test]
+fn the_scan_of_the_references_leaves_the_search_budget_alone() {
+    let count = 3;
+    let names = (1..=count)
+        .map(|number| format!("Pin-{number}"))
+        .collect::<Vec<_>>();
+    let edge = circle([0.25, -0.5, 0.125], 0.0625);
+    let manager = names
+        .iter()
+        .flat_map(|name| {
+            component(
+                name,
+                "Default-_flexible1",
+                1,
+                &[reference(DECLARED, "Rim", "Edge", &edge)],
+            )
+        })
+        .collect::<Vec<_>>();
+    let ids = (1..=count)
+        .map(|number| OccurrenceId::mint(format!("test:model:occurrence#{number}")).unwrap())
+        .collect::<Vec<_>>();
+    let instances = ids
+        .iter()
+        .zip(names.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    let mut sections = Sections::default();
+    sections.push_manager(&manager);
+    let found = |work: usize, scan: usize| {
+        let parts = sections
+            .read_within(
+                &ctx(),
+                &instances,
+                &WorkBudget::new(work),
+                &WorkBudget::new(scan),
+            )
+            .expect("read");
+        let shapes = parts.iter().filter(|part| part.shape.is_some()).count();
+        let references = parts.iter().filter(|part| part.references.is_some());
+        (shapes, references.count())
+    };
+    let mut reached = Vec::new();
+    for work in 0..200 {
+        let (shapes, references) = found(work, usize::MAX);
+        assert_eq!(references, shapes);
+        assert_eq!(found(work, 0), (shapes, 0));
+        reached.push(shapes);
+    }
+    reached.dedup();
+    assert_eq!(reached, [0, 1, 2, 3]);
+}
+
+/// The references of the one flexible part of `manager`.
+fn references_of(manager: Vec<u8>) -> Vec<ShapeReference> {
+    let mut parts = read(manager, Vec::new(), Vec::new());
+    assert_eq!(parts.len(), 1);
+    parts.remove(0).references.expect("references")
+}
+
+/// The ends of the straight edge of `reference`, in millimetres.
+fn ends(reference: &ShapeReference) -> Option<[[f64; 3]; 2]> {
+    let line = reference.line.as_ref()?;
+    Some([&line.start, &line.end].map(|end| {
+        let end = end.get();
+        [end.x, end.y, end.z]
+    }))
+}
+
+/// The ends of the edge that a reference of the kind `entity` states with
+/// `geometry`, before the name of the display state.
+fn only_ends(entity: &str, geometry: &[u8]) -> Option<[[f64; 3]; 2]> {
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        1,
+        &[reference(DECLARED, "Rail", entity, geometry)],
+    ));
+    ends(&references[0])
+}
+
+const RAIL: [[f64; 3]; 2] = [[250.0, -500.0, 250.0], [250.0, -500.0, 625.0]];
+
+fn rail(range: [f64; 2]) -> Vec<u8> {
+    line(range, [0.25, -0.5, 0.125], [0.0, 0.0, 1.0])
+}
+
+#[test]
+fn a_reference_to_an_edge_or_a_face_states_a_straight_edge() {
+    let block = [vec![0; 5], rail([0.125, 0.5]), vec![0; 4]].concat();
+    assert_eq!(only_ends("Edge", &block), Some(RAIL));
+    assert_eq!(only_ends("Face", &block), Some(RAIL));
+    assert_eq!(only_ends("Vertex", &block), None);
+}
+
+#[test]
+fn a_reversed_range_keeps_the_stated_order_of_the_ends() {
+    let block = [rail([0.5, 0.125]), vec![0; 4]].concat();
+    assert_eq!(only_ends("Edge", &block), Some([RAIL[1], RAIL[0]]));
+}
+
+#[test]
+fn a_range_that_starts_with_ff_bytes_is_read() {
+    let start = f64::from_le_bytes([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbf, 0x3f]);
+    let block = [rail([start, 0.5]), vec![0; 4]].concat();
+    let [first, second] = only_ends("Edge", &block).expect("a straight edge");
+    assert!((first[2] - 250.0).abs() < 1.0e-9);
+    assert_eq!(second, RAIL[1]);
+}
+
+#[test]
+fn a_block_that_is_no_straight_edge_gives_none() {
+    let point = [0.25, -0.5, 0.125];
+    let slanted = line([0.125, 0.5], point, [0.0, 0.5, 1.0]);
+    let empty = rail([0.5, 0.5]);
+    let infinite = rail([0.125, f64::INFINITY]);
+    for block in [slanted, empty, infinite] {
+        assert_eq!(only_ends("Edge", &[block, vec![0; 4]].concat()), None);
+    }
+    // Another word than zero ends the block, or the record ends in it.
+    let rail = rail([0.125, 0.5]);
+    assert_eq!(
+        only_ends("Edge", &[&rail[..], &[0, 1, 0, 0]].concat()),
+        None
+    );
+    assert_eq!(only_ends("Edge", &[&rail[..], &[0]].concat()), None);
+}
+
+#[test]
+fn one_zero_byte_ends_a_straight_edge_where_the_next_reference_follows() {
+    let read_first = |tail: &[u8]| {
+        let first = [&rail([0.125, 0.5])[..], tail].concat();
+        let last = [rail([0.125, 0.5]), vec![0; 4]].concat();
+        let references = references_of(component(
+            "Pin-2",
+            "Default-_flexible1",
+            2,
+            &[
+                reference(DECLARED, "Rail", "Edge", &first),
+                reference(DECLARED_BEFORE, "Guide", "Edge", &last),
+            ],
+        ));
+        assert_eq!(ends(&references[1]), Some(RAIL));
+        ends(&references[0])
+    };
+    assert_eq!(read_first(&[0]), Some(RAIL));
+    assert_eq!(read_first(&[0; 4]), Some(RAIL));
+    assert_eq!(read_first(&[1]), None);
+    assert_eq!(read_first(&[]), None);
+}
+
+#[test]
+fn an_edge_with_a_circle_and_a_straight_edge_gives_neither() {
+    let block = [circle([0.0; 3], 0.5), rail([0.125, 0.5]), vec![0; 4]].concat();
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        1,
+        &[reference(DECLARED, "Rim", "Edge", &block)],
+    ));
+    assert_eq!(references[0].circle, None);
+    assert_eq!(references[0].line, None);
+}
+
+#[test]
+fn a_circle_whose_radius_completes_a_unit_direction_stays_a_circle() {
+    let mut block = circle([0.0; 3], 1.0);
+    // The axis is +x, and the flag after the radius is zero.
+    block[43..51].copy_from_slice(&1.0_f64.to_le_bytes());
+    block[59..67].copy_from_slice(&0.0_f64.to_le_bytes());
+    block[75] = 0;
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        1,
+        &[reference(DECLARED, "Rim", "Edge", &block)],
+    ));
+    assert_eq!(references[0].line, None);
+    let circle = references[0].circle.as_ref().expect("a circle");
+    assert_eq!(circle.radius.get(), 1000.0);
+}
+
+/// The z coordinate of the plane that the one reference to a face states.
+fn plane_height(manager: Vec<u8>) -> Option<f64> {
+    let references = references_of(manager);
+    assert_eq!(references.len(), 1);
+    let plane = references[0].plane.as_ref()?;
+    Some(plane.origin().get().z)
+}
+
+#[test]
+fn a_reference_to_a_face_states_the_plane_of_a_flat_face() {
+    let height = |entity, geometry: &[u8]| {
+        plane_height(component(
+            "Pin-2",
+            "Default-_flexible1",
+            1,
+            &[reference(DECLARED, "Side", entity, geometry)],
+        ))
+    };
+    let flat = flat_sheet([0.0, 0.0, 0.25]);
+    assert_eq!(height("Face", &stored(&flat)), Some(250.0));
+    assert_eq!(height("Edge", &stored(&flat)), None);
+    assert_eq!(height("Face", &stored(&curved_sheet())), None);
+    let twice = [stored(&flat), stored(&flat)].concat();
+    assert_eq!(height("Face", &twice), None);
+    let stream = compressed(&flat);
+    let length = u32::try_from(stream.len()).unwrap();
+    let uneven = stored_with_lengths(&stream, length + 4, length);
+    assert_eq!(height("Face", &uneven), None);
+}
+
+#[test]
+fn the_last_record_without_a_display_state_name_reads_its_only_geometry() {
+    let last = |entity, geometry: &[u8], rest: &[u8]| {
+        let record = component_without_display_state(
+            "Pin-2",
+            "Default-_flexible1",
+            1,
+            &[reference(DECLARED, "Side", entity, geometry)],
+        );
+        [&record[..], rest].concat()
+    };
+    let edge = [rail([0.125, 0.5]), vec![0; 4]].concat();
+    let face = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let edge_of = |manager| ends(&references_of(manager)[0]);
+
+    assert_eq!(edge_of(last("Edge", &edge, &[0; 90])), Some(RAIL));
+    assert_eq!(plane_height(last("Face", &face, &[0; 90])), Some(250.0));
+    let rim = references_of(last("Edge", &circle([0.0; 3], 0.5), &[0; 90]));
+    assert!(rim[0].circle.is_some());
+
+    // A second block in the rest of the section can be the geometry too.
+    assert_eq!(edge_of(last("Edge", &edge, &edge)), None);
+    assert_eq!(edge_of(last("Edge", &edge, &circle([0.0; 3], 0.5))), None);
+    assert_eq!(edge_of(last("Edge", &edge, &face)), None);
+    assert_eq!(plane_height(last("Face", &face, &edge)), None);
+    assert_eq!(plane_height(last("Face", &face, &face)), None);
+}
+
+#[test]
+fn the_arena_states_the_ends_of_an_edge_and_the_plane_of_a_face() {
+    let edge = [rail([0.125, 0.5]), vec![0; 4]].concat();
+    let face = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        2,
+        &[
+            reference(DECLARED, "Rail", "Edge", &edge),
+            reference(DECLARED_BEFORE, "Side", "Face", &face),
+        ],
+    ));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&references).unwrap(),
+        cadmpeg_core::json!([
+            {
+                "feature_source_id": 41,
+                "feature": "Rail",
+                "entity": "Edge",
+                "line": {
+                    "start": {"x": 250.0, "y": -500.0, "z": 250.0},
+                    "end": {"x": 250.0, "y": -500.0, "z": 625.0},
+                },
+            },
+            {
+                "feature_source_id": 41,
+                "feature": "Side",
+                "entity": "Face",
+                "plane": {
+                    "origin": {"x": 0.0, "y": 0.0, "z": 250.0},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0},
+                },
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_reference_to_a_face_states_its_edge_beside_its_plane() {
+    let face = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let block = [rail([0.125, 0.5]), vec![0; 4], face].concat();
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        1,
+        &[reference(DECLARED, "Side", "Face", &block)],
+    ));
+    assert_eq!(ends(&references[0]), Some(RAIL));
+    let plane = references[0].plane.as_ref().expect("a plane");
+    assert_eq!(plane.origin().get().z, 250.0);
+}
+
+#[test]
+fn an_ambiguous_last_reference_leaves_the_references_before_it_read() {
+    let edge = [rail([0.125, 0.5]), vec![0; 4]].concat();
+    let record = component_without_display_state(
+        "Pin-2",
+        "Default-_flexible1",
+        2,
+        &[
+            reference(DECLARED, "Rail", "Edge", &edge),
+            reference(DECLARED_BEFORE, "Guide", "Edge", &edge),
+        ],
+    );
+    let references = references_of([record, edge].concat());
+    assert_eq!(references.len(), 2);
+    assert_eq!(ends(&references[0]), Some(RAIL));
+    assert_eq!(ends(&references[1]), None);
 }

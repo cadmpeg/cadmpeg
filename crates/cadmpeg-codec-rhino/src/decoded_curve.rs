@@ -35,6 +35,16 @@ impl DecodedCurve {
         }
     }
 
+    /// Whether the decoder computes the carrier: it joins the segments of a
+    /// polycurve, and it makes a spline of an arc whose stored domain is not
+    /// its angle.
+    pub(crate) fn is_computed(&self) -> bool {
+        match self {
+            Self::Leaf { .. } => !self.arcs().as_slice().is_empty(),
+            Self::Compound { .. } => true,
+        }
+    }
+
     pub(crate) fn arcs(&self) -> CoordinateArcs {
         match self {
             Self::Leaf { geometry, arc, .. } => arc

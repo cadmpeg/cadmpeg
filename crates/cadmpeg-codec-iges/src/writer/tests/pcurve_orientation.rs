@@ -224,8 +224,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
 
 #[test]
 fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
-    use cadmpeg_ir::geometry::analytic::CircleCurve;
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
     use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
@@ -251,15 +250,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
     ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
     ir.geometry.curves.push(Curve::new(
         c_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        )),
+        CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(1.0)),
     ));
     ir.geometry.edges.push(Edge {
         ends: Some(EdgeEnds::new(v_id.clone(), v_id)),
@@ -338,8 +329,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
 
 #[test]
 fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
-    use cadmpeg_ir::geometry::analytic::CircleCurve;
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
     use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
@@ -362,15 +352,7 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
     ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
     ir.geometry.curves.push(Curve::new(
         c_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        )),
+        CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(1.0)),
     ));
     ir.geometry.edges.push(Edge {
         ends: Some(EdgeEnds::new(v_id.clone(), v_id)),

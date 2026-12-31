@@ -110,7 +110,7 @@ pub(super) fn load_design(
     view: &str,
 ) -> Result<CadIr, ApplicationError> {
     match load_query_input(inputs, path, decode)? {
-        QueryInput::Native(document) => Ok(document.ir),
+        QueryInput::Native(document) => Ok(document.into_ir()),
         QueryInput::Json(bytes) => read_cadir(&bytes, path, view, decode.options().policy.limits),
     }
 }

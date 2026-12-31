@@ -42,6 +42,7 @@ use cadmpeg_ir::design::regions::{Arrangement, EPS_CUT_MM};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
@@ -428,21 +429,13 @@ impl<'a> InPlaneSketch<'a> {
     /// The pieces in the order of their loops. `None` where the open pieces do
     /// not close, or where more than two of them meet at one joint.
     fn pieces(&self, bounds: &[Bound], reach: f64) -> Option<Vec<DesignSpatialProfilePiece>> {
-        let mut joints = Vec::<Point2>::new();
-        let mut joint = |point: Point2| {
-            let near = |held: &Point2| (held.u - point.u).hypot(held.v - point.v) <= reach;
-            joints.iter().position(near).unwrap_or_else(|| {
-                let index = joints.len();
-                joints.push(point);
-                index
-            })
-        };
         let (open, closed): (Vec<_>, Vec<_>) =
             bounds.iter().partition(|bound| bound.ends.is_some());
-        let ends: Vec<[usize; 2]> = open
-            .iter()
-            .filter_map(|bound| bound.ends)
-            .map(|[start, end]| [joint(start), joint(end)])
+        let points = open.iter().filter_map(|bound| bound.ends).flatten();
+        let ends: Vec<[usize; 2]> = PointGrid::<_, 2>::of(reach, points)
+            .joints()
+            .chunks_exact(2)
+            .map(|ends| [ends[0], ends[1]])
             .collect();
         let found = loops(&ends);
         if !found.loose.is_empty() || !found.branched.is_empty() {

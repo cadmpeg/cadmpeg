@@ -47,7 +47,7 @@ fn loaded_cadir_compares_native_metadata_with_its_rebound_sidecar() {
             > 0
     );
     let path = directory.path().join("source.cadir.json");
-    write_pair(&path, &decoded.ir, original_report, fidelity);
+    write_pair(&path, decoded.ir(), original_report, fidelity);
     let load = || {
         load_artifact(
             &catalog,
@@ -59,8 +59,8 @@ fn loaded_cadir_compares_native_metadata_with_its_rebound_sidecar() {
     };
     let restored = load();
     assert!(matches!(
-        restored.origin,
-        crate::application::document::LoadOrigin::Restored { .. }
+        restored.content,
+        crate::application::document::Content::Restored { .. }
     ));
     let report = validate_loaded(
         &catalog,
@@ -76,7 +76,7 @@ fn loaded_cadir_compares_native_metadata_with_its_rebound_sidecar() {
         .iter()
         .all(|finding| finding.check != Check::NativeLinks));
 
-    let mut edited = restored.ir;
+    let mut edited = restored.into_ir();
     let namespace = edited.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
     let mut schemas = namespace
         .arena_as::<serde_json::Value>("parasolid_deltas_schemas")

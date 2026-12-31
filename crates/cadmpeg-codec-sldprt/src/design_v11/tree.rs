@@ -37,7 +37,7 @@ pub(super) struct Timeline {
     pub(super) grouped: HashSet<FeatureId>,
     /// The first Origin feature, and those after it, which an inserted part brings.
     pub(super) origin: Option<FeatureId>,
-    pub(super) further_origins: Vec<(FeatureId, Option<String>)>,
+    pub(super) further_origins: Vec<FeatureId>,
 }
 
 enum Step<'a> {
@@ -180,7 +180,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         }
                         (Some(first), true) => {
                             let on_first = super::operation::further_origin(first.clone());
-                            timeline.further_origins.push((id.clone(), name.clone()));
+                            timeline.further_origins.push(id.clone());
                             on_first
                         }
                     };

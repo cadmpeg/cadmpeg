@@ -256,6 +256,15 @@ pub(crate) struct NurbsCurveRecord<const N: usize> {
     pub(crate) form: Form,
 }
 
+pub(crate) fn stays_near(
+    points: impl IntoIterator<Item = [f64; 3]>,
+    target: [f64; 3],
+    tolerance: f64,
+) -> bool {
+    side_extent(std::iter::once(target).chain(points).map(Point3::from))
+        .is_some_and(|extent| extent <= tolerance)
+}
+
 impl NurbsCurveRecord<3> {
     pub(crate) fn collapsed(&self, tolerance: f64) -> bool {
         side_extent(self.points.iter().copied().map(Point3::from))
