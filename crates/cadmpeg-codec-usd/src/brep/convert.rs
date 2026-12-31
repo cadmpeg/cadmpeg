@@ -26,11 +26,12 @@ use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::periods::LoopWalk;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -965,6 +966,43 @@ fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
     ])
 }
 
+/// The patch of an analytic surface of revolution over the face box.
+fn turned_patch(
+    frame: &super::Frame,
+    profile: RevolvedProfile,
+    u: [f64; 2],
+    v: [f64; 2],
+) -> Result<Surface, String> {
+    let (origin, x_axis, y_axis, z_axis) = axes(frame);
+    let around = turn(u[0], u[1])?;
+    if matches!(profile, RevolvedProfile::Circular { .. }) {
+        turn(v[0], v[1])?;
+    }
+    let form = RevolvedForm {
+        origin: Point3::new(origin[0], origin[1], origin[2]),
+        x: Vector3::new(x_axis[0], x_axis[1], x_axis[2]),
+        y: Vector3::new(y_axis[0], y_axis[1], y_axis[2]),
+        z: Vector3::new(z_axis[0], z_axis[1], z_axis[2]),
+        profile,
+    };
+    let patch = form
+        .patch(around, false, v, false)
+        .map_err(|error| error.to_string())?;
+    let mut record = NurbsSurfaceRecord::of(&patch.surface)
+        .ok_or("the surface patch has a weight that is not positive")?;
+    record.u_form = turn_form(u[0], u[1]);
+    if patch.profile.is_some() {
+        record.v_form = turn_form(v[0], v[1]);
+    }
+    Ok(Surface {
+        record,
+        maps: [
+            ParamMap::Arc(around),
+            patch.profile.map_or(ParamMap::Identity, ParamMap::Arc),
+        ],
+    })
+}
+
 fn analytic_surface(
     brep: &Brep,
     face: usize,
@@ -1013,57 +1051,31 @@ fn analytic_surface(
             }
         }
         SurfaceKind::Cylinder | SurfaceKind::Cone => {
-            let radius = param(0)?;
             let slope = if surface.kind == SurfaceKind::Cone {
                 param(1)?.portable_tan()
             } else {
                 0.0
             };
-            let at = |height: f64| {
-                add(
-                    origin,
-                    add(
-                        scaled(x_axis, radius + height * slope),
-                        scaled(z_axis, height),
-                    ),
-                )
+            let profile = RevolvedProfile::Ruled {
+                radius: param(0)?,
+                slope,
+                ratio: 1.0,
             };
-            let profile = line(at(v_range[0]), at(v_range[1]), v_range[0], v_range[1]);
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
-            Surface {
-                record,
-                maps: [map, ParamMap::Identity],
-            }
+            turned_patch(&surface.frame, profile, u_range, v_range)?
         }
         SurfaceKind::Sphere => {
-            let radius = param(0)?;
-            let (profile, profile_map) = elliptic_arc(
-                origin,
-                scaled(x_axis, radius),
-                scaled(z_axis, radius),
-                v_range[0],
-                v_range[1],
-            )?;
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
-            Surface {
-                record,
-                maps: [map, profile_map],
-            }
+            let profile = RevolvedProfile::Circular {
+                offset: 0.0,
+                radius: param(0)?,
+            };
+            turned_patch(&surface.frame, profile, u_range, v_range)?
         }
         SurfaceKind::Torus => {
-            let (major, minor) = (param(0)?, param(1)?);
-            let (profile, profile_map) = elliptic_arc(
-                add(origin, scaled(x_axis, major)),
-                scaled(x_axis, minor),
-                scaled(z_axis, minor),
-                v_range[0],
-                v_range[1],
-            )?;
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
-            Surface {
-                record,
-                maps: [map, profile_map],
-            }
+            let profile = RevolvedProfile::Circular {
+                offset: param(0)?,
+                radius: param(1)?,
+            };
+            turned_patch(&surface.frame, profile, u_range, v_range)?
         }
         SurfaceKind::Extrusion => {
             let (profile, map) = profile_curve(u_range)?;

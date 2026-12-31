@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -183,41 +183,6 @@ pub(super) fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<
         } else {
             Form::Open
         },
-    })
-}
-
-fn nurbs_surface_record(nurbs: &NurbsSurface) -> Option<NurbsSurfaceRecord> {
-    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-    let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
-    let (points, lane) = match nurbs.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            let points: Vec<_> = rows.iter().flatten().map(|p| point(p.get())).collect();
-            let weights = vec![1.0; points.len()];
-            (points, weights)
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            let mut points = Vec::with_capacity(u_count * v_count);
-            let mut weights = Vec::with_capacity(u_count * v_count);
-            for pole in rows.iter().flatten() {
-                let weight = positive_weight(pole.weight)?;
-                points.push(point(pole.point.get()));
-                weights.push(weight);
-            }
-            (points, weights)
-        }
-    };
-    let form = |periodic: bool| if periodic { Form::Periodic } else { Form::Open };
-    Some(NurbsSurfaceRecord {
-        u_order: usize::try_from(nurbs.u_degree()).ok()? + 1,
-        v_order: usize::try_from(nurbs.v_degree()).ok()? + 1,
-        u_count,
-        v_count,
-        u_form: form(nurbs.u_periodic()),
-        v_form: form(nurbs.v_periodic()),
-        points,
-        weights: lane,
-        u_knots: nurbs.u_knots().as_slice().to_vec(),
-        v_knots: nurbs.v_knots().as_slice().to_vec(),
     })
 }
 
@@ -527,7 +492,7 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             Some((record, chart))
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => Some((
-            SurfaceRecord::Nurbs(nurbs_surface_record(nurbs)?),
+            SurfaceRecord::Nurbs(NurbsSurfaceRecord::of(nurbs)?),
             Chart {
                 normal_flipped: nurbs.normal_reversed(),
                 ..Chart::IDENTITY

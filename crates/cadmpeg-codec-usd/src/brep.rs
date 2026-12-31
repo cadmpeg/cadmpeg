@@ -190,6 +190,45 @@ pub(crate) struct NurbsSurfaceRecord {
 }
 
 impl NurbsSurfaceRecord {
+    /// The record of `nurbs`, or `None` where a weight is not positive.
+    pub(crate) fn of(nurbs: &NurbsSurface) -> Option<Self> {
+        let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+        let point = |point: Point3| [point.x, point.y, point.z];
+        let (points, weights) = match nurbs.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                let points: Vec<_> = rows.iter().flatten().map(|p| point(p.get())).collect();
+                let weights = vec![1.0; points.len()];
+                (points, weights)
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                let mut points = Vec::with_capacity(u_count * v_count);
+                let mut weights = Vec::with_capacity(u_count * v_count);
+                for pole in rows.iter().flatten() {
+                    let weight = pole.weight.get();
+                    if weight <= 0.0 {
+                        return None;
+                    }
+                    points.push(point(pole.point.get()));
+                    weights.push(weight);
+                }
+                (points, weights)
+            }
+        };
+        let form = |periodic: bool| if periodic { Form::Periodic } else { Form::Open };
+        Some(Self {
+            u_order: usize::try_from(nurbs.u_degree()).ok()? + 1,
+            v_order: usize::try_from(nurbs.v_degree()).ok()? + 1,
+            u_count,
+            v_count,
+            u_form: form(nurbs.u_periodic()),
+            v_form: form(nurbs.v_periodic()),
+            points,
+            weights,
+            u_knots: nurbs.u_knots().as_slice().to_vec(),
+            v_knots: nurbs.v_knots().as_slice().to_vec(),
+        })
+    }
+
     /// The surface with its points multiplied by `scale`, where `periodic`
     /// tells the parameters that repeat.
     pub(crate) fn surface(
