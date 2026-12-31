@@ -5678,6 +5678,24 @@ pub(crate) mod fillet_entry_tail_before_10000 {
     pub(crate) const LEN: usize = 58;
 }
 
+/// Byte offsets for the `variable_fillet_lists_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 7 B.
+///
+/// ```text
+/// The bytes between the dimension lists of a variable fillet and its edge lists.
+/// ```
+pub(crate) mod variable_fillet_lists_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 7;
+    /// Offset of `flag` (`u8`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 1;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 2;
+    /// Offset of `close` (`u8`). Spec §Extrusion feature objects.
+    pub(crate) const CLOSE: usize = 6;
+}
+
 /// Byte offsets for the `fillet_end_block_before_10000` record.
 ///
 /// Spec §In-context references. Record length 35 B.

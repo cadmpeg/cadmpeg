@@ -6763,6 +6763,22 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 58 | `zeros` | `bytes[58]` | little | spec | is followed by 58 zero bytes in place of its 62-byte tail |
 
+## `variable_fillet_lists_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 7 B
+
+The bytes between the dimension lists of a variable fillet and its edge lists.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/variable_fillet.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | seven bytes (a zero byte, a flag byte that is `0` or `1` |
+| 1 | 1 | `flag` | `u8` | little | spec | a flag byte that is `0` or `1` |
+| 2 | 4 | `word` | `u32` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
+| 6 | 1 | `close` | `u8` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
+
 ## `fillet_end_block_before_10000`
 
 Spec §In-context references · layout: byte offsets · size: 35 B
