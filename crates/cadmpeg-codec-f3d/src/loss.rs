@@ -4331,6 +4331,7 @@ mod tests {
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-copy-assumed",
                 "settings.up-axis-record-unreadable",
+                "settings.length-unit-unread",
                 "scene.visibility-native",
                 "settings.up-axis-record-zero-assumed",
                 "feature.draft-parting-controls-partial",
