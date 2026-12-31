@@ -1229,9 +1229,11 @@ pub(in super::super) fn report_extent_conflicts(
             losses.push(note(format!(
                 "its direction from its {source}; its section planes state another direction"
             )));
-        } else if extents_differ(kept, length) {
+        } else if length > kept && extents_differ(kept, length) {
+            // A later feature can consume a face, so planes that reach less far
+            // than the extrusion do not contradict it.
             losses.push(note(format!(
-                "its length {kept} from its {source}; its section planes are {length} apart"
+                "its length {kept} from its {source}; its section planes reach {length}"
             )));
         }
     }

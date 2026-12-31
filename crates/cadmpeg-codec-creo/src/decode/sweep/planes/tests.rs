@@ -519,10 +519,10 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         )
     };
     ir.geometry.surfaces.extend([cap(31, 4.0), cap(32, 38.0)]);
-    let conflicts = |ir: &CadIr| {
+    let conflicts = |scan: &crate::container::ContainerScan, ir: &CadIr| {
         let mut losses = Vec::new();
         report_extent_conflicts(
-            &scan,
+            scan,
             ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             &mut losses,
@@ -530,9 +530,27 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         .expect("admitted");
         losses
     };
-    assert_eq!(conflicts(&ir), []);
+    assert_eq!(conflicts(&scan, &ir), []);
+
+    // A face of the feature that lies beyond the length contradicts it.
+    scan.surfaces
+        .rows
+        .push(surface_row(34, crate::surface::SurfaceKind::Plane, 7, 0));
+    ir.geometry.surfaces.push(cap(34, 41.0));
+    let losses = conflicts(&scan, &ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureSweepIncomplete.kind()
+    );
+    ir.geometry.surfaces.pop();
+    ir.geometry.surfaces.push(cap(34, 20.0));
+    assert_eq!(conflicts(&scan, &ir), []);
+    ir.geometry.surfaces.pop();
+    scan.surfaces.rows.pop();
+
     ir.geometry.surfaces[2] = cap(32, 40.0);
-    let losses = conflicts(&ir);
+    let losses = conflicts(&scan, &ir);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -561,7 +579,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         Some(GeneratedTravel::Interval { span, normal })
             if [span.lower(), span.upper()] == [-34.0, 0.0] && normal == [0.0, 1.0, 0.0]
     ));
-    let losses = conflicts(&ir);
+    let losses = conflicts(&scan, &ir);
     assert_eq!(losses.len(), 1);
     assert!(
         losses[0].message.contains("opposite direction"),
