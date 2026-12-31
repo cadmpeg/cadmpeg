@@ -29,9 +29,6 @@ pub(crate) const FULL_CIRCLE_ANGLE_TOL_DEG: f64 = 1.0e-6;
 /// Endpoint distance tolerance (mm) for detecting whether an IDF loop closes.
 pub(crate) const LOOP_CLOSURE_TOL_MM: f64 = 1.0e-4;
 
-/// Relative cross-product tolerance for declaring two 2D line segments parallel.
-const PARALLEL_CROSS_TOL: f64 = 1.0e-12;
-
 /// Minimum absolute loop area (mm^2) required to extrude a solid.
 const MIN_LOOP_AREA_MM2: f64 = 1.0e-6;
 
@@ -41,9 +38,6 @@ const CLEARANCE_MM: f64 = 1.0e-6;
 
 /// Geometric equality tolerance (mm) for matching endpoints and curve checks.
 const GEOM_TOL_MM: f64 = 1.0e-6;
-
-/// Relative tolerance on arc angles (radians).
-const ANGLE_TOL_RAD: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SegKind {

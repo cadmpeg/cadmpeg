@@ -37,7 +37,6 @@ pub(crate) const CIRCLE_3PT_MIN_AREA: f64 = 1.0e-10;
 pub(crate) const MIN_LOOP_AREA_MM2: f64 = 1.0e-10;
 pub(crate) const BOUND_DEPTH_TOL_MM: f64 = 1.0e-4;
 const GEOM_INTERSECT_TOL_MM: f64 = 1.0e-6;
-const ANGLE_SPAN_TOL_RAD: f64 = 1.0e-7;
 
 /// A single oriented 2D boundary segment (line or circular arc) in mm.
 #[derive(Debug, Clone, Copy)]
@@ -131,24 +130,6 @@ impl Seg2d {
 
     fn start_angle(center: Point2Mm, start: Point2Mm) -> f64 {
         (start.y - center.y).atan2(start.x - center.x)
-    }
-
-    fn is_angle_on_arc(angle: f64, a_start: f64, sweep: f64, ccw: bool) -> bool {
-        let delta = if ccw {
-            f64::rem_euclid(angle - a_start, TAU)
-        } else {
-            f64::rem_euclid(a_start - angle, TAU)
-        };
-        delta <= sweep + ANGLE_SPAN_TOL_RAD || (TAU - delta) <= ANGLE_SPAN_TOL_RAD
-    }
-
-    fn is_angle_strictly_inside_arc(angle: f64, a_start: f64, sweep: f64, ccw: bool) -> bool {
-        let delta = if ccw {
-            f64::rem_euclid(angle - a_start, TAU)
-        } else {
-            f64::rem_euclid(a_start - angle, TAU)
-        };
-        delta > ANGLE_SPAN_TOL_RAD && delta + ANGLE_SPAN_TOL_RAD < sweep
     }
 
     fn midpoint(self) -> Point2Mm {

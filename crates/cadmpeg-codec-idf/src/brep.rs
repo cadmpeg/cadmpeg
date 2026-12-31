@@ -90,7 +90,7 @@ pub(crate) fn extrude_outline(
         });
     }
 
-    let mut loops = match build_validated_loops(vertices, scale) {
+    let loops = match build_validated_loops(vertices, scale) {
         Ok(loops) => loops,
         Err(reason) => {
             return Ok(ExtrusionResult {
