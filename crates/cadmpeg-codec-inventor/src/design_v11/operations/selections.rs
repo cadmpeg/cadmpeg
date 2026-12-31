@@ -56,14 +56,9 @@ pub(in crate::design_v11) fn datum_feature(
 }
 
 pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
-    let mut pick = Picked::new(PickTarget::Native { within });
-    pick.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("inventor"),
-        value: NativeNameValue::Text(
-            NonBlankString::new(text).ok_or("a native selection is blank")?,
-        ),
-    });
-    Ok(pick)
+    let codec = cadmpeg_ir::codec_id!("inventor");
+    Picked::native_text(PickTarget::Native { within }, codec, text)
+        .ok_or("a native selection is blank")
 }
 
 pub(in crate::design_v11) fn selection<O: MemberOrder>(
@@ -72,24 +67,8 @@ pub(in crate::design_v11) fn selection<O: MemberOrder>(
     Selection::named(Anchor::Input, items)
 }
 
-pub(in crate::design_v11) fn unread_feature(
-    record: &PmDcFeatureProperty,
-) -> Option<OrderedSelection> {
-    Some(Selection {
-        native: Some(vec![record.id()].try_into().ok()?),
-        ..Selection::new(Anchor::Input, Picks::Unread)
-    })
-}
-
 pub(in crate::design_v11) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
-    Ok(Selection {
-        native: Some(
-            vec![text.to_owned()]
-                .try_into()
-                .map_err(|_| "a native selection is blank")?,
-        ),
-        ..Selection::new(Anchor::Input, Picks::Unread)
-    })
+    Selection::unread_native(Anchor::Input, text)
 }
 
 pub(super) fn set(selection: OrderedSelection) -> Projected<SetSelection> {
@@ -106,20 +85,13 @@ pub(super) fn set(selection: OrderedSelection) -> Projected<SetSelection> {
     })
 }
 
-pub(super) fn source_pick(selector: u32) -> Picked {
+pub(in crate::design_v11) fn source_pick(selector: u32) -> Picked {
     let mut pick = Picked::new(PickTarget::Native { within: None });
     pick.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("inventor"),
         value: NativeNameValue::Integers(vec![i64::from(selector)]),
     });
     pick
-}
-
-pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSelection> {
-    Ok(Selection::new(
-        Anchor::Input,
-        Picks::Named(Members::new(vec![source_pick(edge)])?),
-    ))
 }
 
 pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
@@ -291,7 +263,9 @@ pub(in crate::design_v11) fn resolved_selection(
     };
     match resolved {
         Some(selection) => Some((selection, true)),
-        None => unread_feature(record).map(|selection| (selection, false)),
+        None => Selection::unread_native(Anchor::Input, record.id())
+            .ok()
+            .map(|selection| (selection, false)),
     }
 }
 

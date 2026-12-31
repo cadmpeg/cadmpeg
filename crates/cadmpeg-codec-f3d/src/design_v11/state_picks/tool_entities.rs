@@ -12,9 +12,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::Exactness;
 
 use super::super::records::Records;
-use super::{
-    body_identity, integer_native_record, ExpectedKind, FeatureWalker, LiveState, OperandKey,
-};
+use super::{body_identity, ExpectedKind, FeatureWalker, LiveState, OperandKey};
 use crate::history::combine_tool_entity::entity_body;
 
 /// The body whose entity a `Combine` tool stores, or why the design does not
@@ -65,7 +63,7 @@ impl FeatureWalker<'_, '_> {
         {
             return None;
         }
-        let record = integer_native_record(pick)?;
+        let record = pick.single_native_u32()?;
         let key = (self.stream, self.scope_record_index, record);
         let tool = self.slots.tool_bodies.get(&key).copied().flatten()?;
         Some((record, tool))

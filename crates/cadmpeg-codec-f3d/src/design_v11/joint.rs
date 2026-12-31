@@ -121,9 +121,7 @@ impl<'a> NamedPlace<'a> {
     }
 
     fn enter(&mut self, child: &'a Occurrence) {
-        self.path
-            .0
-            .push(PathStep::new(StepRef::Occurrence(child.id.clone())));
+        self.path.0.push(PathStep::from(child.id.clone()));
         self.definition = &child.prototype;
         self.placement = self.placement.and_then(|held| match child.transform {
             Some(transform) => held.compose(transform).ok(),
@@ -529,7 +527,7 @@ impl<'a> Places<'a> {
         path.0.extend(
             chain[walked..]
                 .iter()
-                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence.id.clone()))),
+                .map(|occurrence| PathStep::from(occurrence.id.clone())),
         );
         Some(path)
     }
@@ -1246,7 +1244,7 @@ impl<'a> Site<'_, 'a> {
     /// Couplings): the design feature of the scope each joint binds. A joint
     /// that binds none is named by its scope record.
     fn coupled(&self, joints: &[JointId]) -> Result<OrderedSelection, Cow<'static, str>> {
-        let picks = joints
+        let features = joints
             .iter()
             .map(|joint| {
                 let feature = self.coupled.get(joint).ok_or_else(|| {
@@ -1257,13 +1255,10 @@ impl<'a> Site<'_, 'a> {
                         .map_or(joint.as_str(), |joint| joint.scope.as_str());
                     format!("its coupled joint {named} has no design feature")
                 })?;
-                Ok::<_, String>(Picked::new(PickTarget::Feature(feature.clone())))
+                Ok::<_, String>(feature.clone())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Selection::new(
-            Anchor::Current,
-            Picks::Named(Members::new(picks)?),
-        ))
+        Ok(OrderedSelection::features(features)?)
     }
 
     fn connector(&self, connector: &Connector) -> Option<JointConnector> {
@@ -1373,7 +1368,7 @@ impl<'a> Site<'_, 'a> {
                 self.owner,
             );
             let named = match &member {
-                Some(path) => steps(path),
+                Some(path) => path.to_string(),
                 None => {
                     let listing = stored_parts(&connector.operand).join("/");
                     insert_text(
@@ -1999,17 +1994,6 @@ fn rows(frame: &Transform) -> String {
         .join(" ")
 }
 
-fn steps(path: &OccurrencePath) -> String {
-    path.0
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(id) => id.to_string(),
-            StepRef::Native(name) => format!("{:?}", name.value),
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 fn stored_parts(operand: &Operand) -> Vec<&str> {
     let (container, path) = match &operand.container {
         OperandContainer::Root => (None, &[][..]),
@@ -2029,12 +2013,8 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
 }
 
 pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("f3d"),
-        value: NativeNameValue::Text(NonBlankString::new(
-            parts.into_iter().collect::<Vec<_>>().join("/"),
-        )?),
-    })
+    let text = parts.into_iter().collect::<Vec<_>>().join("/");
+    NativeName::from_text(cadmpeg_ir::codec_id!("f3d"), text)
 }
 
 pub(super) fn codec_name(name: &str) -> Option<CodecName> {

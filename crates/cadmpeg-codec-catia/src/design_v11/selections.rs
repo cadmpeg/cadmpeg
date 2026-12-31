@@ -361,15 +361,8 @@ pub(super) fn named<O: MemberOrder>(
 }
 
 pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, CodecError> {
-    let value = NonBlankString::new(record)
-        .ok_or_else(|| CodecError::malformed("CATIA record name is blank"))?;
-    Ok(Picked {
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("catia"),
-            value: NativeNameValue::Text(value),
-        }),
-        ..Picked::new(target)
-    })
+    Picked::native_text(target, cadmpeg_ir::codec_id!("catia"), record)
+        .ok_or_else(|| CodecError::malformed("CATIA record name is blank"))
 }
 
 pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>, CodecError> {

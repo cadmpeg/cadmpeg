@@ -975,12 +975,7 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
         text.push(':');
         text.push_str(name);
     }
-    let mut seed = Picked::new(PickTarget::Native { within: None });
-    seed.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(text)?),
-    });
-    Some(seed)
+    picks::text(&text, None)
 }
 
 /// A fill pattern: its seeds in rows over the area that its boundary bounds.

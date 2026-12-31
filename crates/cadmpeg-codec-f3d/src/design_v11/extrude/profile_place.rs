@@ -112,17 +112,6 @@ fn coincides(places: &DesignProfilePlaces) -> bool {
         .is_some_and(|picked| agree(Transform::identity(), picked))
 }
 
-/// The record that names `pick`.
-fn picked_record(pick: &Picked) -> Option<u32> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    let [record] = values.as_slice() else {
-        return None;
-    };
-    u32::try_from(*record).ok()
-}
-
 /// State the faces of another component that the picks of `profile` select: the
 /// occurrence that holds them, and their outward surfaces in its frame. Returns whether
 /// each pick has one.
@@ -149,7 +138,7 @@ pub(super) fn state_faces(
     let picks = named(profile)
         .iter()
         .map(|pick| {
-            let record = picked_record(pick)?;
+            let record = pick.single_native_u32()?;
             let face = faces.iter().find(|face| face.record_index == record)?;
             Some(Picked {
                 context: context.clone(),

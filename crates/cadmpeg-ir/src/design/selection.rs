@@ -7,9 +7,10 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::fmt;
 use std::marker::PhantomData;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{write_separated, NonBlankString};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use super::construction::FrameValue;
 use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
-use super::names::{CodecName, NameKind, NativeName, TopoName};
+use super::names::{CodecId, CodecName, NameKind, NativeName, NativeNameValue, TopoName};
 use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::brep::Topology;
@@ -253,6 +254,23 @@ impl<O: MemberOrder> Selection<O> {
         })
     }
 
+    /// A selection in the state `at` whose members the decoder did not read,
+    /// with the source's group record `source`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a blank record.
+    pub fn unread_native(at: Anchor, source: impl Into<String>) -> Result<Self, &'static str> {
+        let native = vec![source.into()]
+            .try_into()
+            .map_err(|_| "a native selection is blank")?;
+        Ok(Self {
+            at,
+            picks: Picks::Unread,
+            native: Some(native),
+        })
+    }
+
     /// The one sketch that every pick lies on: a pick of the sketch, of a
     /// region of it, or of one of its `entities`. `None` where the picks lie
     /// on several sketches, and where one is of another kind or names no
@@ -295,6 +313,22 @@ pub type OrderedSelection = Selection<Ordered>;
 
 /// A selection whose picks carry no order.
 pub type SetSelection = Selection<Unordered>;
+
+impl OrderedSelection {
+    /// One pick for each whole feature of `features`, in order, at the current
+    /// state.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a list that states a feature twice.
+    pub fn features(features: impl IntoIterator<Item = FeatureId>) -> Result<Self, &'static str> {
+        let picks = features
+            .into_iter()
+            .map(|feature| Picked::new(PickTarget::Feature(feature)))
+            .collect();
+        Self::named(Anchor::Current, picks)
+    }
+}
 
 /// The state a selection's picks resolve in.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -541,6 +575,39 @@ impl Picked {
             witness: None,
             resolved: None,
             resolution: None,
+        }
+    }
+
+    /// A pick of `target` that the source names by `text`, or `None` where
+    /// `text` is blank.
+    #[must_use]
+    pub fn native_text(
+        target: PickTarget,
+        codec: CodecId,
+        text: impl Into<String>,
+    ) -> Option<Self> {
+        Some(Self {
+            native: Some(NativeName::from_text(codec, text)?),
+            ..Self::new(target)
+        })
+    }
+
+    /// The integers of the source's name for the pick, where it is one.
+    #[must_use]
+    pub fn native_integers(&self) -> Option<&[i64]> {
+        match &self.native.as_ref()?.value {
+            NativeNameValue::Integers(values) => Some(values),
+            NativeNameValue::Text(_) | NativeNameValue::Bytes(_) => None,
+        }
+    }
+
+    /// The source's name for the pick, where it is one integer that is a
+    /// record number.
+    #[must_use]
+    pub fn single_native_u32(&self) -> Option<u32> {
+        match self.native_integers()? {
+            [value] => u32::try_from(*value).ok(),
+            _ => None,
         }
     }
 
@@ -818,11 +885,28 @@ impl OccurrencePath {
 /// in the configuration it uses.
 impl FromIterator<OccurrenceId> for OccurrencePath {
     fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
-        Self(
-            path.into_iter()
-                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
-                .collect(),
-        )
+        Self(path.into_iter().map(PathStep::from).collect())
+    }
+}
+
+/// The steps joined by `/`: an occurrence by its id, a native step by the
+/// source's value for it.
+impl fmt::Display for OccurrencePath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_separated(formatter, &self.0, "/", |formatter, step| {
+            match &step.occurrence {
+                StepRef::Occurrence(id) => write!(formatter, "{id}"),
+                StepRef::Native(name) => write!(formatter, "{:?}", name.value),
+            }
+        })
+    }
+}
+
+/// A step through an occurrence of this document, read in the configuration it
+/// uses.
+impl From<OccurrenceId> for PathStep {
+    fn from(occurrence: OccurrenceId) -> Self {
+        Self::new(StepRef::Occurrence(occurrence))
     }
 }
 
@@ -906,15 +990,27 @@ impl PrincipalEntity {
     /// The principal planes.
     pub const PLANES: [Self; 3] = [Self::XyPlane, Self::XzPlane, Self::YzPlane];
 
+    /// The index in X, Y, Z of the axis that a principal plane does not hold.
+    /// `None` for another element.
+    #[must_use]
+    pub const fn normal_axis(self) -> Option<usize> {
+        match self {
+            Self::XyPlane => Some(2),
+            Self::XzPlane => Some(1),
+            Self::YzPlane => Some(0),
+            Self::XAxis | Self::YAxis | Self::ZAxis | Self::Origin | Self::Frame => None,
+        }
+    }
+
     /// The normal of a principal plane: the axis that the plane does not
     /// hold, in its positive sense. `None` for another element.
     #[must_use]
     pub const fn plane_normal(self) -> Option<UnitVector3> {
-        match self {
-            Self::XyPlane => Some(UnitVector3::Z_AXIS),
-            Self::XzPlane => Some(UnitVector3::Y_AXIS),
-            Self::YzPlane => Some(UnitVector3::X_AXIS),
-            Self::XAxis | Self::YAxis | Self::ZAxis | Self::Origin | Self::Frame => None,
+        match self.normal_axis() {
+            Some(0) => Some(UnitVector3::X_AXIS),
+            Some(1) => Some(UnitVector3::Y_AXIS),
+            Some(_) => Some(UnitVector3::Z_AXIS),
+            None => None,
         }
     }
 

@@ -69,12 +69,9 @@ pub(super) enum OriginPlane {
 
 impl OriginPlane {
     fn of(entity: PrincipalEntity) -> Option<Self> {
-        match entity {
-            PrincipalEntity::XyPlane => Some(Self::Xy),
-            PrincipalEntity::XzPlane => Some(Self::Xz),
-            PrincipalEntity::YzPlane => Some(Self::Yz),
-            _ => None,
-        }
+        [Self::Xy, Self::Xz, Self::Yz]
+            .into_iter()
+            .find(|plane| plane.entity() == entity)
     }
 
     pub(super) const fn axes(self) -> [[f64; 3]; 3] {

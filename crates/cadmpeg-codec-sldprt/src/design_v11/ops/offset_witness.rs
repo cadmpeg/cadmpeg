@@ -56,9 +56,7 @@ pub(super) fn solid(
     let [pick] = picks.as_slice() else {
         return None;
     };
-    let NativeNameValue::Integers(list) = &pick.native.as_ref()?.value else {
-        return None;
-    };
+    let list = pick.native_integers()?;
     let target = reader
         .context
         .names

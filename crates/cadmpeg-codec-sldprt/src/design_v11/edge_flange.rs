@@ -783,13 +783,7 @@ fn edge_pick(
         .map_or(feature.as_str(), |(_, key)| key);
     let name = format!("sldprt:model:input-edge#{key}:0");
     let direction = sheet::unit(sheet::sub(end, start))?;
-    let mut picked = Picked::new(PickTarget::Native {
-        within: Some(NativeOwner::Feature(feature.clone())),
-    });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    });
+    let mut picked = super::ops::picks::text(name, Some(NativeOwner::Feature(feature.clone())))?;
     picked.witness = Some(Witness {
         point: Some(point3(sheet::midpoint(start, end))?),
         direction: UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2])),

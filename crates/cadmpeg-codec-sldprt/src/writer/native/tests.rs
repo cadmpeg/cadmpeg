@@ -137,7 +137,7 @@ fn top_sketch() -> super::sketch::Sketch {
     Sketch {
         name: "Sketch1".into(),
         feature_id: 23,
-        plane: super::tree::Plane::Top,
+        plane: crate::classification::PrincipalPlane::Top,
         points: vec![
             point([0.0, 0.0], 1),
             point([0.01, 0.0], 1),

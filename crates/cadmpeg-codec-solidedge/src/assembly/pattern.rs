@@ -101,19 +101,9 @@ fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
     found
 }
 
-fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
-    let pick = Picked {
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![
-            PathStep::new(StepRef::Occurrence(seed.clone())),
-        ]))),
-        ..Picked::new(PickTarget::Component)
-    };
-    Ok(Selection::new(
-        Anchor::Input,
-        Picks::Named(
-            Members::new(vec![pick]).map_err(|_| "the seed selection is invalid".to_owned())?,
-        ),
-    ))
+fn seed_selection(seed: &OccurrenceId) -> OrderedSelection {
+    let path = [seed.clone()].into_iter().collect();
+    Selection::one(Anchor::Input, Picked::component(path))
 }
 
 fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
@@ -302,7 +292,7 @@ fn read_pattern(
                 ComponentPattern {
                     instances,
                     native_options,
-                    ..ComponentPattern::new(seed_selection(seed)?, layout)
+                    ..ComponentPattern::new(seed_selection(seed), layout)
                 },
             ))),
         )

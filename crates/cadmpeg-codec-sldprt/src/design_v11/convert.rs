@@ -172,12 +172,7 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
         .filter(|owner| context.precedes(owner, feature))
         .cloned()
         .map(NativeOwner::Feature);
-    let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(face.path.clone())?),
-    });
-    Some(picked)
+    super::ops::picks::text(&face.path, within)
 }
 
 pub(super) fn notes(converted: &Converted) -> Vec<LossNote> {

@@ -198,11 +198,8 @@ fn coupled(
     if joints.len() != 2 {
         return None;
     }
-    let picks = joints
-        .iter()
-        .map(|joint| Some(Picked::new(PickTarget::Feature(feature(joint)?))))
-        .collect::<Option<Vec<_>>>()?;
-    Selection::named(Anchor::Current, picks).ok()
+    let features = joints.iter().map(feature).collect::<Option<Vec<_>>>()?;
+    OrderedSelection::features(features).ok()
 }
 
 fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>) -> JointKind {

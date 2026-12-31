@@ -18,7 +18,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity,
+};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -311,11 +313,10 @@ pub(super) fn selected_plane(
     if let Some((entity @ OriginEntity::Plane(plane), context)) =
         parent_origin_entity(source, identity)
     {
-        let mut normal = [0.0; 3];
-        *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
+        let normal = PrincipalEntity::PLANES.get(plane)?.plane_normal()?;
         return Some((
             Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(normal[0], normal[1], normal[2]),
+            Vector3::from(normal),
             Picked {
                 context,
                 ..read::origin_pick(record, entity)
@@ -350,7 +351,6 @@ pub(super) fn selected_plane(
 /// normal). `None` otherwise.
 fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
-    use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
     use cadmpeg_ir::math::portable::Portable;
 
     let mut selections = source
@@ -900,7 +900,8 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         else {
             return Err("its inputs are not one origin axis and one origin plane");
         };
-        let Some(normal) = 2_usize.checked_sub(plane) else {
+        let plane_entity = PrincipalEntity::PLANES.get(plane);
+        let Some(normal) = plane_entity.and_then(|entity| entity.normal_axis()) else {
             return Err("its origin plane is not the XY, XZ, or YZ plane");
         };
         if normal == axis {
@@ -1360,15 +1361,14 @@ fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
     let [pick] = members.as_slice() else {
         return;
     };
-    let Some(NativeNameValue::Integers(record)) = pick.native.as_ref().map(|name| &name.value)
-    else {
+    let Some(record) = pick.native_integers() else {
         return;
     };
     let target = source
         .scope
         .datum_inputs
         .iter()
-        .find(|held| record.as_slice() == [i64::from(held.record_index)])
+        .find(|held| record == [i64::from(held.record_index)])
         .and_then(|held| sketch_point(held, source));
     if let Some(target) = target {
         let named = Picked {
@@ -1462,7 +1462,8 @@ fn point_reference(
                 crate::design::decode::meta::OriginEntity::Plane(plane)
                     if u8::try_from(plane).ok() == Some(selection.plane) =>
                 {
-                    let normal_axis = 2_usize.checked_sub(plane)?;
+                    let entity_of_plane = PrincipalEntity::PLANES.get(plane)?;
+                    let normal_axis = entity_of_plane.normal_axis()?;
                     let point = position.get();
                     let coords = [point.x, point.y, point.z];
                     (coords[normal_axis].abs() <= source.read.tolerances.linear.get())

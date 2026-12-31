@@ -946,15 +946,7 @@ fn resolve_sketch_derivation_picks(
             if pick.resolved.is_some() || pick.target != (PickTarget::Native { within: None }) {
                 continue;
             }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                continue;
-            };
-            let &[value] = values.as_slice() else {
-                continue;
-            };
-            let Ok(record) = u32::try_from(value) else {
+            let Some(record) = pick.single_native_u32() else {
                 continue;
             };
             if let Some(source) = sources.resolved.get(&(stream, scope_record_index, record)) {
@@ -1325,16 +1317,9 @@ fn unbound_tail_nodes(
         .as_slice()
         .iter()
         .filter(|pick| {
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                return false;
-            };
-            let &[value] = values.as_slice() else {
-                return false;
-            };
-            let named = u32::try_from(value)
-                .is_ok_and(|record| tails.nodes.contains(&(stream, scope_record_index, record)));
+            let named = pick
+                .single_native_u32()
+                .is_some_and(|record| tails.nodes.contains(&(stream, scope_record_index, record)));
             named && pick.resolved.is_none()
         })
         .count()
@@ -3006,16 +2991,6 @@ fn unread_edge_recipe(operand: &DesignEdgeOperand) -> String {
     }
 }
 
-fn integer_native_record(pick: &Picked) -> Option<u32> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    let &[value] = values.as_slice() else {
-        return None;
-    };
-    u32::try_from(value).ok()
-}
-
 fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
     match picks {
         Picks::Unread => 0,
@@ -3371,15 +3346,7 @@ impl FeatureWalker<'_, '_> {
             {
                 return;
             }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                return;
-            };
-            let Some(record) = (match values.as_slice() {
-                &[value] => u32::try_from(value).ok(),
-                _ => None,
-            }) else {
+            let Some(record) = pick.single_native_u32() else {
                 return;
             };
             if !seen.insert(record) {
@@ -3475,7 +3442,7 @@ impl FeatureWalker<'_, '_> {
             for pick in &mut picks {
                 if withdrawn(pick) {
                     pick.witness = None;
-                    records.extend(integer_native_record(pick));
+                    records.extend(pick.single_native_u32());
                 }
             }
             if records.is_empty() {
@@ -3496,7 +3463,7 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
-        let Some(record) = integer_native_record(pick) else {
+        let Some(record) = pick.single_native_u32() else {
             return false;
         };
         let key = (self.stream, self.scope_record_index, record);
@@ -3634,15 +3601,9 @@ impl FeatureWalker<'_, '_> {
         {
             return None;
         }
-        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-            return None;
-        };
-        let &[value] = values.as_slice() else {
-            return None;
-        };
         let body = self
             .identities?
-            .get(&(self.stream.to_owned(), u32::try_from(value).ok()?))?
+            .get(&(self.stream.to_owned(), pick.single_native_u32()?))?
             .as_ref()?;
         let body_identity::StoredBody::Held(body) = body else {
             return None;
@@ -3664,13 +3625,7 @@ impl FeatureWalker<'_, '_> {
         {
             return None;
         }
-        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-            return None;
-        };
-        let &[value] = values.as_slice() else {
-            return None;
-        };
-        let record = u32::try_from(value).ok()?;
+        let record = pick.single_native_u32()?;
         let held = self
             .slots
             .datum_inputs
@@ -3750,10 +3705,8 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
-        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-            return None;
-        };
-        let &[value] = values.as_slice() else {
+        let values = pick.native_integers()?;
+        let &[value] = values else {
             return None;
         };
         let tail_key = if asm_slot_direct
@@ -4050,7 +4003,8 @@ impl FeatureWalker<'_, '_> {
                 && pick.context.is_none()
                 && pick.target == (PickTarget::Native { within: None })
             {
-                let creator = integer_native_record(pick)
+                let creator = pick
+                    .single_native_u32()
                     .and_then(|record| {
                         self.identity_creators
                             .get(&(self.stream.to_owned(), record))
@@ -4112,7 +4066,7 @@ impl FeatureWalker<'_, '_> {
             }
         }
         for index in 0..picks.len() {
-            let Some(record) = integer_native_record(&picks[index]) else {
+            let Some(record) = picks[index].single_native_u32() else {
                 continue;
             };
             if !self
@@ -4170,7 +4124,7 @@ impl FeatureWalker<'_, '_> {
         {
             return None;
         }
-        let record = integer_native_record(pick)?;
+        let record = pick.single_native_u32()?;
         let key = (self.stream, self.scope_record_index, record);
         if matches!(expected, ExpectedKind::Edge) {
             if let Some(Some(slots)) = self.slots.changed_reference_candidates.get(&key) {
@@ -4441,7 +4395,8 @@ impl FeatureWalker<'_, '_> {
         let mut picks = members.as_slice().to_vec();
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
-            let body = integer_native_record(pick)
+            let body = pick
+                .single_native_u32()
                 .and_then(|suffix| sources.get(&u64::from(suffix)))
                 .and_then(|body| body_identity::bound(body, &self.states.pool, &stored));
             let Some(body) = body else {
@@ -4515,18 +4470,10 @@ impl FeatureWalker<'_, '_> {
             {
                 return None;
             }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                return None;
-            };
-            let &[value] = values.as_slice() else {
-                return None;
-            };
             let tail = self.tails.slots.get(&(
                 self.stream,
                 self.scope_record_index,
-                u32::try_from(value).ok()?,
+                pick.single_native_u32()?,
             ))?;
             if tail.after.is_none() && tail.assumed {
                 return None;
@@ -4596,7 +4543,7 @@ impl FeatureWalker<'_, '_> {
         if pick.resolved.is_some()
             || pick.context.is_some()
             || pick.target != (PickTarget::Native { within: None })
-            || integer_native_record(pick).is_none()
+            || pick.single_native_u32().is_none()
             || !matches!(
                 pick.witness
                     .as_ref()
@@ -5925,12 +5872,10 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn loft_unresolved_pick_reason(&self, stored: &[&LiveState], pick: &Picked) -> String {
-        let Some(NativeNameValue::Integers(values)) =
-            pick.native.as_ref().map(|native| &native.value)
-        else {
+        let Some(values) = pick.native_integers() else {
             return "the pick has no native record index".to_owned();
         };
-        let &[value] = values.as_slice() else {
+        let &[value] = values else {
             return "the pick has no single native record index".to_owned();
         };
         let Ok(record) = u32::try_from(value) else {

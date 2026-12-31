@@ -298,10 +298,7 @@ fn start_pick(hole: &Hole) -> Option<&Picked> {
 }
 
 fn one_list(pick: &Picked) -> Option<Vec<i64>> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    let lists = face_lists(values)?;
+    let lists = face_lists(pick.native_integers()?)?;
     let [list] = lists.as_slice() else {
         return None;
     };

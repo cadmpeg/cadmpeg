@@ -285,8 +285,11 @@ impl Members<'_> {
                     Some(edge) => EntityDefinition::Defined {
                         form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
                             DerivationMode::Project,
-                            super::operations::projected_source(*edge)
-                                .map_err(CodecError::malformed)?,
+                            Selection::named(
+                                Anchor::Input,
+                                vec![super::operations::selections::source_pick(*edge)],
+                            )
+                            .map_err(CodecError::malformed)?,
                         )))),
                         solved: Some(curve.clone()),
                     },

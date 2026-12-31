@@ -14,8 +14,9 @@
 
 use super::archive::Archive;
 use super::block::{block, named, Schema, Tail, TAIL};
-use super::tree::{unit_component, Plane, ORIGIN_PLANE_REFERENCE};
+use super::tree::{unit_component, ORIGIN_PLANE_REFERENCE};
 use super::TIME_STAMP;
+use crate::classification::PrincipalPlane;
 use crate::records::SketchRelationKind;
 
 /// The block tail of a user feature: created in the part's version, kind `3`,
@@ -145,7 +146,7 @@ const CHAIN_WORDS: [u32; 6] = [6, u32::MAX, 0, 0, 5, 5];
 pub(in crate::writer) struct Sketch {
     pub(in crate::writer) name: String,
     pub(in crate::writer) feature_id: u32,
-    pub(in crate::writer) plane: Plane,
+    pub(in crate::writer) plane: PrincipalPlane,
     pub(in crate::writer) points: Vec<Point>,
     pub(in crate::writer) curves: Vec<Curve>,
     pub(in crate::writer) relations: Vec<Relation>,
@@ -788,7 +789,7 @@ pub(super) enum PlaneUse {
 }
 
 /// The end of a sketch: its marker, no contour groups and its plane.
-pub(super) fn sketch_end(archive: &mut Archive, plane: Plane, of: PlaneUse) {
+pub(super) fn sketch_end(archive: &mut Archive, plane: PrincipalPlane, of: PlaneUse) {
     archive.u32(PROFILE_MARKER);
     archive.u8(1);
     archive.u32(0);
@@ -806,7 +807,7 @@ pub(super) fn sketch_end(archive: &mut Archive, plane: Plane, of: PlaneUse) {
 /// the trailer: three zero bytes, u32 `4`, i32 `-7` in the origin sketch and
 /// `-1` in a user sketch, u32 `0`, the plane-reference identifier, u32 `0`
 /// or `1` and no hops.
-fn reference_plane(archive: &mut Archive, plane: Plane, of: PlaneUse) {
+fn reference_plane(archive: &mut Archive, plane: PrincipalPlane, of: PlaneUse) {
     archive.object("moCompRefPlane_c");
     unit_component(archive, 0);
     archive.u32(plane.node().id);

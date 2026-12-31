@@ -522,16 +522,10 @@ pub(super) fn pick(
     name: String,
     resolved: Option<Vec<cadmpeg_ir::design::refs::EntityRef>>,
 ) -> Result<Picked, CodecError> {
-    let name = NonBlankString::new(name)
+    let target = PickTarget::Native { within: None };
+    let pick = Picked::native_text(target, cadmpeg_ir::codec_id!("rhino"), name)
         .ok_or_else(|| CodecError::malformed("Rhino v11 native name is blank"))?;
-    Ok(Picked {
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("rhino"),
-            value: NativeNameValue::Text(name),
-        }),
-        resolved,
-        ..Picked::new(PickTarget::Native { within: None })
-    })
+    Ok(Picked { resolved, ..pick })
 }
 
 pub(super) fn uuid(value: &Uuid) -> NativeOption {

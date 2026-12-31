@@ -223,15 +223,10 @@ impl<'a> SourcePicks<'a> {
             let [pick] = members.as_slice() else {
                 continue;
             };
-            let Some(NativeNameValue::Integers(record)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
+            let Some(record) = pick.single_native_u32() else {
                 continue;
             };
-            let [record] = record.as_slice() else {
-                continue;
-            };
-            let Some(source) = self.0.get(&(stream, *record)) else {
+            let Some(source) = self.0.get(&(stream, i64::from(record))) else {
                 continue;
             };
             let mut pick = pick.clone();

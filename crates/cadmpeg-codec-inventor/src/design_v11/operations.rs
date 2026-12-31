@@ -21,7 +21,7 @@ pub(super) mod selections;
 mod swept;
 pub(super) use swept::boolean;
 
-pub(super) use selections::{datum_feature, edge_witness, projected_source};
+pub(super) use selections::{datum_feature, edge_witness};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,

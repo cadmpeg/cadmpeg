@@ -927,7 +927,8 @@ impl Walk<'_, '_> {
             Some(value) => placed.resolved = Some(value),
             None => {
                 let source = record.get("plane").unwrap_or(&Value::Null).to_string();
-                placed.inputs = make::unread(source)
+                placed.inputs = Selection::unread_native(Anchor::Input, source)
+                    .ok()
                     .map(ConstructionInput::coincident)
                     .into_iter()
                     .collect();

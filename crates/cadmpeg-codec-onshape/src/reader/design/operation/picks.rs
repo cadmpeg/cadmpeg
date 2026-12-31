@@ -69,12 +69,8 @@ pub(in crate::reader::design) fn support(
 }
 
 pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
-    let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-        value: NativeNameValue::Text(NonBlankString::new(id).ok_or("a selected id is blank")?),
-    });
-    Ok(picked)
+    let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+    Picked::native_text(PickTarget::Native { within }, codec, id).ok_or("a selected id is blank")
 }
 
 pub(super) const UNREADABLE: &str = "contains a query with no readable deterministic ids";

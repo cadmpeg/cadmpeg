@@ -381,13 +381,13 @@ pub(super) fn resolve_target_paths(
         return Ok(Vec::new());
     };
     let Some(owners) = graph.target_owners(target) else {
-        return Ok(vec![to_occurrence_path(base_steps)]);
+        return Ok(vec![base_steps.iter().cloned().collect()]);
     };
     if owners.is_empty() {
         return Ok(Vec::new());
     }
     if owners.contains(last_proto) {
-        return Ok(vec![to_occurrence_path(base_steps)]);
+        return Ok(vec![base_steps.iter().cloned().collect()]);
     }
 
     let mut paths = Vec::new();
@@ -429,7 +429,7 @@ fn descend_to_owners<'a>(
         prefix.push(child_occ.clone());
         if owners.contains(prototype) {
             ctx.charge_entities(1, "step_presentation_context_descent")?;
-            paths.push(to_occurrence_path(prefix));
+            paths.push(prefix.iter().cloned().collect());
         } else {
             active.insert(prototype);
             descend_to_owners(prototype, owners, graph, active, prefix, paths, ctx)?;
@@ -438,16 +438,6 @@ fn descend_to_owners<'a>(
         prefix.pop();
     }
     Ok(())
-}
-
-fn to_occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
-    OccurrencePath(
-        steps
-            .iter()
-            .cloned()
-            .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
-            .collect(),
-    )
 }
 
 /// Whether an override applying at `over` applies everywhere a binding at

@@ -520,7 +520,7 @@ impl NestedVisibility {
                     .iter()
                     .skip(1)
                     .filter_map(|step| projection.occurrences.get(*step))
-                    .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence.id.clone())))
+                    .map(|occurrence| PathStep::from(occurrence.id.clone()))
                     .collect(),
             );
             if let Some(outer) = projection.occurrences.get_mut(*first) {

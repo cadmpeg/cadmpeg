@@ -28,8 +28,8 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::topology::Sense;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
-use super::super::tree::Plane;
 use super::resolve;
+use crate::classification::PrincipalPlane;
 use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
 use crate::stored::IR_TO_NATIVE;
@@ -119,13 +119,13 @@ pub(super) fn sketch<'a>(
 }
 
 /// Whether `placement` is attached to more than the default plane `plane`.
-fn is_attached(placement: &Construction<kinds::Frame>, plane: Plane) -> bool {
+fn is_attached(placement: &Construction<kinds::Frame>, plane: PrincipalPlane) -> bool {
     let lies_on_plane = |input: &ConstructionInput| {
         let whole = input.role.as_ref().is_none_or(|role| {
             role.subject == Subject::Whole && role.relation == InputRelation::Coincident
         });
         let entity = input.principal().map(|(entity, _)| entity);
-        whole && entity.and_then(Plane::of) == Some(plane)
+        whole && entity.and_then(PrincipalPlane::of) == Some(plane)
     };
     !placement.after.is_empty()
         || match placement.inputs.as_slice() {
@@ -136,7 +136,7 @@ fn is_attached(placement: &Construction<kinds::Frame>, plane: Plane) -> bool {
 }
 
 struct Frame {
-    plane: Plane,
+    plane: PrincipalPlane,
     attached: bool,
     flipped: bool,
     origin: Point3,
@@ -157,7 +157,7 @@ impl Frame {
         let (plane, sense) =
             PrincipalEntity::parallel_plane(origin, frame.z_axis, PLANE_NORMAL_SINE)
                 .filter(|(_, _, offset)| offset.abs() <= PLANE_OFFSET_TOLERANCE_MM)
-                .and_then(|(plane, sense, _)| Some((Plane::of(plane)?, sense)))
+                .and_then(|(plane, sense, _)| Some((PrincipalPlane::of(plane)?, sense)))
                 .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
         Ok(Self {
             plane,

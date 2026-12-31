@@ -173,10 +173,8 @@ fn held_name(entity: DesignGroupEntity, slot: i64) -> NativeName {
 
 /// The held entity that a pick names.
 pub(super) fn held_entity(pick: &Picked) -> Option<(DesignGroupEntity, i64)> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    match *values.as_slice() {
+    let values = pick.native_integers()?;
+    match *values {
         [HELD_FACE, slot] => Some((DesignGroupEntity::Face, slot)),
         [HELD_EDGE, slot] => Some((DesignGroupEntity::Edge, slot)),
         _ => None,
@@ -3104,7 +3102,7 @@ impl<'a> Read<'a> {
         if let Some(entity) = self.origin_entity(scope, identity) {
             let axis = match entity {
                 OriginEntity::Axis(axis) => axis,
-                OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
+                OriginEntity::Plane(plane) => PrincipalEntity::PLANES.get(plane)?.normal_axis()?,
             };
             let axes = [
                 UnitVector3::X_AXIS,
@@ -4262,25 +4260,24 @@ fn principal(entity: OriginEntity) -> PickTarget {
             OriginEntity::Axis(0) => PrincipalEntity::XAxis,
             OriginEntity::Axis(1) => PrincipalEntity::YAxis,
             OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
-            OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
-            OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
-            OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
+            OriginEntity::Plane(plane) => PrincipalEntity::PLANES[plane.min(2)],
         },
         container: None,
     }
 }
 
 fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
-    let [x, y, z] = [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ];
-    let (normal, x_axis) = *[(z, x), (y, z), (x, y)].get(ordinal)?;
+    let x_axis = *[
+        UnitVector3::X_AXIS,
+        UnitVector3::Z_AXIS,
+        UnitVector3::Y_AXIS,
+    ]
+    .get(ordinal)?;
+    let normal = PrincipalEntity::PLANES.get(ordinal)?.plane_normal()?;
     Some(PlaneValue {
         origin: FinitePoint3::ZERO,
-        normal: UnitVector3::normalized(normal)?,
-        x_axis: UnitVector3::normalized(x_axis)?,
+        normal,
+        x_axis,
     })
 }
 

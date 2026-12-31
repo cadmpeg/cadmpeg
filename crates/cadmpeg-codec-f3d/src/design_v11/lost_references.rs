@@ -97,15 +97,7 @@ impl RecordPicks {
         if matches!(pick.context, Some(PickContext::Definition(_))) {
             return;
         }
-        let Some(NativeNameValue::Integers(values)) =
-            pick.native.as_ref().map(|native| &native.value)
-        else {
-            return;
-        };
-        let &[value] = values.as_slice() else {
-            return;
-        };
-        let Ok(record) = u32::try_from(value) else {
+        let Some(record) = pick.single_native_u32() else {
             return;
         };
         if stays_native(pick) {

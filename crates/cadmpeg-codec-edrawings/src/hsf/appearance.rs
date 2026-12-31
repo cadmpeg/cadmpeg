@@ -1980,20 +1980,18 @@ fn occurrence_path(
     node_index: usize,
     occ_by_node: &BTreeMap<usize, &EmittedOccurrence>,
 ) -> Option<OccurrencePath> {
-    let mut steps = Vec::new();
+    let mut ids = Vec::new();
     let mut cursor = Some(node_index);
     while let Some(idx) = cursor {
         let occ = occ_by_node.get(&idx)?;
-        steps.push(PathStep::new(StepRef::Occurrence(
-            occ.occurrence_id.clone(),
-        )));
+        ids.push(occ.occurrence_id.clone());
         cursor = occ.parent_node;
     }
-    if steps.is_empty() {
+    if ids.is_empty() {
         return None;
     }
-    steps.reverse();
-    Some(OccurrencePath(steps))
+    ids.reverse();
+    Some(ids.into_iter().collect())
 }
 
 impl Emitter {

@@ -558,10 +558,7 @@ fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> C
 }
 
 pub(super) fn native_name(name: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("nx"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    })
+    NativeName::from_text(cadmpeg_ir::codec_id!("nx"), name)
 }
 
 fn pick(name: &str) -> Option<Picked> {

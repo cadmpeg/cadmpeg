@@ -63,10 +63,7 @@ pub(super) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(super) fn native_name(value: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("solidcraft"),
-        value: NativeNameValue::Text(text(value)?),
-    })
+    NativeName::from_text(cadmpeg_ir::codec_id!("solidcraft"), value)
 }
 
 pub(super) fn point3(value: V3) -> Option<FinitePoint3> {
@@ -174,13 +171,6 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {
     selection(targets.into_iter().map(Picked::new).collect())
-}
-
-pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
-    Some(Selection {
-        native: Some(vec![source].try_into().ok()?),
-        ..Selection::new(Anchor::Input, Picks::Unread)
-    })
 }
 
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {

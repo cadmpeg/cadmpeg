@@ -458,7 +458,7 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
         let left_out = picks
             .iter()
             .filter(|pick| !region(pick))
-            .filter_map(member_record)
+            .filter_map(Picked::single_native_u32)
             .filter(|record| source.read.face(source.scope, *record).is_none())
             .collect();
         return (ProfileKind::Regions, left_out);
@@ -478,7 +478,10 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
         .iter()
         .partition(|pick| further_member(pick, source).is_some());
     if let Some(sides) = sides(&own) {
-        let left_out = others.into_iter().filter_map(member_record).collect();
+        let left_out = others
+            .into_iter()
+            .filter_map(Picked::single_native_u32)
+            .collect();
         return (ProfileKind::Curves(sides), left_out);
     }
     let kind =
@@ -486,22 +489,12 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
     (kind, Vec::new())
 }
 
-/// The record that names `pick`.
-fn member_record(pick: &Picked) -> Option<u32> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    let [record] = values.as_slice() else {
-        return None;
-    };
-    u32::try_from(*record).ok()
-}
-
 /// The record of `pick` where it is a member of a profile group beside a
 /// sketch-profile operand of the extrusion.
 fn further_member(pick: &Picked, source: &Source<'_>) -> Option<u32> {
     let operands = sketch_operands(source.scope);
-    member_record(pick).filter(|record| !operands.is_empty() && !operands.contains(record))
+    pick.single_native_u32()
+        .filter(|record| !operands.is_empty() && !operands.contains(record))
 }
 
 /// Charge the members of `profile` that name a design object beside a

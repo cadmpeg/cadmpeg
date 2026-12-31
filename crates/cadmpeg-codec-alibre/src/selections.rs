@@ -128,10 +128,7 @@ pub(crate) fn split_records(ir: &CadIr) -> BTreeSet<u32> {
 }
 
 fn native(text: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("alibre"),
-        value: NativeNameValue::Text(NonBlankString::new(text)?),
-    })
+    NativeName::from_text(cadmpeg_ir::codec_id!("alibre"), text)
 }
 
 fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {

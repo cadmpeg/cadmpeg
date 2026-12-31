@@ -176,13 +176,10 @@ fn edge_pick(
     };
     let [first, second] = &edge.faces;
     let maker = maker(first)?.max(maker(second)?);
-    let mut picked = Picked::new(PickTarget::Native {
-        within: Some(NativeOwner::Feature(before[maker].id.clone())),
-    });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(edge.path.clone())?),
-    });
+    let picked = super::ops::picks::text(
+        &edge.path,
+        Some(NativeOwner::Feature(before[maker].id.clone())),
+    )?;
     selection(vec![picked]).ok()
 }
 

@@ -284,6 +284,12 @@ impl NativeName {
             value: NativeNameValue::Text(name),
         }
     }
+
+    /// A text name of `codec`, or `None` where `text` is blank.
+    #[must_use]
+    pub fn from_text(codec: CodecId, text: impl Into<String>) -> Option<Self> {
+        NonBlankString::new(text.into()).map(|name| Self::text(codec, name))
+    }
 }
 
 /// The stored form of a native name.

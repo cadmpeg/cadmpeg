@@ -2,6 +2,7 @@
 //! Structural classification of native feature-history objects.
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +14,22 @@ pub(crate) enum PrincipalPlane {
 
 impl PrincipalPlane {
     pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
+
+    /// The principal entity a built-in reference plane lists (§6.2): Front is
+    /// the XY plane, Top the XZ plane, and Right the YZ plane
+    /// (`docs/formats/sldprt.md`).
+    pub(crate) const fn entity(self) -> PrincipalEntity {
+        match self {
+            Self::Front => PrincipalEntity::XyPlane,
+            Self::Top => PrincipalEntity::XzPlane,
+            Self::Right => PrincipalEntity::YzPlane,
+        }
+    }
+
+    /// The default plane that is the principal plane `entity` of the model.
+    pub(crate) fn of(entity: PrincipalEntity) -> Option<Self> {
+        Self::ALL.into_iter().find(|plane| plane.entity() == entity)
+    }
 
     pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
         Self::ALL

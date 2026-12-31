@@ -1369,10 +1369,7 @@ fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
 }
 
 pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static str> {
-    Ok(Selection::new(
-        Anchor::Input,
-        Picks::Named(Members::new(picks)?),
-    ))
+    Selection::named(Anchor::Input, picks)
 }
 
 fn endpoint_points(

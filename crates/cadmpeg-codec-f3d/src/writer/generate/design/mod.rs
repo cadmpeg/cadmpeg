@@ -1511,18 +1511,12 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
                 let status = state.status.as_str();
                 stale.push(format!("{definition} current state {at} ({status})"));
             }
-            poses.extend(state.poses.keys().map(|path| {
-                let steps = path
-                    .0
-                    .iter()
-                    .map(|step| match &step.occurrence {
-                        StepRef::Occurrence(id) => id.to_string(),
-                        StepRef::Native(name) => format!("{:?}", name.value),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                format!("{definition} pose of `{steps}` in the current state {at}")
-            }));
+            poses.extend(
+                state
+                    .poses
+                    .keys()
+                    .map(|path| format!("{definition} pose of `{path}` in the current state {at}")),
+            );
         }
     }
     for evaluation in &target.design.evaluations {

@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::math::array::cross;
 
 use super::archive::{Archive, ClassMap};
 use super::block::{
@@ -16,7 +16,9 @@ use super::block::{
 use super::nodes::{self, Node};
 use super::sketch::{relation, settings, sketch_end, Operand, PlaneUse};
 use super::{Body, Facts, Feature, PLANE_HALF_EXTENT, TIME_STAMP};
+use crate::classification::PrincipalPlane;
 use crate::records::SketchRelationKind;
+use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
 
 /// The sketch-record attribute block of the origin point: `ff ff`, a u16,
 /// a byte, eight `ff` bytes and f32 `-1`.
@@ -67,7 +69,7 @@ pub(super) fn resolved_features(
     folder(&mut archive, &nodes::MATERIAL, TAIL);
     archive.cstring("");
     archive.u32(0);
-    for plane in Plane::ALL {
+    for plane in PrincipalPlane::ALL {
         reference_plane(&mut archive, plane);
         plane_data(&mut archive, plane);
     }
@@ -111,7 +113,7 @@ pub(super) fn resolved_features(
     }
     // The u16 after the map count is the top-level object count minus two.
     let objects = nodes::at_top_level(nodes::DEFAULT.iter().chain(&numbered))
-        .checked_add(Plane::ALL.len())
+        .checked_add(PrincipalPlane::ALL.len())
         .and_then(|count| count.checked_add(facts.features.len()))
         .and_then(|count| count.checked_add(facts.bodies.len()))
         .ok_or_else(|| {
@@ -196,26 +198,7 @@ fn annotations(archive: &mut Archive, notes: &Node, notes_end: &Node) {
     archive.zeros(10);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::writer) enum Plane {
-    Front,
-    Top,
-    Right,
-}
-
-impl Plane {
-    const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
-
-    /// The default plane that is the principal plane `entity` of the model.
-    pub(super) const fn of(entity: PrincipalEntity) -> Option<Self> {
-        match entity {
-            PrincipalEntity::XyPlane => Some(Self::Front),
-            PrincipalEntity::XzPlane => Some(Self::Top),
-            PrincipalEntity::YzPlane => Some(Self::Right),
-            _ => None,
-        }
-    }
-
+impl PrincipalPlane {
     pub(super) const fn node(self) -> Node {
         match self {
             Self::Front => nodes::FRONT_PLANE,
@@ -240,12 +223,11 @@ impl Plane {
         }
     }
 
+    /// The u axis, v axis and normal of the plane's frame.
     pub(in crate::writer) fn axes(self) -> [[f64; 3]; 3] {
-        match self {
-            Self::Front => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            Self::Top => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
-            Self::Right => [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
-        }
+        let (_, normal, u_axis) = principal_sketch_frame(self);
+        let [u, n] = [u_axis, normal].map(|axis| [axis.x, axis.y, axis.z]);
+        [u, cross(n, u), n]
     }
 
     fn normal(self) -> [f64; 3] {
@@ -255,7 +237,7 @@ impl Plane {
 
 /// `moRefPlane_c`: the feature, its body head and the plane's own bytes
 /// (§2.3).
-fn reference_plane(archive: &mut Archive, plane: Plane) {
+fn reference_plane(archive: &mut Archive, plane: PrincipalPlane) {
     node(archive, &plane.node(), Schema::Geometric);
     block(archive, Tail { word64: 0, ..TAIL });
     body_head(archive, None, &[], [0; 3]);
@@ -270,7 +252,7 @@ fn reference_plane(archive: &mut Archive, plane: Plane) {
 
 /// `moDefaultRefPlnData_c`: the plane's point and normal, its rotation, its
 /// display half-extents and centre (§2.3).
-fn plane_data(archive: &mut Archive, plane: Plane) {
+fn plane_data(archive: &mut Archive, plane: PrincipalPlane) {
     archive.object("moDefaultRefPlnData_c");
     archive.f64s(&[0.0, 0.0, 0.0]);
     archive.f64s(&plane.normal());
@@ -331,7 +313,7 @@ fn origin(archive: &mut Archive) {
     settings(archive, 1, 0);
     archive.null();
     archive.zeros(38);
-    sketch_end(archive, Plane::Front, PlaneUse::Origin);
+    sketch_end(archive, PrincipalPlane::Front, PlaneUse::Origin);
 }
 
 /// The origin point's sketch record (§2 point records).

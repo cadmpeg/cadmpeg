@@ -89,7 +89,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
                 None => lowering
                     .graph
                     .unresolved
-                    .push(display(&definition.id, &instance.occurrence)),
+                    .push(format!("{}/{}", definition.id, instance.occurrence)),
             }
         }
         for occurrence in definition
@@ -120,7 +120,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
                     None => lowering
                         .graph
                         .unresolved
-                        .push(display(&definition.id, &nested.path)),
+                        .push(format!("{}/{}", definition.id, nested.path)),
                 }
             }
         }
@@ -559,14 +559,4 @@ impl<'a> Document<'a> {
             })
             .collect()
     }
-}
-
-fn display(owner: &ProductDefinitionId, path: &OccurrencePath) -> String {
-    std::iter::once(owner.as_str().to_owned())
-        .chain(path.0.iter().map(|step| match &step.occurrence {
-            StepRef::Occurrence(id) => id.as_str().to_owned(),
-            StepRef::Native(name) => format!("{:?}", name.value),
-        }))
-        .collect::<Vec<_>>()
-        .join("/")
 }

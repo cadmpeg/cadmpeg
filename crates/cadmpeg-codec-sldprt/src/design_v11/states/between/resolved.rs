@@ -720,9 +720,7 @@ impl VisitMut for Resolve<'_, '_> {
 
 /// The `FACE_ID_2001` lists that `pick` stores.
 fn stored_lists(pick: &Picked) -> Option<Vec<&[i64]>> {
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
+    let values = pick.native_integers()?;
     face_lists(values)
 }
 

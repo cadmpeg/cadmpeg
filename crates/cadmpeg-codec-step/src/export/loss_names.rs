@@ -3,27 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
-
-fn occurrence_path(path: &OccurrencePath) -> String {
-    let steps = path
-        .0
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(id) => id.as_str().to_owned(),
-            StepRef::Native(name) => match &name.value {
-                NativeNameValue::Text(text) => format!("{}:{}", name.codec.as_str(), text.as_str()),
-                NativeNameValue::Integers(nums) => format!("{}:{nums:?}", name.codec.as_str()),
-                NativeNameValue::Bytes(_) => format!("{}:<bytes>", name.codec.as_str()),
-            },
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    format!("[{steps}]")
-}
 
 /// The kind of a layer item, and its identity.
 fn layer_item(item: &PresentationItem) -> (&'static str, &str) {
@@ -63,7 +44,7 @@ pub(super) fn layer_item_targets(items: &[InstanceTarget<PresentationItem>]) -> 
     for item in items {
         let (kind, id) = layer_item(&item.entity);
         let label = match &item.path {
-            Some(path) if !path.0.is_empty() => format!("{id} at {}", occurrence_path(path)),
+            Some(path) if !path.0.is_empty() => format!("{id} at [{path}]"),
             _ => id.to_owned(),
         };
         kinds.entry(kind).or_default().push(label);

@@ -212,7 +212,7 @@ fn a_mark_follows_the_target_that_its_creator_moves_in_the_selection() {
         first.target,
         cadmpeg_ir::design::selection::PickTarget::Entity(_)
     ));
-    assert_eq!(super::super::integer_native_record(first), Some(101));
+    assert_eq!(first.single_native_u32(), Some(101));
     let fields = marks
         .iter()
         .map(|mark| mark.field.as_str())

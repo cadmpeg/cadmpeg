@@ -665,19 +665,8 @@ pub(super) fn describe_target(target: &InstanceTarget<PmiTarget>) -> String {
         PmiTarget::External { document, object } => format!("external {document}#{object}"),
         PmiTarget::Unresolved { native } => format!("unresolved {native:?}"),
     };
-    let Some(OccurrencePath(steps)) = &target.path else {
-        return entity;
-    };
-    if steps.is_empty() {
-        return entity;
+    match &target.path {
+        Some(path) if !path.0.is_empty() => format!("{entity} @ {path}"),
+        _ => entity,
     }
-    let path = steps
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(id) => id.as_str().to_owned(),
-            StepRef::Native(name) => format!("{name:?}"),
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    format!("{entity} @ {path}")
 }

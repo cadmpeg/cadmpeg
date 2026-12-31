@@ -350,8 +350,7 @@ impl<'a> Targets<'a> {
             occurrence = next;
             below = below.get(1..)?;
             if let Some(path) = &mut path {
-                path.0
-                    .push(PathStep::new(StepRef::Occurrence(next.id.clone())));
+                path.0.push(PathStep::from(next.id.clone()));
             }
         }
         if !below.is_empty() {

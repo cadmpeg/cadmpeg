@@ -88,13 +88,7 @@ fn cut(stated: Cut) -> Option<Relief> {
 /// feature at `at`.
 fn bend(features: &[Feature], at: usize, bend: &str) -> Option<SetSelection> {
     let maker = &features[..at][position(&features[..at], bend)?];
-    let mut picked = Picked::new(PickTarget::Native {
-        within: Some(NativeOwner::Feature(maker.id.clone())),
-    });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(bend.to_owned())?),
-    });
+    let picked = super::ops::picks::text(bend, Some(NativeOwner::Feature(maker.id.clone())))?;
     Some(SetSelection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(vec![picked]).ok()?),

@@ -75,22 +75,11 @@ pub(super) fn further_origin(first: FeatureId) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![on(pick)]))))
 }
 
-/// The principal entity a built-in reference plane lists (§6.2): Front is
-/// the XY plane, Top the XZ plane, and Right the YZ plane
-/// (`docs/formats/sldprt.md`).
-pub(super) fn principal_entity(plane: PrincipalPlane) -> PrincipalEntity {
-    match plane {
-        PrincipalPlane::Front => PrincipalEntity::XyPlane,
-        PrincipalPlane::Top => PrincipalEntity::XzPlane,
-        PrincipalPlane::Right => PrincipalEntity::YzPlane,
-    }
-}
-
 /// The datum of a built-in reference plane (§6.2): one plane coincident
 /// with the definition's principal plane.
 fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(principal(
-        principal_entity(plane),
+        plane.entity(),
     )))))
 }
 

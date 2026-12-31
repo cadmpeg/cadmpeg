@@ -400,18 +400,16 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
         )
     })?;
     let mut steps = Vec::with_capacity(capacity);
-    steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
+    steps.push(PathStep::from(id.clone()));
     for step in later {
-        let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
-            Rejection::new(
-                InventorLossCode::AssemblyConstraintPathNative,
-                "a path step has no identifier",
-            )
-        })?;
-        steps.push(PathStep::new(StepRef::Native(NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        })));
+        let name = NativeName::from_text(cadmpeg_ir::codec_id!("inventor"), step.to_string())
+            .ok_or_else(|| {
+                Rejection::new(
+                    InventorLossCode::AssemblyConstraintPathNative,
+                    "a path step has no identifier",
+                )
+            })?;
+        steps.push(PathStep::new(StepRef::Native(name)));
     }
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }

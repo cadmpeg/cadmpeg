@@ -23,7 +23,7 @@ use cadmpeg_ir::Exactness;
 
 use crate::history::datum_inputs::DATUM_INPUT_LINE_SINE;
 
-use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
+use super::{EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
 pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
     parameters
@@ -176,7 +176,7 @@ impl FeatureWalker<'_, '_> {
                 let native = pick.resolved.is_none()
                     && pick.context.is_none()
                     && pick.target == (PickTarget::Native { within: None });
-                self.datum_recipe_faces(&stored, integer_native_record(pick).filter(|_| native)?)
+                self.datum_recipe_faces(&stored, pick.single_native_u32().filter(|_| native)?)
             })
             .collect::<Option<Vec<_>>>()?;
         let choices: Vec<Vec<&FaceId>> = match referenced.as_slice() {

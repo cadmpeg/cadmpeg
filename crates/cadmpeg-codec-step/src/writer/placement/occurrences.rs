@@ -448,7 +448,7 @@ impl Splitter<'_> {
                         .unwrap_or_else(|| occ_id.clone());
                     steps.push(cadmpeg_ir::design::selection::PathStep {
                         configuration: step.configuration.clone(),
-                        ..cadmpeg_ir::design::selection::PathStep::new(StepRef::Occurrence(mapped))
+                        ..cadmpeg_ir::design::selection::PathStep::from(mapped)
                     });
                 }
                 let bodies = ib
