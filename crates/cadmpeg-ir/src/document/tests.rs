@@ -820,7 +820,7 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
 }
 
 #[test]
-fn model_wire_writes_every_model_arena() {
+fn an_empty_model_wire_omits_only_the_added_arena() {
     let value = json::to_value(super::Model::default()).unwrap();
     let written: std::collections::BTreeSet<&str> = value
         .as_object()
@@ -830,10 +830,31 @@ fn model_wire_writes_every_model_arena() {
         .collect();
     let expected: std::collections::BTreeSet<&str> = super::ArenaName::ALL
         .iter()
-        .filter(|arena| arena.home() == super::ArenaHome::Model)
+        .filter(|arena| arena.home() == super::ArenaHome::Model && arena.key() != "saved_views")
         .map(|arena| arena.key())
         .collect();
     assert_eq!(written, expected);
+}
+
+#[test]
+fn the_arenas_added_to_version_11_are_omitted_while_empty() {
+    let omitted: Vec<&str> = ArenaName::ALL
+        .iter()
+        .filter(|arena| arena.omitted_while_empty())
+        .map(|arena| arena.as_str())
+        .collect();
+    assert_eq!(
+        omitted,
+        [
+            "saved_views",
+            "design.welds",
+            "design.cable_routes",
+            "design.motion_studies",
+            "design.motion_traces",
+            "design.contact_sets",
+            "design.configuration_rules",
+        ]
+    );
 }
 
 #[test]

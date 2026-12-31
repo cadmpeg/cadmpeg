@@ -812,6 +812,16 @@ macro_rules! declare_arena_name {
                 self.home
             }
 
+            /// Whether the canonical form omits this arena while it is empty.
+            /// A home that does not hold such an arena states an empty one.
+            #[must_use]
+            pub fn omitted_while_empty(self) -> bool {
+                $(if self.key == stringify!($field) && self.home.as_str() == stringify!($home) {
+                    return crate::read::absent!($($attribute),*) == crate::read::Absent::Empty;
+                })*
+                false
+            }
+
             /// Parse an arena name.
             #[must_use]
             pub fn parse(name: &str) -> Option<Self> {

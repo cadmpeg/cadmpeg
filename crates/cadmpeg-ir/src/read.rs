@@ -1614,7 +1614,7 @@ macro_rules! model_read_id {
 
 /// What an arena that its home does not hold means.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Absent {
+pub(crate) enum Absent {
     /// The canonical form writes the arena also when it is empty (§2.5).
     Noted,
     /// The canonical form omits the empty arena (§3.6).
@@ -1625,12 +1625,13 @@ enum Absent {
 /// attribute that the registry states omits the empty arena.
 macro_rules! absent {
     () => {
-        Absent::Noted
+        $crate::read::Absent::Noted
     };
     ($attribute:meta) => {
-        Absent::Empty
+        $crate::read::Absent::Empty
     };
 }
+pub(crate) use absent;
 
 /// Keeps its body where an arena of the registry is in the home it names.
 macro_rules! in_home {

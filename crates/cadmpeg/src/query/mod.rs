@@ -863,6 +863,24 @@ impl CadirProbe {
         })
     }
 
+    /// Counts the arenas that the document omits while they are empty.
+    fn with_omitted_arenas(mut self) -> Self {
+        for (home, arenas) in [
+            (ArenaHome::Geometry, &mut self.geometry),
+            (ArenaHome::Model, &mut self.model),
+            (ArenaHome::Design, &mut self.design),
+            (ArenaHome::Process, &mut self.process),
+        ] {
+            if arenas.is_empty() {
+                continue;
+            }
+            for arena in document::omitted_while_empty(home) {
+                arenas.entry(arena.to_owned()).or_insert(ArenaLen(0));
+            }
+        }
+        self
+    }
+
     fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
         [
             ("geometry", &self.geometry),
@@ -1167,7 +1185,7 @@ fn parse_artifact<'de>(
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => parse_json(json)
-            .map(|cadir| Artifact::Cadir(Box::new(cadir)))
+            .map(|cadir: CadirProbe| Artifact::Cadir(Box::new(cadir.with_omitted_arenas())))
             .with_context(|| format!("parsing the CADIR document {path}")),
         ArtifactKind::Sidecar => parse_json(json)
             .map(|sidecar| Artifact::Sidecar(Box::new(sidecar)))

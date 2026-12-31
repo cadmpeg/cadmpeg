@@ -63,3 +63,42 @@ fn a_released_document_is_unedited_for_a_native_write() {
         fs::read(from_source).unwrap()
     );
 }
+
+/// A query names an arena that the document omits because it is empty.
+#[test]
+fn a_query_reads_an_omitted_arena_as_empty() {
+    let dir = tempdir().unwrap();
+    let document = released(dir.path());
+    let source = corpus("freecad_fcstd/fixtures/PartRev.FCStd");
+    let counts = |file: &Path| {
+        let output = cadmpeg()
+            .args(["query", "counts"])
+            .arg(file)
+            .assert()
+            .success();
+        String::from_utf8(output.get_output().stdout.clone()).unwrap()
+    };
+    let counted = counts(&document);
+    assert!(counted.contains("design\twelds\t0\n"), "{counted}");
+    assert!(counted.contains("model\tsaved_views\t0\n"), "{counted}");
+    assert_eq!(counted, counts(&source));
+
+    for arena in ["design.welds", "saved_views"] {
+        for file in [&document, &source] {
+            cadmpeg()
+                .args(["query", "item"])
+                .arg(file)
+                .arg(arena)
+                .assert()
+                .success()
+                .stdout("")
+                .stderr("(no matching records)\n");
+        }
+        cadmpeg()
+            .args(["query", "schema", "file"])
+            .arg(&document)
+            .arg(arena)
+            .assert()
+            .success();
+    }
+}
