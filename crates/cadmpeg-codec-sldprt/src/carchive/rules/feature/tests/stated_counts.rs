@@ -213,3 +213,56 @@ fn framedfeature_propagates_depth_limit_from_sketch_pattern_attempt() {
     assert!(matches!(err, Stop::DepthLimit), "unexpected error: {err:?}");
     assert_eq!(reader.p, 0);
 }
+
+#[test]
+fn a_cut_list_item_can_list_more_than_64_identifiers() {
+    let mut bytes = u32::from(MORE_THAN_64).to_le_bytes().to_vec();
+    bytes.extend([7, 0, 0, 0].repeat(usize::from(MORE_THAN_64)));
+    push_fields(&mut bytes, "00*12 u32:1 u32:1 ff fe ff 00");
+    let found = read_with(&bytes, None, |reader| {
+        feature::cut_item_property_count(reader, false)
+    });
+    assert!(matches!(found, Ok(Some((_, 1)))), "{found:?}");
+}
+
+#[test]
+fn a_body_list_head_can_list_more_than_64_bodies() {
+    let mut bytes = vec![0; 10];
+    push_fields(&mut bytes, "u32:1 u32:1");
+    bytes.extend(MORE_THAN_64.to_le_bytes());
+    push_fields(&mut bytes, "05 00");
+    read_with(&bytes, None, |reader| {
+        reader.objs.insert(5, "moCompSolidBody_c".into());
+        assert!(feature::loft::body_list_head_at(reader, 0));
+    });
+}
+
+#[test]
+fn a_hole_can_list_more_than_64_bodies_in_its_scope() {
+    let mut bytes = MORE_THAN_64.to_le_bytes().to_vec();
+    bytes.extend([5, 0].repeat(usize::from(MORE_THAN_64)));
+    push_fields(&mut bytes, "00*64");
+    let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+    let bodies = read_with_classes(&bytes, classes, 6, None, |reader| {
+        reader.objs.insert(5, "moCompSolidBody_c".into());
+        feature::hole_data::read_body_scope(reader)
+            .map(|value| value.get("bodies").as_list().map(<[V]>::len))
+    });
+    assert_eq!(
+        bodies.expect("the body scope"),
+        Some(usize::from(MORE_THAN_64))
+    );
+}
+
+#[test]
+fn an_in_place_mark_record_can_hold_more_than_64_pairs() {
+    let mut bytes = vec![0; 38];
+    push_fields(&mut bytes, "u32:9");
+    bytes.extend(u32::from(MORE_THAN_64).to_le_bytes());
+    bytes.extend([3, 0, 0, 0].repeat(2 * usize::from(MORE_THAN_64)));
+    push_fields(&mut bytes, "u32:1");
+    bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+    read_with(&bytes, None, |reader| {
+        assert!(matches!(feature::inplace_pmark_at(reader, 0), Ok(true)));
+    });
+}

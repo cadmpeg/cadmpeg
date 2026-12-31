@@ -375,3 +375,23 @@ fn fillet_tail(reader: &Reader<'_>, at: usize) -> bool {
     }
     objat(reader, end)
 }
+
+#[cfg(test)]
+mod long_reference_tests {
+    use super::body_folder_form;
+    use crate::test_support::carchive::{declaration, read_with_classes};
+    use cadmpeg_test_support::bytes::push_fields;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_body_folder_can_name_an_object_above_the_short_references() {
+        let lead = crate::layout::body_zeros::LEN;
+        let mut bytes = vec![0; lead];
+        push_fields(&mut bytes, "ff 7f u32:0x8001");
+        bytes.extend(declaration("moBodyFolder_c"));
+        let found = read_with_classes(&bytes, HashMap::new(), 0x9000, Some(20_000), |reader| {
+            body_folder_form(reader, 0)
+        });
+        assert_eq!(found, Some(lead + 6));
+    }
+}

@@ -1428,3 +1428,21 @@ mod tests {
         assert!(!reader.st.sk.byref());
     }
 }
+
+#[cfg(test)]
+mod long_reference_tests {
+    use super::end_pointer_at;
+    use crate::test_support::carchive::{declaration, read_with_classes};
+    use cadmpeg_test_support::bytes::push_fields;
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_plane_by_references_can_end_at_an_object_above_the_short_references() {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "00 00 ff 7f u32:0x8001");
+        bytes.extend(declaration("moRefPlane_c"));
+        read_with_classes(&bytes, HashMap::new(), 0x9000, None, |reader| {
+            assert!(end_pointer_at(reader, 0));
+        });
+    }
+}
