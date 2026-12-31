@@ -4,7 +4,7 @@
 
 use super::discriminators::OperationStateCounterKind;
 use super::number_token::read_short;
-use super::state_index::{read_framed_row, StateIndexToken};
+use super::state_index::{read_framed_row, NumberToken};
 
 /// The most bytes of a row: two, an object id of four, two numbers of three,
 /// and one.
@@ -20,7 +20,7 @@ pub(super) fn read_counter_row(
         read_framed_row(bytes, at, base, 0x05, 0x4e, |tail, cursor| {
             let kind = OperationStateCounterKind::try_from(*tail.get(*cursor)?).ok()?;
             *cursor = cursor.checked_add(1)?;
-            let object = StateIndexToken::read_at(tail, *cursor)?;
+            let object = NumberToken::read_at(tail, *cursor)?;
             *cursor = cursor.checked_add(object.raw().len())?;
             let introduced = u16::try_from(read_short(tail, cursor)?).ok()?;
             let modified = u16::try_from(read_short(tail, cursor)?).ok()?;
@@ -94,7 +94,7 @@ pub(crate) struct StateCounter<O = u64> {
     offset: O,
     object_offset: O,
     kind: OperationStateCounterKind,
-    object: StateIndexToken,
+    object: NumberToken,
     /// The number of the save that made the object.
     introduced: u16,
     /// The number of the last save that changed it.
@@ -108,7 +108,7 @@ impl<O: Copy> StateCounter<O> {
     pub(crate) fn kind(self) -> OperationStateCounterKind {
         self.kind
     }
-    pub(crate) fn object(self) -> StateIndexToken {
+    pub(crate) fn object(self) -> NumberToken {
         self.object
     }
     pub(crate) fn introduced(self) -> u16 {
@@ -145,7 +145,7 @@ impl StateCounter {
     pub(crate) fn new(
         offset: u64,
         kind: OperationStateCounterKind,
-        object: StateIndexToken,
+        object: NumberToken,
         introduced: u16,
         modified: u16,
     ) -> Result<Self, &'static str> {
@@ -222,7 +222,7 @@ mod tests {
                 .map(|row| {
                     (
                         row.offset(),
-                        row.object().value(),
+                        row.object().number(),
                         row.introduced(),
                         row.modified(),
                     )
@@ -234,7 +234,7 @@ mod tests {
                 0x05, 0x01, 0x4d, 0x05, 0x01, 0x4e, 0x05, 0x01, 0x4e, 0x01, 0x01, 0x4e, 0x05, 0x01,
                 0x4f, 0x01, 0x01, 0x4e,
             ]),
-            [(0, 0x4d, 4, 0), (6, 0x4e, 0, 0), (12, 0x4f, 0, 0)]
+            [(0, 0x4c, 4, 0), (6, 0x4d, 0, 0), (12, 0x4e, 0, 0)]
         );
         assert_eq!(
             rows(&[
@@ -277,7 +277,7 @@ mod tests {
                 (
                     row.offset(),
                     u8::from(row.kind()),
-                    row.object().value(),
+                    row.object().number(),
                     row.introduced(),
                     row.modified(),
                 )

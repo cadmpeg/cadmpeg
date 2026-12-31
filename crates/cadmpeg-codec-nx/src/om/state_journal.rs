@@ -5,7 +5,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::state_index::{ShortToken, StateIndexToken};
+use super::state_index::{NumberToken, ShortToken};
 use super::state_tagged_value::StateTaggedValue;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -16,7 +16,7 @@ pub(crate) struct JournalRow<O = u64> {
     end_offset: O,
     timestamp: u32,
     value: StateTaggedValue,
-    schema: StateIndexToken,
+    schema: NumberToken,
     save: ShortToken,
     closing_number: ShortToken,
 }
@@ -31,7 +31,7 @@ impl<O: Copy> JournalRow<O> {
     pub(crate) fn value(self) -> StateTaggedValue {
         self.value
     }
-    pub(crate) fn schema(self) -> StateIndexToken {
+    pub(crate) fn schema(self) -> NumberToken {
         self.schema
     }
     /// The number of the save.
@@ -62,7 +62,7 @@ impl JournalRow<usize> {
         cursor = cursor.checked_add(4)?;
         let value = StateTaggedValue::read_at(entry, cursor)?;
         cursor = cursor.checked_add(value.raw().len())?;
-        let schema = StateIndexToken::read_at(entry, cursor)?;
+        let schema = NumberToken::read_at(entry, cursor)?;
         cursor = cursor.checked_add(schema.raw().len())?;
         let save = ShortToken::read_at(entry, cursor)?;
         cursor = cursor.checked_add(save.raw().len())?;
@@ -98,7 +98,7 @@ impl JournalRow {
         offset: u64,
         timestamp: u32,
         value: StateTaggedValue,
-        schema: StateIndexToken,
+        schema: NumberToken,
         save: ShortToken,
         closing_number: ShortToken,
     ) -> Result<Self, &'static str> {
@@ -141,7 +141,7 @@ impl Serialize for JournalRow {
         Wire {
             timestamp: self.timestamp(),
             value: self.value(),
-            schema_id: self.schema().value(),
+            schema_id: self.schema().number(),
             raw_schema_id: (self.schema().raw().to_vec()).into(),
             state_ordinal: self.save.number(),
             raw_state_ordinal: (self.save.raw().to_vec()).into(),
@@ -157,7 +157,7 @@ impl Serialize for JournalRow {
 impl<'de> Deserialize<'de> for JournalRow {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
-            let schema = StateIndexToken::from_wire(wire.schema_id, &wire.raw_schema_id)
+            let schema = NumberToken::from_wire(wire.schema_id, &wire.raw_schema_id)
                 .map_err(|error| format!("schema_id/raw_schema_id: {error}"))?;
             let save = ShortToken::from_wire(wire.state_ordinal, &wire.raw_state_ordinal)
                 .map_err(|error| format!("state_ordinal/raw_state_ordinal: {error}"))?;
@@ -186,6 +186,13 @@ mod tests {
     use super::JournalRow;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_extent_bounds;
+
+    #[test]
+    fn the_last_object_id_is_the_number_that_the_audit_trail_reads() {
+        let entry = [0xe0, 0, 0, 0, 1, 0xa0, 0, 0, 0x04, 0x02, 0x13];
+        let row = JournalRow::read(&entry, 0, entry.len(), 0).unwrap();
+        assert_eq!(row.schema().number(), 3);
+    }
 
     #[test]
     fn journal_row_wire_preserves_tokens_and_derives_end() {

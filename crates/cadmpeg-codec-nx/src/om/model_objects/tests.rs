@@ -755,7 +755,7 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
 
 #[test]
 fn polynomial_spline_accepts_two_byte_compact_pole_count() {
-    // 260 poles encoded as two-byte compact_u15 (0x81, 0x04), order 4 (one-byte 5),
+    // 260 poles encoded as a two-byte number (0x81, 0x04), order 4 (one-byte 5),
     // open form 5, 264 knots (0x81, 0x08), 1040 homogeneous coords (0x84, 0x10).
     let num_poles = 260usize;
     let order = 4usize;
@@ -1354,4 +1354,47 @@ fn a_section_with_view_caches_has_any_number_of_objects_without_an_id() {
         assert_eq!(table(VIEW_CACHE_CLASS, caches), Some(vec![0x0a, 3]));
         assert_eq!(table(b"UGS::MATRIX", caches), None);
     }
+}
+
+#[test]
+fn a_sketch_reads_each_of_128_entities_and_a_name_of_130_letters() {
+    let mut line = vec![
+        0x06, 0x00, 0x04, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x04, 0x80, 0x86, 0x02, 0x00, 0x03,
+        0x00,
+    ];
+    for value in [0.0, 0.0, 0.0, 20.0, 0.0, 0.0] {
+        line.extend(encode_om_f64(value));
+    }
+    let mut sketch = vec![0x06, 0x00];
+    sketch.extend(SKETCH_MATRIX_MARKER);
+    sketch.push(0x3e);
+    sketch.extend(SKETCH_GEOM_ENTITIES_MARKER);
+    sketch.extend([0x80, 0x80]);
+    sketch.extend([0xff; 127]);
+    sketch.push(0x3f);
+    sketch.extend(SKETCH_ORIGIN_MARKER);
+    for _ in 0..3 {
+        sketch.extend(encode_om_f64(0.0));
+    }
+    let mut frame = vec![0x06, 0x00, 0x03, 0x80, 0x83];
+    frame.extend([b'S'; 130]);
+    frame.push(0);
+    frame.extend(SKETCH_NEW_SKETCH_MARKER);
+    frame.push(0x3f);
+    let section = build_model_section(
+        &[
+            (
+                100,
+                encode_matrix(&[0x03], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ),
+            (101, line),
+            (102, sketch),
+            (103, frame),
+        ],
+        false,
+    );
+    let table = ModelObjectTable::parse(scan_om_sections(&section, 0)[0]).unwrap();
+    let sketch = parse_sketch_from_tol_csys(&table, 3, 1.0, &Tolerances::default()).unwrap();
+    assert_eq!(sketch.entities.len(), 1);
+    assert_eq!(sketch.name, Some("S".repeat(130)));
 }

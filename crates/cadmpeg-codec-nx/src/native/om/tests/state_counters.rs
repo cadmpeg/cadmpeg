@@ -48,13 +48,13 @@ fn native_catalog_emits_feature_history_state_counter_rows() {
     let rows = operation_state_counters(&crate::native::om::OmLinkIndex::new(&container).unwrap());
     assert_eq!(rows.len(), 2);
     assert_eq!(u8::from(rows[0].frame.kind()), 1);
-    assert_eq!(rows[0].frame.object().value(), 0x320);
+    assert_eq!(rows[0].frame.object().number(), 0x320);
     assert_eq!(rows[0].frame.object().raw(), [0x83, 0x20]);
     assert_eq!(rows[0].frame.introduced(), 0);
     assert_eq!(rows[0].frame.modified(), 1);
     assert!(rows[0].frame.object_offset() > rows[0].frame.offset());
     assert_eq!(u8::from(rows[1].frame.kind()), 2);
-    assert_eq!(rows[1].frame.object().value(), 0x1234);
+    assert_eq!(rows[1].frame.object().number(), 0x1234);
     assert_eq!(rows[1].ordinal, 1);
     assert_eq!(rows[0].section_link, rows[1].section_link);
 
@@ -145,7 +145,7 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     assert_eq!(groups[0].frame.rows().len(), 1);
     assert_eq!(groups[0].frame.rows().first().value().marker(), 0xc0);
     assert_eq!(groups[0].frame.rows().first().value().value(), 0x0001_0203);
-    assert_eq!(groups[0].frame.rows().first().schema().value(), 0x310);
+    assert_eq!(groups[0].frame.rows().first().schema().number(), 0x310);
     assert_eq!(groups[0].frame.rows().first().save(), 1);
     assert_eq!(groups[1].frame.selector(), [0x05, 0x06]);
     assert_eq!(groups[1].frame.rows().first().value().marker(), 0xa0);

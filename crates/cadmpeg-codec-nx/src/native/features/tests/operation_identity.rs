@@ -1058,7 +1058,7 @@ fn journal_row(state_ordinal: u32, source_offset: u64) -> JournalRow {
             0,
         )
         .unwrap(),
-        crate::om::state_index::StateIndexToken::read_at(&[12], 0).unwrap(),
+        crate::om::state_index::NumberToken::read_at(&[12], 0).unwrap(),
         // The one-byte token is one more than the number.
         crate::om::state_index::ShortToken::read_at(
             &[u8::try_from(state_ordinal + 1).expect("fixture value fits u8")],

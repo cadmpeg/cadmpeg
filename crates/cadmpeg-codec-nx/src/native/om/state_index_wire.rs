@@ -156,7 +156,7 @@ impl Serialize for OmOperationStateCounter {
             section_link: &self.section_link,
             ordinal: self.ordinal,
             row_kind: self.frame.kind(),
-            object_index: object.value(),
+            object_index: object.number(),
             raw_object_index: (object.raw()).into(),
             introduced_state: self.frame.introduced(),
             modified_state: self.frame.modified(),
@@ -176,7 +176,7 @@ impl From<OmOperationStateCounter> for OmOperationStateCounterWire {
             section_link: value.section_link,
             ordinal: value.ordinal,
             row_kind: value.frame.kind(),
-            object_index: value.frame.object().value(),
+            object_index: value.frame.object().number(),
             raw_object_index: (value.frame.object().raw().to_vec()).into(),
             introduced_state: value.frame.introduced(),
             modified_state: value.frame.modified(),
@@ -190,7 +190,7 @@ impl From<OmOperationStateCounter> for OmOperationStateCounterWire {
 impl TryFrom<OmOperationStateCounterWire> for OmOperationStateCounter {
     type Error = String;
     fn try_from(wire: OmOperationStateCounterWire) -> Result<Self, Self::Error> {
-        let object = StateIndexToken::from_wire(wire.object_index, &wire.raw_object_index)
+        let object = NumberToken::from_wire(wire.object_index, &wire.raw_object_index)
             .map_err(|error| format!("object_index/raw_object_index: {error}"))?;
         let frame = crate::om::state_counter::StateCounter::new(
             wire.source_offset,

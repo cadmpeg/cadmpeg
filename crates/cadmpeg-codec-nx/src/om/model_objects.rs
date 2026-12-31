@@ -20,8 +20,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
-use super::number_token::read_short;
+use super::field_forms::{read_string, FieldString};
+use super::number_token::{read_index, read_number, read_short};
 use super::pattern::PatternAtom;
+use super::scan;
 use super::sketch_constraints::{
     parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
     ResolvedSketchVertex, SketchConstraintInput,
@@ -115,7 +117,7 @@ impl ExtLinkTable {
                 Some((
                     ExtLink {
                         section_kind: u8::from(row.kind()),
-                        object_id: row.object().object_number()?,
+                        object_id: row.object().number(),
                     },
                     width,
                 ))
@@ -157,19 +159,11 @@ pub(super) fn read_saves(object: &[u8], at: &mut usize) -> Option<[u32; 2]> {
     Some([save()?, save()?])
 }
 
-/// Reads the length of a list that is not empty. The one-byte form is one more
-/// than the length.
+/// Reads the length of a list that is not empty. Each item has a byte or more.
 pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
-    let one_byte = *bytes.get(*at)? < 0x80;
-    usize::from(read_compact_u15(bytes, at)?)
-        .checked_sub(usize::from(one_byte))
-        .filter(|len| *len != 0)
-}
-
-pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
-    let atom = super::compact::CompactIndexAtom::read(bytes.get(*at..)?)?;
-    *at = at.checked_add(usize::from(atom.byte_len()))?;
-    u16::try_from(atom.value()).ok()
+    let len = read_index(bytes, at)?;
+    let rest = bytes.len().checked_sub(*at)?;
+    (1..=rest).contains(&len).then_some(len)
 }
 
 /// Indexed object table of an NX `model` OM section.
@@ -331,7 +325,7 @@ impl<'a> ExpressionObjectTable<'a> {
                 }
             }
         }
-        // Trailing evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> ...`.
+        // Trailing evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <number> <b1> <b2> ...`.
         let tail_anchor = [0x00; 10];
         let mut scan = after_name;
         while scan.checked_add(16).is_some_and(|end| end <= bytes.len()) {
@@ -352,14 +346,14 @@ impl<'a> ExpressionObjectTable<'a> {
                 && pos.checked_add(10).and_then(|i| bytes.get(i)) == Some(&0x11);
             if prefix_ok {
                 let mut at = pos.checked_add(11)?;
-                read_compact_u15(bytes, &mut at)?;
+                read_number(bytes, &mut at)?;
                 // Skip 2 flags (`01 03` / `02 03` / `01 01`) and unit/type tag.
                 at = at.checked_add(2)?;
-                let tag = read_compact_u15(bytes, &mut at)?;
+                let tag = read_number(bytes, &mut at)?;
                 // Two forms observed:
                 // - `01 00 <scalar> ff` (unitless/integer)
-                // - `<u15> 01 [00] <scalar> [00 00] (ff | f0 00)`
-                if tag == 0x01 && bytes.get(at) == Some(&0x00) {
+                // - `<number> 01 [00] <scalar> [00 00] (ff | f0 00)`
+                if tag == 0 && bytes.get(at) == Some(&0x00) {
                     at = at.checked_add(1)?;
                 } else if bytes.get(at) == Some(&0x01) {
                     at = at.checked_add(1)?;
@@ -556,7 +550,7 @@ pub(crate) fn parse_matrix(bytes: &[u8]) -> Option<[Vector3; 3]> {
 }
 
 fn parse_matrix_at(bytes: &[u8], at: &mut usize) -> Option<[Vector3; 3]> {
-    read_compact_u15(bytes, at)?;
+    read_short(bytes, at)?;
     let ux = read_om_scalar(bytes, at)?;
     let uy = read_om_scalar(bytes, at)?;
     let uz = read_om_scalar(bytes, at)?;
@@ -794,7 +788,7 @@ struct EntityBody {
     external_ref: bool,
 }
 
-/// Locates the geometry body after `<tag> (01|03|04) <attr:u15> 01 c0 <class> <flag> ... <color:u15> <layer:u15>`
+/// Locates the geometry body after `<tag> (01|03|04) <attr:short> 01 c0 <class> <flag> ... <color:short> <layer:short>`
 /// inside a `model` `POINT`, `Line`, or `ARC` object.
 fn find_entity_body(bytes: &[u8], tag: u8) -> Option<EntityBody> {
     let mut at = 0_usize;
@@ -802,26 +796,26 @@ fn find_entity_body(bytes: &[u8], tag: u8) -> Option<EntityBody> {
         let next_at = at.checked_add(1)?;
         if bytes[at] == tag && matches!(bytes.get(next_at), Some(0x01 | 0x03 | 0x04)) {
             let mut hdr = at.checked_add(2)?;
-            let attr = read_compact_u15(bytes, &mut hdr);
+            let attr = read_short(bytes, &mut hdr);
             let attr_ok = match attr {
-                Some(0x03 | 0x04 | 0x07) => true,
-                Some(v) if v >= 0x80 => true,
-                _ => false,
+                Some(2 | 3 | 6) => true,
+                Some(attr) => attr >= 128,
+                None => false,
             };
             if attr_ok
                 && hdr.checked_add(2).and_then(|end| bytes.get(hdr..end)) == Some(&[0x01, 0xc0])
             {
                 let after_c0 = hdr.checked_add(2)?;
-                let external_ref = attr == Some(0x03)
+                let external_ref = attr == Some(2)
                     && after_c0.checked_add(1).and_then(|i| bytes.get(i)) == Some(&0x10);
                 for gap in 2_usize..=4 {
                     let Some(mut cursor) = after_c0.checked_add(gap) else {
                         continue;
                     };
-                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                    if read_short(bytes, &mut cursor).is_none() {
                         continue;
                     }
-                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                    if read_short(bytes, &mut cursor).is_none() {
                         continue;
                     }
                     let body_valid = match tag {
@@ -1051,24 +1045,16 @@ pub(crate) fn parse_sketch_from_tol_csys(
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
-    // A value is `03`, the length of the text and two, the text and `00`.
-    super::values_at_marker(
-        bytes,
-        &[0x03],
-        |offset| {
-            let declared = usize::from(*bytes.get(offset.checked_add(1)?)?);
-            let text_len = declared.checked_sub(2).filter(|length| *length > 0)?;
-            Some((offset.checked_add(2)?, text_len))
-        },
-        |_, text| {
-            let printable = text
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() || byte == b' ');
-            (printable && !text.trim().is_empty()).then(|| text.to_owned())
-        },
-    )
-    .into_iter()
-    .next()
+    scan::prefix_matches(bytes, &[0x03]).find_map(|mut at| {
+        let FieldString::Own(text) = read_string(bytes, &mut at)? else {
+            return None;
+        };
+        let text = std::str::from_utf8(text).ok()?;
+        let printable = text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+        (printable && !text.trim().is_empty()).then(|| text.to_owned())
+    })
 }
 
 fn parse_sketch_new_sketch(
@@ -1102,10 +1088,7 @@ fn parse_sketch_new_sketch(
     let mut reference_entities = BTreeSet::new();
     if let Some(rp) = find(bytes, &SKETCH_REF_ENTITIES_MARKER) {
         let mut at = rp.checked_add(SKETCH_REF_ENTITIES_MARKER.len())?;
-        if let Some(ref_count) = read_compact_u15(bytes, &mut at)
-            .map(usize::from)
-            .and_then(|count| count.checked_sub(1))
-        {
+        if let Some(ref_count) = read_index(bytes, &mut at) {
             for _ in 0..ref_count {
                 match read_model_ref(bytes, &mut at, index) {
                     Some(ModelRef::Index(ref_idx)) => {
@@ -1127,10 +1110,7 @@ fn parse_sketch_new_sketch(
     let mut unprojected_entity_count = 0_usize;
     if let Some(gp) = find(bytes, &SKETCH_GEOM_ENTITIES_MARKER) {
         let mut at = gp.checked_add(SKETCH_GEOM_ENTITIES_MARKER.len())?;
-        if let Some(geom_count) = read_compact_u15(bytes, &mut at)
-            .map(usize::from)
-            .and_then(|count| count.checked_sub(1))
-        {
+        if let Some(geom_count) = read_index(bytes, &mut at) {
             let mut list_ok = true;
             for _ in 0..geom_count {
                 let target = match read_model_ref(bytes, &mut at, index) {
