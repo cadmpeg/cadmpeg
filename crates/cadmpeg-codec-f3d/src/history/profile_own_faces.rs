@@ -129,6 +129,7 @@ pub(crate) fn bind(
             let disputed = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind();
             for loss in &mut *losses {
                 if loss.code == disputed && loss.is_about(&group) {
+                    // message-text: the text gets a new first part and keeps its reason
                     if let Some((_, reason)) = loss.message.split_once(": ") {
                         loss.message = format!("{takes_faces} {reason}");
                     }
