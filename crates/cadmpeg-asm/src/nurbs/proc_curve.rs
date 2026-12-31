@@ -1500,7 +1500,11 @@ impl StoredConic {
     }
 
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
+        // A curve whose second semiaxis is the larger one keeps the stored
+        // parameters as a spline: the analytic ellipse starts at its major axis.
         analytic::ellipse(self.center, self.normal, self.major, self.ratio)
+            .filter(|(_, shift)| *shift == 0.0)
+            .map(|(conic, _)| conic)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
             .map(CurveGeometry::Solved)
     }

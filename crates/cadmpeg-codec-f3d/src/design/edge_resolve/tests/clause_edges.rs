@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Treatment groups whose members' endpoint clauses bind several edges.
 
-use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
+use super::{group, group_with_members, recipe_edge_operand, treatment_edges, GroupEdges};
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
@@ -46,18 +46,7 @@ fn a_group_takes_the_edge_that_a_recipe_without_structure_binds() {
 
 #[test]
 fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(
-            [10, 11]
-                .into_iter()
-                .map(|value| cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let operands = [member(10, &[12]), member(11, &[11, 13])];
     let selection = treatment_edges(
         &selection_group,

@@ -6,12 +6,12 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
 
-use super::extrude_target::Targets;
+use super::extrude_target::{sole_target_ahead, Targets};
 use super::face_selections::extrude_selection_state;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
-    extrude_start_plane_candidate, extrude_target_plane_candidate, retain_face_operand_resolution,
+    extrude_start_plane_candidate, extrude_target_plane_candidates, retain_face_operand_resolution,
     selected_limit, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
@@ -78,9 +78,10 @@ pub(crate) fn bind(
             }
             let sweep = sketch.frame.normal.get().scale(sign * side);
             let origin = sketch.frame.origin.get();
-            if let Some(face) =
-                extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep)
-            {
+            let face = sole_target_ahead(sweep, &extrusion.travel, |sweep| {
+                extrude_target_plane_candidates(group, &inputs.resolution, origin, sweep)
+            });
+            if let Some(face) = face {
                 retain_face_operand_resolution(group, inputs.resolution.operands, &face);
             }
         }

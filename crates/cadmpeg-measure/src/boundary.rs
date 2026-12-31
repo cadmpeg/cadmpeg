@@ -771,7 +771,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 ));
             };
             return Ok(Some((
-                Arc::new(CurveChart::new(record, self.body)?),
+                Arc::new(CurveChart::new(&self.owners.index, record, self.body)?),
                 use_curve.parameter_range.endpoints(),
                 UvSource::InvertedUseCurve,
             )));

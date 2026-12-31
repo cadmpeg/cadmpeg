@@ -17,8 +17,9 @@ use cadmpeg_f3d_native::records::entity_header::{
     SegmentType, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
 };
 use cadmpeg_f3d_native::records::presentation::{
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::attributes::{source_less_body_key, AttributeIndex};
 
@@ -316,7 +317,7 @@ impl GeneratedDesignRegistry {
                     &mut types,
                     TypeRow {
                         guid: BROWSER_NODE_TYPE_GUID,
-                        base: Some(BROWSER_NODE_BASE_TYPE_GUID),
+                        base: Some(DATA_MODEL_BASE_TYPE_GUID),
                         version: BROWSER_NODE_TYPE_VERSION,
                         module: DESIGN_MODULE_FUSION,
                     },
@@ -595,7 +596,7 @@ mod tests {
     ) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
         generated_type(
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
             cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             entity_ids,

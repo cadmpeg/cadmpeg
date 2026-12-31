@@ -472,7 +472,7 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
             })
             .collect();
         let curves = source.read.planar_curves(&ids?)?;
-        wall_sides(&curves)
+        wall_sides(&curves, source.read.tolerances.linear.get())
     };
     let (others, own): (Vec<_>, Vec<_>) = picks
         .iter()
@@ -750,7 +750,7 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
 
 fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
     format!(
-        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention."
+        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention. The profile and face searches assume one (DR-78)."
     )
 }
 

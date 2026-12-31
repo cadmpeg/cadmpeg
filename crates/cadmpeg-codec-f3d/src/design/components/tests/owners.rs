@@ -216,6 +216,7 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
                 carrier_record_index: 98,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows(6.0).try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             });
         if owner.is_none() {
@@ -290,6 +291,7 @@ fn a_component_path_outranks_an_owner_that_only_a_sourced_frame_places() {
                 carrier_record_index: 98,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             });
         let projection =
@@ -401,6 +403,7 @@ fn an_unreached_owner_keeps_its_occurrence_beside_a_sourced_frame() {
         carrier_record_index: 98,
         frame_bytes: Vec::new().into(),
         transform: Some(rows.try_into().unwrap()),
+        last_operation_record_index: None,
         superseded: false,
     });
     let [alone, both] = [&carriers[..1], &carriers[..]].map(|occurrences| {
@@ -892,6 +895,7 @@ fn owner_placement_prefers_non_superseded_current_pose() {
         frame_bytes: Vec::new().into(),
         transform: Some(rows.try_into().unwrap()),
         superseded: false,
+        last_operation_record_index: None,
     });
     let sources = super::super::LocalComponentSources {
         hidden_bodies: None,
