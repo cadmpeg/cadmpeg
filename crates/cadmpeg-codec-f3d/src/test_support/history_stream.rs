@@ -299,14 +299,14 @@ pub(crate) fn one_edge_update_after_idle_states_smbh(
     edge_revisions_smbh(idle, &[edge])
 }
 
+/// A history whose head state updates an edge from a revision that the
+/// partition does not hold.
+pub(crate) fn unheld_edge_revision_smbh() -> Vec<u8> {
+    edge_updates_smbh(0, 1, Vec::new())
+}
+
 pub(crate) fn edge_revisions_smbh(idle: usize, archived: &[OneEdge]) -> Vec<u8> {
-    let scale = DesignScale {
-        states: 1,
-        bodies: 1,
-        faces_per_body: 1,
-        updates_per_state: 0,
-    };
-    let face = scale.body_base(0) + BODY_HEADER_RECORDS;
+    let face = ONE_FACE.body_base(0) + BODY_HEADER_RECORDS;
     let snapshot = archived
         .iter()
         .map(|edge| {
@@ -320,23 +320,35 @@ pub(crate) fn edge_revisions_smbh(idle: usize, archived: &[OneEdge]) -> Vec<u8> 
             record
         })
         .collect::<Vec<_>>();
-    let active = i64::try_from(scale.active_records()).unwrap();
+    edge_updates_smbh(idle, archived.len(), snapshot)
+}
+
+const ONE_FACE: DesignScale = DesignScale {
+    states: 1,
+    bodies: 1,
+    faces_per_body: 1,
+    updates_per_state: 0,
+};
+
+fn edge_updates_smbh(idle: usize, updates: usize, snapshot: Vec<Vec<u8>>) -> Vec<u8> {
+    let face = ONE_FACE.body_base(0) + BODY_HEADER_RECORDS;
+    let active = i64::try_from(ONE_FACE.active_records()).unwrap();
     let board = |number, changes| vec![BulletinBoard { number, changes }];
     let mut states = (active..)
-        .take(archived.len())
+        .take(updates)
         .map(|old| {
             let new = face + FIRST_EDGE;
             board(2, vec![EntityChange::Update { old, new }])
         })
         .collect::<Vec<_>>();
-    states.resize_with(idle + archived.len(), Vec::new);
+    states.resize_with(idle + updates, Vec::new);
     states.push(board(
         1,
         (1..active)
             .map(|new| EntityChange::Insert { new })
             .collect(),
     ));
-    let mut smbh = scale.active_smbh();
+    let mut smbh = ONE_FACE.active_smbh();
     HistoryPartition { states, snapshot }.append_to(&mut smbh);
     smbh
 }

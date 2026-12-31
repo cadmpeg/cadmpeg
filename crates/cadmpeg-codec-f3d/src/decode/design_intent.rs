@@ -450,6 +450,9 @@ struct Histories {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// The BREP streams whose history binding exceeded its work cap.
     unbound: NamedRecords,
+    /// The BREP streams whose history binding stayed in its limits and gave
+    /// no state a topology.
+    topology_unread: NamedRecords,
     archive_keys: cadmpeg_f3d_native::history_records::fast_map::FastMap<
         String,
         cadmpeg_asm::history::ArchiveKey,
@@ -463,6 +466,14 @@ struct HistoryBudget {
 }
 
 impl Histories {
+    fn append(&mut self, later: Self) {
+        self.decoded.extend(later.decoded);
+        self.given_up.extend(later.given_up);
+        self.unbound.append(&later.unbound);
+        self.topology_unread.append(&later.topology_unread);
+        self.archive_keys.extend(later.archive_keys);
+    }
+
     fn read_one(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -482,6 +493,15 @@ impl Histories {
                 .any(|blob| crate::history::brep_source::is_history_of_blob(&history.id, blob))
             {
                 history.compact_record_archive();
+            }
+            if !history.binding_budget_exceeded
+                && !budget.work.exhausted()
+                && history
+                    .states()
+                    .iter()
+                    .all(|state| state.transition.is_none())
+            {
+                self.topology_unread.push(&brep.name);
             }
             self.decoded.push(history);
         }
@@ -528,6 +548,16 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
             &format!(
                 "ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
             ),
+        )
+    })
+}
+
+/// The loss of the BREP streams whose history states do not give a topology.
+fn unread_topologies_loss(streams: &NamedRecords) -> Option<LossNote> {
+    (!streams.is_empty()).then(|| {
+        F3dLossCode::HistoryTopologyUnread.note_records(
+            streams,
+            "ASM history stream(s) keep their bulletin boards and history records without historical topology because the topology of one of their states does not read.",
         )
     })
 }
@@ -599,9 +629,7 @@ fn decode_histories(
                 .checked_sub(*retained)
                 .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
+            histories.append(run);
             committed = committed
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
@@ -761,9 +789,7 @@ fn decode_histories(
                 .checked_sub(*retained)
                 .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
+            histories.append(run);
             committed = committed
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
@@ -1106,6 +1132,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         decoded: asm_histories,
         given_up: history_given_up,
         unbound: unbound_histories,
+        topology_unread: histories_without_topology,
         archive_keys: history_archive_keys,
     } = history_res?;
     design.asm_histories = asm_histories;
@@ -1191,6 +1218,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 let mut given_up = given_up_res?;
                 given_up.extend(history_given_up);
                 losses.extend(unbound_histories_loss(&unbound_histories));
+                losses.extend(unread_topologies_loss(&histories_without_topology));
                 design.persistent_references = persistent_references;
                 design.lost_edge_references = lost_edge_references;
                 design.sketch_relations = sketch_relations;

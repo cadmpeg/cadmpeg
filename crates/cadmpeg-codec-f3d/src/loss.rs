@@ -300,6 +300,7 @@ pub(crate) enum F3dLossCode {
     DrawingDocumentOmitted,
     HistoryBindingBudgetExceeded,
     HistoryBindingWorkExceeded,
+    HistoryTopologyUnread,
     RecipeSideSearchBudgetExceeded,
     FaceRecipeMatchWorkExceeded,
     FeatureFaceRecipePriorFeatureAssumed,
@@ -1375,6 +1376,7 @@ impl F3dLossCode {
             Self::DrawingDocumentOmitted => "drawing.document-omitted",
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
             Self::HistoryBindingWorkExceeded => "history.binding-work-exceeded",
+            Self::HistoryTopologyUnread => "history.topology-unread",
             Self::RecipeSideSearchBudgetExceeded => "feature.recipe-search-budget-exceeded",
             Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
                 "feature.face-recipe-design-reference-stale-assumed"
@@ -2518,6 +2520,7 @@ impl F3dLossCode {
             | Self::VertexToleranceWidened => Severity::Info,
             Self::HistoryBindingBudgetExceeded
             | Self::HistoryBindingWorkExceeded
+            | Self::HistoryTopologyUnread
             | Self::RecipeSideSearchBudgetExceeded
             | Self::FaceRecipeMatchWorkExceeded
             | Self::HistoryRecordFramingFailed
@@ -3496,6 +3499,7 @@ impl F3dLossCode {
             | Self::JointPlacedOccurrenceUnsolved => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryBindingBudgetExceeded
             | Self::HistoryBindingWorkExceeded
+            | Self::HistoryTopologyUnread
             | Self::RecipeSideSearchBudgetExceeded
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
@@ -4528,6 +4532,7 @@ mod tests {
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",
+                "history.topology-unread",
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
