@@ -232,3 +232,32 @@ fn an_offset_sweep_handles_self_intersection_and_endpoints() {
         );
     });
 }
+
+#[test]
+fn an_arc_through_collinear_samples_is_measured_along_its_chord() {
+    for scale in [1.0, 1.0e70] {
+        let arc = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(scale, 1.0e-15 * scale, 0.0),
+            Point3::new(2.0 * scale, 0.0, 0.0),
+        ];
+        let measured = arc_distance(arc, Point3::new(scale, scale, 0.0));
+        assert!(
+            (measured / scale - 1.0).abs() < 1.0e-12,
+            "{scale}: {measured}"
+        );
+    }
+}
+
+#[test]
+fn an_arc_of_an_extreme_radius_is_measured_from_its_circle() {
+    let scale = 1.0e70;
+    let half = std::f64::consts::FRAC_1_SQRT_2 * scale;
+    let arc = [
+        Point3::new(scale, 0.0, 0.0),
+        Point3::new(half, half, 0.0),
+        Point3::new(0.0, scale, 0.0),
+    ];
+    let measured = arc_distance(arc, Point3::new(3.0 * half, 3.0 * half, 0.0));
+    assert!((measured / scale - 2.0).abs() < 1.0e-12, "{measured}");
+}

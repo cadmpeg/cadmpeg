@@ -14,9 +14,9 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 
-use crate::decode::quadratic::{real_roots, Coefficient};
 use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
+use cadmpeg_ir::numeric::polynomial::{bisected, quadratic_roots, Coefficient};
 
 const EPS_CUBIC_PARAM: f64 = 1.0e-11;
 const EPS_BOUNDARY_EXTENT: f64 = 1.0e-9;
@@ -421,7 +421,7 @@ pub(in super::super) fn cubic_unit_interval_roots(
     };
     if cubic_value == 0.0 {
         let mut roots = CubicRoots::new();
-        for root in real_roots(quadratic, linear, constant) {
+        for root in quadratic_roots(quadratic, linear, constant) {
             if let Some(parameter) = unit_interval_parameter(root) {
                 if evaluate(root).abs() <= value_tolerance {
                     roots.push(parameter);
@@ -434,7 +434,7 @@ pub(in super::super) fn cubic_unit_interval_roots(
     let mut stations = CubicRoots::new();
     stations.push(0.0);
     stations.push(1.0);
-    for root in real_roots(
+    for root in quadratic_roots(
         Coefficient::summed(3.0 * cubic_value, 3.0 * cubic.terms()),
         Coefficient::summed(2.0 * quadratic_value, 2.0 * quadratic.terms()),
         linear,
@@ -451,10 +451,10 @@ pub(in super::super) fn cubic_unit_interval_roots(
         }
     }
     for interval in stations.as_slice().windows(2) {
-        let [mut left, mut right] = *interval else {
+        let [left, right] = *interval else {
             continue;
         };
-        let mut left_value = evaluate(left);
+        let left_value = evaluate(left);
         let right_value = evaluate(right);
         if left_value.abs() <= value_tolerance
             || right_value.abs() <= value_tolerance
@@ -462,22 +462,11 @@ pub(in super::super) fn cubic_unit_interval_roots(
         {
             continue;
         }
-        for _ in 0..64 {
-            let middle = f64::midpoint(left, right);
-            let middle_value = evaluate(middle);
-            if middle_value == 0.0 {
-                left = middle;
-                right = middle;
-                break;
-            }
-            if left_value.is_sign_positive() == middle_value.is_sign_positive() {
-                left = middle;
-                left_value = middle_value;
-            } else {
-                right = middle;
-            }
-        }
-        roots.push(f64::midpoint(left, right));
+        let [low, high] = bisected([left, right], left_value.is_sign_positive(), |middle| {
+            let value = evaluate(middle);
+            (value != 0.0).then_some(value.is_sign_positive())
+        });
+        roots.push(f64::midpoint(low, high));
     }
     roots.sort_and_dedup();
     roots

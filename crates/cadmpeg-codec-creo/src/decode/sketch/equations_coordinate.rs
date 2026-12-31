@@ -17,7 +17,7 @@ use super::equations_scalar::{
     variable_row_at, SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
-use crate::decode::quadratic::Coefficient;
+use cadmpeg_ir::numeric::polynomial::Coefficient;
 
 const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
@@ -964,8 +964,8 @@ fn quadratic_roots(
     quadratic: Coefficient,
     linear: Coefficient,
     constant: Coefficient,
-) -> crate::decode::quadratic::QuadraticRoots {
-    let mut roots = crate::decode::quadratic::real_roots(quadratic, linear, constant);
+) -> cadmpeg_ir::numeric::polynomial::QuadraticRoots {
+    let mut roots = cadmpeg_ir::numeric::polynomial::quadratic_roots(quadratic, linear, constant);
     let quadratic = quadratic.stated();
     let linear = linear.stated();
     let constant = constant.stated();

@@ -1572,3 +1572,19 @@ fn invert_model_points_escapes_degenerate_pole_and_rejects_off_surface_point() {
         .is_none());
     });
 }
+
+#[test]
+fn a_stationary_parameter_does_not_depend_on_the_scale_of_the_homogeneous_net() {
+    for scale in [1.0, 1.0e170, 1.0e-170] {
+        let net = [
+            [0.0, 0.0, 0.0, scale],
+            [scale, 0.0, 0.0, scale],
+            [0.0, 0.0, 0.0, scale],
+        ];
+        let found: Vec<f64> = super::quadratic_stationary(&net, 0)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(found, [0.5], "{scale}");
+    }
+}

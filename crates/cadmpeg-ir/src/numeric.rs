@@ -13,6 +13,9 @@ pub mod planar;
 /// The plane through a set of points.
 #[doc(hidden)]
 pub mod point_plane;
+/// Real roots of univariate polynomials.
+#[doc(hidden)]
+pub mod polynomial;
 /// Scaled least-squares solvers.
 #[doc(hidden)]
 pub mod solve;

@@ -460,4 +460,14 @@ mod tests {
         }
         assert!(swept < 2 * one_axis, "{swept} {one_axis}");
     }
+
+    #[test]
+    fn a_quadratic_of_far_apart_magnitudes_keeps_both_roots() {
+        let mut roots: Vec<f64> = super::quadratic_roots([1.0e-200, 0.0, -1.0e200])
+            .into_iter()
+            .flatten()
+            .collect();
+        roots.sort_by(f64::total_cmp);
+        assert_eq!(roots, [-1.0e200, 1.0e200]);
+    }
 }

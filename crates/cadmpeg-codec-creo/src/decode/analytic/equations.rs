@@ -17,9 +17,12 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
 
-use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
 use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, normalize, unit_direction};
+use cadmpeg_ir::numeric::polynomial::{
+    cancellation_bound, quadratic_roots, real_polynomial_roots, BoundedCoefficient, Coefficient,
+    QuadraticRoots,
+};
 
 use super::planes::point_on_carrier;
 
@@ -30,8 +33,6 @@ const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
-
-const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
 
 #[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderEquation {
@@ -351,7 +352,7 @@ struct QuadricEquation {
 /// curve's own coefficients, so each one carries the magnitudes of those
 /// products beside its value. That is what lets both constructors state zero
 /// where a sum cancels inside its rounding bound, and what lets `conic_v_roots`
-/// hand `real_roots` the `vv` error bar rather than the value alone.
+/// hand `quadratic_roots` the `vv` error bar rather than the value alone.
 #[derive(Clone, Copy)]
 pub(super) struct PlaneConicEquation {
     pub(super) uu: Coefficient,
@@ -562,7 +563,7 @@ pub(super) fn intersect_two_planes_with_quadric(
             + quadric.constant.abs(),
     );
     let mut points = Vec::new();
-    for point in real_roots(quadratic, linear, constant)
+    for point in quadratic_roots(quadratic, linear, constant)
         .into_iter()
         .map(|parameter| {
             std::array::from_fn(|index| line_origin[index] + parameter * direction[index])
@@ -577,375 +578,6 @@ pub(super) fn intersect_two_planes_with_quadric(
         points.push(point);
     }
     points
-}
-
-fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
-    coefficients.iter().rev().fold(0.0, |value, coefficient| {
-        value.mul_add(parameter, *coefficient)
-    })
-}
-
-fn operation_rounding_bound(value: f64) -> f64 {
-    f64::EPSILON * value.abs() + f64::from_bits(1)
-}
-
-fn inflate_positive_bound(value: f64) -> f64 {
-    value + cancellation_bound(value) + f64::from_bits(1)
-}
-
-fn polynomial_value_and_bound(coefficients: &[BoundedCoefficient], parameter: f64) -> (f64, f64) {
-    coefficients
-        .iter()
-        .rev()
-        .fold((0.0, 0.0), |(value, bound), coefficient| {
-            let next_value = value.mul_add(parameter, coefficient.value);
-            let propagated = bound.mul_add(parameter.abs(), coefficient.bound);
-            (
-                next_value,
-                inflate_positive_bound(propagated + operation_rounding_bound(next_value)),
-            )
-        })
-}
-
-fn polynomial_value_bound(coefficients: &[BoundedCoefficient], parameter: f64) -> f64 {
-    let magnitude = parameter.abs();
-    let (coefficient_error, evaluation_terms, _) = coefficients.iter().fold(
-        (0.0, 0.0, 1.0),
-        |(coefficient_error, evaluation_terms, power), coefficient| {
-            (
-                coefficient.bound.mul_add(power, coefficient_error),
-                coefficient.value.abs().mul_add(power, evaluation_terms),
-                power * magnitude,
-            )
-        },
-    );
-    coefficient_error + cancellation_bound(evaluation_terms)
-}
-
-fn polynomial_interval_value_bound(
-    coefficients: &[BoundedCoefficient],
-    parameter: f64,
-    parameter_error: f64,
-) -> f64 {
-    let (_, mut bound) = polynomial_value_and_bound(coefficients, parameter);
-    let mut derivative = Vec::new();
-    derivative.extend_from_slice(coefficients);
-    let mut parameter_error_power = 1.0;
-    let mut factorial = 1.0;
-    for order in 1..coefficients.len() {
-        let mut next_derivative = Vec::new();
-        next_derivative.extend(derivative.iter().enumerate().skip(1).map(
-            |(power, coefficient)| {
-                let Ok(power) = u32::try_from(power) else {
-                    return BoundedCoefficient {
-                        value: f64::INFINITY,
-                        bound: f64::INFINITY,
-                    };
-                };
-                let factor = f64::from(power);
-                let value = coefficient.value * factor;
-                BoundedCoefficient {
-                    value,
-                    bound: inflate_positive_bound(
-                        coefficient.bound * factor + operation_rounding_bound(value),
-                    ),
-                }
-            },
-        ));
-        derivative = next_derivative;
-        let Ok(order) = u32::try_from(order) else {
-            return f64::INFINITY;
-        };
-        parameter_error_power *= parameter_error;
-        factorial *= f64::from(order);
-        let (derivative_value, derivative_bound) =
-            polynomial_value_and_bound(&derivative, parameter);
-        let term = inflate_positive_bound(
-            (derivative_value.abs() + derivative_bound) * parameter_error_power / factorial,
-        );
-        bound = inflate_positive_bound(bound + term);
-    }
-    bound
-}
-
-fn polynomial_sign(coefficients: &[BoundedCoefficient], parameter: f64) -> Option<bool> {
-    let (value, bound) = polynomial_value_and_bound(coefficients, parameter);
-    (value.is_finite() && bound.is_finite() && value.abs() > bound)
-        .then_some(value.is_sign_positive())
-}
-
-fn polynomial_is_exactly_zero(coefficients: &[BoundedCoefficient], parameter: f64) -> bool {
-    if coefficients
-        .iter()
-        .any(|coefficient| coefficient.bound != 0.0)
-    {
-        return false;
-    }
-    let mut value = 0.0;
-    for coefficient in coefficients.iter().rev() {
-        let parameter_magnitude = parameter.abs();
-        let parameter_bits = parameter_magnitude.to_bits();
-        let parameter_exponent = parameter_bits & F64_EXPONENT_MASK;
-        let parameter_fraction = parameter_bits & !F64_EXPONENT_MASK;
-        let parameter_is_power_of_two = parameter_magnitude.is_finite()
-            && if parameter_exponent == 0 {
-                parameter_fraction.is_power_of_two()
-            } else {
-                parameter_fraction == 0
-            };
-        if value != 0.0 && parameter != 0.0 && !parameter_is_power_of_two {
-            return false;
-        }
-        let product = value * parameter;
-        if !product.is_finite()
-            || (value != 0.0 && parameter != 0.0 && product / parameter != value)
-        {
-            return false;
-        }
-        let sum = product + coefficient.value;
-        if !sum.is_finite() {
-            return false;
-        }
-        let product_part = sum - coefficient.value;
-        let coefficient_part = sum - product_part;
-        if (product - product_part) + (coefficient.value - coefficient_part) != 0.0 {
-            return false;
-        }
-        value = sum;
-    }
-    value == 0.0
-}
-
-#[derive(Clone, Copy)]
-struct BoundedCoefficient {
-    value: f64,
-    bound: f64,
-}
-
-/// The factor on a coefficient's term magnitudes that bounds its distance from
-/// the exact coefficient.
-///
-/// A product in either polynomial built for `real_polynomial_roots` — the
-/// conic resultant and the torus line polynomial — has at most four factors,
-/// and each factor is within one `cancellation_bound` of its own exact value,
-/// so the bars contribute at most four times that bound against the product of
-/// the term magnitudes. The construction's own rounding is three
-/// multiplications and at most four additions on each product's path, which is
-/// `7 u` against the bound's `128 u`; products of two bars are smaller again by
-/// that same ratio. The fifth multiple covers both.
-const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
-
-#[derive(Clone, Copy)]
-struct PolynomialRoot {
-    value: f64,
-    error: f64,
-    /// The error of `value` as the point of the bisection or division that gave
-    /// it. It differs from `error` for a station that is not certified as a root.
-    position_error: f64,
-    stationary: bool,
-    multiple: bool,
-}
-
-/// Return finite certified roots and derivative-station candidates in ascending order.
-///
-/// The degree is stated by each leading coefficient against its own bound: a
-/// coefficient inside that bound is the rounding residue of a cancellation and
-/// the polynomial is of lower degree. A residue kept as a leading coefficient
-/// states roots of order `1 / residue` that no exact polynomial has; a real
-/// leading coefficient dropped loses the roots it carries.
-fn real_polynomial_roots(
-    ctx: &DecodeContext<'_>,
-    coefficients: &[BoundedCoefficient],
-) -> Result<Vec<PolynomialRoot>, CodecError> {
-    let _depth = ctx.enter_nested("creo polynomial root recursion")?;
-    let largest = coefficients
-        .iter()
-        .map(|coefficient| coefficient.value.abs())
-        .fold(0.0, f64::max);
-    if largest == 0.0 || !largest.is_finite() {
-        return Ok(Vec::new());
-    }
-    // Division by the power of two at the largest coefficient is exact. The
-    // largest quotient remains below two for a normal coefficient and below
-    // one when every coefficient is subnormal, so the normalization cannot
-    // overflow and does not discard a coefficient's significand.
-    let normal_scale = f64::from_bits(largest.to_bits() & F64_EXPONENT_MASK);
-    let scale = if normal_scale == 0.0 {
-        f64::MIN_POSITIVE
-    } else {
-        normal_scale
-    };
-    let mut scaled = Vec::new();
-    scaled.extend(coefficients.iter().map(|coefficient| BoundedCoefficient {
-        value: coefficient.value / scale,
-        bound: coefficient.bound / scale,
-    }));
-    while scaled.len() > 1
-        && scaled
-            .last()
-            .is_some_and(|coefficient| coefficient.value.abs() <= coefficient.bound)
-    {
-        scaled.pop();
-    }
-    let Some(degree) = scaled.len().checked_sub(1_usize) else {
-        return Ok(Vec::new());
-    };
-    if degree == 0 {
-        return Ok(Vec::new());
-    }
-    let mut coefficients = Vec::new();
-    coefficients.extend(scaled.iter().map(|coefficient| coefficient.value));
-    if degree == 1 {
-        // The pop loop stopped because the leading coefficient is outside its
-        // own bound, so the difference below is positive. The exact root is
-        // `-(c0 + e0)/(c1 + e1)` for some `|e| <= bound`, which is within
-        // `(b0 + |root| b1)/(|c1| - b1)` of the stated one, and the division
-        // itself rounds once.
-        let value = -coefficients[0] / coefficients[1];
-        let error = (scaled[0].bound + value.abs() * scaled[1].bound)
-            / (coefficients[1].abs() - scaled[1].bound)
-            + cancellation_bound(value);
-        let roots = vec![PolynomialRoot {
-            value,
-            error,
-            position_error: error,
-            stationary: false,
-            multiple: false,
-        }];
-        return Ok(roots);
-    }
-    let mut derivative = Vec::new();
-    for (power, coefficient) in scaled.iter().enumerate().skip(1) {
-        let Some(power) = cadmpeg_core::convert::f64_from_index(power) else {
-            return Err(CodecError::malformed(
-                "Creo polynomial power cannot be represented exactly",
-            ));
-        };
-        derivative.push(BoundedCoefficient {
-            value: coefficient.value * power,
-            bound: coefficient.bound * power,
-        });
-    }
-    let leading = coefficients[degree].abs() - scaled[degree].bound;
-    let bound = 1.0
-        + scaled[..degree]
-            .iter()
-            .map(|coefficient| coefficient.value.abs() + coefficient.bound)
-            .fold(0.0, f64::max)
-            / leading;
-    let mut derivative_roots = real_polynomial_roots(ctx, &derivative)?;
-    derivative_roots
-        .retain(|root| root.value.is_finite() && root.value > -bound && root.value < bound);
-    for root in &mut derivative_roots {
-        root.stationary = true;
-    }
-    let mut derivative_values = Vec::new();
-    derivative_values.extend(derivative.iter().map(|coefficient| coefficient.value));
-    let mut roots = Vec::new();
-    let mut gap_lower = -bound;
-    let mut gap_lower_sign = polynomial_sign(&scaled, gap_lower);
-    let mut gaps = Vec::new();
-    for station in derivative_roots {
-        let station_lower = station.value - station.error;
-        let station_upper = station.value + station.error;
-        if gap_lower < station_lower {
-            gaps.push((
-                gap_lower,
-                gap_lower_sign,
-                station_lower,
-                polynomial_sign(&scaled, station_lower),
-            ));
-        }
-        let (station_value, _) = polynomial_value_and_bound(&scaled, station.value);
-        let station_value_bound =
-            polynomial_interval_value_bound(&scaled, station.value, station.error);
-        let station_lower_sign = polynomial_sign(&scaled, station_lower);
-        let station_upper_sign = polynomial_sign(&scaled, station_upper);
-        let certified_crossing = station_lower_sign
-            .zip(station_upper_sign)
-            .is_some_and(|(lower, upper)| lower != upper);
-        let certified_touch =
-            station_lower_sign
-                .zip(station_upper_sign)
-                .is_some_and(|(lower, upper)| {
-                    lower == upper
-                        && if lower {
-                            station_value + station_value_bound <= 0.0
-                        } else {
-                            station_value - station_value_bound >= 0.0
-                        }
-                });
-        let certified_multiple = polynomial_is_exactly_zero(&scaled, station.value)
-            && polynomial_is_exactly_zero(&derivative, station.value);
-        if certified_crossing || certified_touch || certified_multiple {
-            roots.push(PolynomialRoot {
-                multiple: certified_multiple,
-                ..station
-            });
-        } else if station_value.is_finite()
-            && station_value_bound.is_finite()
-            && station_value.abs() <= station_value_bound
-        {
-            roots.push(PolynomialRoot {
-                error: (station.value + bound)
-                    .abs()
-                    .max((bound - station.value).abs()),
-                multiple: false,
-                ..station
-            });
-        }
-        gap_lower = gap_lower.max(station_upper);
-        gap_lower_sign = polynomial_sign(&scaled, gap_lower);
-    }
-    gaps.push((
-        gap_lower,
-        gap_lower_sign,
-        bound,
-        polynomial_sign(&scaled, bound),
-    ));
-    for (mut lower, lower_sign, mut upper, upper_sign) in gaps {
-        let (Some(mut lower_sign), Some(upper_sign)) = (lower_sign, upper_sign) else {
-            continue;
-        };
-        if lower_sign == upper_sign {
-            continue;
-        }
-        let complete_lower = lower;
-        let complete_upper = upper;
-        for _ in 0..80 {
-            let midpoint = 0.5 * (lower + upper);
-            let midpoint_sign = polynomial_sign(&scaled, midpoint)
-                .unwrap_or_else(|| polynomial_value(&coefficients, midpoint).is_sign_positive());
-            if lower_sign == midpoint_sign {
-                lower = midpoint;
-                lower_sign = midpoint_sign;
-            } else {
-                upper = midpoint;
-            }
-        }
-        let value = 0.5 * (lower + upper);
-        let derivative_value = polynomial_value(&derivative_values, value).abs();
-        let derivative_error = polynomial_value_bound(&derivative, value);
-        let coefficient_error = if derivative_value > derivative_error {
-            polynomial_value_bound(&scaled, value) / (derivative_value - derivative_error)
-        } else {
-            (value - complete_lower).max(complete_upper - value)
-        };
-        let error = (0.5 * (upper - lower).abs())
-            .max(coefficient_error)
-            .max(cancellation_bound(value));
-        roots.push(PolynomialRoot {
-            value,
-            error,
-            position_error: error,
-            stationary: false,
-            multiple: false,
-        });
-    }
-    roots
-        .as_mut_slice()
-        .sort_by(|left, right| left.value.total_cmp(&right.value));
-    Ok(roots)
 }
 
 fn polynomial_product(
@@ -1105,7 +737,7 @@ fn conic_resultant(
     ctx: &DecodeContext<'_>,
     first: PlaneConicEquation,
     second: PlaneConicEquation,
-) -> Result<Vec<BoundedCoefficient>, CodecError> {
+) -> Result<[BoundedCoefficient; 5], CodecError> {
     let values = sylvester_polynomial(
         ctx,
         &sylvester_matrix(first, second, Coefficient::stated),
@@ -1116,12 +748,12 @@ fn conic_resultant(
         &sylvester_matrix(first, second, Coefficient::terms),
         f64::abs,
     )?;
-    let mut result = Vec::new();
-    for (value, terms) in values.into_iter().zip(terms) {
-        result.push(BoundedCoefficient {
+    let mut result = [BoundedCoefficient::default(); 5];
+    for (slot, (value, terms)) in result.iter_mut().zip(values.into_iter().zip(terms)) {
+        *slot = BoundedCoefficient {
             value,
             bound: POLYNOMIAL_ERROR_FACTOR * cancellation_bound(terms),
-        });
+        };
     }
     Ok(result)
 }
@@ -1348,7 +980,7 @@ fn refine_plane_conic_tangency(
 }
 
 fn conic_v_roots(conic: PlaneConicEquation, u: f64) -> QuadraticRoots {
-    real_roots(
+    quadratic_roots(
         conic.vv,
         Coefficient::summed(
             conic.uv.stated().mul_add(u, conic.v.stated()),
@@ -1368,7 +1000,7 @@ pub(super) fn common_plane_conic_parameters(
 ) -> Result<Vec<[f64; 2]>, CodecError> {
     let resultant = conic_resultant(ctx, first, second)?;
     let mut parameters = Vec::<[f64; 2]>::new();
-    for root in real_polynomial_roots(ctx, &resultant)? {
+    for root in real_polynomial_roots(&resultant).iter().copied() {
         let u = root.value;
         let first_v_roots = conic_v_roots(first, u);
         let second_v_roots = conic_v_roots(second, u);
@@ -1519,7 +1151,7 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
         bound: POLYNOMIAL_ERROR_FACTOR * cancellation_bound(polynomial_terms[power]),
     });
     let mut points = Vec::new();
-    for root in real_polynomial_roots(ctx, &polynomial)? {
+    for root in real_polynomial_roots(&polynomial).iter().copied() {
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
@@ -1605,22 +1237,17 @@ pub(in crate::decode) fn circle_parameters(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedCoefficient, CarrierEquation, ConeEquation, CylinderEquation, PlaneConicEquation,
-        SphereEquation, TorusEquation,
+        CarrierEquation, ConeEquation, CylinderEquation, PlaneConicEquation, SphereEquation,
+        TorusEquation,
     };
-    use crate::decode::quadratic::Coefficient;
     use crate::plane::PlaneEquation;
+    use cadmpeg_ir::numeric::polynomial::Coefficient;
     use cadmpeg_ir::scalar::PositiveLength;
     use std::f64::consts::FRAC_PI_2;
 
     const ORIGIN: [f64; 3] = [1.0, 2.0, 3.0];
     const AXIS: [f64; 3] = [0.0, 0.0, 1.0];
     const REF_DIRECTION: [f64; 3] = [1.0, 0.0, 0.0];
-
-    fn polynomial_roots(coefficients: &[BoundedCoefficient]) -> Vec<super::PolynomialRoot> {
-        crate::decode::with_service_context(|ctx| super::real_polynomial_roots(ctx, coefficients))
-            .expect("polynomial roots admitted")
-    }
 
     fn cone(radius: f64, ratio: f64, half_angle: f64) -> Option<ConeEquation> {
         ConeEquation::new(ORIGIN, AXIS, REF_DIRECTION, radius, ratio, half_angle)
@@ -1674,160 +1301,6 @@ mod tests {
             super::intersect_two_planes_with_quadric(first, second, sphere),
             [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]
         );
-    }
-
-    #[test]
-    fn polynomial_roots_keep_exact_coefficients_during_normalization() {
-        let roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 6.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: -5.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-
-        assert_eq!(roots.len(), 2);
-        assert_eq!(roots[0].value, 2.0);
-        assert_eq!(roots[1].value, 3.0);
-    }
-
-    #[test]
-    fn polynomial_roots_admit_only_even_roots_stated_by_the_arithmetic() {
-        let no_roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 5.0e-12,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-        assert!(no_roots.is_empty());
-
-        let roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: -2.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-        assert_eq!(roots.len(), 1);
-        assert_eq!(roots[0].value, 1.0);
-        assert!(roots[0].error <= super::cancellation_bound(1.0));
-    }
-
-    #[test]
-    fn polynomial_roots_bound_an_uncertain_derivative_station() {
-        let roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 1.0,
-            },
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-
-        assert_eq!(roots.len(), 1);
-        assert!(roots[0].error > roots[0].position_error);
-        assert!(!roots[0].multiple);
-        assert!(
-            (roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&-1.0)
-        );
-        assert!((roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&1.0));
-    }
-
-    #[test]
-    fn polynomial_roots_keep_distinct_roots_closer_than_a_fixed_relative_band() {
-        const SECOND_ROOT: f64 = 5.0e-8;
-        let roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: -SECOND_ROOT,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-
-        assert_eq!(roots.len(), 2);
-        for (root, expected) in roots.iter().zip([0.0, SECOND_ROOT]) {
-            assert!((root.value - expected).abs() <= root.error);
-        }
-    }
-
-    #[test]
-    fn polynomial_root_intervals_cover_exactly_the_clustered_quartic_roots() {
-        let roots = polynomial_roots(&[
-            BoundedCoefficient {
-                value: 156.982_737_423_565_65,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: -177.398_141_926_765_25,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 75.175_686_368_480_33,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: -14.158_691_457_556_788,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ]);
-        let expected = [
-            3.537_110_093_263_118,
-            3.538_086_303_440_86,
-            3.538_796_911_152_453,
-            3.544_698_149_700_357,
-        ];
-
-        assert_eq!(roots.len(), expected.len());
-        assert!(roots.iter().all(|root| !root.multiple));
-        assert!(expected
-            .iter()
-            .all(|expected_root| roots.iter().any(|root| {
-                (root.value - root.error..=root.value + root.error).contains(expected_root)
-            })));
-        assert!(roots
-            .iter()
-            .all(|root| expected.iter().any(|expected_root| {
-                (root.value - root.error..=root.value + root.error).contains(expected_root)
-            })));
     }
 
     #[test]

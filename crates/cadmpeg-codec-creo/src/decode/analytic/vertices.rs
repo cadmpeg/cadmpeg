@@ -14,7 +14,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::container::ContainerScan;
-use crate::decode::quadratic::{real_roots, Coefficient};
+use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
 
 use super::super::surfaces::intersection_resolve::{
     curve_contains_points, curve_contains_stored_sample,
@@ -235,7 +235,7 @@ fn line_conic_intersections(line: &CurveGeometry, conic: &CurveGeometry) -> Vec<
             + constant.abs(),
     );
     let mut points = Vec::new();
-    for parameter in real_roots(line_quadratic, line_linear, line_constant) {
+    for parameter in quadratic_roots(line_quadratic, line_linear, line_constant) {
         let point = std::array::from_fn(|coordinate| {
             direction[coordinate].mul_add(parameter, origin[coordinate])
         });

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS boundary regressions.
 
-use crate::decode::quadratic::Coefficient;
 use crate::decode::surfaces::nurbs_boundaries::{
     cubic_extrusion_plane_generator_curve, cubic_unit_interval_roots, nurbs_plane_boundary_curve,
     shared_extrusion_generator_curve,
@@ -12,6 +11,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::polynomial::Coefficient;
 use cadmpeg_test_support::edit;
 
 #[test]

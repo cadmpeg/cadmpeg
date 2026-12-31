@@ -267,3 +267,15 @@ fn pcurve_bezier_extraction_preserves_rational_knot_spans() {
         }
     });
 }
+
+#[test]
+fn a_leading_coefficient_of_rounding_noise_states_no_root() {
+    let roots = real_polynomial_roots(&[-1.0, 1.0, 1.0e-17]).expect("finite coefficients");
+    assert_eq!(roots, [1.0]);
+}
+
+#[test]
+fn exact_coefficients_keep_exact_roots() {
+    let roots = real_polynomial_roots(&[6.0, -5.0, 1.0]).expect("finite coefficients");
+    assert_eq!(roots, [2.0, 3.0]);
+}
