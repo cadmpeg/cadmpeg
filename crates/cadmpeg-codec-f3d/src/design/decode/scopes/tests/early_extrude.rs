@@ -169,7 +169,7 @@ fn an_early_extrude_is_refused_where_its_slots_and_lists_do_not_fill_the_record(
 
 #[test]
 fn the_geometry_kind_of_an_early_extrude_ends_before_its_profile_normal() {
-    let normal = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+    let normal: [f64; 3] = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
     assert_ne!(normal[0].to_le_bytes()[0], 0);
     let prologue = Early { normal, ..JOIN }.read().expect("an early prologue");
     assert!(prologue.solid_operation());
