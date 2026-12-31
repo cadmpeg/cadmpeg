@@ -221,12 +221,10 @@ fn decode_v5(
     let unit_system = parsed.global.unit_symbol.map(UnitSystem::new);
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut ir = CadIr::empty();
-    let mut geometry_transferred = false;
 
     if holds_model {
         if !parsed.objects.is_empty() {
             let outcome = lower_v5_model(ctx, parsed, unit_system.as_ref(), &mut ir, &mut losses)?;
-            geometry_transferred = outcome.geometry_transferred;
 
             if !outcome.pending_csg.is_empty() {
                 let sample = format_sample_pairs(&outcome.pending_csg, 4);
@@ -264,7 +262,10 @@ fn decode_v5(
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     if !holds_model && !parsed.objects.is_empty() {
         body.source_holds(ArenaClass::Model);
     }
@@ -278,7 +279,6 @@ fn decode_v5(
 }
 
 struct LowerV5Outcome {
-    geometry_transferred: bool,
     pending_csg: Vec<(String, &'static str)>,
     pending_binary: Vec<(String, &'static str)>,
 }
@@ -444,16 +444,13 @@ fn lower_v5_model(
         root_def.occurrences.push(occ_id);
     }
 
-    let mut geometry_transferred = false;
     let mut pending_csg: Vec<(String, &'static str)> = Vec::new();
     let mut pending_binary: Vec<(String, &'static str)> = Vec::new();
 
     for (obj_idx, obj) in parsed.objects.iter().enumerate() {
         match &obj.payload {
             V5ObjectPayload::Bot(bot) => {
-                if emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)? {
-                    geometry_transferred = true;
-                }
+                emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)?;
             }
             V5ObjectPayload::CsgPrimitive(prim) => {
                 let color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
@@ -462,11 +459,8 @@ fn lower_v5_model(
                         if let Some(def) = object_defs.get_mut(obj_idx) {
                             def.bodies.push(body_id);
                         }
-                        geometry_transferred = true;
                     }
-                    Some(LoweredCsg::Tessellated) => {
-                        geometry_transferred = true;
-                    }
+                    Some(LoweredCsg::Tessellated) => {}
                     None => {
                         pending_csg.push((obj.name.clone(), prim.label()));
                     }
@@ -474,17 +468,14 @@ fn lower_v5_model(
             }
             V5ObjectPayload::ExtendedPrimitive(prim) => {
                 let color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
-                if csg_extended::lower_extended_primitive(ctx, obj_idx, &obj.name, color, prim, ir)?
-                {
-                    geometry_transferred = true;
-                } else {
+                if !csg_extended::lower_extended_primitive(
+                    ctx, obj_idx, &obj.name, color, prim, ir,
+                )? {
                     pending_csg.push((obj.name.clone(), prim.label()));
                 }
             }
             V5ObjectPayload::Pnts(pnts) => {
-                if emit_point_cloud(ctx, obj_idx, obj, pnts, ir)? {
-                    geometry_transferred = true;
-                } else {
+                if !emit_point_cloud(ctx, obj_idx, obj, pnts, ir)? {
                     pending_binary.push((obj.name.clone(), "ID_PNTS"));
                 }
             }
@@ -512,7 +503,6 @@ fn lower_v5_model(
     }
 
     Ok(LowerV5Outcome {
-        geometry_transferred,
         pending_csg,
         pending_binary,
     })
@@ -624,7 +614,7 @@ fn emit_bot_mesh(
     bot: &ParsedBot,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     if bot.has_plate_thickness {
         losses.push(BrlcadLossCode::BotPlateThicknessUnlowered.note(format!(
             "BRL-CAD ID_BOT `{}` plate-mode face thicknesses are not lowered to CADIR",
@@ -644,7 +634,7 @@ fn emit_bot_mesh(
             bot.vertices.len(),
             bot.faces.len()
         )));
-        return Ok(false);
+        return Ok(());
     }
 
     let mut vertices = Vec::with_capacity(bot.vertices.len());
@@ -654,7 +644,7 @@ fn emit_bot_mesh(
                 "BRL-CAD ID_BOT `{}` contains non-finite vertex coordinate",
                 obj.name
             )));
-            return Ok(false);
+            return Ok(());
         };
         vertices.push(pt);
     }
@@ -694,7 +684,7 @@ fn emit_bot_mesh(
         )));
     }
     if valid_faces.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
 
     let mesh = if let Some(ref raw_cn) = bot.corner_normals {
@@ -780,13 +770,13 @@ fn emit_bot_mesh(
                 "BRL-CAD ID_BOT `{}` failed tessellation admission: {error}",
                 obj.name
             )));
-            return Ok(false);
+            return Ok(());
         }
     };
 
     ctx.charge_entities(1, "BRL-CAD BoT tessellation")?;
     ir.model.tessellations.push(tessellation);
-    Ok(true)
+    Ok(())
 }
 
 fn decode_v4(
@@ -857,13 +847,12 @@ fn decode_v4(
 
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut ir = CadIr::empty();
-    let mut geometry_transferred = false;
 
     if holds_model {
         let unit_system = parsed.unit.unit_symbol().map(UnitSystem::new);
         let budget = WorkBudget::new(MAX_V4_SCAN_WORK);
         let bodies = v4_decode::decode_v4_bodies(root, &budget, &mut losses);
-        let (transferred, pending_count) = v4_decode::lower_v4_model(
+        let pending_count = v4_decode::lower_v4_model(
             ctx,
             &parsed.title,
             unit_system.as_ref(),
@@ -871,8 +860,6 @@ fn decode_v4(
             &mut ir,
             &mut losses,
         )?;
-        geometry_transferred = transferred;
-
         if pending_count > 0 {
             losses.push(BrlcadLossCode::V4BodyPending.note(format!(
                 "BRL-CAD v4 database contains {pending_count} unsupported or unreadable body granule(s); decoding is pending"
@@ -886,7 +873,10 @@ fn decode_v4(
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     if !holds_model && parsed.body_granules > 0 {
         body.source_holds(ArenaClass::Model);
     }

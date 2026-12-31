@@ -903,6 +903,13 @@ fn evaluation_id(payload: &str) -> Result<EvaluationId, CodecError> {
 
 fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a str, Topology> {
     let mut out = HashMap::<&str, Topology>::default();
+    // The arena list of this module names every arena, or this does not compile.
+    macro_rules! listed {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {
+            let Topology { $($arena: _),* } = geometry;
+        };
+    }
+    with_arenas!(listed);
     macro_rules! split {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in std::mem::take(&mut geometry.$arena) {

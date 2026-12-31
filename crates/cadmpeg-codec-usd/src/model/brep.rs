@@ -1259,7 +1259,6 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let body = crate::ids::body(key);
         self.body(prim, key, kind.unwrap_or(BodyKind::General));
-        self.transferred = true;
         self.admit("usd_brep")?;
         Ok(Ok(body))
     }

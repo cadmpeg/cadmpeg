@@ -37,16 +37,8 @@ pub(crate) fn visit_owned_by_features<'a>(
     design: &'a Design,
     mut visit: impl FnMut(&'static str, &'a str, Option<MemberOwner<'a>>),
 ) {
-    let planar: BTreeMap<&str, &'a FeatureId> = design
-        .sketches
-        .iter()
-        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
-        .collect();
-    let spatial: BTreeMap<&str, &'a FeatureId> = design
-        .spatial_sketches
-        .iter()
-        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
-        .collect();
+    let planar = super::design::by_id(&design.sketches, |sketch| sketch.id.as_str());
+    let spatial = super::design::by_id(&design.spatial_sketches, |sketch| sketch.id.as_str());
     let sheets: BTreeMap<&str, &'a FeatureId> = design
         .features
         .iter()
@@ -65,15 +57,13 @@ pub(crate) fn visit_owned_by_features<'a>(
     for entity in &design.sketch_entities {
         let owner = planar
             .get(entity.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("sketch_entities", entity.id.as_str(), owner);
     }
     for constraint in &design.sketch_constraints {
         let owner = planar
             .get(constraint.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("sketch_constraints", constraint.id.as_str(), owner);
     }
     for sketch in &design.spatial_sketches {
@@ -86,15 +76,13 @@ pub(crate) fn visit_owned_by_features<'a>(
     for entity in &design.spatial_sketch_entities {
         let owner = spatial
             .get(entity.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("spatial_sketch_entities", entity.id.as_str(), owner);
     }
     for constraint in &design.spatial_sketch_constraints {
         let owner = spatial
             .get(constraint.sketch.as_str())
-            .copied()
-            .map(MemberOwner::Feature);
+            .map(|sketch| MemberOwner::Feature(&sketch.owner));
         visit("spatial_sketch_constraints", constraint.id.as_str(), owner);
     }
     for sheet in &design.spreadsheets {
@@ -141,6 +129,7 @@ pub(crate) struct History {
     paths: BTreeMap<Member, Vec<Step>>,
     roots: BTreeMap<String, ProductDefinitionId>,
     members: BTreeMap<String, (ContainerOrder, Vec<Member>)>,
+    rollback_cutoffs: BTreeMap<String, usize>,
     unstated: BTreeSet<String>,
 }
 
@@ -164,6 +153,11 @@ impl History {
                 Container::Ordered { rollback: None, .. } | Container::Unstated { .. }
             ) {
                 history.unstated.insert(id.clone());
+            }
+            if let Some(built) = container.built() {
+                if built.len() < container.members().len() {
+                    history.rollback_cutoffs.insert(id.clone(), built.len());
+                }
             }
             let members: Vec<Member> = container.members().into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
@@ -204,7 +198,7 @@ impl History {
         history
     }
 
-    fn walk_under(&self, member: &Member, mut visit: impl FnMut(Member)) {
+    fn walk_under(&self, member: &Member, respect_rollback: bool, mut visit: impl FnMut(Member)) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![member.clone()];
         while let Some(next) = stack.pop() {
@@ -213,7 +207,15 @@ impl History {
             }
             if let Member::Container(container) = &next {
                 if let Some((_, members)) = self.members.get(container.as_str()) {
-                    stack.extend(members.iter().rev().cloned());
+                    let shown = if respect_rollback {
+                        self.rollback_cutoffs
+                            .get(container.as_str())
+                            .and_then(|&cutoff| members.get(..cutoff))
+                            .unwrap_or(members.as_slice())
+                    } else {
+                        members.as_slice()
+                    };
+                    stack.extend(shown.iter().rev().cloned());
                 }
             }
             visit(next);
@@ -222,7 +224,7 @@ impl History {
 
     pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
         let mut found = Vec::new();
-        self.walk_under(member, |next| found.push(next));
+        self.walk_under(member, false, |next| found.push(next));
         found
     }
 
@@ -251,22 +253,30 @@ impl History {
     }
 
     fn extent<'a>(&'a self, anchor: Anchor<'a>) -> Option<Extent<'a>> {
-        let (container, at_end) = match anchor {
+        let (container, index_override) = match anchor {
             Anchor::Input(member) => return Some(Extent::Path(self.path(member)?.into(), false)),
             Anchor::At(Position::After(root @ Member::Container(id)))
                 if self.path(root).is_none() && self.roots.contains_key(id.as_str()) =>
             {
-                return Some(Extent::Root(root));
+                match self.rollback_cutoffs.get(id.as_str()).copied() {
+                    Some(cutoff) => (id, Some(cutoff)),
+                    None => return Some(Extent::Root(root)),
+                }
             }
             Anchor::At(Position::After(Member::Container(id)))
                 if self.unstated.contains(id.as_str()) =>
             {
-                (id, true)
+                (id, None)
+            }
+            Anchor::At(Position::After(Member::Container(id)))
+                if self.rollback_cutoffs.contains_key(id.as_str()) =>
+            {
+                (id, self.rollback_cutoffs.get(id.as_str()).copied())
             }
             Anchor::At(Position::After(member)) => {
                 return Some(Extent::Path(self.path(member)?.into(), true))
             }
-            Anchor::At(Position::Start(id)) => (id, false),
+            Anchor::At(Position::Start(id)) => (id, Some(0)),
         };
         let (order, members) = self.members(container.as_str())?;
         let mut path = self
@@ -276,37 +286,52 @@ impl History {
         path.push(Step {
             container: container.clone(),
             order: *order,
-            index: if at_end { members.len() } else { 0 },
+            index: index_override.unwrap_or(members.len()),
         });
         Some(Extent::Path(Cow::Owned(path), false))
     }
 
-    fn holds(steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
-        let Some(last) = steps.len().checked_sub(1) else {
-            return false;
-        };
+    fn holds_at(steps: &[Step], inclusive: bool, own: &[Step]) -> Option<usize> {
+        let last = steps.len().checked_sub(1)?;
         for (level, step) in steps.iter().enumerate() {
-            let Some(mine) = own.get(level) else {
-                return false;
-            };
+            let mine = own.get(level)?;
             if mine.container != step.container {
-                return false;
+                return None;
             }
             if mine.index != step.index && step.order == ContainerOrder::Unstated {
-                return true;
+                return Some(level);
             }
             if level == last {
-                return (inclusive && mine.index == step.index)
-                    || (step.order == ContainerOrder::Ordered && mine.index < step.index);
+                return ((inclusive && mine.index == step.index)
+                    || (step.order == ContainerOrder::Ordered && mine.index < step.index))
+                    .then_some(level);
             }
             if mine.index != step.index {
-                return mine.index < step.index
+                return (mine.index < step.index
                     && steps[level..last]
                         .iter()
-                        .all(|up| up.order != ContainerOrder::Unordered);
+                        .all(|up| up.order != ContainerOrder::Unordered))
+                .then_some(level);
             }
         }
-        false
+        None
+    }
+
+    fn is_live_below(&self, own: &[Step], level: usize) -> bool {
+        level
+            .checked_add(1)
+            .and_then(|start| own.get(start..))
+            .is_none_or(|below| {
+                below.iter().all(|step| {
+                    self.rollback_cutoffs
+                        .get(step.container.as_str())
+                        .is_none_or(|&cutoff| step.index < cutoff)
+                })
+            })
+    }
+
+    fn held_by(&self, steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
+        Self::holds_at(steps, inclusive, own).is_some_and(|level| self.is_live_below(own, level))
     }
 
     fn scope_at(&self, anchor: Anchor<'_>) -> Option<&ProductDefinitionId> {
@@ -352,7 +377,7 @@ impl History {
         }
         found.retain(|feature| {
             self.path(&Member::Feature(feature.clone()))
-                .is_some_and(|own| Self::holds(steps, inclusive, own))
+                .is_some_and(|own| self.held_by(steps, inclusive, own))
         });
         found
     }
@@ -380,7 +405,7 @@ impl History {
                 .any(|id| features.contains(id)),
             Some(Extent::Path(steps, inclusive)) => features.iter().any(|id| {
                 self.path(&Member::Feature(id.clone()))
-                    .is_some_and(|own| Self::holds(&steps, inclusive, own))
+                    .is_some_and(|own| self.held_by(&steps, inclusive, own))
             }),
             None => false,
         }
@@ -388,7 +413,7 @@ impl History {
 
     pub(super) fn features_of(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = Vec::new();
-        self.walk_under(member, |next| {
+        self.walk_under(member, true, |next| {
             if let Member::Feature(feature) = next {
                 found.push(feature);
             }
@@ -397,7 +422,15 @@ impl History {
     }
 
     pub(crate) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
-        let mut found = self.features_of(member);
+        let mut found = Vec::new();
+        let mut push_all = |target: &Member| {
+            self.walk_under(target, false, |next| {
+                if let Member::Feature(feature) = next {
+                    found.push(feature);
+                }
+            });
+        };
+        push_all(member);
         let Some(path) = self.path(member) else {
             return found;
         };
@@ -414,7 +447,7 @@ impl History {
                 ContainerOrder::Unstated => Some(members.as_slice()),
             };
             for member in later.into_iter().flatten() {
-                found.extend(self.features_of(member));
+                push_all(member);
             }
         }
         found
@@ -854,22 +887,25 @@ impl Graph {
                     }
                 }
                 let mut prefix = 0usize;
-                for step in history.path(&Member::Feature(id)).unwrap_or_default() {
-                    if let Some(readers) = paths.get_mut(&(prefix, step.container.clone())) {
-                        if let Some(ids) = readers.equal.remove(&step.index) {
-                            fire(&ids);
-                        }
-                        while let Some(bucket) = readers.earlier.last_entry() {
-                            if *bucket.key() <= step.index {
-                                break;
+                let own = history.path(&Member::Feature(id)).unwrap_or_default();
+                for (level, step) in own.iter().enumerate() {
+                    if history.is_live_below(own, level) {
+                        if let Some(readers) = paths.get_mut(&(prefix, step.container.clone())) {
+                            if let Some(ids) = readers.equal.remove(&step.index) {
+                                fire(&ids);
                             }
-                            fire(&bucket.remove());
-                        }
-                        while let Some(bucket) = readers.later.first_entry() {
-                            if *bucket.key() >= step.index {
-                                break;
+                            while let Some(bucket) = readers.earlier.last_entry() {
+                                if *bucket.key() <= step.index {
+                                    break;
+                                }
+                                fire(&bucket.remove());
                             }
-                            fire(&bucket.remove());
+                            while let Some(bucket) = readers.later.first_entry() {
+                                if *bucket.key() >= step.index {
+                                    break;
+                                }
+                                fire(&bucket.remove());
+                            }
                         }
                     }
                     let Some(&next) = prefixes.get(&(prefix, step.container.clone(), step.index))
@@ -974,5 +1010,163 @@ fn indexed_dependents_match_fixed_point() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rollback_tests {
+    use super::*;
+
+    #[test]
+    fn nested_ordered_container_after_stops_at_its_rollback() {
+        let root = ContainerId::mint("test:s:container#root").unwrap();
+        let inner = ContainerId::mint("test:s:container#inner").unwrap();
+        let f1 = FeatureId::mint("test:s:feature#1").unwrap();
+        let f2 = FeatureId::mint("test:s:feature#2").unwrap();
+        let design = crate::document::Design {
+            containers: vec![
+                Container::Ordered {
+                    id: root.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Timeline,
+                    members: vec![Member::Container(inner.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::End),
+                    placement: None,
+                },
+                Container::Ordered {
+                    id: inner.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Body,
+                    members: vec![Member::Feature(f1.clone()), Member::Feature(f2.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f2.clone(),
+                    ))),
+                    placement: None,
+                },
+            ],
+            ..crate::document::Design::default()
+        };
+        let history = History::new(&design);
+        let after_inner = Position::After(Member::Container(inner));
+        assert!(history.state_depends(&after_inner, &BTreeSet::from([f1])));
+        assert!(
+            !history.state_depends(&after_inner, &BTreeSet::from([f2])),
+            "After(Container(inner)) must not depend on a feature behind its rollback bar"
+        );
+    }
+
+    #[test]
+    fn root_and_outer_after_stop_at_rollback_bars() {
+        let root = ContainerId::mint("test:s:container#root").unwrap();
+        let inner = ContainerId::mint("test:s:container#inner").unwrap();
+        let f1 = FeatureId::mint("test:s:feature#1").unwrap();
+        let f2 = FeatureId::mint("test:s:feature#2").unwrap();
+        let f3 = FeatureId::mint("test:s:feature#3").unwrap();
+        let design = crate::document::Design {
+            containers: vec![
+                Container::Ordered {
+                    id: root.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Timeline,
+                    members: vec![
+                        Member::Container(inner.clone()),
+                        Member::Feature(f3.clone()),
+                    ],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f3.clone(),
+                    ))),
+                    placement: None,
+                },
+                Container::Ordered {
+                    id: inner.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Body,
+                    members: vec![Member::Feature(f1.clone()), Member::Feature(f2.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f2.clone(),
+                    ))),
+                    placement: None,
+                },
+            ],
+            scopes: vec![crate::design::scope::DesignScope {
+                roots: vec![root.clone()],
+                ..crate::design::scope::DesignScope::new(
+                    ProductDefinitionId::mint("test:s:definition#root").unwrap(),
+                )
+            }],
+            ..crate::document::Design::default()
+        };
+        let history = History::new(&design);
+        let after_root = Position::After(Member::Container(root.clone()));
+        assert!(history.state_depends(&after_root, &BTreeSet::from([f1.clone()])));
+        assert!(
+            !history.state_depends(&after_root, &BTreeSet::from([f2.clone()])),
+            "After(root) must stop at an inner container's rollback bar"
+        );
+        assert!(
+            !history.state_depends(&after_root, &BTreeSet::from([f3.clone()])),
+            "After(root) must stop at the root's own rollback bar"
+        );
+        let live = history.features_of(&Member::Container(root.clone()));
+        assert_eq!(live, vec![f1.clone()]);
+        assert_eq!(
+            history.features_from(&Member::Container(inner)),
+            vec![f1.clone(), f2.clone(), f3.clone()],
+            "features_from must include members behind inner and outer rollback bars"
+        );
+        // Verify Graph::dependents agrees with state_depends on After(root).
+        let currents = Currents::default();
+        let reader_id = FeatureId::mint("test:s:feature#reader").unwrap();
+        let entries = vec![
+            Entry {
+                node: DependencyNode::Feature(f1.clone()),
+                context: Context::feature(&history, &f1),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(f2.clone()),
+                context: Context::feature(&history, &f2),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(f3.clone()),
+                context: Context::feature(&history, &f3),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(reader_id.clone()),
+                context: Context::feature(&history, &reader_id),
+                mentions: BTreeSet::new(),
+                states: vec![StateRead::At(after_root)],
+            },
+        ];
+        let graph = Graph {
+            index: entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.node.clone(), i))
+                .collect(),
+            reverse: vec![vec![]; entries.len()],
+            entries,
+        };
+        assert!(graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f1)])
+            .features
+            .contains(&reader_id));
+        assert!(!graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f2)])
+            .features
+            .contains(&reader_id));
+        assert!(!graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f3)])
+            .features
+            .contains(&reader_id));
     }
 }
