@@ -1,6 +1,7 @@
 //! A run of zero bytes ends where the next field starts, also where that field's first bytes
 //! are zero.
 
+use super::super::extref::face_box_at;
 use super::super::{
     cseh_tail, group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end,
     versioned_name_at,
@@ -171,4 +172,21 @@ fn a_plane_reference_holds_its_point_after_two_sentinels() {
     assert_eq!(left("00*12 00*4 u32:1 00*4", true), (22, false));
     // No plane reads its references.
     assert_eq!(left("f64:0 f64:0 f64:-0.25", false), (22, false));
+}
+
+/// The next feature opens with its tag and the tag of its name.
+#[test]
+fn a_face_box_has_no_third_word_where_the_next_object_stands() {
+    let boxed = |tail: &str| {
+        let bytes = field_bytes(&format!(
+            "f64:-1 f64:1 f64:1 f64:-1 00*4 u32:9 u32:7 {tail} 11*8"
+        ));
+        let classes = HashMap::from([(1, "moSketch_c".into()), (2, "moNodeName_c".into())]);
+        read_with_classes(&bytes, classes, 3, Some(9000), |reader| face_box_at(reader, 0))
+    };
+    assert!(boxed("01 80"));
+    assert!(boxed("00*2 01 80"));
+    assert!(boxed("00*2 u32:5 01 80"));
+    assert!(!boxed("00*4 01 80 02 80"));
+    assert!(!boxed("00*8 01 80"));
 }

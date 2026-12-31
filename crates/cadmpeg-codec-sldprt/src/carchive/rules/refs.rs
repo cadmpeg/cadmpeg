@@ -503,6 +503,32 @@ fn words_before_version(r: &Reader<'_>) -> bool {
             .is_some_and(|at| super::feature::isver(r, at))
 }
 
+/// Whether a face's handle block starts at `at` with ten zero bytes: a u32 identifier, u32 `0`,
+/// i32 `-1`, u32 `0` and a run of two i32 `-12345`.
+fn zero_led_face_block_at(r: &Reader<'_>, at: usize) -> bool {
+    const ZEROS: usize = 10;
+    const FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    const RUN: usize = ZEROS + 4 + FRAME.len();
+    r.zeros(at, ZEROS)
+        && at
+            .checked_add(ZEROS)
+            .is_some_and(|p| r.pu32(p).is_ok_and(|id| id != 0))
+        && at.checked_add(ZEROS + 4).is_some_and(|p| r.eq(p, &FRAME))
+        && at.checked_add(RUN).is_some_and(|p| two_handle_at(r, p))
+}
+
+/// Puts the reader at the start of a face's handle block whose first four zero bytes the face
+/// reference took as its padding.
+pub(crate) fn face_handle_start(r: &mut Reader<'_>) {
+    const PADDING: usize = 4;
+    if let Some(start) =
+        r.p.checked_sub(PADDING)
+            .filter(|&start| zero_led_face_block_at(r, start))
+    {
+        r.p = start;
+    }
+}
+
 pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &[0, 0, 1, 0])
         && r.p

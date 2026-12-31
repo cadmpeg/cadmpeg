@@ -1457,7 +1457,7 @@ use super::endspec::{
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
+use super::refs::{face_handle_start, handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -9322,6 +9322,7 @@ pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    face_handle_start(r);
     refblock(r)?;
     let bx = f64s(r, 4)?;
     let k = find_in(r.p, 40, |p| objat(r, p));
