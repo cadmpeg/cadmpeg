@@ -5507,9 +5507,11 @@ fn radial_locus_dimension_definition(
         });
     let mut matched = None;
     let mut multiple = false;
-    let mut concentric = 0_usize;
+    let mut seen = false;
+    let mut concentric = false;
     for entity in candidates {
-        concentric = concentric.saturating_add(1);
+        concentric |= seen;
+        seen = true;
         if let Some(result) = radial_dimension_definition_at_tolerance(
             entity,
             source_kind,
@@ -5528,7 +5530,7 @@ fn radial_locus_dimension_definition(
         None
     } else {
         // Where several circles share the centre, the size alone chose one.
-        matched.map(|definition| (definition, concentric > 1))
+        matched.map(|definition| (definition, concentric))
     }
 }
 
