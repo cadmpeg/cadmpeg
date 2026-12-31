@@ -282,11 +282,13 @@ fn an_offset_sized_by_a_parameter_of_the_other_sign_states_its_negation() {
         native_properties: std::collections::BTreeMap::new(),
         entities: Vec::new(),
         parameter: None,
-        operands: vec![SketchNativeOperand {
-            native_kind: cadmpeg_core::nonblank_literal!("sldprt:relation-operand:line"),
-            object_index: Some(0),
-            native_ref: None,
-        }],
+        operands: [0, 1]
+            .map(|object| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("sldprt:relation-operand:line"),
+                object_index: Some(object),
+                native_ref: None,
+            })
+            .into(),
     };
     let relation: cadmpeg_ir::design::ids::SketchConstraintId = mint(&row_id(LANE, 100));
     read.sketch_constraints.push(SketchConstraint {

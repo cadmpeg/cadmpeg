@@ -312,15 +312,23 @@ fn arrangement_nodes(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
-    let mut points = Vec::new();
+    let mut ends = Vec::new();
     let mut curves = Vec::with_capacity(entities.len());
     for entity in entities {
         let Some(curve) = ArrangementCurveKind::of(entity) else {
             return Ok(None);
         };
         curves.push(curve);
-        points.extend(sketch_entity_endpoints(entity, ctx)?.into_iter().flatten());
+        ends.extend(sketch_entity_endpoints(entity, ctx)?.into_iter().flatten());
     }
+    let joints = PointGrid::<_, 2>::of(tolerance, ends.iter().copied()).joints();
+    let firsts = ends
+        .into_iter()
+        .zip(joints)
+        .enumerate()
+        .filter(|(number, (_, joint))| number == joint)
+        .map(|(_, (end, _))| end);
+    let mut nodes = PointGrid::<_, 2>::of(tolerance, firsts);
     let mut met = Vec::new();
     for (index, left) in curves.iter().enumerate() {
         let Some(rest) = index
@@ -333,17 +341,12 @@ fn arrangement_nodes(
             if !left.meet(right, tolerance, &mut met) {
                 return Ok(None);
             }
-            points.append(&mut met);
+            for point in met.drain(..) {
+                nodes.weld(point);
+            }
         }
     }
-    let joints = PointGrid::<_, 2>::of(tolerance, points.iter().copied()).joints();
-    let nodes = points
-        .into_iter()
-        .zip(joints)
-        .enumerate()
-        .filter(|(number, (_, joint))| number == joint)
-        .map(|(_, (point, _))| point);
-    Ok(Some(PointGrid::of(tolerance, nodes)))
+    Ok(Some(nodes))
 }
 
 fn has_coincident_twin(
