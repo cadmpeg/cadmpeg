@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::thread_designation::ThreadDesignation;
 
-use crate::feature::thread::Designation;
 use crate::layout::{
     pm_dc_751ade_label_owner_body_v25 as diameter_v25,
     pm_dc_751ade_label_owner_body_v28 as diameter_v28, pm_dc_annotation_value_block as value_block,
@@ -549,7 +549,8 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
     })?;
     let (designation, designation_start) = counted_text_before(ctx, tail, start)?;
     let (size, _) = counted_text_before(ctx, tail, designation_start)?;
-    let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
+    let ThreadDesignation::Metric { diameter, pitch } = ThreadDesignation::read(&designation)?
+    else {
         return None;
     };
     let pitch = crate::feature::thread::parse_decimal(pitch)?;

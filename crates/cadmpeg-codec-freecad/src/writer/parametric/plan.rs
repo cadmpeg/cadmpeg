@@ -154,9 +154,6 @@ fn history<'a>(
         }
     }
     let timeline = Timelines::new(&ir.design).of(scope);
-    if let Some(problem) = timeline.problems.first() {
-        return Err(CodecError::malformed(problem));
-    }
     for held in &timeline.containers {
         match held.container {
             Container::Ordered {

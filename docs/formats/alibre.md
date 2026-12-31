@@ -133,7 +133,7 @@ The four skinned side faces of `loft` are ruled surfaces between their two secti
 
 What would settle each save format that stays unverified: a part saved by Alibre at that format, committed with its STEP export, whose record stream frames to the terminator, closes every shell, and agrees with the export. A format that no corpus file declares has no such evidence, and the decoder reads it with the nearest verified grammar.
 
-A `SAB_DATA` stream without the ACIS binary magic or without a record-stream boundary classifies as `alibre:unknown`, and decode refuses it as an unsupported dialect.
+A `SAB_DATA` stream without the ACIS binary magic classifies as `alibre:unknown`, and decode refuses it as an unsupported dialect. A stream with the magic whose header gives no record-stream boundary is given up as a part: decode delivers the design history without the B-rep.
 
 ## 4. The `STEP_DATA` stream
 

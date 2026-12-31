@@ -52,16 +52,17 @@ pub(crate) struct Classification {
     pub(crate) kernel: Option<DialectMatch>,
 }
 
-pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
-    match kernel {
-        Some(stream) => Classification {
-            host: DialectMatch::admitted(ALIBRE_CFB_ACIS_BINARY),
-            kernel: Some(cadmpeg_asm::dialect::classify_alibre(&stream.header)),
-        },
-        None => Classification {
-            host: DialectMatch::refused(ALIBRE_UNKNOWN),
-            kernel: None,
-        },
+/// Classifies a `SAB_DATA` stream by its header, and by its ACIS magic where
+/// the header gives no record stream.
+pub(crate) fn classify(bytes: &[u8], kernel: Option<&KernelStream>) -> Classification {
+    let host = if kernel.is_some() || acis_header::has_acis_magic(bytes) {
+        DialectMatch::admitted(ALIBRE_CFB_ACIS_BINARY)
+    } else {
+        DialectMatch::refused(ALIBRE_UNKNOWN)
+    };
+    Classification {
+        host,
+        kernel: kernel.map(|stream| cadmpeg_asm::dialect::classify_alibre(&stream.header)),
     }
 }
 
@@ -124,7 +125,7 @@ mod tests {
         for save_format in [0, 3200, 3400] {
             let bytes = acis_stream(save_format);
             let stream = kernel_stream(&bytes).unwrap();
-            let classification = classify(Some(&stream));
+            let classification = classify(&bytes, Some(&stream));
             let kernel = classification.kernel.as_ref().unwrap();
             assert!(
                 matches!(kernel.admission(), Admission::Unverified { .. }),
@@ -140,7 +141,7 @@ mod tests {
         for save_format in [21_700, 21_800] {
             let bytes = acis_stream(save_format);
             let stream = kernel_stream(&bytes).unwrap();
-            let classification = classify(Some(&stream));
+            let classification = classify(&bytes, Some(&stream));
             let kernel = classification.kernel.as_ref().unwrap();
             assert_eq!(kernel.admission(), &Admission::Admitted, "{save_format}");
             assert!(classification.kernel_loss().is_none(), "{save_format}");

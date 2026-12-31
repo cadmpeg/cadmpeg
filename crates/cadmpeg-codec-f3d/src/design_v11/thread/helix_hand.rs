@@ -5,16 +5,21 @@ use cadmpeg_core::agreement::unanimous;
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
+use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 
 const EPS_PITCH_RELATIVE: f64 = 1.0e-6;
+/// The distance of a helix centre from a face axis, against the radius.
+const EPS_AXIS_RELATIVE: f64 = 1.0e-6;
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MILLIMETRES_PER_CENTIMETRE;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct HelicalPath {
+    line: Option<(Point3, UnitVector3)>,
     radius: f64,
     pitch: f64,
     hand: Hand,
@@ -47,6 +52,8 @@ pub(super) fn paths<'a>(
                 return None;
             };
             (pitch_length > 0.0).then_some(HelicalPath {
+                line: UnitVector3::normalized(path.axis().get())
+                    .map(|axis| (path.center().get(), axis)),
                 radius: major.norm(),
                 pitch: pitch_length,
                 hand,
@@ -55,7 +62,13 @@ pub(super) fn paths<'a>(
         .collect()
 }
 
-pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
+/// The hand of the helical paths that fit `construction`. Where paths turn
+/// about an axis of `faces`, those alone are the thread's.
+pub(super) fn hand(
+    paths: &[HelicalPath],
+    faces: &[(FinitePoint3, UnitVector3)],
+    construction: &DesignThreadConstruction,
+) -> Option<Hand> {
     if !construction.modeled {
         return None;
     }
@@ -67,7 +80,23 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
             && path.radius >= minor - pitch
             && path.radius <= major + pitch
     });
-    unanimous(matching.map(|path| path.hand))
+    let matching = matching.collect::<Vec<_>>();
+    let on_face = |path: &&HelicalPath| {
+        path.line.is_some_and(|line| {
+            faces.iter().any(|&(origin, axis)| {
+                same_axis_line_within(
+                    line,
+                    (origin.get(), axis),
+                    EPS_AXIS_RELATIVE * major.max(1.0),
+                )
+            })
+        })
+    };
+    if matching.iter().any(on_face) {
+        unanimous(matching.into_iter().filter(on_face).map(|path| path.hand))
+    } else {
+        unanimous(matching.into_iter().map(|path| path.hand))
+    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
+use cadmpeg_ir::design::thread_designation::{unified_size, ThreadDesignation};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{FaceId, ShellId, VertexId};
@@ -55,43 +56,25 @@ struct Nominal {
 }
 
 fn nominal(designation: &str) -> Option<Nominal> {
-    if let Some(metric) = designation.strip_prefix('M') {
-        let (diameter, pitch) = metric.split_once('_')?;
-        let pitch = positive_decimal(
-            pitch
-                .strip_prefix("x_")
-                .or_else(|| pitch.strip_prefix("X_"))?,
-        )?;
-        return Some(Nominal {
-            diameter: PositiveLength::new(positive_decimal(diameter)?)?,
-            pitch: PositiveLength::new(pitch)?,
-        });
-    }
-    let (size, thread) = designation.split_once('-')?;
-    let (threads, family) = thread.split_once('_')?;
-    if !matches!(family, "UNC" | "UNF") || !threads.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let threads = threads.parse::<u32>().ok()?;
-    let inches = if let Some(number) = size.strip_prefix('#') {
-        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+    let text = designation.replace('_', " ");
+    let (diameter, pitch) = match ThreadDesignation::read(&text)? {
+        ThreadDesignation::Metric { diameter, pitch } => {
+            (positive_decimal(diameter)?, positive_decimal(pitch)?)
         }
-        0.060 + 0.013 * f64::from(number.parse::<u32>().ok()?)
-    } else if let Some((numerator, denominator)) = size.split_once('/') {
-        if !numerator.bytes().all(|b| b.is_ascii_digit())
-            || !denominator.bytes().all(|b| b.is_ascii_digit())
-        {
-            return None;
+        ThreadDesignation::Unified { size, count } => {
+            let threads = count
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| count.parse::<u32>().ok())
+                .flatten()?;
+            let inches = unified_size(size, f64::from(threads), positive_decimal)?;
+            let mm_per_in = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
+            (inches * mm_per_in, mm_per_in / f64::from(threads))
         }
-        positive_decimal(numerator)? / positive_decimal(denominator)?
-    } else {
-        positive_decimal(size)?
     };
-    let mm_per_in = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
     Some(Nominal {
-        diameter: PositiveLength::new(inches * mm_per_in)?,
-        pitch: PositiveLength::new(mm_per_in / f64::from(threads))?,
+        diameter: PositiveLength::new(diameter)?,
+        pitch: PositiveLength::new(pitch)?,
     })
 }
 

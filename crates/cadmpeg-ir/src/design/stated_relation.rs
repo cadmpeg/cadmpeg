@@ -570,11 +570,14 @@ where
                 sector: None,
                 value: angle(value)?,
             },
-            Self::AngleToAxis(line, axis) => SketchRelation::Angle {
-                between: AngleOperands::Between([Operand::Frame(*axis), operand(*line, places)?]),
-                sector: None,
-                value: angle(value)?,
-            },
+            Self::AngleToAxis(line, axis) => {
+                let [line] = classed([*line], places, EntityClass::suits_line)?;
+                SketchRelation::Angle {
+                    between: AngleOperands::Between([Operand::Frame(*axis), line]),
+                    sector: None,
+                    value: angle(value)?,
+                }
+            }
             Self::Sweep(of) => {
                 if places
                     .class(of)

@@ -142,6 +142,9 @@ fn detail(
     let hand = stated.or_else(|| {
         helix_hand::hand(
             &helix_hand::paths(source.read.procedural_surfaces(scope)),
+            &source
+                .read
+                .face_axes(scope, &stored.face_group_record_indices),
             stored,
         )
     });

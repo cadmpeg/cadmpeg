@@ -6,6 +6,7 @@ use crate::layout::thread_extended_scope_prefix as extended_prefix;
 use crate::layout::thread_owner_marked_scope_prefix as owner_prefix;
 use crate::layout::thread_standard_scope_prefix as direct_prefix;
 use crate::records::identity::Located;
+use cadmpeg_ir::design::thread_designation::inch_size;
 use cadmpeg_ir::scalar::PositiveReal;
 use serde::{Deserialize, Serialize, Serializer};
 use std::num::NonZeroU32;
@@ -405,14 +406,7 @@ impl TryFrom<String> for DesignThreadNominalSize {
 
 fn nominal_size_value(text: &str) -> Option<f64> {
     let text = numbered_size_decimal(text).unwrap_or(text);
-    let value = match text.split_once('/') {
-        None => text.parse::<f64>().ok()?,
-        Some((numerator, denominator)) => {
-            let numerator = numerator.parse::<u32>().ok().filter(|value| *value > 0)?;
-            let denominator = denominator.parse::<u32>().ok().filter(|value| *value > 0)?;
-            f64::from(numerator) / f64::from(denominator)
-        }
-    };
+    let value = inch_size(text, |text| text.parse().ok())?;
     (value.is_finite() && value > 0.0).then_some(value)
 }
 

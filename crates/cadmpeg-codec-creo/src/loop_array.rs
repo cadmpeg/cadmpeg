@@ -52,7 +52,8 @@ pub(crate) struct LoopArrayFrame {
     pub(crate) class_id: u32,
     pub(crate) prototype_end: usize,
     pub(crate) end: usize,
-    pub(crate) overfull: bool,
+    /// The number of rows of a frame that holds more than it declares.
+    pub(crate) overfull_rows: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,17 +162,15 @@ fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
     while cursor < end {
         let token = psb::token_at(data, cursor)?;
         match token.kind {
-            psb::TokenKind::CompoundOpen if opened => {
+            psb::TokenKind::CompoundOpen => {
                 depth = depth.checked_add(1)?;
             }
             psb::TokenKind::CompoundClose => {
-                if opened && depth > 0 {
-                    depth = depth.checked_sub(1)?;
+                if !opened && depth == 0 {
+                    return Some(cursor);
                 }
-                if !opened || depth == 0 {
-                    if !opened {
-                        return Some(cursor);
-                    }
+                depth = depth.checked_sub(1)?;
+                if opened && depth == 0 {
                     let after = cursor.checked_add(1)?;
                     if after == end
                         || row_prefix(data, after, end).is_some_and(|next| {
@@ -220,7 +219,7 @@ fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopAr
                 class_id,
                 prototype_end,
                 end,
-                overfull: false,
+                overfull_rows: None,
             },
             Vec::new(),
         ));
@@ -253,8 +252,16 @@ fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopAr
         };
         cursor = next_cursor;
     }
-    let overfull = records.len() == max_records && row_prefix(data, cursor, end).is_some();
-    if overfull {
+    let overfull_rows = (records.len() == max_records && row_prefix(data, cursor, end).is_some())
+        .then(|| {
+            let starts = std::iter::successors(Some(cursor), |&at| {
+                let prefix = row_prefix(data, at, end)?;
+                row_end(data, prefix.body_offset, end)?.checked_add(1)
+            });
+            (records.len()..).zip(starts).last().map(|(rows, _)| rows)
+        })
+        .flatten();
+    if overfull_rows.is_some() {
         records.clear();
     }
     Some((
@@ -265,7 +272,7 @@ fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopAr
             class_id,
             prototype_end,
             end,
-            overfull,
+            overfull_rows,
         },
         records,
     ))

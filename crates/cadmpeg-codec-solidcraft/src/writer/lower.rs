@@ -518,9 +518,6 @@ fn placed_features<'a>(
         .map(|feature| (&feature.id, feature))
         .collect::<BTreeMap<_, _>>();
     let timeline = timelines.of(scope);
-    if let Some(problem) = timeline.problems.first() {
-        return Err(refuse(problem.to_string()));
-    }
     let mut order = Order::Stated;
     let mut placed = timeline
         .features

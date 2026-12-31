@@ -820,16 +820,29 @@ fn generated_datum_plane_equation(
     )
 }
 
+/// The boxes of the face `id` that can state its plane: a face with a
+/// matrix-column frame is oblique, so equal corner coordinates state nothing.
+fn boxed_envelopes<'a>(
+    id: u32,
+    sources: &PlacementSources<'a>,
+) -> impl Iterator<Item = &'a PlaneEnvelopeRecord> {
+    let oblique = sources
+        .model_planes
+        .iter()
+        .any(|plane| plane.surface_id == id && crate::surface::uses_matrix_column_frame(plane));
+    sources
+        .plane_envelopes
+        .iter()
+        .filter(move |record| !oblique && record.surface_id == id)
+}
+
 /// The plane that the face `id` states. A face that states none gives one plane
 /// for each coordinate on which the corners of its envelope are equal.
 fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<SignedPlaneEquation> {
     if let Some(equation) = plane_equation(id, sources) {
         return vec![equation];
     }
-    sources
-        .plane_envelopes
-        .iter()
-        .filter(|record| record.surface_id == id)
+    boxed_envelopes(id, sources)
         .flat_map(|record| {
             (0..3).filter_map(|axis| {
                 let plane = record.plane_on(axis)?;
@@ -1064,12 +1077,7 @@ fn circular_profile_aligned_origin(
         .radius
         .filter(|radius| *radius > EPS_PLACEMENT_EXACT_GEOMETRY)?;
     let cap_id = table.entries[1].entity_id;
-    let envelope = exactly_one(
-        sources
-            .plane_envelopes
-            .iter()
-            .filter(|record| record.surface_id == cap_id),
-    )?;
+    let envelope = exactly_one(boxed_envelopes(cap_id, sources))?;
     let corners = envelope.corners_3d();
     let decode_corner = |corner: &[Option<f64>; 3]| Some([corner[0]?, corner[1]?, corner[2]?]);
     let first = decode_corner(&corners[0])?;

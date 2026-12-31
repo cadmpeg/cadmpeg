@@ -29,7 +29,7 @@ fn retains_bounded_rows_and_frame_header() {
     assert_eq!(parsed.frames[0].variant, Some(super::LayoutMarker::F3));
     assert_eq!(parsed.frames[0].declared_count, 2);
     assert_eq!(parsed.frames[0].class_id, 0x2a);
-    assert!(!parsed.frames[0].overfull);
+    assert_eq!(parsed.frames[0].overfull_rows, None);
     assert_eq!(parsed.records.len(), 2);
     assert_eq!(parsed.records[0].lo_id, 1);
     assert_eq!(parsed.records[0].feature_id, 4);
@@ -50,7 +50,7 @@ fn withholds_an_overfull_frame() {
     let parsed = scan(&loop_array_frame(1, &rows));
 
     assert_eq!(parsed.frames.len(), 1);
-    assert!(parsed.frames[0].overfull);
+    assert_eq!(parsed.frames[0].overfull_rows, Some(2));
     assert!(parsed.records.is_empty());
 }
 
@@ -99,7 +99,7 @@ fn nested_object_close_does_not_end_row_early() {
     let parsed = scan(&payload);
 
     assert_eq!(parsed.records.len(), 1);
-    assert!(!parsed.frames[0].overfull);
+    assert_eq!(parsed.frames[0].overfull_rows, None);
     let mut expected = body.to_vec();
     expected.push(0xe3);
     assert_eq!(parsed.records[0].body, expected);

@@ -101,7 +101,7 @@ impl CodecBackend for AlibreCodec {
             container::DocumentKind::Part => {
                 let sab = container.stream(ctx, container::SAB_STREAM)?;
                 let kernel = dialect::kernel_stream(sab.window());
-                let classification = dialect::classify(kernel.as_ref());
+                let classification = dialect::classify(sab.window(), kernel.as_ref());
                 container.summary(classification, kernel.as_ref())
             }
         }

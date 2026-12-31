@@ -21,6 +21,8 @@ use super::{si_prefix, unique_scale};
 
 const UNRESOLVED_MESSAGE: &str =
     "the document length unit did not resolve; coordinates are unscaled and reported as millimetres";
+const PARTLY_UNRESOLVED_MESSAGE: &str =
+    "a representation context has a length unit that did not resolve; each valid context scales its own scoped geometry and only unscoped or unresolved coordinates remain unscaled as millimetres";
 const CONFLICTING_CONTEXTS_MESSAGE: &str =
     "representation contexts declare conflicting length units; each valid context scales its own scoped geometry and only unscoped or ambiguous coordinates remain unscaled as millimetres";
 const ASSUMED_MESSAGE: &str =
@@ -191,8 +193,13 @@ pub(super) fn resolve_document_length_unit(
 
     if !contexts.is_empty() {
         if let Some((unit_id, reason, tag)) = first_unresolved {
+            let message = if context_scales.is_empty() {
+                UNRESOLVED_MESSAGE
+            } else {
+                PARTLY_UNRESOLVED_MESSAGE
+            };
             let note = with_record_provenance(
-                StepLossCode::DocumentLengthUnitUnresolved.note(UNRESOLVED_MESSAGE),
+                StepLossCode::DocumentLengthUnitUnresolved.note(message),
                 exchange,
                 unit_id,
                 tag,

@@ -5,6 +5,7 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::thread_designation::{unified_size, ThreadDesignation};
 use cadmpeg_ir::scalar::PositiveLength;
 use serde::{Deserialize, Serialize};
 
@@ -149,8 +150,8 @@ pub(crate) fn hole_fields(
     hole_diameter: PositiveLength,
 ) -> Option<HoleThreadFields> {
     let definition = definition(source, label, definitions, super::HOLE_CLASS_ID)?;
-    let scale = match Designation::read(&definition.designation) {
-        Some(Designation::Unified { .. }) => MILLIMETRES_PER_INCH,
+    let scale = match ThreadDesignation::read(&definition.designation) {
+        Some(ThreadDesignation::Unified { .. }) => MILLIMETRES_PER_INCH,
         _ => 1.0,
     };
     let mut ambiguous = false;
@@ -237,27 +238,10 @@ fn decimal(text: &str) -> Option<f64> {
     parse_decimal(text).map(|parsed| parsed.value)
 }
 
-pub(crate) enum Designation<'a> {
-    Metric { diameter: &'a str, pitch: &'a str },
-    Unified { size: &'a str, count: &'a str },
-}
-
-impl<'a> Designation<'a> {
-    pub(crate) fn read(text: &'a str) -> Option<Self> {
-        if let Some(metric) = text.strip_prefix('M') {
-            let (diameter, pitch) = metric.split_once('x')?;
-            return Some(Self::Metric { diameter, pitch });
-        }
-        let (size, rest) = text.split_once('-')?;
-        let (count, series) = rest.split_once(' ')?;
-        matches!(series, "UNC" | "UNF").then_some(Self::Unified { size, count })
-    }
-}
-
 fn designation_pitch(designation: &str, count: f64) -> Option<(f64, bool)> {
-    let (stated, pitch) = match Designation::read(designation)? {
-        Designation::Metric { pitch, .. } => (pitch, count),
-        Designation::Unified { count: stated, .. } => (stated, MILLIMETRES_PER_INCH / count),
+    let (stated, pitch) = match ThreadDesignation::read(designation)? {
+        ThreadDesignation::Metric { pitch, .. } => (pitch, count),
+        ThreadDesignation::Unified { count: stated, .. } => (stated, MILLIMETRES_PER_INCH / count),
     };
     let stated = parse_decimal(stated)?;
     (stated.value == count).then_some((pitch, stated.ambiguous_comma))
@@ -319,19 +303,18 @@ impl DefinitionPayload {
             && matches!(form, 0x00ca | 0x10ca | 0x10ce | 0x10ea | 0x10ee))
             || (self.standard == "ISO Metric profile" && matches!(form, 0x00ca | 0x10ee));
         let unified = self.standard == "ANSI Unified Screw Threads" && form == 0x18f2;
-        let (stated_nominal, stated_pitch, scale) = match Designation::read(&self.designation)? {
-            Designation::Metric { diameter, pitch } if metric => {
-                (read(diameter)?, read(pitch)?, None)
-            }
-            Designation::Unified { size, count } if unified => {
-                let size = match size.split_once('/') {
-                    Some((numerator, denominator)) => read(numerator)? / read(denominator)?,
-                    None => read(size)?,
-                };
-                (size, read(count)?, Some(MILLIMETRES_PER_INCH))
-            }
-            _ => return None,
-        };
+        let (stated_nominal, stated_pitch, scale) =
+            match ThreadDesignation::read(&self.designation)? {
+                ThreadDesignation::Metric { diameter, pitch } if metric => {
+                    (read(diameter)?, read(pitch)?, None)
+                }
+                ThreadDesignation::Unified { size, count } if unified => {
+                    let count = read(count)?;
+                    let size = unified_size(size, count, &mut read)?;
+                    (size, count, Some(MILLIMETRES_PER_INCH))
+                }
+                _ => return None,
+            };
         if stated_nominal != nominal || stated_pitch != pitch {
             return None;
         }

@@ -3052,9 +3052,12 @@ pub(crate) fn scan_bytes<'a>(
         sections,
     );
     let loop_arrays = loop_array_scan(&loop_array_sections);
-    for frame in loop_arrays.frames.iter().filter(|frame| frame.overfull) {
+    for frame in &loop_arrays.frames {
+        let Some(rows) = frame.overfull_rows else {
+            continue;
+        };
         local_work_cap_losses.push(crate::loss::CreoLossCode::LoopArrayOverfull.note(format!(
-            "lo_array frame at byte {} holds more rows than its declared count {}; its rows are withheld",
+            "lo_array frame at byte {} holds {rows} rows, more than its declared count {}; its rows are withheld",
             frame.offset, frame.declared_count
         )));
     }

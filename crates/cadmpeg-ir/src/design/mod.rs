@@ -43,6 +43,7 @@ pub mod spreadsheet;
 #[doc(hidden)]
 pub mod state_chain;
 pub mod stated_relation;
+pub mod thread_designation;
 pub mod units;
 pub mod walk;
 pub mod weld;

@@ -935,6 +935,32 @@ impl<'a> Read<'a> {
         self.index.combine_deletions.get(&scope.id).copied()
     }
 
+    /// The axes of the cylinders and cones that the faces of the operands or
+    /// operand groups at `records` lie on.
+    pub(super) fn face_axes(
+        &self,
+        scope: &'a DesignParameterScope,
+        records: &[u32],
+    ) -> Vec<(FinitePoint3, UnitVector3)> {
+        let groups = self.groups(scope);
+        let mut axes = Vec::new();
+        for &record in records {
+            let group = groups.iter().find(|group| group.record_index == record);
+            let members = group.map_or_else(
+                || vec![record],
+                |group| group.members().iter().map(|member| member.value).collect(),
+            );
+            axes.extend(members.into_iter().filter_map(|member| {
+                match self.face_witness(scope, member)?.surface? {
+                    InlineSurface::Cylinder(face) => Some((face.origin(), *face.frame().axis())),
+                    InlineSurface::Cone(face) => Some((face.origin(), *face.frame().axis())),
+                    _ => None,
+                }
+            }));
+        }
+        axes
+    }
+
     /// The procedural surfaces of the faces of the bodies that `scope` makes,
     /// or of the final model where the scope names no body of it.
     pub(super) fn procedural_surfaces(

@@ -10,7 +10,7 @@ use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -20,7 +20,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 
@@ -55,7 +55,7 @@ pub(crate) fn decode_part<'a>(
     let sab = container.stream(ctx, SAB_STREAM)?;
     let bytes = sab.window();
     let kernel = kernel_stream(bytes);
-    let classification = classify(kernel.as_ref());
+    let classification = classify(bytes, kernel.as_ref());
     let mut losses = container.deviation_losses();
 
     if ctx.container_only() {
@@ -73,28 +73,42 @@ pub(crate) fn decode_part<'a>(
         });
     }
 
-    let Some(kernel) = kernel else {
-        let message = "the SAB_DATA stream is not an ACIS binary stream with a record stream";
+    if kernel.is_none() && !cadmpeg_asm::acis_header::has_acis_magic(bytes) {
+        let message = "the SAB_DATA stream is not an ACIS binary stream";
         return Err(CodecError::UnsupportedDialect {
             dialects: Box::new(classification.layers()?),
             message: message.into(),
         });
-    };
-    let (mut brep, removed, unread_tail) = decode_kernel_stream(ctx, bytes, &kernel)?;
+    }
     let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
-    let withheld = std::mem::take(&mut brep.withheld)
-        .iter()
-        .map(|record| {
-            let part = record.part(FORMAT).in_stream(stream.clone());
-            ctx.give_up_part(part, record.cause, record.error())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    losses.extend(
-        removed
-            .loss_text()
-            .map(|text| AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)),
-    );
-    losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
+    let (brep, withheld) = match &kernel {
+        Some(kernel) => {
+            let (mut brep, removed, unread_tail) = decode_kernel_stream(ctx, bytes, kernel)?;
+            let withheld = std::mem::take(&mut brep.withheld)
+                .iter()
+                .map(|record| {
+                    let part = record.part(FORMAT).in_stream(stream.clone());
+                    ctx.give_up_part(part, record.cause, record.error())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            losses.extend(
+                removed
+                    .loss_text()
+                    .map(|text| AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)),
+            );
+            losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
+            (brep, withheld)
+        }
+        None => {
+            let part =
+                Part::new(FORMAT, "kernel stream", sab, [ArenaClass::Model]).in_stream(stream);
+            let error = CodecError::malformed(
+                "the SAB_DATA header does not give the start of the record stream",
+            );
+            let given_up = ctx.give_up_part(part, Cause::Unreadable, error)?;
+            (AsmBrep::default(), vec![given_up])
+        }
+    };
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let parsed_part = match crate::part21::parse(ctx, step.window()) {
@@ -190,7 +204,7 @@ pub(crate) fn decode_part<'a>(
         ctx,
         token,
         classification,
-        (&kernel, brep),
+        (kernel.as_ref(), brep),
         losses,
         digest,
         (
@@ -308,35 +322,36 @@ fn from_kernel(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     classification: Classification,
-    (kernel, brep): (&KernelStream, AsmBrep),
+    (kernel, brep): (Option<&KernelStream>, AsmBrep),
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
     (history, doc_meta): (Option<(&History, Option<Autograph>)>, PartDocumentMeta),
 ) -> Result<Decoded, CodecError> {
-    let header = &kernel.header.metadata;
     losses.extend(classification.kernel_loss());
-    let mut ir = new_ir_with_attributes(classification, Some(kernel), doc_meta.attributes)?;
-    if let Some(scale) = header.scale {
-        if (scale - HEADER_SCALE_TO_MM).abs() > HEADER_SCALE_TOLERANCE {
-            losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
-                "the SAB_DATA header scale is {scale}, not the {HEADER_SCALE_TO_MM} millimetres per unit the decoder reads every length in; lengths may be off by the ratio"
+    let mut ir = new_ir_with_attributes(classification, kernel, doc_meta.attributes)?;
+    if let Some(header) = kernel.map(|kernel| &kernel.header.metadata) {
+        if let Some(scale) = header.scale {
+            if (scale - HEADER_SCALE_TO_MM).abs() > HEADER_SCALE_TOLERANCE {
+                losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
+                    "the SAB_DATA header scale is {scale}, not the {HEADER_SCALE_TO_MM} millimetres per unit the decoder reads every length in; lengths may be off by the ratio"
+                )));
+            }
+        }
+        header.state_tolerances(&mut ir.tolerances);
+        for field in header.unreadable_product_fields() {
+            losses.push(AlibreLossCode::HeaderMetadataUnresolved.note(format!(
+                "SAB_DATA binary header {field} is unreadable; independent records retained"
+            )));
+        }
+        for (name, value) in header.refused_tolerances() {
+            losses.push(AlibreLossCode::HeaderToleranceUnresolved.note(format!(
+                "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
             )));
         }
     }
-    header.state_tolerances(&mut ir.tolerances);
-    for field in header.unreadable_product_fields() {
-        losses.push(AlibreLossCode::HeaderMetadataUnresolved.note(format!(
-            "SAB_DATA binary header {field} is unreadable; independent records retained"
-        )));
-    }
-    for (name, value) in header.refused_tolerances() {
-        losses.push(AlibreLossCode::HeaderToleranceUnresolved.note(format!(
-            "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
-        )));
-    }
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
     let geometry_transferred = ir.has_transferred_geometry();
-    if !geometry_transferred {
+    if !geometry_transferred && kernel.is_some() {
         losses.push(
             AlibreLossCode::GeometryFramedWithoutCarriers
                 .note("the stream framed but its records decoded no geometry carriers"),

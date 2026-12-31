@@ -1259,7 +1259,7 @@ pub(super) fn loop_array_frame_records<'a>(
             declared_count: frame.declared_count,
             class_id: frame.class_id,
             materialized_count: counts.get(&frame.offset).copied().unwrap_or_default(),
-            overfull: frame.overfull,
+            overfull: frame.overfull_rows.is_some(),
             offset: frame.offset,
             prototype_end: frame.prototype_end,
             end: frame.end,
