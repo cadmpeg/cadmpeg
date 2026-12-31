@@ -20,7 +20,7 @@ use super::relation_geometry::{
     declared_entity_handle_indexed_circle_dimension_center, declared_entity_handle_owner,
     declared_entity_handle_point_dimension_center, declared_entity_handle_point_is_declared_radial,
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
-    marker_place, owned_relation_parameters, DeclaredEntityHandleOwner,
+    marker_place, owned_relation_parameters, DeclaredEntityHandleOwner, RelationPointNotes,
 };
 use super::relation_loci::{
     is_circular_at, marker_transform_candidates_by_feature, same_dimension_length,
