@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use super::outside_history::{project_allowing, End};
-use super::state_zero::read_fixture_for;
 use crate::loss::SldprtLossCode;
 
 #[test]
@@ -13,15 +12,28 @@ fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
         let keywords = format!(
             r#"<Keywords Name="Part"><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">3.7</Dimension><Dimension Name="D2">{factor}</Dimension><Dimension Name="Thickness">1.3</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="7"/></Keywords>"#
         );
-        let ir = super::part_with_history(
+        let mut ir = super::part_with_history(
             keywords.as_bytes(),
             &[
                 ("moTemplateSheetMetal_c", "Rule", 31),
                 ("moExtrusion_c", "Boss", 7),
             ],
         );
-        let (mut ir, read) = read_fixture_for(ir);
         let native = crate::test_support::native::sldprt_native(&ir);
+        let read = crate::design_read::DesignRead {
+            nodes: crate::node_read::read(
+                &native.feature_histories,
+                &crate::resolved_features::datums::Datums::default(),
+                &native.feature_input_lanes,
+            )
+            .expect("the history reads"),
+            parameters: crate::history::parameters::project_parameters(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &native.feature_histories,
+            )
+            .expect("the parameters read"),
+            ..crate::design_read::DesignRead::default()
+        };
         let end = End {
             rollback: crate::rollback::Reading::End {
                 last: "Boss".to_owned(),
