@@ -6,7 +6,7 @@
 use crate::legacy::value_index;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{reflected_knots, PositiveLength};
 use std::collections::BTreeMap;
 
 use crate::curve::{CurveTopologyRow, PcurveEndpoints, TwoChartPcurveSamples};
@@ -609,11 +609,7 @@ fn hermite_spline(
         return None;
     }
     if flipped {
-        let &last_param = count.checked_sub(1).and_then(|idx| params.get(idx))?;
-        let p_sum = params[0] + last_param;
-        if !p_sum.is_finite() {
-            return None;
-        }
+        let ends = [*params.first()?, *params.last()?];
         points.reverse();
         tangents.reverse();
         for tangent in &mut tangents {
@@ -621,10 +617,7 @@ fn hermite_spline(
                 *coord = -*coord;
             }
         }
-        params.reverse();
-        for param in &mut params {
-            *param = p_sum - *param;
-        }
+        params = reflected_knots(&params, ends);
         if !params
             .windows(2)
             .all(|pair| pair[0].is_finite() && pair[1].is_finite() && pair[0] < pair[1])

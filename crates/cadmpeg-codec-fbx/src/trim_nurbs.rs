@@ -21,7 +21,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{reflected_knots, FinitePoint2, FinitePoint3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -139,14 +139,9 @@ impl UvSegment {
     }
 
     fn reversed(&self) -> Option<Self> {
-        let sum = self.t0 + self.t1;
-        let mut knots = self.knots.clone();
-        knots.reverse();
-        for k in &mut knots {
-            *k = sum - *k;
-            if !k.is_finite() {
-                return None;
-            }
+        let knots = reflected_knots(&self.knots, [self.t0, self.t1]);
+        if !knots.iter().all(|knot| knot.is_finite()) {
+            return None;
         }
         let mut points = self.points.clone();
         points.reverse();

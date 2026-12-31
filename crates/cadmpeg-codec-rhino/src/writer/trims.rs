@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
-use cadmpeg_ir::scalar::parameter_in_domain;
+use cadmpeg_ir::scalar::{parameter_in_domain, reflected_knots};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_lower::point_uses::{departure_from_point, span_samples, Departure};
 
@@ -502,8 +502,7 @@ pub(super) fn recompute_nurbs_trim(
     cadmpeg_ir::geometry::periods::unwrap_lane(surface.parameter_periods(), &mut uvs);
     if reversed {
         uvs.reverse();
-        let sum = domain[0] + domain[1];
-        parameters = parameters.into_iter().rev().map(|t| sum - t).collect();
+        parameters = reflected_knots(&parameters, domain);
         parameters[0] = domain[0];
         if let Some(last) = parameters.last_mut() {
             *last = domain[1];
