@@ -221,7 +221,7 @@ fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
             .report()
             .losses
             .iter()
-            .filter(|loss| CatiaLossCode::DesignSheetMetalReadingAssumed.matches(loss))
+            .filter(|loss| loss.code == CatiaLossCode::DesignSheetMetalReadingAssumed.kind())
             .count()
     };
     let (inside, outside) = (part(0.4), part(1.5));

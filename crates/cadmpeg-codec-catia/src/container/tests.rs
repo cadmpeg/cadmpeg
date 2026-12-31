@@ -913,7 +913,7 @@ fn outer_catpropertysets_keeps_the_first_stated_summary_values() {
         ("CATPropertySets", &other_bytes),
     ]);
     let scan = crate::test_support::scan_service(conflicting.clone());
-    let summary = scan.summary.expect("the first stated values stay");
+    let summary = scan.summary.as_ref().expect("the first stated values stay");
     assert_eq!(
         summary
             .last_save_version

@@ -149,7 +149,7 @@ fn a_json_constraint_reports_each_value_that_it_assumes_or_drops() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == Shapr3dLossCode::SketchRowUnreadable.kind())
+        .filter(|loss| Shapr3dLossCode::SketchRowUnreadable.matches(loss))
         .count();
     assert_eq!(notes, 4, "{:?}", decoded.report().losses);
 }

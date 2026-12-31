@@ -142,7 +142,7 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
             let mut record = match kernel_record(whole) {
                 Ok(record) => record,
                 Err(error) => {
-                    unread.push(error.to_string());
+                    unread.push(CodecError::from(error).to_string());
                     if let Some(level) = levels.last_mut() {
                         level.holds_record = true;
                         level.after_node = None;

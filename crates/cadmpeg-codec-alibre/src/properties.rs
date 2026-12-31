@@ -22,7 +22,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::AlibreLossCode;
 use crate::part21::{Part21, Value};
 use crate::references::framed_text;
 

@@ -421,7 +421,7 @@ fn parse_grid_line(graph: &ObjectGraph) -> Option<GridGeometry> {
         .position(|a| a[2].abs() <= AXIS_TOLERANCE && is_unit(a[0], a[1]))?;
     let up_idx = 1 - level_idx;
     if libm::hypot(axes[up_idx][0], axes[up_idx][1]) > AXIS_TOLERANCE
-        || !is_unit(axes[up_idx][2].abs())
+        || !is_unit(axes[up_idx][2], 0.0)
     {
         return None;
     }
@@ -468,7 +468,8 @@ fn parse_grid_arc(graph: &ObjectGraph) -> Option<GridGeometry> {
         || !is_level(y_vec)
         || (x_vec[0] * y_vec[0] + x_vec[1] * y_vec[1]).abs() > AXIS_TOLERANCE
         || libm::hypot(z_vec[0], z_vec[1]) > AXIS_TOLERANCE
-        || !is_unit(z_vec[2])
+        || z_vec[2] < 0.0
+        || !Vector3::new(0.0, 0.0, z_vec[2]).is_unit_within(AXIS_TOLERANCE)
         || sweep <= 0.0
         || sweep >= std::f64::consts::TAU
         || !radius_ft.is_finite()
