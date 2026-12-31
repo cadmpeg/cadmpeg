@@ -235,6 +235,12 @@ fn a_member_profile_face_keeps_its_placement_where_the_owner_does_not_read() {
 }
 
 #[test]
+fn a_member_profile_face_that_stands_needs_no_placement_where_the_component_is_stated() {
+    let stated = of_member(|document| document.component = document.member_owner.clone());
+    assert_eq!(stated, (None, false));
+}
+
+#[test]
 fn a_member_profile_face_that_the_owner_contradicts_is_charged_where_it_stands() {
     assert_eq!(of_member(of_the_root_component), (None, false));
     let contradicted = of_member(|document| {

@@ -103,7 +103,7 @@ fn read_base_wall(
     links: &Links<'_>,
 ) -> Result<Option<ReadBaseWall>, CodecError> {
     let length = |name| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?.and_then(PositiveLength::from_assigned_real))
+        Ok(scalar_named(properties, name).and_then(PositiveLength::from_assigned_real))
     };
     Ok(Some(ReadBaseWall {
         profile: required!(sketch(properties, "BendSketch", links)),
@@ -131,14 +131,14 @@ fn read_fold(
                 _ => None,
             }
         }),
-        angle: required!(scalar_named(ctx, properties, "angle")?
+        angle: required!(scalar_named(properties, "angle")
             .map(FiniteReal::get)
             .filter(|angle| *angle <= 180.0)
             .and_then(|angle| PositiveAngle::new(angle.to_radians()))),
         radius: required!(
-            scalar_named(ctx, properties, "radius")?.and_then(PositiveLength::from_assigned_real)
+            scalar_named(properties, "radius").and_then(PositiveLength::from_assigned_real)
         ),
-        neutral_factor: required!(scalar_named(ctx, properties, NEUTRAL_FACTOR)?),
+        neutral_factor: required!(scalar_named(properties, NEUTRAL_FACTOR)),
         unfold: required!(bool_property(ctx, properties, "unfold")?),
         refold: None,
         native: native_parameters(ctx, properties)?,

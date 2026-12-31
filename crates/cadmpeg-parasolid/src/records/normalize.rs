@@ -416,7 +416,13 @@ impl RegionSynthesis {
             }
             // Pre-7007 bodies have no REGION records; synthesize one REGION per
             // shell so the shared base-11004 topology graph accepts the body.
-            let region_type = if body_type == 1 { b'S' } else { b'V' };
+            let region_type = if crate::records::stored_body_kind(body_type)
+                == Some(cadmpeg_ir::topology::BodyKind::Solid)
+            {
+                b'S'
+            } else {
+                b'V'
+            };
             let mut region_xmts = Vec::with_capacity(owned.len());
             for _ in &owned {
                 next_xmt = next_xmt
