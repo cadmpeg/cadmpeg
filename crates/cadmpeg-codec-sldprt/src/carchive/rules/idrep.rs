@@ -46,7 +46,7 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let x_value = stop
         .checked_sub(at)
         .ok_or_else(|| bad("ExtObject: offset"))?;
-    reader.p = stop;
+    reader.jump(stop)?;
     let value = super::feature::ver_or(reader, 0);
     let cfg = reader.cstring()?;
     reader.skip(if value >= 17000 { 16 } else { 12 });

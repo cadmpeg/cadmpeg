@@ -162,7 +162,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
             .checked_sub(r.p)
             .ok_or_else(|| bad("config assembly: relation manager length"))?;
         block = r.slice(r.p, len).to_vec();
-        r.p = at;
+        r.jump(at)?;
         r.mark();
     } else {
         part_bodies(r)?;
@@ -1185,7 +1185,7 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
         let Some(end) = r.find(EXPLODED_VIEW_DECLARATION, r.p, r.len()) else {
             return Err(bad(format!("thread reference manager: {b} {n} records")));
         };
-        r.p = end;
+        r.jump(end)?;
     }
     Ok(V::from(n))
 }
@@ -1237,7 +1237,7 @@ pub(crate) fn relation(r: &mut Reader<'_>) -> Res<V> {
     let Some(unit) = r.find(&STRING_MARKER, r.p, unit_reach) else {
         return Err(bad("relation: no unit name"));
     };
-    r.p = unit;
+    r.jump(unit)?;
     r.cstring()?;
     while r.p.checked_add(1).is_some_and(|next| next < r.len()) && r.zeros(r.p, 2) {
         r.skip(2);
@@ -1363,7 +1363,7 @@ pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     let Some(name) = r.find(&STRING_MARKER, r.p, reach) else {
         return Err(bad("global variable: no name"));
     };
-    r.p = name;
+    r.jump(name)?;
     Ok(V::from(component))
 }
 

@@ -400,7 +400,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                     "plane by references: object in the face geometry at {start}"
                 )));
             }
-            r.p = next;
+            r.jump(next)?;
             let mut done = done;
             done.set("component", V::from(component));
             return Ok(done);

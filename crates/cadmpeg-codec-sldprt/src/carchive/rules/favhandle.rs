@@ -338,7 +338,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         ) {
             if let Some(end) = (start..end_reach).find_map(|q| view_frames_end(r, q)) {
                 // The placed tail, words and the view frames.
-                r.p = end;
+                r.jump(end)?;
                 return Ok(list(s));
             }
         }

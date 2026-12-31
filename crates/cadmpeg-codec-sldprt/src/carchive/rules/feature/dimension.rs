@@ -609,7 +609,7 @@ pub(crate) fn placement_with(
         if end.is_none_or(|end| end > r.len()) {
             return Err(bad("feature dim placement: short block strings"));
         }
-        r.p = at;
+        r.jump(at)?;
         r.cstring()?;
         r.cstring()?;
         r.skip(12);

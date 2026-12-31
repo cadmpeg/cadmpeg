@@ -8644,7 +8644,7 @@ fn mate_reference_tail(reader: &mut Reader<'_>, entry: Ptr) -> Res<V> {
     let Some(run) = reader.find(&M12345, reader.p, reach) else {
         return Err(bad("mate reference -12345"));
     };
-    reader.p = run;
+    reader.jump(run)?;
     handle_run(reader)?;
     let frame = f64s(reader, 4)?;
     reader.expect_zeros(4, "mate reference tail u32 0")?;

@@ -3735,7 +3735,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         }) {
             // A sketch dimension handle among the values holds the placement's strings and
             // ends it.
-            r.p = q;
+            r.jump(q)?;
             let handle = r.ptr(None)?;
             record(r, entry.as_ref(), &name, &val, value_at, oid);
             return Ok(V::map([
@@ -3745,7 +3745,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
                 ("handle", V::from(handle)),
             ]));
         }
-        r.p = j;
+        r.jump(j)?;
         let prefer_262 = pc != "moScalerParameter_c" && pc != "moIntegerParameter_c";
         let object = dimension::placement_with(r, prefer_262, true)?;
         record(r, entry.as_ref(), &name, &val, value_at, oid);
@@ -4728,7 +4728,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
                 {
                     break;
                 }
-                reader.p = at;
+                reader.jump(at)?;
                 if isclass(reader, at, &["suObList"])? {
                     found = true;
                     break;
@@ -6356,7 +6356,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         let Some(ff) = (search_start..search_end).find(|&q| r.ffs(q, 8)) else {
             return Err(bad(format!("fillet option block at +{at}")));
         };
-        r.p = ff;
+        r.jump(ff)?;
         z = 0;
     }
     if !options.is_empty() {
@@ -8161,7 +8161,7 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
                     && t.checked_add(26).is_some_and(|p| r.eq(p, &M12345[..8]))
             })
         }) {
-            r.p = at;
+            r.jump(at)?;
             n.set("plane tail", contact::face_selection_tail(r)?);
         }
     }
@@ -8796,7 +8796,7 @@ pub(crate) fn framed_tail_from(
             }) {
                 // A count of one (a u32 or a byte) and a compressed body in
                 // the block: read it and look on.
-                reader.p = at;
+                reader.jump(at)?;
                 super::sketch::blob(reader)?;
                 continue;
             }
@@ -8971,7 +8971,7 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
                 .checked_sub(r.p)
                 .ok_or_else(|| bad("in-context component transforms span"))?;
             let transforms = r.slice(r.p, transforms_len).to_vec();
-            r.p = ext;
+            r.jump(ext)?;
             let source = r.ptr(Some(&["moExtObject_c"]))?;
             let Some(next) = next_object_within(r, r.p, COMP_BODY_CONTEXT_REACH)? else {
                 return Err(bad(format!(
@@ -9451,7 +9451,7 @@ pub(crate) fn attribute(r: &mut Reader<'_>) -> Res<V> {
     }) else {
         return Err(bad("attribute: no parameter list"));
     };
-    r.p = at;
+    r.jump(at)?;
     let k = r.u16()?;
     for _ in 0..k {
         r.ptr(None)?;
