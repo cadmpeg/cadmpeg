@@ -142,6 +142,7 @@ fn store_error(native: &crate::native::SldprtNative) -> String {
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut namespace,
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap_err()
         .to_string()
@@ -324,6 +325,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut round_trip,
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap();
     assert_eq!(
@@ -371,6 +373,7 @@ fn native_store_rejects_mismatched_nested_owners_atomically() {
                 .ir_mut()
                 .native
                 .namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap_err();
     assert!(error.to_string().contains("invalid owner"));
@@ -491,6 +494,7 @@ fn native_store_preserves_midpoint_with_two_point_markers() {
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut namespace,
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap();
     let stored = crate::test_support::native::load_under(
@@ -657,6 +661,7 @@ fn native_store_accepts_duplicate_local_ids_for_scalar_ordinals() {
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut namespace,
+            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap();
 }
@@ -823,6 +828,31 @@ fn native_load_rejects_invalid_sketch_marker_positions_from_json() {
 }
 
 #[test]
+fn native_store_rejects_a_repeated_feature_ordinal() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let linear = decoded.ir().tolerances.linear;
+    let mut native = crate::test_support::native::sldprt_native(decoded.ir());
+    let features = &mut native.feature_histories[0].features;
+    let mut repeated = features[0].clone();
+    repeated.id.push_str("-repeated");
+    features.push(repeated);
+    let error = native
+        .store(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut cadmpeg_ir::NativeNamespace::default(),
+            linear,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("repeats feature ordinal"), "{error}");
+}
+
+#[test]
 fn native_load_rejects_duplicate_history_ordinals_from_json() {
     let decoded = SldprtCodec
         .decode(
@@ -879,7 +909,7 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
 
     let mut forged = cadmpeg_ir::NativeNamespace::default();
     typed
-        .store(
+        .emit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut forged,
         )
@@ -940,14 +970,26 @@ fn native_store_refuses_nesting_limit() {
     let (service, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let mut expected = cadmpeg_ir::NativeNamespace::default();
-    native.store(&service, &mut expected).unwrap();
+    native
+        .store(
+            &service,
+            &mut expected,
+            cadmpeg_ir::units::Tolerances::default().linear,
+        )
+        .unwrap();
     assert!(!expected.arenas()["features"].is_empty());
 
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 0;
     let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let error = native.store(&limited, &mut namespace).unwrap_err();
+    let error = native
+        .store(
+            &limited,
+            &mut namespace,
+            cadmpeg_ir::units::Tolerances::default().linear,
+        )
+        .unwrap_err();
     assert!(matches!(cadmpeg_core::CodecError::from(error),
         cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.dimension == ResourceDimension::RecursionDepth));
@@ -1119,4 +1161,20 @@ fn repeated_circle_display_shape_takes_trailing_driving_scalar() {
         bound.clone(),
     ];
     assert_eq!(shape(&lane, &bound.id), (false, false));
+}
+
+#[test]
+fn native_load_rejects_a_sketch_marker_with_a_missing_feature_owner() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(profile_sketch_source()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut wire = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
+    wire["sketch_input_entities"][0]["feature_ref"] =
+        cadmpeg_core::json!("sldprt:history:feature#missing");
+    let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
+    let error = load_error(&namespace);
+    assert!(error.contains("feature ownership"), "{error}");
 }

@@ -445,12 +445,8 @@ pub(super) fn check_limit<Q>(
         return;
     };
     let allowed = |class: Class| {
-        matches!(
-            class,
-            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body)
-                | Class::FeatureResult
-                | Class::ContainerResult
-        )
+        picks::is_body(class)
+            || matches!(class, Class::Name(kind) if picks::is_plane(Class::Name(kind)))
     };
     if let Some(class) = picks::refused(target, allowed) {
         error(

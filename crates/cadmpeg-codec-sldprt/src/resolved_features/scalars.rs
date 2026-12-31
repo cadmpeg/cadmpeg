@@ -12,12 +12,12 @@ use super::{
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::declaration::schema_one_declarations;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};

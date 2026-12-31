@@ -409,9 +409,7 @@ fn heavy_evaluation_intra_parallel_matches_serial_and_measure_bounds() {
 
 #[test]
 fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
-    use std::sync::{Arc, Mutex};
-
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, Spool};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, MemorySpool};
     use cadmpeg_core::text::{CodecId, NonBlankString};
 
     use crate::design::evaluation::{
@@ -426,21 +424,6 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
     use crate::native::NativeRecord;
     use crate::scalar::FinitePoint3;
     use crate::topology::Point;
-
-    #[derive(Debug, Default)]
-    struct MemSpool(Mutex<Vec<u8>>);
-
-    impl Spool for MemSpool {
-        fn restart(&self) {
-            self.0.lock().expect("lock").clear();
-        }
-        fn append(&self, bytes: &[u8]) {
-            self.0.lock().expect("lock").extend_from_slice(bytes);
-        }
-        fn append_shared(&self, bytes: Arc<Vec<u8>>) {
-            self.0.lock().expect("lock").extend_from_slice(&bytes);
-        }
-    }
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -538,16 +521,14 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
 
     let run_spooled = |workers: usize| {
         super::with_test_workers(workers, || {
-            let spool = MemSpool::default();
             let (rendering, measured) =
-                crate::document_digest::spooled_canonical_json(&ir, &spool).expect("spooled");
-            let bytes = spool.0.into_inner().expect("inner");
-            (
-                bytes,
-                rendering.content_digest(),
-                rendering.payload_digest(),
-                measured,
-            )
+                crate::document_digest::spooled_canonical_json(&ir, &MemorySpool).expect("spooled");
+            let content_digest = rendering.content_digest().clone();
+            let payload = rendering.into_payload();
+            let payload_digest = payload.sha256().clone();
+            let mut bytes = Vec::new();
+            payload.write_to(&mut bytes).expect("write");
+            (bytes, content_digest, payload_digest, measured)
         })
     };
 
@@ -576,7 +557,7 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
         crate::document_digest::measured_canonical_json(&ir).expect("measured 8T")
     });
     assert_eq!(vec_8, vec_1);
-    assert_eq!(vec_8, bytes_1);
+    assert_eq!(bytes_1.strip_suffix(b"\n"), Some(vec_8.as_slice()));
     assert_eq!(vm_8.records, vm_1.records);
     assert_eq!(vm_8.outside, vm_1.outside);
 }
