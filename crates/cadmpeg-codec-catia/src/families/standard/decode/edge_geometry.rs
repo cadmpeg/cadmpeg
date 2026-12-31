@@ -37,6 +37,7 @@ use super::{
     EPS_STANDARD_DECODE_GEOMETRY, SPHERE_CENTER_COINCIDENCE_TOLERANCE,
     SPHERE_SECTION_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
+use crate::surface_distance::within;
 
 const CIRCLE_TOLERANCE: f64 = 2e-3;
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
@@ -437,9 +438,7 @@ pub(super) fn point_on_surface(
     if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
         return point_on_nurbs_surface(ctx, point, nurbs);
     }
-    Ok(solved
-        .signed_distance(point)
-        .is_some_and(|distance| distance.abs() <= STANDARD_SURFACE_POINT_TOLERANCE))
+    Ok(within(solved, point, STANDARD_SURFACE_POINT_TOLERANCE))
 }
 
 /// The curve in which two supports meet, with the range of a line.
