@@ -195,6 +195,28 @@ pub(super) fn serialize_references<'a, S: serde::Serializer>(
     sequence.end()
 }
 
+pub(super) fn serialize_scalar_columns<M, V, R, PV, SV>(
+    wire: &mut M,
+    values: V,
+    raw_values: R,
+    (payload_offset, value_payload_offsets): (u64, PV),
+    (source_offset, value_source_offsets): (u64, SV),
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    V: Serialize,
+    R: Serialize,
+    PV: Serialize,
+    SV: Serialize,
+{
+    wire.serialize_entry("values", &values)?;
+    wire.serialize_entry("raw_values", &raw_values)?;
+    wire.serialize_entry("payload_offset", &payload_offset)?;
+    wire.serialize_entry("value_payload_offsets", &value_payload_offsets)?;
+    wire.serialize_entry("source_offset", &source_offset)?;
+    wire.serialize_entry("value_source_offsets", &value_source_offsets)
+}
+
 pub(super) fn serialize_scalar_lane<M, F, V, R>(
     wire: &mut M,
     lane: &FramedScalarRun<F, u64>,
@@ -208,23 +230,18 @@ where
     V: Serialize,
     R: Serialize,
 {
-    wire.serialize_entry(
-        "values",
-        &IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
-    )?;
-    wire.serialize_entry(
-        "raw_values",
-        &IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
-    )?;
-    wire.serialize_entry("payload_offset", &lane.offset())?;
-    wire.serialize_entry(
-        "value_payload_offsets",
-        &IterWire(lane.iter().map(|(offset, _, _)| offset)),
-    )?;
-    wire.serialize_entry("source_offset", &source_offset)?;
-    wire.serialize_entry(
-        "value_source_offsets",
-        &IterWire(lane.iter().map(|(_, _, source)| *source)),
+    serialize_scalar_columns(
+        wire,
+        IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
+        IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
+        (
+            lane.offset(),
+            IterWire(lane.iter().map(|(offset, _, _)| offset)),
+        ),
+        (
+            source_offset,
+            IterWire(lane.iter().map(|(_, _, source)| *source)),
+        ),
     )
 }
 

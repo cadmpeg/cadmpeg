@@ -15,6 +15,7 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
+use cadmpeg_parasolid::records::transcode::TransmitStop;
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
@@ -77,13 +78,24 @@ pub(crate) fn decode(
     bytes: View<'_>,
     stream: &str,
 ) -> Result<TransmitGeometry, CodecError> {
-    let neutral = cadmpeg_parasolid::native::to_neutral(bytes.window())?;
+    let native = cadmpeg_parasolid::native::read(bytes.window())?;
     ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(neutral.len()),
+        cadmpeg_core::decode::u64_from_index(native.binary.len()),
         "IronCAD neutral Parasolid transmit",
     )?;
+    let mut user_field_loss = native.nonzero_user_fields.then(|| {
+        IronCadLossCode::ParasolidBodyPartial.note(
+            cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                native.user_field_words,
+            ),
+        )
+    });
     let name = cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream);
-    transmit(ctx, &neutral, &name)
+    let mut geometry = transmit(ctx, &native.binary, &name, native.stop)?;
+    if let Some(loss) = user_field_loss.take() {
+        geometry.losses.push(loss);
+    }
+    Ok(geometry)
 }
 
 /// Decodes the bodies of one neutral-binary transmit (`parasolid.md` §1)
@@ -92,21 +104,35 @@ pub(crate) fn decode(
 /// # Errors
 ///
 /// Returns [`CodecError::Malformed`] when the transmit header is absent, when
-/// the node sequence does not frame to its terminator, or when the header
-/// names neither a partition nor a created transmit file; the driver's
-/// resource and semantic refusals otherwise.
+/// the node sequence does not frame to its terminator without decoded nodes,
+/// or when the header names neither a partition nor a created transmit file;
+/// the driver's resource and semantic refusals otherwise.
 fn transmit(
     ctx: &DecodeContext<'_>,
     neutral: &[u8],
     name: &StreamName,
+    stop: Option<TransmitStop>,
 ) -> Result<TransmitGeometry, CodecError> {
     let header = cadmpeg_parasolid::stream::read(neutral, TransmitForm::Transmit)
         .ok_or_else(|| CodecError::malformed("neutral Parasolid transmit has no header"))?;
-    let frames = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
-    if !frames {
-        return Err(CodecError::malformed(
-            "Parasolid transmit node sequence does not frame to its terminator",
-        ));
+    let records = PrimaryRecords::read(neutral)?;
+    let has_framed_nodes = records
+        .as_ref()
+        .is_some_and(|records| !records.records().is_empty());
+    let terminated = records.as_ref().is_some_and(PrimaryRecords::is_terminated);
+    if !terminated {
+        if let Some(stop) = stop {
+            if !has_framed_nodes {
+                return Err(CodecError::malformed(format_args!(
+                    "Parasolid native transmit stopped at byte {} before any complete node was read: {}",
+                    stop.offset, stop.reason
+                )));
+            }
+        } else {
+            return Err(CodecError::malformed(
+                "Parasolid transmit node sequence does not frame to its terminator",
+            ));
+        }
     }
     let kind = match description_kind(header.description) {
         DescriptionKind::Partition => XtKind::Partition,
@@ -145,11 +171,18 @@ fn transmit(
         hooks: &mut host,
     };
     let has_nodes = !cadmpeg_parasolid::stream::holds_no_node(neutral);
+    let stop_loss = stop.map(|stop| {
+        IronCadLossCode::ParasolidBodyPartial.note(format!(
+            "Parasolid native transmit stopped at byte {}: {}",
+            stop.offset, stop.reason
+        ))
+    });
     let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
         Ok(decoded) => decoded,
         Err(refused) => {
             return Ok(TransmitGeometry {
                 given_up: refused.given_up,
+                losses: stop_loss.into_iter().collect(),
                 framed_with_nodes: has_nodes,
                 ..TransmitGeometry::default()
             })
@@ -185,7 +218,13 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(facts.primary.iter().map(ToString::to_string));
+    losses.extend(
+        facts
+            .primary
+            .iter()
+            .filter(|fact| !fact.is_reported_by_host(false, stop_loss.is_some()))
+            .map(ToString::to_string),
+    );
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts
@@ -208,7 +247,9 @@ fn transmit(
         geometry: decoded.ir.geometry,
         unknowns: decoded.unknowns,
         attributes: decoded.ir.model.attributes,
-        losses: partial
+        losses: stop_loss
+            .into_iter()
+            .chain(partial)
             .chain(carrier_losses.drain(..))
             .chain(unresolved)
             .collect(),

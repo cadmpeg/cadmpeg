@@ -201,14 +201,16 @@ pub(super) fn sheet_size(root: Node<'_, '_>) -> Option<SheetSize> {
 
 /// A positive length in millimetres. The suffixes are `mm`, `cm`, `in`, `pt`, `pc`, and `px`.
 pub(super) fn length_mm(text: Option<&str>) -> Option<f64> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Mm};
     let text = text?.trim();
+    let inch_mm = In.canonical().0;
     for (unit, factor) in [
-        ("mm", 1.0),
-        ("cm", 10.0),
-        ("in", 25.4),
-        ("pt", 25.4 / 72.0),
-        ("pc", 25.4 / 6.0),
-        ("px", 25.4 / 96.0),
+        ("mm", Mm.canonical().0),
+        ("cm", Cm.canonical().0),
+        ("in", inch_mm),
+        ("pt", inch_mm / 72.0),
+        ("pc", inch_mm / 6.0),
+        ("px", inch_mm / 96.0),
     ] {
         if let Some(number) = text.strip_suffix(unit) {
             return parse_finite(number.trim()).map(|number| number * factor);

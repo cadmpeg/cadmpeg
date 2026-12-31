@@ -30,10 +30,7 @@ fn after_group(bytes: &[u8]) -> Option<&[u8]> {
         id?;
         return tail.get(end..)?.strip_prefix(b"\xe0\x00more_info\0\xe1");
     }
-    if tail.first() == Some(&psb::token::ENTITY_REF) {
-        let (_, end) = psb::reference_id(tail, 1).ok()?;
-        tail = tail.get(end..)?;
-    }
+    tail = tail.get(psb::skip_entity_ref(tail, 0)?..)?;
     matches!(tail.first(), Some(0 | 1)).then_some(())?;
     let tail = tail.get(1..)?.strip_prefix(&[0x49])?;
     let (id, end) = plane_id(tail, 0);
@@ -91,9 +88,7 @@ fn feature_placement(
     if matches!(tail.get(cursor), Some(0xf0 | 0xf1)) {
         cursor = cursor.checked_add(1)?;
     }
-    if tail.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        cursor = psb::reference_id(tail, cursor.checked_add(1)?).ok()?.1;
-    }
+    cursor = psb::skip_entity_ref(tail, cursor)?;
     (tail.get(cursor) == Some(&0xe3)).then_some(())?;
     let body = tail.get(cursor.checked_add(1)?..)?;
     let length = scalar::decode_compact_plane_rotation_prefix(body, cache)

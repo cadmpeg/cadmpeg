@@ -109,32 +109,55 @@ pub(crate) fn try_resolve_array<U, const N: usize>(
 }
 
 pub(crate) trait CheckedOffset: Copy {
-    fn checked_add_u16(self, n: u16) -> Option<Self>;
+    fn checked_add_usize(self, n: usize) -> Option<Self>;
 }
 
 impl CheckedOffset for usize {
-    fn checked_add_u16(self, n: u16) -> Option<Self> {
-        self.checked_add(usize::from(n))
+    fn checked_add_usize(self, n: usize) -> Option<Self> {
+        self.checked_add(n)
     }
 }
 
 impl CheckedOffset for u64 {
-    fn checked_add_u16(self, n: u16) -> Option<Self> {
-        self.checked_add(u64::from(n))
+    fn checked_add_usize(self, n: usize) -> Option<Self> {
+        super::checked_relocate(self, n)
     }
 }
 
 pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset + 'a>(
     items: &'a [Item],
     offset: O,
-    width: fn(&Item) -> u8,
+    width: fn(&Item) -> usize,
     build: fn(&'a Item, O) -> Out,
 ) -> impl Iterator<Item = Out> + Clone + 'a {
     items.iter().scan(offset, move |cursor, item| {
         let current = *cursor;
-        *cursor = cursor.checked_add_u16(u16::from(width(item)))?;
+        *cursor = cursor.checked_add_usize(width(item))?;
         Some(build(item, current))
     })
+}
+
+pub(crate) fn byte_len_sum<T>(
+    items: impl IntoIterator<Item = T>,
+    width: impl Fn(T) -> usize,
+) -> u64 {
+    items
+        .into_iter()
+        .map(|item| cadmpeg_core::decode::u64_from_index(width(item)))
+        .sum()
+}
+
+pub(crate) fn compact_offsets<Item, O: CheckedOffset, const N: usize>(
+    items: &[Item; N],
+    mut offset: O,
+    width: impl Fn(&Item) -> usize,
+) -> Option<([O; N], O)> {
+    let mut out = [offset; N];
+    for (slot, item) in out.iter_mut().zip(items) {
+        *slot = offset;
+        offset = offset.checked_add_usize(width(item))?;
+    }
+    Some((out, offset))
 }
 
 pub(crate) fn compact_targets_byte_len<'a, T: 'a>(

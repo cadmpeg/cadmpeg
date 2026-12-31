@@ -98,7 +98,7 @@ impl ModelProjection {
                 continue;
             };
             let Some(section_file_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
+                crate::om::checked_relocate(entry_offset, section.offset)
             else {
                 continue;
             };
@@ -130,9 +130,9 @@ impl ModelProjection {
                 if record.label().value != "SKETCH" {
                     continue;
                 }
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 if let Some((tol_csys_oid, sketch)) =
@@ -162,9 +162,9 @@ impl ModelProjection {
 
             // Pass 2: resolve datums and feature constructions.
             for (_ordinal, record) in records {
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 match record.label().value {
