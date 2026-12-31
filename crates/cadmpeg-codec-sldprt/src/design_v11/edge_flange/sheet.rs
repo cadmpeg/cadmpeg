@@ -3,7 +3,8 @@
 //! test of an edge flange's pick points against its edges. All lengths are in
 //! millimetres.
 
-use crate::sole::{same_ends, unanimous_by};
+use crate::sole::unanimous_by;
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;

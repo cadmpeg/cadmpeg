@@ -35,8 +35,9 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{same_ends, sole, sole_in, unanimous_by};
+use crate::sole::{sole, sole_in, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::Point2;

@@ -21,6 +21,7 @@ pub mod dialect;
 pub mod digest_stream;
 #[doc(hidden)]
 pub mod distinct_keys;
+pub mod ends;
 pub mod error;
 #[doc(hidden)]
 pub mod finite_json;

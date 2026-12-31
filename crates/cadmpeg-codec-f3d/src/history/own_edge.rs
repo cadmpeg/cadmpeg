@@ -5,6 +5,7 @@ use super::body_closures::stable_ref;
 use super::edge_operand_history::EdgeReading;
 use super::selection::EdgeContextIndex;
 use crate::design::face_resolve::effective_faces;
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -232,5 +233,5 @@ fn lies_between(edge: i64, ends: &[BTreeSet<i64>; 2], topology: &AsmHistoricalTo
     };
     let [first, second] = ends;
     let [start, end] = [row.start_vertex, row.end_vertex];
-    meets(first, start) && meets(second, end) || meets(first, end) && meets(second, start)
+    same_ends([first, second], [start, end], meets)
 }

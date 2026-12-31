@@ -34,7 +34,8 @@ use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
-use crate::sole::{same_ends, sole};
+use crate::sole::sole;
+use cadmpeg_core::ends::same_ends;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;

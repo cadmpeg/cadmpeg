@@ -295,6 +295,10 @@ impl F3dContainerKind {
     }
 }
 
+/// The most bytes that the members of one inflation wave expand to.
+// resource-cap: INFLATE_WAVE_BYTES = 128 MiB
+pub(crate) const INFLATE_WAVE_BYTES: u64 = 128 * 1024 * 1024;
+
 struct ParsedMetaStream {
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     /// Why its record index is not read.
@@ -1528,7 +1532,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     workers: usize,
     pools: ScanPools<'a, '_, 'h>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
     const WAVE_ENTRIES: usize = 128;
     let ScanPools {
         mut buffers,
@@ -1604,7 +1607,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     let cache_history_header_full =
         scope == ScanScope::Full && (wants_history || buffers.is_none());
     let mut pending_inspect: Vec<(usize, usize, &'a [u8], bool)> = Vec::new();
-    for wave in cadmpeg_core::decode::wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, |file| {
+    for wave in cadmpeg_core::decode::wave_ranges(files, WAVE_ENTRIES, INFLATE_WAVE_BYTES, |file| {
         file.uncompressed_size
     }) {
         let wave_files = &files[wave];
@@ -1612,7 +1615,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
             .fork_each_with(
                 cadmpeg_core::decode::ForkOptions {
                     workers: fork_workers,
-                    max_inflight_weight: Some(WAVE_BYTES),
+                    max_inflight_weight: Some(INFLATE_WAVE_BYTES),
                 },
                 wave_files,
                 |file| file.uncompressed_size,

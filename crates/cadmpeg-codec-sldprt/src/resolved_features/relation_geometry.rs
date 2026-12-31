@@ -54,9 +54,10 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
     SketchRelationKind,
 };
-use crate::sole::{only_pair, same_ends, sole, unanimous, unanimous_by};
+use crate::sole::{only_pair, sole, unanimous, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{
     ParameterId, SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId,

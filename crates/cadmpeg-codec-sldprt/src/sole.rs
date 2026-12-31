@@ -62,15 +62,6 @@ fn same_two<K: Copy + PartialEq>(pairs: impl IntoIterator<Item = [K; 2]>) -> Opt
         .then_some([a, b])
 }
 
-/// Whether the two `held` are the two `stated`, in either order.
-pub(crate) fn same_ends<A: Copy, B: Copy>(
-    [start, end]: [A; 2],
-    [first, last]: [B; 2],
-    near: impl Fn(A, B) -> bool,
-) -> bool {
-    (near(start, first) && near(end, last)) || (near(start, last) && near(end, first))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{only_match, only_pair, sole};

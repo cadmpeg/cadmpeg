@@ -6,6 +6,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
@@ -1202,7 +1203,7 @@ pub(in crate::families) fn attach_with_journal(
                 ) else {
                     continue;
                 };
-                if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
+                if !same_ends([a, b], [start_tag, end_tag], |held, tag| held == tag) {
                     continue;
                 }
                 let next_map = node_index.checked_add(1).and_then(|next_index| {
@@ -1248,7 +1249,7 @@ pub(in crate::families) fn attach_with_journal(
         ) else {
             continue;
         };
-        if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
+        if !same_ends([a, b], [start_tag, end_tag], |held, tag| held == tag) {
             continue;
         }
         let curve = AllocationReference {

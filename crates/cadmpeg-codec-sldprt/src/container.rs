@@ -26,7 +26,7 @@ use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, utf16le, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec,
-    View,
+    ForkOptions, View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -580,6 +580,10 @@ impl InflatedBlock {
     }
 }
 
+/// The most bytes that the blocks inflating at one time expand to.
+// resource-cap: INFLIGHT_BLOCK_BYTES = 128 MiB
+const INFLIGHT_BLOCK_BYTES: u64 = 128 * 1024 * 1024;
+
 /// What a local frame holds.
 enum LocalFrame {
     Valid(RawBlock),
@@ -718,12 +722,22 @@ fn walk_native_markers_with_workers(
     }
     let workers = max_workers.min(cands.len());
     let mut forks = (workers > 1 && cands.len() >= 4).then(|| {
-        ctx.fork_each(workers, &cands, |fork_ctx, &(_, off)| {
-            fork_ctx
-                .run_part(|| Ok(try_block_fork(fork_ctx, root, off)))
-                .ok()?
-                .ok()?
-        })
+        ctx.fork_each_with(
+            ForkOptions {
+                workers,
+                max_inflight_weight: Some(INFLIGHT_BLOCK_BYTES),
+            },
+            &cands,
+            |&(_, off)| {
+                read_block_frame(bytes, off).map_or(0, |(frame, ..)| u64::from(frame.uncomp_sz))
+            },
+            |fork_ctx, &(_, off)| {
+                fork_ctx
+                    .run_part(|| Ok(try_block_fork(fork_ctx, root, off)))
+                    .ok()?
+                    .ok()?
+            },
+        )
         .into_iter()
     });
     let mut cands = cands.iter().peekable();

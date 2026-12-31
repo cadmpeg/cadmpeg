@@ -1004,11 +1004,21 @@ pub(crate) fn decode_assets<'a>(
             )
         },
         || {
-            ctx.try_map_ordered_with(
-                Schedule::at_once(workers),
+            // Each wave holds at most the in-flight bytes that the archive scan allows.
+            let mut decoded = Vec::new();
+            for wave in cadmpeg_core::decode::wave_ranges(
                 &protein_entries,
-                |ctx, &entry| decode_protein_entry(ctx, scan, entry),
-            )
+                usize::MAX,
+                crate::container::INFLATE_WAVE_BYTES,
+                |entry| entry.expanded_size().unwrap_or(0),
+            ) {
+                decoded.extend(ctx.try_map_ordered_with(
+                    Schedule::at_once(workers),
+                    &protein_entries[wave],
+                    |ctx, &entry| decode_protein_entry(ctx, scan, entry),
+                )?);
+            }
+            Ok::<_, CodecError>(decoded)
         },
     );
     let decoded_entries = decoded_entries?;

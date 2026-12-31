@@ -184,8 +184,9 @@ fn transfer_member(
 
     let stock = match records::stock_offsets(&declarations) {
         Some(offsets) => {
-            let dimensions =
-                offsets.map(|value| Length::new(value * 1000.).map(Dimension::Literal));
+            let dimensions = offsets.map(|value| {
+                Length::new(value * crate::stored::NATIVE_TO_IR).map(Dimension::Literal)
+            });
             if dimensions.iter().any(Option::is_none) {
                 notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
                     "CAM stock offsets in metres {offsets:?} exceed the model's length range"

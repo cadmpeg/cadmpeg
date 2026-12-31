@@ -37,6 +37,7 @@ use crate::dialect::LayerClassification;
 use crate::framed_string;
 use crate::loss::{named, SldprtLossCode};
 use crate::metadata::saved_properties::xml::property_children;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::mfc_string;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::DecodeBody;
@@ -51,7 +52,6 @@ const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
 use cadmpeg_ir::assets::PNG_MAGIC;
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
 const MAX_SHEET_METRES: f64 = 100.0;
@@ -191,8 +191,8 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
         {
             continue;
         }
-        let width_mm = width_m * METRES_TO_MILLIMETRES;
-        let height_mm = height_m * METRES_TO_MILLIMETRES;
+        let width_mm = width_m * NATIVE_TO_IR;
+        let height_mm = height_m * NATIVE_TO_IR;
         if is_sheet_marker {
             summary.sheet_sizes.push((width_mm, height_mm));
         } else if seen_templates.insert(lower) {

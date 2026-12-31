@@ -1119,14 +1119,8 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
                 .checked_add(reader.zero_run(at, SPLINE_BODY_ZEROS))
                 .ok_or_else(|| bad("spline body stop"))?;
             let mut hasbody = false;
-            if off(stop, 12).is_some_and(|end| end <= reader.len())
-                && reader.eq(stop, &[1, 0])
-                && off(stop, 2).is_some_and(|p| reader.eq(p, &[0]))
-            {
-                let first = reader.pu32(at_off(stop, 3, "spline first")?)?;
-                let second = reader.pu32(at_off(stop, 8, "spline second")?)?;
-                hasbody = off(stop, 7).is_some_and(|p| reader.eq(p, &[0]))
-                    && first.checked_sub(5) == Some(second);
+            if off(stop, 12).is_some_and(|end| end <= reader.len()) && reader.eq(stop, &[1, 0]) {
+                hasbody = super::feature::isblob(reader, at_off(stop, 2, "spline blob")?)?;
             }
             if hasbody {
                 reader.skip(sub_at(stop, reader.p, "spline body skip")?);
@@ -3451,14 +3445,12 @@ pub(crate) fn blob(r: &mut Reader<'_>) -> Res<V> {
 }
 
 fn located_blob(r: &mut Reader<'_>) -> Res<(usize, V)> {
-    r.expect_bytes(&[0], "blob u8 0")?;
-    let a = r.u32()?;
-    r.expect_bytes(&[0], "blob u8 0 b")?;
-    let stream = r.p;
-    let b = r.u32()?;
-    if a.checked_sub(5) != Some(b) {
-        return Err(bad("blob lengths"));
+    if !super::feature::isblob(r, r.p)? {
+        return Err(bad(format!("blob header at +{}", r.p)));
     }
+    let stream = at_off(r.p, 6, "blob stream")?;
+    r.p = stream;
+    let b = r.u32()?;
     let q = r.p;
     let ul = r.pu32(at_off(q, 16, "blob ul")?)?;
     let cl = r.pu32(at_off(q, 20, "blob cl")?)?;
@@ -8284,13 +8276,9 @@ fn enthandledata(r: &mut Reader<'_>) -> Res<()> {
         return Err(bad("entity handle tail zeros"));
     }
     r.p = at_off(j, 4, "entity handle tail end")?;
-    if r.byte(r.p)? == 0 {
-        let a = r.pu32(at_off(r.p, 1, "entity handle blob size")?)?;
-        let b = r.pu32(at_off(r.p, 6, "entity handle blob payload")?)?;
-        if a.checked_sub(5) == Some(b) {
-            blob(r)?;
-            return Ok(());
-        }
+    if super::feature::isblob(r, r.p)? {
+        blob(r)?;
+        return Ok(());
     }
     if r.u32()? != 1 {
         return Err(bad("entity handle tail 1"));

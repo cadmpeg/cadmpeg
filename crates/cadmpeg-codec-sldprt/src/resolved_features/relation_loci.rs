@@ -33,9 +33,10 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{only_match, only_pair, same_ends, sole, unanimous};
+use crate::sole::{only_match, only_pair, sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};

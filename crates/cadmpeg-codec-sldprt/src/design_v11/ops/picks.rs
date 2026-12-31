@@ -35,8 +35,9 @@ use crate::classification::FeatureClass;
 use crate::records;
 use crate::records::classify;
 use crate::resolved_features::profiles::ExactProfiles;
-use crate::sole::{same_ends, sole};
+use crate::sole::sole;
 use crate::stored::millimetres;
+use cadmpeg_core::ends::same_ends;
 
 impl<'a> Reader<'a> {
     pub(super) fn edges<'e, O: MemberOrder>(

@@ -41,7 +41,8 @@ use crate::resolved_features::axes::{
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
 use crate::resolved_features::profiles::ExactProfiles;
-use crate::sole::{same_ends, sole};
+use crate::sole::sole;
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;

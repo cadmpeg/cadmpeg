@@ -24,7 +24,8 @@ use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use super::datums::parallel_plane_offset;
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
-use crate::sole::{same_ends, sole};
+use crate::sole::sole;
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 pub(super) struct EntityIndex<'a>(HashMap<&'a SketchEntityId, &'a SketchEntity>);

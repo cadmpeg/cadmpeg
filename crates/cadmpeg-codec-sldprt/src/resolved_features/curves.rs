@@ -29,8 +29,9 @@ use crate::design_read::sketches::{
 };
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
-use crate::sole::{same_ends, sole};
+use crate::sole::sole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};

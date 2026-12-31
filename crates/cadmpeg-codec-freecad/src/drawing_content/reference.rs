@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::ends::same_ends;
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -267,7 +268,7 @@ impl Projection {
             let Primitive::Line([first, second]) = primitive else {
                 return false;
             };
-            near(*first, start) && near(*second, end) || near(*first, end) && near(*second, start)
+            same_ends([*first, *second], [start, end], near)
         })
     }
 

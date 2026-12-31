@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::{class_ends_with, isver, objat, ver_or};
+use super::feature::{class_ends_with, isver, next_without_ff, objat, ver_or};
 use super::frame::{frame, frame_end};
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
@@ -403,19 +403,18 @@ pub(crate) fn mateselection(
             r.f64()?;
         }
         // Values ending in f64 `1`, then eight or sixteen zero bytes before the next selection.
-        if let Some(k) = (0..=PLANE_SELECTION_EXTRA).find(|&j| {
-            let Some(val_at) = r.p.checked_add(j) else {
+        if let Some(at) = next_without_ff(r, r.p, PLANE_SELECTION_EXTRA + 1, |r, at| {
+            let Some(z_at) = at.checked_add(8) else {
                 return false;
             };
-            let Some(z_at) = val_at.checked_add(8) else {
-                return false;
-            };
-            r.pf64(val_at).is_ok_and(|value| value == 1.0)
-                && !r.slice(r.p, j).contains(&0xff)
+            r.pf64(at).is_ok_and(|value| value == 1.0)
                 && [8_usize, 16]
                     .into_iter()
                     .any(|z| r.zeros(z_at, z) && z_at.checked_add(z).is_some_and(|at| objat(r, at)))
         }) {
+            let k = at
+                .checked_sub(r.p)
+                .ok_or_else(|| bad("mate plane values"))?;
             let z: usize = if r
                 .p
                 .checked_add(k)

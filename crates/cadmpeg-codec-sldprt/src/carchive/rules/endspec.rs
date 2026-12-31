@@ -625,9 +625,8 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
                 r.p.checked_add(SURFACE_BODY_HANDLE_REACH)
                     .and_then(|reach| r.find(&M12345, r.p, reach))
                     .filter(|&run| {
-                        run.checked_add(12).is_some_and(|at| r.zeros(at, 4))
+                        handle_run_end(r, run).is_some()
                             && run.checked_add(16).is_some_and(|at| isver(r, at))
-                            && run.checked_add(20).is_some_and(|at| r.zeros(at, 12))
                             && run.checked_add(36).is_some_and(|at| r.zeros(at, 4))
                             && run.checked_add(40).is_some_and(|at| r.eq(at, &[1, 1, 0]))
                     })
