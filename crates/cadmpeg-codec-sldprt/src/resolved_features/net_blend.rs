@@ -136,10 +136,14 @@ pub(crate) fn enrich(
     for ((history, feature), (value, assumed_width)) in records {
         let feature = &mut histories[history].features[feature];
         if let Some(width) = assumed_width {
-            losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
-                "moNetBlend_c {}: assume feature block tail length {width}",
-                feature.id
-            )));
+            losses.push(
+                SldprtLossCode::FeatureArchiveLayoutAssumed
+                    .note(format!(
+                        "moNetBlend_c {}: assume feature block tail length {width}",
+                        feature.id
+                    ))
+                    .with_entity(feature.id.as_str()),
+            );
         }
         for (name, group) in ["NetBlendReferenceCell1", "NetBlendReferenceCell2"]
             .into_iter()

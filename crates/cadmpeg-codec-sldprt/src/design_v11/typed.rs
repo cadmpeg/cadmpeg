@@ -54,7 +54,7 @@ pub(super) struct Typed<'a> {
     pub(super) configured_unread: Vec<(FeatureId, &'static str)>,
     pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     /// The features that take contours that the decoder matches to no region of their sketch.
-    pub(super) unmatched_contours: Vec<(FeatureId, Option<String>)>,
+    pub(super) unmatched_contours: Vec<FeatureId>,
     pub(super) configured: Vec<Stated>,
     pub(super) active: Vec<Feature>,
     pub(super) named: Vec<(FeatureId, FeatureId)>,
@@ -95,29 +95,22 @@ fn takes_whole_sketch(id: &FeatureId, features: &[Feature]) -> bool {
         })
 }
 
-/// One note naming the features of `unmatched`, which take what a feature without contours takes.
-pub(super) fn unmatched_contours(unmatched: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignProfileContourUnmatched,
+/// The notes of the features of `unmatched`, which take what a feature without contours takes.
+pub(super) fn unmatched_contours(
+    unmatched: &[FeatureId],
+) -> impl Iterator<Item = LossNote> + use<'_> {
+    SldprtLossCode::DesignProfileContourUnmatched.notes_about(
         unmatched,
-        format_args!(
-            "features take contours of their sketch that name curves which the sketch does not \
-             hold, or that close no region of it, and pick what a feature without contours \
-             picks"
-        ),
-        |(feature, name)| named(feature, name.as_deref()),
+        "the feature takes contours of its sketch that name curves which the sketch does not hold, \
+         or that close no region of it, and picks what a feature without contours picks",
     )
 }
 
-fn passed_over_contours(passed_over: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignProfileContourPassedOver,
+fn passed_over_contours(passed_over: &[FeatureId]) -> impl Iterator<Item = LossNote> + use<'_> {
+    SldprtLossCode::DesignProfileContourPassedOver.notes_about(
         passed_over,
-        format_args!(
-            "features take several contours of their sketch, of which some name curves that the \
-             sketch does not hold; the others are assumed to be all that they take"
-        ),
-        |(feature, name)| named(feature, name.as_deref()),
+        "the feature takes several contours of its sketch, of which some name curves that the \
+         sketch does not hold; the others are assumed to be all that it takes",
     )
 }
 
@@ -859,17 +852,12 @@ impl SketchNotes {
                 NamedCount::of(self.unstated_dimensions),
             )));
         }
-        if !past_arcs.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignSketchRelationPastArcAssumed.note(format!(
-                "{} rows of sketch relation tables hold a point or a tangent on the ellipse of an \
-                 elliptical arc, past the ends of the arc; the decoder assumes that the relation \
-                 is one to the whole ellipse, as that to a circular arc is one to the circle: {}",
-                past_arcs.len(),
-                NamedCount::of(past_arcs),
-            )),
-            );
-        }
+        notes.extend(SldprtLossCode::DesignSketchRelationPastArcAssumed.notes_about(
+            &past_arcs,
+            "the row of the sketch relation table holds a point or a tangent on the ellipse of an \
+             elliptical arc, past the ends of the arc; the decoder assumes that the relation is \
+             one to the whole ellipse, as that to a circular arc is one to the circle",
+        ));
         if !unnamed_references.is_empty() {
             notes.push(SldprtLossCode::DesignSketchReferenceUnnamed.note(format!(
                 "{} rows of sketch relation tables relate an entity to one outside the sketch \
@@ -893,15 +881,11 @@ impl SketchNotes {
     }
 }
 
-/// One note naming the Origin features of inserted parts, which the first Origin places.
-pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignDatumSupportAssumed,
+/// The notes of the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[FeatureId]) -> impl Iterator<Item = LossNote> + use<'_> {
+    SldprtLossCode::DesignDatumSupportAssumed.notes_about(
         origins,
-        format_args!(
-            "Origin features of inserted parts are assumed to lie on the origin of the part"
-        ),
-        |(feature, name)| named(feature, name.as_deref()),
+        "the Origin feature of an inserted part is assumed to lie on the origin of the part",
     )
 }
 
@@ -920,18 +904,16 @@ pub(super) fn counted_note<T>(
     })
 }
 
-/// One note naming each sketch curve the design states construction because
+/// The note of each sketch curve the design states construction because
 /// its curve record has state `0`, which the decoder reads as a curve outside
 /// the profile (open item EV-32), with its record's construction bit clear.
-pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignSketchConstructionAssumed,
+pub(super) fn state_construction(
+    entities: &[SketchEntityId],
+) -> impl Iterator<Item = LossNote> + use<'_> {
+    SldprtLossCode::DesignSketchConstructionAssumed.notes_about(
         entities,
-        format_args!(
-            "sketch curves whose curve record has state 0 and no construction bit are \
-             construction, as curves outside their sketch's profile (EV-32)"
-        ),
-        |entity| entity.as_str().to_owned(),
+        "the curve record of the sketch curve has state 0 and no construction bit; the curve is \
+         construction, as a curve outside the profile of its sketch (EV-32)",
     )
 }
 

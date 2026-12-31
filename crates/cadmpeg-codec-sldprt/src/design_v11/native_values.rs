@@ -69,10 +69,15 @@ pub(super) fn project(
         let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
             if roles.scene_role_is_assumed(record) {
-                losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
-                    "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
+                losses.push(
+                    SldprtLossCode::FeatureSceneRoleAssumed
+                        .note(format!(
+                    "record {}: history type {:?} is read as a non-geometric light; its native \
+                     record is retained.",
                     record.id, record.kind
-                )));
+                ))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -173,7 +178,8 @@ pub(super) fn project(
             && classify(record).is_none()
         {
             losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
-                "feature {}: native history type {:?} has no bound input class, decoded operands or resolved tree role.",
+                "feature {}: native history type {:?} has no bound input class, decoded operands \
+                 or resolved tree role.",
                 feature.id, record.kind
             )));
         }

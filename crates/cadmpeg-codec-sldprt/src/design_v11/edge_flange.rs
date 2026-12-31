@@ -144,28 +144,37 @@ pub(super) fn project(
         };
         match build(features, at, brep, flange, inputs) {
             Ok(built) => {
-                out.notes
-                    .push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
-                        "{}: flange relief settings remain unread in the native record",
-                        features[at].id
-                    )));
+                out.notes.push(
+                    SldprtLossCode::DesignSheetFlangeReliefUnread
+                        .note(format!(
+                            "{}: flange relief settings remain unread in the native record",
+                            features[at].id
+                        ))
+                        .with_entity(features[at].id.as_str()),
+                );
                 if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
-                            "{}: the stored extent option of the flange along its edge is not \
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeExtentAssumed
+                            .note(format!(
+                                "{}: the stored extent option of the flange along its edge is not \
                              read; its distances from the two ends of the edge are those of its \
                              bend in the final body",
-                            features[at].id
-                        )));
+                                features[at].id
+                            ))
+                            .with_entity(features[at].id.as_str()),
+                    );
                 }
                 if !built.unclassed.is_empty() {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeSheetAssumed.note(format!(
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeSheetAssumed
+                            .note(format!(
                             "{}: the records between the wall and the flange that state no class \
                              are read as records that do not change the sheet: {}",
                             features[at].id,
                             NamedCount::of(&built.unclassed),
-                        )));
+                        ))
+                            .with_entity(features[at].id.as_str()),
+                    );
                 }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(

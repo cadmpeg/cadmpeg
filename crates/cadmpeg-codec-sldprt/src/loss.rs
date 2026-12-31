@@ -12,6 +12,8 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::fmt::Display;
+
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
@@ -2148,9 +2150,27 @@ impl SldprtLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+
+    /// A note about one record of the document, which a report reader finds by `entity`.
+    #[must_use]
+    pub(crate) fn note_about(self, record: &impl Display, text: impl Display) -> LossNote {
+        let record = record.to_string();
+        self.note(format!("{record}: {text}")).with_entity(record)
+    }
+
+    /// One note about each of `records`.
+    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+        self,
+        records: I,
+        text: &'a str,
+    ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        records
+            .into_iter()
+            .map(move |record| self.note_about(record, text))
+    }
 }
 
-pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
+pub(crate) fn spline_lane_refusal(record: impl Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
      to an untyped support."
