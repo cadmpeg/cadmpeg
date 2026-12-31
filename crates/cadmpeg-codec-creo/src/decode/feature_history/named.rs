@@ -115,7 +115,7 @@ fn name_only_operation(
         let Some(recipe) = feature_recipe(scan, feature_id) else {
             return Ok(None);
         };
-        let effect = sweep_effect(scan, source_carriers, feature_id, kind, false);
+        let effect = sweep_effect(scan, source_carriers, feature_id, kind, false)?;
         return match recipe {
             crate::feature::operations::FeatureRecipeKind::Extrude => {
                 extrude_operation(scan, ir, source_carriers, feature_id, effect)
@@ -157,7 +157,7 @@ fn name_only_operation(
             feature_id,
             kind,
             output_kind.is_some(),
-        );
+        )?;
         return Ok(Some(extrude_operation(
             scan,
             ir,
@@ -174,7 +174,7 @@ fn name_only_operation(
             feature_id,
             kind,
             output_kind.is_some(),
-        );
+        )?;
         return Ok(Some(revolve_operation(
             ctx,
             scan,

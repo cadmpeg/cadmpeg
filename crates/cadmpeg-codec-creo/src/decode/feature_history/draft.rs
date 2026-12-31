@@ -646,7 +646,7 @@ pub(in super::super) fn schema_operation(
                     feature_id,
                     kind,
                     output_kind.is_some(),
-                ),
+                )?,
                 output_kind,
             ));
         }
@@ -659,7 +659,7 @@ pub(in super::super) fn schema_operation(
             feature_id,
             kind,
             output_kind.is_some(),
-        );
+        )?;
         return revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect);
     }
     if (!generic_sweep_without_recipe
@@ -674,7 +674,7 @@ pub(in super::super) fn schema_operation(
             feature_id,
             kind,
             output_kind.is_some(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
@@ -789,7 +789,7 @@ pub(in super::super) fn schema_operation(
             feature_id,
             kind,
             output_kind.is_some(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if let Some(flange) = super::flange::flange_operation(scan, feature_id) {
@@ -1084,7 +1084,7 @@ pub(super) fn sweep_effect(
     feature_id: u32,
     kind: &str,
     has_evaluated_body: bool,
-) -> Effect {
+) -> Result<Effect, cadmpeg_core::CodecError> {
     let recipe_effect = feature_recipe_effect(scan, feature_id);
     let effect_after = |prior_body| {
         section_sweep_boolean_operation(recipe_effect, kind, has_evaluated_body, prior_body)
@@ -1092,15 +1092,21 @@ pub(super) fn sweep_effect(
     let prior = source_carriers.prior_body(feature_id);
     let effect = effect_after(prior == PriorBody::Present);
     if prior == PriorBody::AssumedAbsent && effect != effect_after(true) {
-        source_carriers.push_loss(crate::loss::CreoLossCode::FeatureFirstBodyAssumed.note(
-            format!(
-                "Sweep feature {feature_id} is read as the first body; features that only their \
-                 geometry names have no stored place, and are assumed to follow it because their \
-                 identifiers are greater"
-            ),
-        ));
+        let feature = crate::identity::compose_checked::<cadmpeg_ir::design::ids::FeatureId>(
+            &crate::identity::MODEL_FEATURE,
+            feature_id,
+        )?;
+        source_carriers.push_loss(
+            crate::loss::CreoLossCode::FeatureFirstBodyAssumed
+                .note(format!(
+                    "Sweep feature {feature_id} is read as the first body; features that only their \
+                     geometry names have no stored place, and are assumed to follow it because their \
+                     identifiers are greater"
+                ))
+                .with_entity(feature.as_str()),
+        );
     }
-    effect
+    Ok(effect)
 }
 
 fn section_sweep_boolean_operation(

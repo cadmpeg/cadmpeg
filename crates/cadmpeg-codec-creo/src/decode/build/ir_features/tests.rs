@@ -171,6 +171,13 @@ fn sweep_effects(
         .take_losses()
         .iter()
         .filter(|loss| loss.code == crate::loss::CreoLossCode::FeatureFirstBodyAssumed.kind())
+        .inspect(|loss| {
+            let entity = loss.entity.as_deref();
+            assert!(carriers
+                .features()
+                .iter()
+                .any(|feature| Some(feature.id.as_str()) == entity));
+        })
         .count();
     (effects, assumed)
 }
