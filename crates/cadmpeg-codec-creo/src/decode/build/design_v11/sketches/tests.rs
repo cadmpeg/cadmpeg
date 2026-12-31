@@ -221,7 +221,7 @@ fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_ther
             relation: SameCoordinate::try_new(
                 SketchLocus::Start(id("saved")),
                 SketchLocus::Entity(id("point")),
-                SectionAxis::U,
+                SectionAxis::U.into(),
             )
             .expect("distinct loci"),
         },

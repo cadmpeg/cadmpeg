@@ -12,7 +12,6 @@ use cadmpeg_ir::design::construction::{FrameValue, ScalarDimension};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Operand, Planar, PlanarCurve, SketchConstraint as DesignConstraint,
     SketchRelation,

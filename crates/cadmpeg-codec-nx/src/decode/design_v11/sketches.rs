@@ -16,8 +16,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
-    Planar, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchOffset, SketchOrigin,
+    AngleOperands, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchOffset, SketchOrigin,
     SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
     SketchPatternLayout, SketchPlane, SketchRelation, SketchSolve,
 };

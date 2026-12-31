@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -9,12 +9,11 @@ use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, Contact, DistanceAxis, Operand, Planar, PlanarCurve, SketchPatternDirection,
     SketchPatternLayout, SketchRelation,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{

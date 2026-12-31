@@ -6,7 +6,6 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode, SplitTool,
 };

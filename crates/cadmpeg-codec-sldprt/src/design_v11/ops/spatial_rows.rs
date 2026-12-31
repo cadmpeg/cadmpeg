@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relations of spatial sketches that the rows of their relation tables state.
 
+use std::collections::BTreeMap;
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::feature::Feature;
@@ -53,7 +55,7 @@ fn row_options(relation: &RecordRelation, resolved: &[bool]) -> NativeOptions {
     let operands = relation.operands.iter().zip(resolved);
     let operands = operands.map(|(operand, resolved)| stored(operand, *resolved));
     stored_options(
-        &tags.collect(),
+        &tags.collect::<BTreeMap<_, _>>(),
         Some(u64::from(relation.flag)),
         &operands.collect::<Vec<_>>(),
     )

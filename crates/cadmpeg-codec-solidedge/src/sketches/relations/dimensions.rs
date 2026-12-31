@@ -710,7 +710,7 @@ fn project_linear(
                     "stored horizontal distance disagrees with saved geometry",
                 ));
             }
-            (DistanceAxis::Horizontal, dx < 0.0)
+            (DistanceAxis::Horizontal, [q0.0, q1.0])
         }
         DIM_AXIS_VERT => {
             if !m_dy {
@@ -718,7 +718,7 @@ fn project_linear(
                     "stored vertical distance disagrees with saved geometry",
                 ));
             }
-            (DistanceAxis::Vertical, dy < 0.0)
+            (DistanceAxis::Vertical, [q0.1, q1.1])
         }
         DIM_AXIS_ALIGNED => {
             if !m_dist {
@@ -726,15 +726,15 @@ fn project_linear(
                     "stored aligned distance disagrees with saved geometry",
                 ));
             }
-            (DistanceAxis::Aligned, false)
+            (DistanceAxis::Aligned, [0.0; 2])
         }
         _ => {
             if m_dist && !m_dx && !m_dy {
-                (DistanceAxis::Aligned, false)
+                (DistanceAxis::Aligned, [0.0; 2])
             } else if m_dx && !m_dy && !m_dist {
-                (DistanceAxis::Horizontal, dx < 0.0)
+                (DistanceAxis::Horizontal, [q0.0, q1.0])
             } else if m_dy && !m_dx && !m_dist {
-                (DistanceAxis::Vertical, dy < 0.0)
+                (DistanceAxis::Vertical, [q0.1, q1.1])
             } else if m_dist || m_dx || m_dy {
                 return Ok(MemberOutcome::Unread("ambiguous linear axis mode"));
             } else {
@@ -746,7 +746,7 @@ fn project_linear(
     };
     let e0 = rctx.keypoints.realize(rctx.ctx, plan0, rctx.out)?;
     let e1 = rctx.keypoints.realize(rctx.ctx, plan1, rctx.out)?;
-    let (a_id, b_id) = if swap { (e1, e0) } else { (e0, e1) };
+    let [a_id, b_id] = ascending([e0, e1], along);
     rctx.emit(
         constraint_id(rctx.source_profile, member),
         "project Solid Edge sketch keypoint distance dimension",

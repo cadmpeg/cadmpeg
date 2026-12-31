@@ -8,18 +8,17 @@ use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
+use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
     AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPattern,
     SketchPatternAxis, SketchPatternDirection, SketchPatternInstance, SketchPatternLayout,
     SketchPolygon, SketchRelation,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
 use cadmpeg_ir::design::stated_relation::{
-    whole_pair, whole_places, Place, SketchLocus, SketchPlaces, StatedRelation, Statement,
-    StoredOperand,
+    whole_pair, whole_places, SketchLocus, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, Length};
