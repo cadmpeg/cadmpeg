@@ -1923,6 +1923,32 @@ fn derived_guide(
     tolerance: f64,
 ) -> Option<NurbsCurveRecord<2>> {
     let count = cadmpeg_core::convert::f64_from_index(GUIDE_SAMPLES)?;
+    let domain = surface_domain(surface)?;
+    let closed = [0, 1].map(|axis| closes(surface, axis, tolerance));
+    // A foot that stops at a parameter bound can belong to the other side of a seam.
+    let seated = |point: V3, start: [f64; 2]| -> Option<[f64; 2]> {
+        let gap = |uv: [f64; 2]| {
+            let apart = sub(surface_point(surface, uv)?, point);
+            Some(dot(apart, apart).sqrt())
+        };
+        let mut foot = project(surface, point, start)?;
+        for axis in (0..2).filter(|axis| closed[*axis]) {
+            let [low, high] = domain[axis];
+            let mut across = foot;
+            across[axis] = if foot[axis] <= low {
+                high
+            } else if foot[axis] >= high {
+                low
+            } else {
+                continue;
+            };
+            let other = project(surface, point, across)?;
+            if gap(other)? + tolerance < gap(foot)? {
+                foot = other;
+            }
+        }
+        Some(foot)
+    };
     let mut points: Vec<[f64; 2]> = Vec::new();
     let sample = |index: usize| {
         let fraction = cadmpeg_core::convert::f64_from_index(index)? / count;
@@ -1940,19 +1966,11 @@ fn derived_guide(
             // A start on a seam takes the side that the walk leaves it on.
             None => {
                 let inward = sample(1)?;
-                let grid = grid_nearest(surface, inward)?;
-                let foot = project(surface, inward, grid);
-                eprintln!("DBG fwd {forward} inward {inward:?} grid {grid:?} foot {foot:?}");
-                foot?
+                seated(inward, grid_nearest(surface, inward)?)?
             }
         };
-        let foot = project(surface, point, start);
-        if foot.is_none() || index < 2 || index > 30 {
-            eprintln!("DBG {index} {point:?} from {start:?} -> {foot:?}");
-        }
-        points.push(foot?);
+        points.push(seated(point, start)?);
     }
-    let domain = surface_domain(surface)?;
     for axis in 0..2 {
         let other = usize::from(axis == 0);
         let width = (domain[axis][1] - domain[axis][0]).abs();
@@ -1960,7 +1978,7 @@ fn derived_guide(
             (point[axis] - domain[axis][0]).abs() <= BOX_MARGIN * width
                 || (domain[axis][1] - point[axis]).abs() <= BOX_MARGIN * width
         });
-        if !on_seam || !closes(surface, axis, tolerance) {
+        if !on_seam || !closed[axis] {
             continue;
         }
         let rising = points.last()?[other] > points.first()?[other];
