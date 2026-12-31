@@ -4,11 +4,12 @@ use super::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
 };
 use crate::brep::dense::{
-    IdCache, ReachableBits, RecordTableView, NONE_POS, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
-    R_RANGED_EDGE,
+    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_CURVE_FORWARD_USE,
+    R_CURVE_REVERSED_USE, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
 };
 use crate::brep::{AsmBrep, Carriers};
-use crate::sab::{Record, Token};
+use crate::fast_hash::FastSet;
+use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
 fn emit(
@@ -34,6 +35,8 @@ fn emit(
             reach: &reach,
             carriers,
             carrier_out_idx,
+            extended_pcurves: &FastSet::default(),
+            point_edges: &FastSet::default(),
             stream,
             format,
         },
@@ -165,37 +168,42 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
     )));
 }
 
-/// The range of an edge on a line is multiplied by the length of the stored
-/// direction. The range of an edge on a circle moves by whole turns only.
 #[test]
-fn only_an_edge_on_a_line_states_a_derived_range() {
-    let record = |index, name: &str, tokens: Vec<Token>| Record {
+fn a_computed_range_and_a_computed_shape_state_derived_fields() {
+    let records = [
+        (0, "edge"),
+        (1, "edge"),
+        (2, "intcurve"),
+        (3, "intcurve"),
+        (4, "intcurve"),
+    ]
+    .map(|(index, name)| Record {
         index,
         name: name.into(),
-        tokens: tokens.into(),
+        tokens: Vec::new().into(),
         offset: 0,
         len: 0,
-    };
-    let edge_on = |curve| {
-        let mut tokens = vec![Token::Ref(-1); 8];
-        tokens.push(Token::Ref(curve));
-        tokens
-    };
-    let records = [
-        record(0, "edge", edge_on(2)),
-        record(1, "edge", edge_on(3)),
-        record(2, "straight", Vec::new()),
-        record(3, "ellipse", Vec::new()),
+    });
+    let both_uses = R_EMITTED_ENTITY | R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+    let bits = [
+        R_EMITTED_ENTITY | R_COMPUTED_EDGE_RANGE,
+        R_EMITTED_ENTITY,
+        R_EMITTED_ENTITY | R_CURVE_FORWARD_USE,
+        both_uses,
+        both_uses,
     ];
+    let carriers = Carriers {
+        computed_shapes: [2, 3].into_iter().collect(),
+        ..Carriers::default()
+    };
     let mut out = AsmBrep::default();
-    let ranged = R_EMITTED_ENTITY | R_RANGED_EDGE;
     crate::test_support::with_service_context(&[], |ctx| {
         emit(
             ctx,
             &mut out,
             &records,
-            (&[ranged, ranged, 0, 0], &[NONE_POS; 4]),
-            &Carriers::default(),
+            (&bits, &[NONE_POS; 5]),
+            &carriers,
             "BREP.test.smbh",
             crate::asm_format!("f3d"),
         )
@@ -205,9 +213,19 @@ fn only_an_edge_on_a_line_states_a_derived_range() {
     let fields: Vec<_> = out
         .annotation_records
         .iter()
-        .map(|record| record.derived_fields.as_slice())
+        .map(|record| (record.id.as_str(), record.derived_fields.as_slice()))
         .collect();
-    assert_eq!(fields, [&["carrier.param_range"][..], &[]]);
+    assert_eq!(
+        fields,
+        [
+            ("f3d:brep:entity#0", &["carrier.param_range"][..]),
+            ("f3d:brep:entity#1", &[]),
+            ("f3d:brep:entity#2", &["geometry"]),
+            ("f3d:brep:entity#3:reversed", &["geometry"]),
+            ("f3d:brep:entity#3", &["geometry"]),
+            ("f3d:brep:entity#4", &[]),
+        ]
+    );
 }
 
 #[test]
@@ -254,6 +272,8 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
             reach: &reach,
             carriers: &carriers,
             carrier_out_idx: &[NONE_POS; 3],
+            extended_pcurves: &FastSet::default(),
+            point_edges: &FastSet::default(),
             stream: STREAM,
             format,
         };

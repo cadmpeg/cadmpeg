@@ -814,6 +814,7 @@ fn null_owner_free_vertex_chain_is_kept() {
     );
 }
 
+mod computed_ranges;
 mod fin_curve_direction;
 mod mesh_body;
 mod ring_trims;

@@ -1342,6 +1342,7 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     assert!(reach.curves.contains(&7));
     assert!(reach.undecoded_carriers.is_empty());
     assert!(out.approximated_procedural_curve_edges.is_empty());
+    assert_eq!(carriers.computed_shapes, FastSet::from_iter([7]));
     let cadmpeg_ir::geometry::CurveGeometry::Solved(solved) = carriers.curve_geo.get(&7).unwrap()
     else {
         panic!("expected solved NURBS curve for plane-cylinder circle");
@@ -1466,6 +1467,7 @@ fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
     );
     assert!(reach.curves.contains(&7));
     assert!(out.approximated_procedural_curve_edges.is_empty());
+    assert_eq!(carriers.computed_shapes, FastSet::from_iter([7]));
     assert!(matches!(
         carriers.curve_geo.get(&7),
         Some(cadmpeg_ir::geometry::CurveGeometry::Solved(_))

@@ -16,7 +16,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{Schedule, WorkerLease};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -149,9 +149,9 @@ pub struct ProjectedBrep {
     pub approximations: Vec<ApproximationEvent>,
     /// The curves of [`Self::curves`] that copy an intersection chart.
     pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
-    /// The curves of [`Self::pcurves`] whose stored geometry the completion
-    /// replaced with one it computed.
-    pub restated_pcurves: std::collections::BTreeSet<cadmpeg_ir::ids::PcurveId>,
+    /// The fields of stated records that the completion replaced with a value
+    /// it computed.
+    pub computed_fields: std::collections::BTreeSet<(AnnotationKey, &'static str)>,
 }
 
 pub(crate) fn mint<T: From<Identity>>(

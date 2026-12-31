@@ -676,8 +676,18 @@ fn null_curve_apex_edge_is_a_point_edge_of_a_solid() {
             point.distance(Point3::new(0.0, 0.0, 10.0)) < 1.0e-12,
             "{point:?}"
         );
-        assert!(edge_by_record(&brep, 13).curve().is_some());
+        let rim = edge_by_record(&brep, 13).curve().expect("rim curve");
         assert_eq!(brep.curves.len(), 2);
+        let geometry_is_derived = |curve: &cadmpeg_ir::ids::CurveId| {
+            brep.annotation_records
+                .iter()
+                .find(|record| record.id.as_str() == curve.as_str())
+                .expect("the curve has a source record")
+                .derived_fields
+                .contains(&"geometry")
+        };
+        assert!(geometry_is_derived(carrier));
+        assert!(!geometry_is_derived(rim));
     })
     .expect("fixture is within the service input limit");
 }

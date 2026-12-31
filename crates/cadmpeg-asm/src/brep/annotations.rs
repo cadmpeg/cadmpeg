@@ -5,18 +5,21 @@
 
 use super::attributes::unknown_record_id;
 use super::dense::{
-    u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_EMITTED_ATTR,
-    R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN, R_RANGED_EDGE,
+    u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_COMPUTED_EDGE_RANGE,
+    R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE, R_EMITTED_ATTR, R_EMITTED_ENTITY,
+    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN, R_PCURVE,
 };
 use super::{AsmBrep, Carriers};
-use crate::ids::{brep_id, IdFormat};
+use crate::ids::{brep_id, brep_key, IdFormat};
 use crate::sab::Record;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::ids::{
+    AttributeId, CurveId, Identity, PcurveId, ProceduralCurveId, ProceduralSurfaceId,
+};
 use cadmpeg_ir::StreamName;
 
 use crate::fast_hash::{FastMap, FastSet};
@@ -294,6 +297,8 @@ pub(super) struct AnnotationDenseInputs<'a> {
     pub(super) reach: &'a ReachableBits,
     pub(super) carriers: &'a Carriers,
     pub(super) carrier_out_idx: &'a [u32],
+    pub(super) extended_pcurves: &'a FastSet<PcurveId>,
+    pub(super) point_edges: &'a FastSet<i64>,
     pub(super) stream: &'a str,
     pub(super) format: IdFormat,
 }
@@ -404,6 +409,8 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
         reach,
         carriers,
         carrier_out_idx,
+        extended_pcurves,
+        point_edges,
         stream,
         format,
     } = *inputs;
@@ -422,17 +429,40 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
         if DERIVED_ONLY || (bits & R_EMITTED_ENTITY) != 0 {
             let mut derived_fields =
                 derived_carrier_fields(kind, out, carrier_out_idx[canon]).to_vec();
-            if kind.is_edge()
-                && (bits & R_RANGED_EDGE) != 0
-                && record
-                    .ref_at(8)
-                    .and_then(|curve| view.pos_of(curve))
-                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Straight)
-            {
+            if (bits & R_COMPUTED_EDGE_RANGE) != 0 {
                 derived_fields.push("carrier.param_range");
             }
+            let index = view.indices[pos];
+            if (bits & R_EMITTED_ENTITY) != 0 {
+                if carriers.computed_shapes.contains(&index) {
+                    derived_fields.push("geometry");
+                    let both = R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+                    if (bits & both) == both {
+                        let id = brep_id!(format, CurveId, "entity", brep_key!(index, ":reversed"));
+                        out.annotation_records.push(rows.source_row(
+                            record,
+                            id.into(),
+                            vec!["geometry"],
+                        )?);
+                    }
+                }
+                if kind.is_edge() && point_edges.contains(&index) {
+                    let id = brep_id!(format, CurveId, "point-edge-curve", index);
+                    out.annotation_records.push(rows.source_row(
+                        record,
+                        id.into(),
+                        vec!["geometry"],
+                    )?);
+                }
+                if (bits & R_PCURVE) != 0
+                    && !extended_pcurves.is_empty()
+                    && extended_pcurves.contains(&PcurveId::from(id_cache.for_pos(canon, index)))
+                {
+                    derived_fields.push("geometry");
+                }
+            }
             if !DERIVED_ONLY || !derived_fields.is_empty() {
-                let id = id_cache.for_pos(canon, view.indices[pos]);
+                let id = id_cache.for_pos(canon, index);
                 out.annotation_records
                     .push(rows.source_row(record, id, derived_fields)?);
             }
