@@ -533,7 +533,7 @@ pub(super) fn is_stateless(
 
 pub(super) fn check_current_geometry<'a>(
     index: &DesignRecords<'a>,
-    ids: &cadmpeg_ir::index::ModelIndex<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let ir = index.ir;
@@ -721,7 +721,7 @@ fn check_current_position(
 /// stored holds each body that definition names (§5.10).
 fn check_stored_features<'a>(
     index: &DesignRecords<'a>,
-    ids: &cadmpeg_ir::index::ModelIndex<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let ir = index.ir;

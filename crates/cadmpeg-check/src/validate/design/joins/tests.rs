@@ -191,7 +191,8 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
     ];
 
     for (label, layers) in cases {
-        let got = super::chain_body_presence(&layers, None, &arena);
+        let got =
+            super::chain_body_presence(&layers, None, |id| arena.get(id).map(|body| body.kind));
         let want = naive_bottom_up(&layers, &arena, &[]);
         assert_eq!(got, want, "{label}");
     }

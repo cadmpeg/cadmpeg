@@ -122,7 +122,7 @@ struct Held<'a> {
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
     records: std::sync::Arc<DesignRecords<'a>>,
-    ids: &ModelIndex<'a>,
+    ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<DesignIndex<'a>, CodecError> {
@@ -219,14 +219,14 @@ impl<'a> StateDependencies<'a> {
 
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 
-struct Gather<'a, 'v> {
+struct Gather<'a, 'v, 'idx> {
     ctx: &'v DecodeContext<'v>,
-    resolver: references::Resolver<'a, 'v>,
+    resolver: references::Resolver<'a, 'v, 'idx>,
     held: Vec<Held<'a>>,
     dangling: Vec<(&'a str, Reference<'a>)>,
 }
 
-impl<'a> Gather<'a, '_> {
+impl<'a> Gather<'a, '_, '_> {
     fn walk(&mut self, id: &'a str, record: &'a impl Walk) -> Result<Collect<'a>, CodecError> {
         let mut into = Collect::default();
         record.walk(self.ctx, &mut into)?;
@@ -263,7 +263,7 @@ fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     index: &DesignIndex<'a>,
-    ids: &ModelIndex<'a>,
+    ids: &ModelIndex<'_>,
 ) -> Result<Walked<'a>, CodecError> {
     let design = &ir.design;
     let mut gather = Gather {

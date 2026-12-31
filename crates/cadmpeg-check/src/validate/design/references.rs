@@ -11,9 +11,9 @@ use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::schema::ArenaRecord;
 
-pub(super) struct Resolver<'a, 'v> {
+pub(super) struct Resolver<'a, 'v, 'idx> {
     records: &'v DesignRecords<'a>,
-    ids: &'v ModelIndex<'a>,
+    ids: &'v ModelIndex<'idx>,
     motion_studies: HashSet<&'a str>,
     programs: HashSet<&'a str>,
     rules: HashSet<&'a str>,
@@ -24,8 +24,8 @@ fn ids<T: ArenaRecord>(records: &[T]) -> HashSet<&str> {
     records.iter().map(ArenaRecord::record_identity).collect()
 }
 
-impl<'a, 'v> Resolver<'a, 'v> {
-    pub(super) fn new(records: &'v DesignRecords<'a>, model_ids: &'v ModelIndex<'a>) -> Self {
+impl<'a, 'v, 'idx> Resolver<'a, 'v, 'idx> {
+    pub(super) fn new(records: &'v DesignRecords<'a>, model_ids: &'v ModelIndex<'idx>) -> Self {
         let design = &records.ir.design;
         Self {
             records,
