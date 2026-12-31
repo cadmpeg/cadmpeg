@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::{index_from_u64, unique_btree_index, unique_index};
+use cadmpeg_core::decode::{index_from_u64, unique_index};
 
 use super::entity_record::CatiaEntityRecord;
+use super::named_records::graph_catalogs;
 use super::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 
 /// The entity records of each object graph, in the order of their numbers as
@@ -29,19 +30,14 @@ pub(crate) fn entities_by_graph(
 /// The entity records of each object graph and the catalog that a graph names.
 pub(crate) struct GraphIndex<'a> {
     entities: BTreeMap<&'a str, Vec<&'a CatiaEntityRecord>>,
-    catalogs: BTreeMap<&'a str, Option<&'a CatiaCatalog>>,
+    catalogs: HashMap<&'a str, &'a CatiaCatalog>,
 }
 
 impl<'a> GraphIndex<'a> {
     pub(crate) fn new(native: &'a CatiaNative) -> Self {
         Self {
             entities: entities_by_graph(&native.entity_records),
-            catalogs: unique_btree_index(
-                native
-                    .catalogs
-                    .iter()
-                    .map(|catalog| (catalog.id.as_str(), catalog)),
-            ),
+            catalogs: graph_catalogs(&native.catalogs, &native.object_graphs),
         }
     }
 
@@ -50,10 +46,7 @@ impl<'a> GraphIndex<'a> {
     }
 
     pub(crate) fn catalog(&self, graph: &CatiaObjectGraph) -> Option<&'a CatiaCatalog> {
-        self.catalogs
-            .get(graph.catalog.as_deref()?)
-            .copied()
-            .flatten()
+        self.catalogs.get(graph.id.as_str()).copied()
     }
 }
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::entity_record::CatiaEntityRecord;
+use super::named_records::graph_catalogs;
 use super::paired_records::PairedRecords;
 use super::{CatiaCatalog, CatiaCatalogEntry, CatiaDesignClass, CatiaObjectGraph};
 use crate::object_graph::fields::{EntityToken, Fields, Member, Value};
@@ -563,10 +564,7 @@ pub(crate) fn derive(
     entities: &[CatiaEntityRecord],
     catalogs: &[CatiaCatalog],
 ) -> Result<Vec<CatiaFeatureContainer>, CodecError> {
-    let catalogs = catalogs
-        .iter()
-        .map(|catalog| (catalog.id.as_str(), catalog))
-        .collect::<HashMap<_, _>>();
+    let catalogs = graph_catalogs(catalogs, graphs);
     let objects = graphs
         .iter()
         .flat_map(|graph| &graph.records)
@@ -574,11 +572,7 @@ pub(crate) fn derive(
     let pairs = PairedRecords::new(entities, &objects);
     let mut containers = Vec::new();
     for graph in graphs {
-        let Some(catalog) = graph
-            .catalog
-            .as_deref()
-            .and_then(|id| catalogs.get(id).copied())
-        else {
+        let Some(catalog) = catalogs.get(graph.id.as_str()).copied() else {
             continue;
         };
         for record in &graph.records {

@@ -6,6 +6,7 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use super::named_records::graph_catalogs;
 use super::{
     CatiaCatalog, CatiaEntityRecord, CatiaEntityReference, CatiaObjectGraph, CatiaObjectRecord,
 };
@@ -159,6 +160,7 @@ pub(crate) fn derive(
     catalogs: &[CatiaCatalog],
 ) -> Result<Vec<CatiaInlineField>, CodecError> {
     let mut fields = Vec::new();
+    let catalogs_by_graph = graph_catalogs(catalogs, graphs);
     for graph in graphs {
         let mut candidates = graph
             .records
@@ -178,10 +180,7 @@ pub(crate) fn derive(
             .iter()
             .filter_map(|r| Some((r.entity_id()?, r))))
         .collect::<std::collections::HashMap<_, _>>();
-        let catalog = graph
-            .catalog
-            .as_ref()
-            .and_then(|id| catalogs.iter().find(|c| &c.id == id));
+        let catalog = catalogs_by_graph.get(graph.id.as_str()).copied();
         for (record, parsed) in candidates {
             let Some(entity) = record
                 .entity_id()
