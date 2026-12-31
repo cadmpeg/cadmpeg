@@ -14,7 +14,7 @@ mod targets;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -65,7 +65,7 @@ struct DatumLabel<'a> {
 #[derive(Default)]
 struct DatumState {
     ids: BTreeMap<String, PmiId>,
-    unresolved: Vec<String>,
+    unresolved: Vec<AnnotationWords>,
 }
 
 pub(super) fn transfer(
@@ -295,7 +295,7 @@ fn transfer_tolerances(
             continue;
         };
         if tolerance.duplicate {
-            conflicting.push(pmi_record(&first_key));
+            conflicting.push((pmi_record(&first_key), String::new()));
         }
         let has_unhandled_modifiers =
             owners_with_unhandled_gtol_attrs.contains(&(owner, owner_type));
@@ -421,7 +421,7 @@ fn transfer_tolerances(
             stacked_targets.extend(
                 semantics
                     .iter()
-                    .map(|id| format!("{id} (geom_tol_array slot {slot})")),
+                    .map(|id| (id.to_string(), format!(" (geom_tol_array slot {slot})"))),
             );
         }
         if tolerance.invalid_decoration && !semantics.is_empty() {
@@ -520,8 +520,10 @@ fn transfer_tolerances(
             )?);
         }
     }
-    losses.extend(CreoLossCode::PmiFirstAttributeAssumed.notes_about(
-        "Geometric tolerances use the first value of conflicting attributes",
+    losses.extend(annotation_notes(
+        ir,
+        CreoLossCode::PmiFirstAttributeAssumed,
+        "The geometric tolerance uses the first value of conflicting attributes",
         &conflicting,
     ));
     if missing_associations != 0 {
@@ -554,11 +556,6 @@ fn transfer_tolerances(
             dimension_targets_used,
         ),
         (
-            CreoLossCode::PmiToleranceTargetInferred,
-            "Stacked geometric tolerances use the targets of the selected frame by assumption",
-            stacked_targets,
-        ),
-        (
             CreoLossCode::PmiTextMagnitudeInferred,
             "Composite tolerance segments use the displayed numeric magnitude in the model \
              length unit by assumption",
@@ -567,17 +564,50 @@ fn transfer_tolerances(
     ] {
         losses.extend(code.notes_about(text, &names));
     }
+    losses.extend(annotation_notes(
+        ir,
+        CreoLossCode::PmiToleranceTargetInferred,
+        "The stacked geometric tolerance uses the targets of the selected frame by assumption",
+        &stacked_targets,
+    ));
     if !datum_state.ids.is_empty() {
         losses.push(
             CreoLossCode::PmiDatumIdentityInferred
                 .note("Datum references with the same label use an inferred shared identity."),
         );
     }
-    losses.extend(CreoLossCode::PmiDatumLabelUnresolved.notes_about(
+    losses.extend(annotation_notes(
+        ir,
+        CreoLossCode::PmiDatumLabelUnresolved,
         "The datum-reference labels of the geometric tolerance could not be decoded",
         &datum_state.unresolved,
     ));
     Ok(targets::dimension_targets_by_slot(&dimension_targets))
+}
+
+/// The id of an annotation, and the words that follow it in a note.
+type AnnotationWords = (String, String);
+
+/// One note for each of `annotations`. It names the annotation if `ir` holds it, because the
+/// attributes of a source annotation can form no record.
+fn annotation_notes(
+    ir: &CadIr,
+    code: CreoLossCode,
+    text: &str,
+    annotations: &[AnnotationWords],
+) -> Vec<LossNote> {
+    let held: BTreeSet<_> = ir.model.pmi.iter().map(|item| item.id.as_str()).collect();
+    annotations
+        .iter()
+        .map(|(id, words)| {
+            let note = code.note(format!("{text}: {id}{words}"));
+            if held.contains(id.as_str()) {
+                note.with_entity(id.as_str())
+            } else {
+                note
+            }
+        })
+        .collect()
 }
 
 fn pmi_record(key: impl std::fmt::Display) -> String {
@@ -790,7 +820,7 @@ fn datum_system(
         let (Some(parts), Some(precedence)) = (parts, precedence) else {
             state
                 .unresolved
-                .push(format!("{} (datum {compartment})", pmi_record(key)));
+                .push((pmi_record(key), format!(" (datum {compartment})")));
             unstated = Some(Unstated::Members);
             continue;
         };
