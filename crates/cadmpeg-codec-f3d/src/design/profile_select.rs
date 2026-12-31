@@ -1420,7 +1420,7 @@ struct PlanarPick<'a> {
 
 type ExtrudeReading = fn(&mut Binding<'_, '_, '_>) -> Result<Reading, CodecError>;
 type PlanarReading =
-    fn(&mut Binding<'_, '_, '_>, &mut PlanarPick<'_>) -> Result<Reading, CodecError>;
+    for<'a> fn(&mut Binding<'a, '_, '_>, &mut PlanarPick<'a>) -> Result<Reading, CodecError>;
 type UnresolvedReading = fn(&mut Binding<'_, '_, '_>) -> Result<(), CodecError>;
 
 /// The readings of a stored profile, strongest first. The first that settles
@@ -2168,9 +2168,9 @@ fn read_explicit_regions(
 }
 
 /// A stored region selection of the profile operand.
-fn read_region_selection(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_region_selection<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
@@ -2543,7 +2543,6 @@ fn read_compact_loops(
     if native_group_id.is_some() {
         return Ok(Reading::Settled);
     }
-    let sketch_id = sketch_id.clone();
     if matching_groups.is_empty()
         && curve_resolution
             .paths
@@ -2672,7 +2671,7 @@ fn read_cap_or_groups(
         .iter()
         .map(|group| group.id.clone())
         .collect();
-    let fallback = match PlanarProfileRef::sketch_selection(sketch_id, group_ids) {
+    let fallback = match PlanarProfileRef::sketch_selection(sketch_id.clone(), group_ids) {
         Ok(profile) => profile,
         Err(_) => PlanarProfileRef::Native(scope.id.clone()),
     };
@@ -3068,7 +3067,6 @@ fn read_stale_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile = &mut *st.profile;
     let inferred = &mut *st.inferred;
     let losses = &mut *st.losses;
-    let absent_curves = st.absent_curves;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
     let picks_text = st.picks_text;
@@ -3128,7 +3126,6 @@ fn read_construction_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecErro
     let inferred = &mut *st.inferred;
     let losses = &mut *st.losses;
     let travel = st.travel;
-    let absent_curves = st.absent_curves;
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
@@ -3291,7 +3288,6 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let resolution = st.resolution;
     let fast = st.fast;
     let is_to_termination = st.travel.sides.limited();
-    let scoped_histories = st.scoped_histories;
     if let Some(absent) = absent_curves.filter(|_| {
         !st.absent_curves_read
             && !st.has_unstated
@@ -3380,7 +3376,7 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
             *profile = selection;
         }
     }
-    if let Some((sk_id, prof_indices)) = st.historical_face_sketch_info {
+    if let Some((sk_id, prof_indices)) = st.historical_face_sketch_info.take() {
         properties
             .entry(cadmpeg_core::nonblank_literal!("historical_face_sketch"))
             .or_insert(sk_id);
@@ -3388,8 +3384,8 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
             .entry(cadmpeg_core::nonblank_literal!("historical_face_profiles"))
             .or_insert(prof_indices);
     }
-    losses.extend(st.curved_face_note);
-    losses.extend(st.untyped_local_id_note);
+    losses.extend(st.curved_face_note.take());
+    losses.extend(st.untyped_local_id_note.take());
     if let Some(face_off) = st.historical_face_offset_info {
         if face_off.abs() > 1.0e-4 {
             properties
