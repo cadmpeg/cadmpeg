@@ -167,3 +167,19 @@ fn face_recipe_side_prefix_scan_is_linear_on_long_dead_tail() {
     assert_eq!(candidates[0].0.payload_prefix, vec![0]);
     assert!(!budget.exhausted());
 }
+
+#[test]
+fn a_face_recipe_prefix_reads_a_later_edge_of_ordinal_zero() {
+    let prefix = [2, 3, -1, 0, 0, -1, 0, -1, 0, 0, -1];
+    let mut words = vec![2, 0, -1, 1, -1];
+    words.extend(prefix);
+    words.extend([1, 0, 6, 2, 2, 5, 6, 6, 1]);
+    let budget = WorkBudget::new(1_000);
+    let candidates = super::super::recipe_structure::edge_recipe_counted_side_candidates(
+        &budget,
+        &words,
+        super::super::recipe_structure::RecipeSideGrammar::Face,
+    );
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0.payload_prefix, prefix);
+}
