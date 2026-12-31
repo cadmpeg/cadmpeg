@@ -52,6 +52,7 @@ const FACET_INDEX_MASK: u32 = 0x3fff_ffff;
 const FACET_POLY_HEADER_BITS: u32 = 0xc000_0000;
 const FACET_STRIP_TRIANGLE_OP: u32 = 0x11;
 const LEGACY_FACET_TABLE_MARKER: i32 = -3;
+const LEGACY_FACE_TABLE_MARKER: i32 = -2;
 const LEGACY_FACET_TABLE_VERSION: u32 = 7;
 const LEGACY_FACET_TABLE_KIND: u32 = 10;
 const LEGACY_FACET_HEADER_LEN: usize = 36;
@@ -565,6 +566,34 @@ fn parse_facet_vertices(vertex_slice: &[u8], n_vertices: usize) -> Option<Vec<Sh
         });
     }
     Some(face_verts)
+}
+
+/// Whether a part's `kind = 10` span holds a face-identifier table and no
+/// display facets (`ironcad.md` §3.4).
+pub(crate) fn is_legacy_facet_table_without_mesh(
+    shape_data: &[u8],
+    span: &std::ops::Range<usize>,
+) -> bool {
+    let Some(record) = shape_data.get(span.clone()) else {
+        return false;
+    };
+    let words = [
+        (4, LEGACY_FACET_TABLE_VERSION),
+        (8, LEGACY_FACET_TABLE_KIND),
+        (12, 0),
+        (16, 0),
+        (20, 1),
+        (24, 0),
+    ];
+    View::i32_le_at(record, 0) == Some(LEGACY_FACE_TABLE_MARKER)
+        && words
+            .into_iter()
+            .all(|(at, word)| View::u32_le_at(record, at) == Some(word))
+        && View::u32_le_at(record, 28)
+            .and_then(|count| usize::try_from(count).ok())
+            .and_then(|count| count.checked_mul(4))
+            .and_then(|ids| ids.checked_add(LEGACY_FACET_HEADER_LEN))
+            == Some(record.len())
 }
 
 /// Parses a legacy display facet mesh stored at a part's `Shape Contents` item

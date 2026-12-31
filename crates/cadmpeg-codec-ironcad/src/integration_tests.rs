@@ -1658,46 +1658,12 @@ fn legacy_scene_decodes_smartpaint_item_seven_appearance() {
         .is_ok());
 }
 
-#[test]
-fn legacy_scene_decodes_display_facet_mesh_item_ten() {
+/// A version `0x11` scene whose one part has `facet` as its `kind = 10` record.
+fn legacy_facet_scene(facet: &[u8]) -> Vec<u8> {
     let sat = minimal_sat_plane();
     let mut sd = vec![0u8; 32];
     let facet_start = u64::try_from(sd.len()).unwrap();
-    let mut facet = Vec::new();
-    facet.extend_from_slice(&(-3_i32).to_le_bytes());
-    for word in [7_u32, 10, 0, 0, 1, 1, 1, 1, 1, 0, 0] {
-        facet.extend_from_slice(&word.to_le_bytes());
-    }
-    facet.extend_from_slice(&[
-        0x47, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x46,
-    ]);
-    for word in [1_u32, 0x0500, 3, 3, 1, 4, 3, 0] {
-        facet.extend_from_slice(&word.to_le_bytes());
-    }
-    for (p, n) in [
-        ([0.0_f32, 0.0, 0.0], [0.0_f32, 0.0, 1.0]),
-        ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
-        ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
-    ] {
-        for c in p {
-            facet.extend_from_slice(&c.to_le_bytes());
-        }
-        for c in n {
-            facet.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-    for word in [0xc003_u16, 0x8000, 0x8001, 0x8002] {
-        facet.extend_from_slice(&word.to_le_bytes());
-    }
-    facet.extend_from_slice(&[0_u8; 4]);
-    for triple in [[0_u16, 0, 0], [4, 4, 0]] {
-        for word in triple {
-            facet.extend_from_slice(&word.to_le_bytes());
-        }
-    }
-    facet.extend_from_slice(&0_u32.to_le_bytes());
-    sd.extend_from_slice(&facet);
+    sd.extend_from_slice(facet);
 
     let brep_start = u64::try_from(sd.len()).unwrap();
     sd.extend_from_slice(&[0u8; 16]);
@@ -1744,14 +1710,55 @@ fn legacy_scene_decodes_display_facet_mesh_item_ten() {
     let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
     dd.resize(dd.len().max(4096), 0);
 
-    let bytes = scene_cfb(&[
+    scene_cfb(&[
         (crate::container::DOCUMENT_DATA, &dd),
         (crate::container::PUBLIC_ACCESS, &pa),
         (crate::container::SHAPE_CONTENTS, &sc),
         (crate::container::SHAPE_DATA, &sd),
+    ])
+}
+
+#[test]
+fn legacy_scene_decodes_display_facet_mesh_item_ten() {
+    let mut facet = Vec::new();
+    facet.extend_from_slice(&(-3_i32).to_le_bytes());
+    for word in [7_u32, 10, 0, 0, 1, 1, 1, 1, 1, 0, 0] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    facet.extend_from_slice(&[
+        0x47, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
     ]);
+    for word in [1_u32, 0x0500, 3, 3, 1, 4, 3, 0] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    for (p, n) in [
+        ([0.0_f32, 0.0, 0.0], [0.0_f32, 0.0, 1.0]),
+        ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
+    ] {
+        for c in p {
+            facet.extend_from_slice(&c.to_le_bytes());
+        }
+        for c in n {
+            facet.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for word in [0xc003_u16, 0x8000, 0x8001, 0x8002] {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    facet.extend_from_slice(&[0_u8; 4]);
+    for triple in [[0_u16, 0, 0], [4, 4, 0]] {
+        for word in triple {
+            facet.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    facet.extend_from_slice(&0_u32.to_le_bytes());
     let result = IronCadCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(legacy_facet_scene(&facet)),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let model = &result.ir().model;
     assert_eq!(model.tessellations.len(), 1);
@@ -1768,4 +1775,24 @@ fn legacy_scene_decodes_display_facet_mesh_item_ten() {
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
+}
+
+#[test]
+fn a_legacy_face_table_without_facets_costs_no_loss() {
+    let mut table = (-2_i32).to_le_bytes().to_vec();
+    for word in [7_u32, 10, 0, 0, 1, 0, 2, 9, 9, 8] {
+        table.extend_from_slice(&word.to_le_bytes());
+    }
+    let unread = |record: &[u8]| {
+        let result = IronCadCodec
+            .decode(
+                &mut Cursor::new(legacy_facet_scene(record)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(result.ir().model.tessellations.is_empty());
+        count(&result, IronCadLossCode::FrameUnreadable)
+    };
+    assert_eq!(unread(&table), 0);
+    assert_eq!(unread(&table[..table.len() - 4]), 1);
 }

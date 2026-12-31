@@ -604,6 +604,11 @@ the `kind = 12` offset:
   0)` (with the single trailing triple ignored when `n_polys == 0`), a `u32
   n_edges` count, and `n_edges × 28` bytes of legacy edge topology records.
 
+A `kind = 10` span can hold the face identifiers and no facets: the header
+`(i32 -2, u32 7, u32 10, u32 0, u32 0, u32 1, u32 0, u32 face_count, u32
+max_face_id)` followed by `face_count` `u32` face identifiers, which fill the
+item span exactly. Such a part has no display mesh, and nothing is charged.
+
 The decoder scales vertex positions from metres to millimetres, triangulates
 each polygon with the same ear-clipping routine used for modern display facet
 meshes, and emits a shaded triangle-list tessellation targeting each

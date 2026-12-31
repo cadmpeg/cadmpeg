@@ -729,6 +729,9 @@ pub(crate) fn resolve_parts<'a>(
             paint
         });
         let facet_mesh = part.facet_span.clone().and_then(|span| {
+            if crate::appearance::is_legacy_facet_table_without_mesh(shape_data.window(), &span) {
+                return None;
+            }
             let mesh = crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span);
             if mesh.is_none() {
                 losses.push(IronCadLossCode::FrameUnreadable.note(format!(
