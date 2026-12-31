@@ -70,6 +70,33 @@ fn shared_endpoint_block_cycles_remain_profile_chains() {
 }
 
 #[test]
+fn a_line_with_a_free_end_does_not_open_the_loop_it_hangs_on() {
+    let sketch = mint::<SketchId>("synthetic:test:id#hanging-sketch");
+    let line = |id, start: &str, end: &str| {
+        let definition = SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(1.0, 0.0),
+        };
+        sketch_entity(&sketch, id, definition, id, &[start, end])
+    };
+    let entities = vec![
+        line("synthetic:test:id#bottom", "p0", "p1"),
+        line("synthetic:test:id#right", "p1", "p2"),
+        line("synthetic:test:id#top", "p2", "p3"),
+        line("synthetic:test:id#left", "p3", "p0"),
+        line("synthetic:test:id#hanging", "p0", "p4"),
+    ];
+
+    for profiles in [
+        super::closed_marker_profiles(&entities),
+        closed_marker_profiles_allowing_shared_endpoints(&entities),
+    ] {
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].len(), 4);
+    }
+}
+
+#[test]
 fn compact_rectangle_requires_each_axis_corner_exactly_once() {
     let corners = [
         Point2::new(25.75, 14.15),
