@@ -333,6 +333,72 @@ fn an_edge_on_a_descending_curve_starts_where_its_curve_starts() {
 }
 
 #[test]
+fn a_polyline_stored_against_its_edge_swaps_the_edge_vertices() {
+    let mut input = box_body(0.01);
+    input.curves[0] = CurveInput {
+        transform: None,
+        param: Some(CurveParam {
+            interval: [0.0, 0.01],
+            coeff_a: 1.0,
+            coeff_b: 0.0,
+        }),
+        kind: CurveInputKind::Sampled {
+            points: vec![[0.01, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            tolerance: 0.0,
+            source_kind: "polyline",
+        },
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let build = BodyBuildContext {
+        stream_index: 0,
+        file_structure_index: 0,
+        context_index: 0,
+        body_index: 0,
+        unit_mm: 1.0,
+        context_scale: 1000.0,
+        context_tolerance: Some(1.0e-9),
+    };
+    let mut topo = Topology::default();
+    let mut losses = Vec::new();
+    lower_body(&decode, &build, input, &mut topo, &mut losses)
+        .expect("lower ok")
+        .expect("body minted");
+    assert_eq!(geometry_findings(topo), Vec::<String>::new());
+}
+
+#[test]
+fn an_edge_of_no_built_face_is_left_out() {
+    let mut input = box_body(0.01);
+    for face in input.faces.iter_mut().skip(1) {
+        face.surface = None;
+    }
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let build = BodyBuildContext {
+        stream_index: 0,
+        file_structure_index: 0,
+        context_index: 0,
+        body_index: 0,
+        unit_mm: 1.0,
+        context_scale: 1000.0,
+        context_tolerance: Some(1.0e-6),
+    };
+    let mut topo = Topology::default();
+    let mut losses = Vec::new();
+    lower_body(&decode, &build, input, &mut topo, &mut losses)
+        .expect("lower ok")
+        .expect("body minted");
+    assert_eq!(topo.faces.len(), 1);
+    assert_eq!(topo.edges.len(), 4);
+    assert_eq!(topo.vertices.len(), 4);
+    assert_eq!(topo.points.len(), 4);
+    assert_eq!(geometry_findings(topo), Vec::<String>::new());
+}
+
+#[test]
 fn an_edge_with_only_a_parameter_curve_takes_its_curve_from_the_face() {
     let mut input = box_body(0.01);
     input.edges[0].curve = None;

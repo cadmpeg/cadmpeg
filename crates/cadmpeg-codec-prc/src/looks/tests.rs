@@ -204,6 +204,19 @@ fn a_father_color_holds_unless_the_son_keeps_its_own() {
 }
 
 #[test]
+fn an_occurrence_color_that_is_not_forced_yields_to_nearer_ones() {
+    let ctx = context();
+    let mut d = resolve(&ctx, &[], colors_and_styles(), Vec::new());
+    d.looks
+        .bind(&ctx, &mut d.ir, occurrence("a"), &styled(1), &mut d.losses)
+        .unwrap();
+    assert_eq!(
+        d.ir.model.appearance_bindings[0].precedence,
+        Some(AppearancePrecedence::Nearest)
+    );
+}
+
+#[test]
 fn a_forced_occurrence_color_binds_outermost() {
     let ctx = context();
     let mut d = resolve(&ctx, &[], colors_and_styles(), Vec::new());

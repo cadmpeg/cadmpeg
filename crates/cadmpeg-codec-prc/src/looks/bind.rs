@@ -210,9 +210,15 @@ impl Looks {
         if !self.bound.insert(format!("{target:?}")) {
             return Ok(());
         }
-        let precedence = (channels.color_forced()
-            && matches!(target, AppearanceTarget::Occurrence(_)))
-        .then_some(AppearancePrecedence::Outer);
+        // An occurrence's colour yields to what its prototype states nearer
+        // the geometry, unless the occurrence forces it.
+        let precedence = matches!(target, AppearanceTarget::Occurrence(_)).then_some(
+            if channels.color_forced() {
+                AppearancePrecedence::Outer
+            } else {
+                AppearancePrecedence::Nearest
+            },
+        );
         let fs = channels.color.map_or(0, |style| style.fs);
         let id = ids::appearance_binding_id(self.stream, fs, &format!("b{}", self.bound.len()))?;
         ctx.charge_entities(1, "PRC appearance binding")?;

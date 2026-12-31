@@ -206,8 +206,21 @@ pub(crate) fn assemble_body(
         local_surfaces.iter().map(|s| (&s.id, s)).collect();
     let procedural_by_id: HashMap<_, _> = local_proc_surfaces.iter().map(|p| (&p.id, p)).collect();
 
+    // An edge that no built face uses bounds nothing and is not lowered.
+    let bounding: HashSet<usize> = input
+        .faces
+        .iter()
+        .zip(&face_surface_ids)
+        .filter(|(_, surface)| surface.is_some())
+        .flat_map(|(face, _)| &face.loops)
+        .flat_map(|boundary| &boundary.coedges)
+        .map(|coedge| coedge.edge_index)
+        .collect();
     for (ei, edge) in input.edges.iter().enumerate() {
         ctx.charge_entities(1, "prc brep edge")?;
+        if !bounding.contains(&ei) {
+            continue;
+        }
         let stated = edge.curve.and_then(|ci| input.curves.get(ci));
         let mut curve_id = match edge.curve {
             Some(ci) => curve_lowerer.lower_curve(ctx, ci, 0)?,
@@ -307,6 +320,33 @@ pub(crate) fn assemble_body(
                     )));
                 }
                 None => {}
+            }
+        }
+        // A polyline through stored points can run against the vertex order
+        // the edge states; the positions of the vertices decide.
+        if let (Some(cid), Some([low, high]), Some(first), Some(last)) =
+            (&curve_id, range, edge.start_vertex, edge.end_vertex)
+        {
+            let limit = gap_limit.max(edge.tolerance.map_or(0.0, |t| t * scale));
+            if let Some(curve) = curve_lowerer.curves_out.iter().rfind(|c| &c.id == cid) {
+                if let (Ok(p), Ok(q), Some(a), Some(b)) = (
+                    curve_point(ctx, &curve.geometry, low),
+                    curve_point(ctx, &curve.geometry, high),
+                    vertex_positions.get(first),
+                    vertex_positions.get(last),
+                ) {
+                    let meets = |a: &Point3, b: &Point3| {
+                        p.get().distance(*a) <= limit && q.get().distance(*b) <= limit
+                    };
+                    let (as_read, swapped) = if reversed {
+                        (meets(b, a), meets(a, b))
+                    } else {
+                        (meets(a, b), meets(b, a))
+                    };
+                    if !as_read && swapped {
+                        reversed = !reversed;
+                    }
+                }
             }
         }
         let (start, end) = if reversed {
@@ -872,6 +912,24 @@ pub(crate) fn assemble_body(
             kinds.first().copied().unwrap_or(BodyKind::Sheet)
         }
     };
+
+    // A vertex that no edge, loop or shell uses is left out with its point.
+    let used: HashSet<&VertexId> = local_edges
+        .iter()
+        .flat_map(Edge::vertices)
+        .chain(local_shells.iter().flat_map(Shell::free_vertices))
+        .chain(
+            local_loops
+                .iter()
+                .filter_map(|boundary| match &boundary.boundary {
+                    LoopBoundary::Vertex { vertex, .. } => Some(vertex),
+                    LoopBoundary::Ring(_) => None,
+                }),
+        )
+        .collect();
+    local_vertices.retain(|vertex| used.contains(&vertex.id));
+    let points: HashSet<&PointId> = local_vertices.iter().map(|vertex| &vertex.point).collect();
+    local_points.retain(|point| points.contains(&point.id));
 
     topology.bodies.push(Body {
         name: input.name,
