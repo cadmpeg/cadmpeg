@@ -429,7 +429,7 @@ fn a_typed_frame_of_two_lines_beside_a_searched_offset_keeps_the_repeated_length
 }
 
 #[test]
-fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
+fn a_distance_of_two_named_lines_replaces_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
     curves[1].secondary_id = 7;
     let mut annotation = vec![0; 148];
@@ -441,17 +441,11 @@ fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     let [constraint] = constraints.as_slice() else {
         panic!("one frame relation: {constraints:?}");
     };
-    assert!(
-        matches!(
-            &constraint.definition,
-            Definition::Offset { pairs, .. } if matches!(
-                pairs.as_slice(),
-                [pair] if pair.source == line_id(constraint, 40, 0)
-                    && pair.result == line_id(constraint, 41, 7)
-            )
-        ),
-        "{constraint:#?} {losses:?}"
-    );
+    assert!(matches!(
+        &constraint.definition,
+        Definition::Distance { entities, .. }
+            if *entities == [line_id(constraint, 40, 0), line_id(constraint, 41, 7)]
+    ));
     assert_eq!(constraint.native_ref.as_deref(), Some(frame.id.as_str()));
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");

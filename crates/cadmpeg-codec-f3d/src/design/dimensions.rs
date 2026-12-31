@@ -5194,8 +5194,8 @@ fn annotation_ellipse_radius_definition(
 /// secondary identity, and the annotation's evaluated parameter selects the
 /// parallel or concentric offset. Requiring all three facts avoids assigning
 /// an arbitrary offset when the sketch contains several generated curves.
-/// The relation binds the parameter as the offset distance, so the parameter's
-/// own value must equal it also where the dimension is driven.
+/// The offset distance is the size of the dimension: the value of the
+/// parameter, or the measured value of the frame where the dimension is driven.
 fn annotation_offset_dimension_definition(
     frame: &DesignDimensionAnnotationFrame,
     measured: MeasuredParameter<'_>,
