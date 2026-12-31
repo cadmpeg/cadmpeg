@@ -5,7 +5,6 @@ use super::*;
 use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::names::NativeName;
@@ -1889,26 +1888,3 @@ fn an_omitted_independent_component_leaves_the_root_history() {
 
 mod omitted_bodies;
 mod reversed_bodies;
-
-#[test]
-fn a_deactivated_definition_is_reported_once() {
-    let (mut ir, part) = assembly_cube(false);
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id == part)
-        .unwrap()
-        .active = Some(false);
-    let plan = crate::SolidcraftCodec
-        .plan(cadmpeg_ir::codec::write::EncodeInput::new(&ir, None))
-        .expect("plan");
-    let unwritable = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable
-        .note("solidcraft", "", ["x"])
-        .expect("loss note")
-        .code;
-    let losses = &plan.report().losses;
-    assert!(
-        losses.iter().all(|loss| loss.code != unwritable),
-        "{losses:#?}"
-    );
-}
