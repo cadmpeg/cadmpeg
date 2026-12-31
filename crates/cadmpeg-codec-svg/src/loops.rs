@@ -335,7 +335,7 @@ fn append_chords(out: &mut Vec<PlanarSegment>, steps: u32, at: impl Fn(f64) -> [
     };
     out.extend((0..steps).map(|step| PlanarSegment::Line {
         start: point(step),
-        end: point(step + 1),
+        end: point(step.saturating_add(1)),
     }));
 }
 

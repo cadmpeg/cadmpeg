@@ -644,15 +644,19 @@ fn hostile_and_oversized_style_blocks_are_bounded_safely() {
 
 #[test]
 fn a_hole_that_nearly_fills_a_circle_is_a_hole_of_it() {
+    use std::fmt::Write as _;
+
     let mut hole = String::new();
     for step in 0..64_u32 {
         let (sin, cos) = (f64::from(step) / 64.0 * std::f64::consts::TAU).sin_cos();
         let command = if step == 0 { 'M' } else { 'L' };
-        hole.push_str(&format!(
+        write!(
+            hole,
             "{command}{} {} ",
             10.0 + 0.998 * cos,
             10.0 + 0.998 * sin
-        ));
+        )
+        .expect("a string takes text");
     }
     let circle = "M11 10 A1 1 0 1 1 9 10 A1 1 0 1 1 11 10 Z";
     let svg = svg_doc(
