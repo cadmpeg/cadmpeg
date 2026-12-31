@@ -7,23 +7,6 @@ mod test_links;
 pub(super) mod test_load;
 mod test_zero_entity;
 
-/// Requires that each record has the id that its place in the arena gives.
-pub(super) fn require_ordered_records<T, K: Ord>(
-    records: &[T],
-    arena: &str,
-    id_and_position: impl for<'a> Fn(&'a T) -> (&'a str, K),
-    defective: impl Fn(&T) -> bool,
-    message: impl FnOnce(&str) -> String,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records_named(
-        records,
-        |index, _| format!("catia:{arena}#{index}"),
-        id_and_position,
-        defective,
-        message,
-    )
-}
-
 /// Requires that each record of a consolidated table is named by its byte offset,
 /// is valid in itself, and starts after the record before it.
 pub(super) fn require_consolidated_records<T>(

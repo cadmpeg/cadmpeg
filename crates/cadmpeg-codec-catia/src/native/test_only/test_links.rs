@@ -323,7 +323,7 @@ pub(super) fn validate_native_links(
             )));
         }
     }
-    for (index, segment) in segments.iter().enumerate() {
+    for segment in segments {
         let parsed = container::finjpl_segments(&container::BodyExtent::whole(&segment.data));
         let expected_id = crate::native::offset_id("outer:finjpl", segment.byte_offset);
         if segment.id != expected_id

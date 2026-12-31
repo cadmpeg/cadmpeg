@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{require_consolidated_records, require_ordered_records, require_ordered_records_named};
+use super::{require_consolidated_records, require_ordered_records_named};
 use crate::checked::UnitFrame3;
 use crate::families::b2::records::{B2PlaneCarrierLayout, B2PlaneCarrierPayload};
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};

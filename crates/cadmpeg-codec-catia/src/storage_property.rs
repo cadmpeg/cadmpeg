@@ -152,11 +152,7 @@ pub(crate) fn parse(
     segments: &[FinjplSegment],
 ) -> Result<Vec<CatiaStoragePropertyMember>, CodecError> {
     let mut members = Vec::new();
-    for (index, segment) in segments
-        .iter()
-        .enumerate()
-        .filter(|(_, segment)| segment.type_word == 0x8e)
-    {
+    for segment in segments.iter().filter(|segment| segment.type_word == 0x8e) {
         for offset in memchr::memmem::find_iter(&data[segment.range.clone()], &[1, 0, 4, 0]) {
             let marker = segment
                 .range
