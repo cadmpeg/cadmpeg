@@ -26,24 +26,28 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::BoundaryUse;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, BodyId, CurveId, EdgeId, LayerId, PointId,
-    ProductDefinitionId, RegionId, ShellId, VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LayerId, LoopId,
+    PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, TessellationId, VertexId,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::{
-    Angle, FinitePoint2, FinitePoint3, Length, ParameterInterval, PositiveLength, UnitVector2,
-    UnitVector3,
+    Angle, FinitePoint2, FinitePoint3, FiniteVector3, Length, ParameterInterval, PositiveLength,
+    UnitVector2, UnitVector3,
 };
+use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
+    Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::CadIr;
 
@@ -392,7 +396,25 @@ pub(crate) struct PlanarText2 {
     pub(crate) style: StrokeStyle,
 }
 
-/// One named presentation layer holding curves, closed loops, and text.
+/// One closed polygon with optional interior hole loops for planar sheet lowering.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlanarContourSet2 {
+    pub(crate) outer: Vec<[f64; 2]>,
+    pub(crate) holes: Vec<Vec<[f64; 2]>>,
+    pub(crate) style: StrokeStyle,
+    pub(crate) node_id: Option<String>,
+}
+
+/// One 2D filled triangle mesh (e.g., from Whip! `DrawPolytriangle32R`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlanarPolytriangle2 {
+    pub(crate) positions: Vec<[f64; 2]>,
+    pub(crate) triangles: Vec<[u32; 3]>,
+    pub(crate) style: StrokeStyle,
+    pub(crate) node_id: Option<String>,
+}
+
+/// One named presentation layer holding curves, closed loops, sheets, meshes, and text.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct PlanarLayer2 {
     pub(crate) name: Option<String>,
@@ -400,7 +422,11 @@ pub(crate) struct PlanarLayer2 {
     pub(crate) curves: Vec<PlanarCurve2>,
     pub(crate) styles: Vec<StrokeStyle>,
     pub(crate) loops: Vec<PlanarLoop2>,
+    pub(crate) contour_sets: Vec<PlanarContourSet2>,
+    pub(crate) polytriangles: Vec<PlanarPolytriangle2>,
     pub(crate) texts: Vec<PlanarText2>,
+    pub(crate) node_id: Option<String>,
+    pub(crate) node_ids: BTreeSet<String>,
 }
 
 impl PlanarLayer2 {
@@ -411,8 +437,22 @@ impl PlanarLayer2 {
         index
     }
 
+    pub(crate) fn record_node_id(&mut self, node_id: &str) {
+        let trimmed = node_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.node_id.is_none() {
+            self.node_id = Some(trimmed.to_owned());
+        }
+        self.node_ids.insert(trimmed.to_owned());
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.curves.is_empty() && self.texts.is_empty()
+        self.curves.is_empty()
+            && self.contour_sets.is_empty()
+            && self.polytriangles.is_empty()
+            && self.texts.is_empty()
     }
 }
 
@@ -433,6 +473,8 @@ impl PlanarSheet {
 #[derive(Debug, Default)]
 pub(crate) struct LoweredPlanarResult {
     pub(crate) body_ids: Vec<BodyId>,
+    pub(crate) body_nodes: Vec<(BodyId, Option<String>)>,
+    pub(crate) tess_nodes: Vec<(TessellationId, Option<String>)>,
     pub(crate) timeline_members: Vec<Member>,
 }
 
@@ -441,10 +483,17 @@ struct PlanarLowerState<'a> {
     ir: &'a mut CadIr,
     emit_design: bool,
     body_ids: Vec<BodyId>,
+    body_nodes: Vec<(BodyId, Option<String>)>,
+    tess_nodes: Vec<(TessellationId, Option<String>)>,
     appearances: BTreeMap<Rgba, AppearanceId>,
     next_body: usize,
+    next_surface: usize,
+    next_face: usize,
+    next_loop: usize,
+    next_coedge: usize,
     next_curve: usize,
     next_vertex: usize,
+    next_tess: usize,
     next_feature: usize,
     next_sketch: usize,
     next_entity: usize,
@@ -452,24 +501,32 @@ struct PlanarLowerState<'a> {
     next_layer: usize,
 }
 
-/// Lowers decoded 2D sheets into wire `Body`, `Sketch`, `SketchLoop`,
-/// `SketchText`, `PresentationLayer`, and `Appearance` records in `ir`.
+/// Lowers decoded 2D sheets into wire/sheet `Body`, `Tessellation`, `Sketch`,
+/// `SketchLoop`, `SketchText`, `PresentationLayer`, and `Appearance` records in `ir`.
 pub(crate) fn lower_planar_sheets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     sheets: &[PlanarSheet],
     emit_design: bool,
     source_domain: &'static str,
+    root_def_id: &ProductDefinitionId,
 ) -> Result<LoweredPlanarResult, CodecError> {
     let mut state = PlanarLowerState {
         ctx,
         ir,
         emit_design,
         body_ids: Vec::new(),
+        body_nodes: Vec::new(),
+        tess_nodes: Vec::new(),
         appearances: BTreeMap::new(),
         next_body: 0,
+        next_surface: 0,
+        next_face: 0,
+        next_loop: 0,
+        next_coedge: 0,
         next_curve: 0,
         next_vertex: 0,
+        next_tess: 0,
         next_feature: 0,
         next_sketch: 0,
         next_entity: 0,
@@ -488,9 +545,36 @@ pub(crate) fn lower_planar_sheets(
                 if let Some(body_id) =
                     state.emit_wire_body(layer, sheet.name.as_deref(), source_domain)?
                 {
+                    state
+                        .body_nodes
+                        .push((body_id.clone(), layer.node_id.clone()));
                     layer_items.insert(InstanceTarget::new(PresentationItem::Body {
                         body: body_id,
                     }));
+                }
+            }
+            for contour in &layer.contour_sets {
+                if let Some(body_id) = state.emit_contour_sheet(
+                    contour,
+                    layer.name.as_deref().or(sheet.name.as_deref()),
+                    source_domain,
+                )? {
+                    let node = contour.node_id.clone().or_else(|| layer.node_id.clone());
+                    state.body_nodes.push((body_id.clone(), node));
+                    layer_items.insert(InstanceTarget::new(PresentationItem::Body {
+                        body: body_id,
+                    }));
+                }
+            }
+            for poly_tri in &layer.polytriangles {
+                if let Some(tess_id) = state.emit_polytriangle_tessellation(
+                    poly_tri,
+                    root_def_id,
+                    layer.name.as_deref().or(sheet.name.as_deref()),
+                    source_domain,
+                )? {
+                    let node = poly_tri.node_id.clone().or_else(|| layer.node_id.clone());
+                    state.tess_nodes.push((tess_id, node));
                 }
             }
             if state.emit_design && (!layer.curves.is_empty() || !layer.texts.is_empty()) {
@@ -515,6 +599,8 @@ pub(crate) fn lower_planar_sheets(
 
     Ok(LoweredPlanarResult {
         body_ids: state.body_ids,
+        body_nodes: state.body_nodes,
+        tess_nodes: state.tess_nodes,
         timeline_members,
     })
 }
@@ -553,6 +639,254 @@ pub(crate) fn attach_design_timeline(
 }
 
 impl PlanarLowerState<'_> {
+    fn emit_contour_sheet(
+        &mut self,
+        contour: &PlanarContourSet2,
+        name: Option<&str>,
+        source_domain: &'static str,
+    ) -> Result<Option<BodyId>, CodecError> {
+        let outer_pts = dedupe_closed_ring(&contour.outer);
+        if outer_pts.len() < 3 {
+            return Ok(None);
+        }
+        let body_num = self.next_body;
+        self.next_body = self
+            .next_body
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("DWF body count overflow"))?;
+        let surf_num = self.next_surface;
+        self.next_surface = self
+            .next_surface
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("DWF surface count overflow"))?;
+        let face_num = self.next_face;
+        self.next_face = self
+            .next_face
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("DWF face count overflow"))?;
+
+        let body_id = BodyId::mint(format!("dwf:geometry:body#{body_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF body id: {e}")))?;
+        let region_id = RegionId::mint(format!("dwf:geometry:region#{body_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF region id: {e}")))?;
+        let shell_id = ShellId::mint(format!("dwf:geometry:shell#{body_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF shell id: {e}")))?;
+        let surface_id = SurfaceId::mint(format!("dwf:geometry:surface#{surf_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF surface id: {e}")))?;
+        let face_id = FaceId::mint(format!("dwf:geometry:face#{face_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF face id: {e}")))?;
+
+        let Ok(plane) = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ) else {
+            return Ok(None);
+        };
+
+        let Some(outer_loop_id) = self.emit_planar_ring_loop(&outer_pts, &face_id, true)? else {
+            return Ok(None);
+        };
+        let mut inner_loop_ids = Vec::new();
+        for hole in &contour.holes {
+            let hole_pts = dedupe_closed_ring(hole);
+            if hole_pts.len() >= 3 {
+                if let Some(loop_id) = self.emit_planar_ring_loop(&hole_pts, &face_id, false)? {
+                    inner_loop_ids.push(loop_id);
+                }
+            }
+        }
+
+        self.ctx
+            .charge_entities(5, "DWF planar contour sheet body")?;
+        self.ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        ));
+        self.ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            surface_id,
+            Sense::Forward,
+            FaceLoops::classified(outer_loop_id, inner_loop_ids),
+        ));
+        self.ir.geometry.bodies.push(Body {
+            name: name.map(str::to_owned),
+            ..Body::new(body_id.clone(), BodyKind::Sheet)
+        });
+        self.ir.geometry.regions.push(Region::new(
+            region_id.clone(),
+            body_id.clone(),
+            vec![shell_id.clone()],
+        ));
+        self.ir
+            .geometry
+            .shells
+            .push(Shell::new(shell_id, region_id));
+        self.body_ids.push(body_id.clone());
+
+        if let Some(rgba) = contour.style.color {
+            let app_id = self.ensure_appearance(rgba, source_domain)?;
+            self.emit_binding(AppearanceTarget::Body(body_id.clone()), app_id)?;
+        }
+        Ok(Some(body_id))
+    }
+
+    fn emit_planar_ring_loop(
+        &mut self,
+        points: &[[f64; 2]],
+        face_id: &FaceId,
+        want_ccw: bool,
+    ) -> Result<Option<LoopId>, CodecError> {
+        let mut ring = points.to_vec();
+        let area2 = signed_polygon_area_2(&ring);
+        if area2.abs() <= MIN_CURVE_EXTENT * MIN_CURVE_EXTENT {
+            return Ok(None);
+        }
+        if (want_ccw && area2 < 0.0) || (!want_ccw && area2 > 0.0) {
+            ring.reverse();
+        }
+        let loop_num = self.next_loop;
+        self.next_loop = self
+            .next_loop
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("DWF loop count overflow"))?;
+        let loop_id = LoopId::mint(format!("dwf:geometry:loop#{loop_num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid DWF loop id: {e}")))?;
+
+        let mut vert_ids = Vec::with_capacity(ring.len());
+        for &p in &ring {
+            vert_ids.push(self.emit_vertex(p)?);
+        }
+
+        let mut coedge_ids = Vec::with_capacity(ring.len());
+        for i in 0..ring.len() {
+            let next_i = i
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("DWF ring index overflow"))?
+                .checked_rem(ring.len())
+                .ok_or_else(|| CodecError::malformed("DWF ring modulo error"))?;
+            let p0 = ring[i];
+            let p1 = ring[next_i];
+            let dx = p1[0] - p0[0];
+            let dy = p1[1] - p0[1];
+            let len = dx.portable_hypot(dy);
+            if !len.is_finite() || len <= MIN_CURVE_EXTENT {
+                return Ok(None);
+            }
+            let Ok(line) = LineCurve::try_new(
+                Point3::new(p0[0], p0[1], 0.0),
+                Vector3::new(dx / len, dy / len, 0.0),
+            ) else {
+                return Ok(None);
+            };
+            let Ok(interval) = ParameterInterval::new([0.0, len]) else {
+                return Ok(None);
+            };
+            let curve_num = self.next_curve;
+            self.next_curve = self
+                .next_curve
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("DWF curve count overflow"))?;
+            let coedge_num = self.next_coedge;
+            self.next_coedge = self
+                .next_coedge
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("DWF coedge count overflow"))?;
+
+            let curve_id = CurveId::mint(format!("dwf:geometry:curve#{curve_num}"))
+                .map_err(|e| CodecError::malformed(format!("invalid DWF curve id: {e}")))?;
+            let edge_id = EdgeId::mint(format!("dwf:geometry:edge#{curve_num}"))
+                .map_err(|e| CodecError::malformed(format!("invalid DWF edge id: {e}")))?;
+            let coedge_id = CoedgeId::mint(format!("dwf:geometry:coedge#{coedge_num}"))
+                .map_err(|e| CodecError::malformed(format!("invalid DWF coedge id: {e}")))?;
+
+            self.ctx
+                .charge_entities(3, "DWF sheet curve, edge, coedge")?;
+            self.ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+            ));
+            self.ir.geometry.edges.push(Edge {
+                ends: Some(EdgeEnds::new(vert_ids[i].clone(), vert_ids[next_i].clone())),
+                ..Edge::new(edge_id.clone(), EdgeCarrier::Bounded(curve_id, interval))
+            });
+            self.ir.geometry.coedges.push(Coedge::new(
+                coedge_id.clone(),
+                loop_id.clone(),
+                edge_id,
+                coedge_id.clone(),
+                Sense::Forward,
+            ));
+            coedge_ids.push(coedge_id);
+        }
+
+        let Ok(ring_val) = LoopRing::new(coedge_ids, Vec::new()) else {
+            return Ok(None);
+        };
+        self.ctx.charge_entities(1, "DWF sheet loop")?;
+        self.ir.geometry.loops.push(Loop {
+            id: loop_id.clone(),
+            face: face_id.clone(),
+            boundary: LoopBoundary::Ring(ring_val),
+        });
+        Ok(Some(loop_id))
+    }
+
+    fn emit_polytriangle_tessellation(
+        &mut self,
+        poly: &PlanarPolytriangle2,
+        root_def_id: &ProductDefinitionId,
+        name: Option<&str>,
+        source_domain: &'static str,
+    ) -> Result<Option<TessellationId>, CodecError> {
+        if poly.positions.len() < 3 || poly.triangles.is_empty() {
+            return Ok(None);
+        }
+        let normal = FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            .ok_or_else(|| CodecError::malformed("invalid +Z normal"))?;
+        let vertices: Vec<ShadedVertex<FinitePoint3, FiniteVector3>> = poly
+            .positions
+            .iter()
+            .map(|&[x, y]| {
+                let pos = FinitePoint3::new(Point3::new(x, y, 0.0))
+                    .ok_or_else(|| CodecError::malformed("non-finite polytriangle vertex"))?;
+                Ok(ShadedVertex {
+                    position: pos,
+                    normal,
+                })
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        let mesh = TessellationMesh::ShadedList {
+            vertices,
+            triangles: poly.triangles.clone(),
+        };
+        let num = self.next_tess;
+        self.next_tess = self
+            .next_tess
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("DWF tessellation count overflow"))?;
+        let tess_id = TessellationId::mint(format!("dwf:model:tessellation#w2d-{num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid W2D tessellation id: {e}")))?;
+        let tess = Tessellation::from_parts(tess_id.clone(), mesh, Vec::new())
+            .map_err(|e| CodecError::malformed(format!("invalid W2D tessellation: {e}")))?
+            .with_of(Meshed::Definition {
+                definition: root_def_id.clone(),
+                name: name.and_then(|n| NonBlankString::new(n.to_owned())),
+                color: None,
+                visible: None,
+            });
+        self.ctx
+            .charge_entities(1, "W2D polytriangle tessellation")?;
+        self.ir.model.tessellations.push(tess);
+
+        if let Some(rgba) = poly.style.color {
+            let app_id = self.ensure_appearance(rgba, source_domain)?;
+            self.emit_binding(AppearanceTarget::Tessellation(tess_id.clone()), app_id)?;
+        }
+        Ok(Some(tess_id))
+    }
+
     fn emit_wire_body(
         &mut self,
         layer: &PlanarLayer2,
@@ -1037,6 +1371,39 @@ impl PlanarLowerState<'_> {
         LayerId::mint(format!("dwf:model:layer#{num}"))
             .map_err(|e| CodecError::malformed(format!("invalid DWF layer id: {e}")))
     }
+}
+
+fn dedupe_closed_ring(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    for &p in points {
+        if let Some(&last) = out.last() {
+            if (p[0] - last[0]).portable_hypot(p[1] - last[1]) <= MIN_CURVE_EXTENT {
+                continue;
+            }
+        }
+        out.push(p);
+    }
+    if out.len() >= 2 {
+        if let (Some(&first), Some(&last)) = (out.first(), out.last()) {
+            if (first[0] - last[0]).portable_hypot(first[1] - last[1]) <= MIN_CURVE_EXTENT {
+                out.pop();
+            }
+        }
+    }
+    out
+}
+
+fn signed_polygon_area_2(points: &[[f64; 2]]) -> f64 {
+    let mut sum = 0.0_f64;
+    let Some(&last) = points.last() else {
+        return 0.0;
+    };
+    let mut prev = last;
+    for &cur in points {
+        sum += prev[0] * cur[1] - cur[0] * prev[1];
+        prev = cur;
+    }
+    sum
 }
 
 fn to_planar_curve(curve: &PlanarCurve2) -> Option<PlanarCurve> {

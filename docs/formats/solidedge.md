@@ -982,14 +982,29 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 `u32` at offset 51 stores its curve role flags. Bytes 34 through 50 are not
 interpreted.
 
-A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
-offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
-offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The byte at offset 34 is the direction in
-which the arc runs from the start angle to the end angle: `1` from the local
-x axis towards the local y axis, `0` in the opposite sense. Any other value is
-read as `1` with `sketch.arc-direction-assumed`. When the object has 55 bytes,
-the trailing `u32` at offset 51 stores its curve role flags.
+A member of class `CLSID_JArc2d` is a circular arc. The length of the object
+selects its layout. The older class name `Arc Object` (§4.2) occurs with the
+55-byte and 63-byte lengths, and the class name does not select the layout. The table gives the
+object offset of each field:
+
+| Length | Centre x, centre y, radius (`f64`) | Direction (`u8`) | Start angle (`f64`) | End angle (`f64`) | Role flags (`u32`) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 51 | 10, 18, 26 | 34 | 35 | 43 | none |
+| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |
+| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |
+
+The 51-byte object ends before the role flags and states no curve role.
+The two angles are measured from the local x axis towards the local y axis.
+The direction byte is the direction in which the arc runs from the start angle
+to the end angle: `1` from the local x axis towards the local y axis, `0` in
+the opposite sense. Any other value is read as `1` with
+`sketch.arc-direction-assumed`.
+In the 63-byte object, the `f64` at offset 34 lies between the radius and the direction.
+Its value is zero in the records seen, and its meaning is not known. The
+decoder assumes that another value does not change the arc and charges
+`sketch.arc-field-assumed` (DR-3807). An arc object of another length has no
+known layout: the member is unread with `sketch.unread`, and a circular pattern
+feature that references the arc is unread with `feature.pattern-unread` (§8.1).
 The design arc runs counterclockwise. An arc with direction `0` states the
 stored end angle as its start angle and the stored start angle as its end
 angle. When the end angle is then below the start angle, the start angle is
@@ -1415,13 +1430,98 @@ major axis directions, and arc ends and midpoints when bounded, or point
 coordinates.
 
 Older named constraint classes (`KeyPoint Constraint`, `OnElement Constraint`,
+`AlignHorizontal Constraint`, `AlignVertical Constraint`,
 `Horizontal Constraint`, `Vertical Constraint`, `Concentric Constraint`,
-`Equal Constraint`, `Parallel Constraint` and `Tangent Constraint`) share the
-layouts of `CLSID_JKeyPoint2d`, `CLSID_JPointOn2d`, `CLSID_JHoriz2d`,
-`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`
-and `CLSID_JTangent2d` when stored at the same record lengths. The decoder
-reads them under those assumed layouts with `feature.legacy-operands-assumed`
-(§4.2). Shorter records remain unread.
+`Equal Constraint`, `Parallel Constraint`, `Perpendicular Constraint` and
+`Tangent Constraint`) share the layouts of `CLSID_JKeyPoint2d`,
+`CLSID_JPointOn2d`, `CLSID_JAlignHz2d`, `CLSID_JAlignVt2d`, `CLSID_JHoriz2d`,
+`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`,
+`CLSID_JPerpendicular2d` and `CLSID_JTangent2d` when stored at the same record
+lengths. The decoder reads them under those assumed layouts with
+`feature.legacy-operands-assumed` (§4.2).
+
+Older saves store some of these relations in shorter records, under the older
+or the current class name. A shorter record names a point of a curve by a point
+number and not by a selector. The number gives this selector:
+
+| Curve | `0` | `1` | `2` |
+| --- | --- | --- | --- |
+| line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
+| arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
+| circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+
+A shared-point or alignment record of 26 or 30 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 24 | zero bytes to the end |
+
+An alignment record of 46 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 30 | `u32` point number on the first curve, again |
+| 34 | `u32` keypoint selector on the first curve |
+| 38 | `u32` point number on the second curve, again |
+| 42 | `u32` keypoint selector on the second curve |
+
+A point-on-curve record of 22 or 26 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |
+| 12 | `u32` identifier of the host curve |
+| 16 | `u32` point number on the curve at offset 8 |
+| 20 | zero bytes to the end |
+
+An orientation record of 14 or 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the line |
+| 12 | two zero bytes |
+| 14 | `u32` `0` or `4`, in the 18-byte record only |
+
+The 38-byte orientation record can store the same value `4` at offset 18. The
+meaning of the value is not known, and the decoder does not use it. The decoder
+also does not use bytes 24 through 29 of a 46-byte alignment record.
+
+A pair record of 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | two zero bytes |
+
+The 18-byte pair record occurs for the equal, tangent, perpendicular and
+parallel relations. The shorter orientation and alignment records state no
+reference direction. Their relation is to the sketch axes.
+
+The decoder states the relation of a shorter record only when the saved
+geometry has it within the tolerances of the longer records. A relation that
+the saved geometry does not have is reported in `sketch.relation-disagrees`.
+For a shorter record, the decoder also makes these tests:
+
+- A point on an ellipse or a spline is on that curve. An elliptical arc counts
+  with its whole ellipse.
+- A line that is perpendicular to an arc or a circle passes through the centre.
+- Two curves whose tangency their circles, lines and ellipses do not decide
+  have parallel tangents at an end that they share.
+
+A shorter record stays unread in `sketch.relations-unread` when the saved
+geometry does not decide the relation, when the table gives no point for the
+number on that curve, when the point number and the selector of a 46-byte
+record do not agree, when a zero byte is not zero, or when an operand is not a
+curve of the sketch.
 
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:
@@ -2844,7 +2944,7 @@ the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
 `f64` at `E` + 34. The instances follow the seed counter-clockwise about
 the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
-(§8.3), the `CLSID_JArc2d` direction byte at offset `34` (§5.2) gives the
+(§8.3), the `CLSID_JArc2d` direction byte (§5.2) gives the
 result-group order: `1` steps counter-clockwise so result group `r` (counted
 from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
 pattern, result group `r` is instance `[count - (r + 1)]` in the
@@ -3940,7 +4040,10 @@ object stores:
 The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
 geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
 zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
-The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
+The profile that lists the object as a member states the layout frame. The
+component pattern of a circular layout states the count and the angle and no
+field of the arc, so the arc can have any length (§5.2). The pattern object
+ends with the copy list:
 a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
 identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
 identifier in decimal ASCII and a zero byte.

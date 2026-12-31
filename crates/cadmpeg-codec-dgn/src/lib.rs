@@ -8,8 +8,9 @@
 //! `Dgn~Mf` / `Dgn-Md` directory entries without colliding with other CFB CAD
 //! formats. It inspects container layout, extracts V7 working units and global
 //! origin, decodes and lowers standard V7 ISFF color tables, levels, graphic
-//! elements (lines, line strings, shapes, ellipses, arcs, text, text nodes,
-//! complex chains/shapes, cells, and B-spline curves), decompresses bounded V8
+//! elements (lines, line strings, shapes, parametric curves, ellipses, arcs,
+//! text, text nodes, complex chains/shapes, cells, point strings, truncated
+//! cones, B-spline curves and surfaces, and 3D surface/solid complexes), decompresses bounded V8
 //! header and model-header streams, reads OLE summary metadata and `CF_DIB`
 //! thumbnails, and reports explicit pending losses for unsupported or
 //! undecoded graphic elements and model tables.
@@ -24,6 +25,9 @@ mod loss;
 mod v7;
 mod v7_elements;
 mod v7_lower;
+mod v7_solid_lower;
+mod v7_surface;
+mod v7_surface_lower;
 mod v8;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -72,3 +76,5 @@ mod integration_tests;
 mod test_support;
 #[cfg(test)]
 mod v7_tests;
+#[cfg(test)]
+mod v7_wave2_tests;
