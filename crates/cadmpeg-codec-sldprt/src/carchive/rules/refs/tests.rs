@@ -87,7 +87,10 @@ fn a_vertex_ends_before_the_hops_that_its_edge_counts() {
     let hops = format!("00*8 {HOP} {HOP} 00*4 07*8");
     assert_eq!(vertex_end(8000, 2, &hops), Ok(VERTEX_LEAD + 8));
     for (version, count) in [(8000, 3), (12_000, 2)] {
-        assert!(matches!(vertex_end(version, count, &hops), Err(Stop::Bad(_))));
+        assert!(matches!(
+            vertex_end(version, count, &hops),
+            Err(Stop::Bad(_))
+        ));
     }
 }
 

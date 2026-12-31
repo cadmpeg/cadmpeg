@@ -1286,7 +1286,15 @@ mod tests {
         let types = "u32:3 u32:3 00*4";
         let (first, second) = (vertex(0.125), vertex(0.375));
         let both = |tail: &str| {
-            let fields = [TWO_DIRECTIONS, types, &first, "01 00 00", &second, tail, NEXT];
+            let fields = [
+                TWO_DIRECTIONS,
+                types,
+                &first,
+                "01 00 00",
+                &second,
+                tail,
+                NEXT,
+            ];
             read_end(17_000, &fields).expect("the end")
         };
         let (left, targets) = both(TAIL);
