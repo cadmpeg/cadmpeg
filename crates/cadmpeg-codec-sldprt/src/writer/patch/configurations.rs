@@ -35,14 +35,16 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
 
 /// The value of the parameter in the configuration: its own one or the one of
 /// the nearest parent that has one, or the one of the base where neither
-/// changes anything that its formula uses.
+/// changes anything that its formula uses. `linked` holds the configurations
+/// that the parents are found in.
 fn value_in(
+    linked: &[DesignConfiguration],
     design: &Design,
     places: &HashMap<&ParameterId, usize>,
     parameter: &DesignParameter,
     configuration: &DesignConfiguration,
 ) -> Option<ParameterValue> {
-    let chain = configuration.chain(|id| design.configurations.iter().find(|held| &held.id == id));
+    let chain = configuration.chain(|id| linked.iter().find(|held| &held.id == id));
     let levels = || (chain.levels.iter()).map(|level| &level.overrides.parameters);
     if let Some(own) = nearest_parameter(levels(), &parameter.id) {
         return override_value(parameter, own);
@@ -164,8 +166,23 @@ impl Patcher<'_> {
             if !stated && (active || stored == replayed) {
                 continue;
             }
-            let value = value_in(&self.replayed.design, places, replayed, configuration);
-            let old = value_in(&self.stored.design, places, stored, before);
+            // Only the written document states parents. The stored part holds none.
+            let linked = &self.read.design.configurations;
+            let value = value_in(
+                linked,
+                &self.replayed.design,
+                places,
+                replayed,
+                configuration,
+            );
+            let stored_configurations = &self.stored.design.configurations;
+            let old = value_in(
+                stored_configurations,
+                &self.stored.design,
+                places,
+                stored,
+                before,
+            );
             if !stated && value == old && (value.is_some() || stored.value == replayed.value) {
                 continue;
             }
@@ -183,7 +200,8 @@ impl Patcher<'_> {
                 }
                 (_, Some(_)) => Err("several stored scalars of the configuration state it".into()),
             };
-            if !stated {
+            let inherited = own.is_none() && configuration.parent.is_some() && written.is_ok();
+            if !stated && !inherited {
                 match &written {
                     Ok(()) => continue,
                     // The configuration then differs from the base by its own number.
@@ -203,11 +221,24 @@ impl Patcher<'_> {
                     Err(_) => {}
                 }
             } else if written.is_ok() {
+                // The part links no configuration to a parent, so a number that
+                // a parent gave reads back as the configuration's own.
+                let kept = if inherited {
+                    (value != replayed.value).then(|| ParameterOverride {
+                        value,
+                        ..ParameterOverride::new()
+                    })
+                } else {
+                    own.cloned()
+                };
                 let overrides = &mut self.replayed.design.configurations[at].overrides.parameters;
-                match own {
-                    Some(own) => overrides.insert(stored.id.clone(), own.clone()),
+                match kept {
+                    Some(kept) => overrides.insert(stored.id.clone(), kept),
                     None => overrides.remove(&stored.id),
                 };
+                if !stated {
+                    continue;
+                }
                 self.shaped
                     .push((Some(before.id.clone()), stored.id.as_str().to_owned()));
             }

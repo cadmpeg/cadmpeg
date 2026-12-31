@@ -856,36 +856,32 @@ fn a_dimension_that_every_configuration_shares_is_written_in_each_stream() {
 
 #[test]
 fn a_value_that_the_parent_of_a_configuration_states_is_written_for_the_child() {
-    let lanes: [(&[&str], f64); 3] = [
+    let lanes: [(&[&str], f64); 4] = [
         (&["Sketch1", "D1"], 0.025),
         (&["Sketch1", "D1"], 0.040),
         (&["Sketch1", "D1"], 0.030),
+        (&["Sketch1", "D1"], 0.035),
     ];
     let source = with_dimension_lanes("25mm", &lanes);
-    eprintln!("source {:?}", scalar_values(source.ir()));
-    for (stated, removed) in [(true, true), (true, false), (false, true)] {
-        let mut ir = source.ir().clone();
-        let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
-        let parent = ir.design.configurations[1].id.clone();
-        eprintln!("{:#?}", ir.design.configurations);
-        let child = &mut ir.design.configurations[2];
-        if stated {
-            child.parent = Some(parent);
-        }
-        if removed {
-            child.overrides.parameters.remove(&id).unwrap();
-        }
-        let mut bytes = Vec::new();
-        let report = SldprtCodec
-            .plan(EncodeInput::new(&ir, Some(source.source_fidelity())))
-            .map(|plan| plan.write_to(&mut bytes));
-        eprintln!("parent {stated} removed {removed} {report:#?}");
-        if report.is_ok_and(|report| report.is_ok()) {
-            let written = decode(bytes);
-            eprintln!("written {:?}", scalar_values(written.ir()));
-            eprintln!("{:#?}", written.ir().design.configurations);
-        }
+    let mut ir = source.ir().clone();
+    let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
+    // The fourth configuration inherits through the third, which states nothing.
+    for child in [2, 3] {
+        let parent = ir.design.configurations[child - 1].id.clone();
+        let child = &mut ir.design.configurations[child];
+        child.parent = Some(parent);
+        child.overrides.parameters.remove(&id).unwrap();
     }
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert!(
+        matches!(report.write_path(), WritePath::Patched { .. }),
+        "{:?}",
+        report.write_path()
+    );
+    assert_eq!(
+        scalar_values(decode(bytes).ir()),
+        [[0.025], [0.040], [0.040], [0.040]]
+    );
 }
 
 #[test]
