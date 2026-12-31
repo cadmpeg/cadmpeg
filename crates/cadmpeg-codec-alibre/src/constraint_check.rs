@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::frame::Vec2;
 use crate::sketch::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint};
-use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Straight, Tolerance};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::Tolerances;
 
@@ -32,7 +32,9 @@ pub(crate) struct Geometry<'a> {
 }
 
 fn meet(a: Vec2, b: Vec2) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) <= HOLDS_WITHIN_MM
+    Shape::point(a)
+        .meets(Shape::point(b), &Solved)
+        .is_some_and(Residual::holds)
 }
 
 impl<'a> Geometry<'a> {
