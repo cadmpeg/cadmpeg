@@ -220,6 +220,35 @@ fn a_later_loop_takes_the_place_of_a_lost_outline_around_a_hole() {
     }
 }
 
+/// The hole ring lists two arcs of one place for its upper half.
+#[test]
+fn a_later_loop_encloses_a_hole_with_coincident_curves() {
+    let upper = (8.0, 8.0);
+    let bound = bind(Case {
+        segments: &TRIANGLE,
+        arcs: &[
+            (BOTTOM, upper, HOLE_RADIUS, [0.0, PI]),
+            (RIGHT, upper, HOLE_RADIUS, [0.0, PI]),
+            (TOP, upper, HOLE_RADIUS, [PI, TAU]),
+        ],
+        loops: &[
+            (true, &OLD_RING),
+            (
+                false,
+                &[
+                    (BOTTOM, true, [1, 1]),
+                    (RIGHT, true, [1, 1]),
+                    (TOP, true, [1, 1]),
+                ],
+            ),
+        ],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    bound.assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+}
+
 #[test]
 fn a_later_loop_can_run_clockwise() {
     let clockwise = TRIANGLE.map(|(id, from, to)| (id, to, from));

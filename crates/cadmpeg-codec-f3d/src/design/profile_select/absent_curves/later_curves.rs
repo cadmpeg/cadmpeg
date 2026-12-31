@@ -365,7 +365,7 @@ fn with_later_loop(
         let Some(rings) = rings(&loops, |entry| held.entity(entry)) else {
             return Ok(None);
         };
-        let area = own_rings::region(&rings, held.sketch, resolution, Coincident::Refused)?;
+        let area = own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?;
         if work.skipped() {
             return Ok(None);
         }
