@@ -281,3 +281,31 @@ fn a_temporary_axis_holds_a_word_before_its_handle_run() {
     assert_eq!(read("00*4 u32:1 00*4"), Ok(0));
     assert!(matches!(read("u32:1 u32:1 00*4"), Err(Stop::Bad(_))));
 }
+
+/// The block of a named sketch point: ten zero bytes after the version word below `swVersion`
+/// 9000, eighteen from there on.
+#[test]
+fn an_early_named_handle_block_holds_its_name_sooner() {
+    let name = |version: u32, word: u32, zeros: usize| {
+        let bytes = field_bytes(&format!(
+            "00*2 00*2 00*4 u32:101 00*4 u32:2400 00*4 i32:-12345 i32:-12345 00*4 u32:{word} \
+             00*{zeros} ff fe ff 02 61 00 62 00 11*8"
+        ));
+        read_with_classes(&bytes, HashMap::new(), 2, Some(version), |reader| {
+            let Ok(V::List(items)) = cseh_tail(reader, true) else {
+                return None;
+            };
+            let V::Str(name) = &items[1] else { return None };
+            Some((name.clone(), bytes.len() - reader.p))
+        })
+    };
+    let read = Some(("ab".into(), 8));
+    assert_eq!(name(2400, 0, 10), read);
+    assert_eq!(name(8000, 8000, 10), read);
+    assert_eq!(name(2400, 0, 18), read);
+    assert_eq!(name(12_000, 12_000, 18), read);
+    // The short block belongs to the early versions, and it has no other count of zero bytes.
+    assert_eq!(name(12_000, 12_000, 10), None);
+    assert_eq!(name(2400, 0, 9), None);
+    assert_eq!(name(2400, 0, 11), None);
+}

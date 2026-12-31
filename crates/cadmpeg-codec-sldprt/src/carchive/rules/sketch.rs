@@ -4460,6 +4460,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             && off(p, 54).is_some_and(|q| r.eq(q, &STRING_MARKER))
         {
             Some(54)
+        } else if two
+            && version_word
+            && before_handle_gap(r)
+            && off(p, 36).is_some_and(|q| r.zeros(q, 10))
+            && off(p, 46).is_some_and(|q| r.eq(q, &STRING_MARKER))
+        {
+            // Files of an early version write ten zero bytes after the version word.
+            Some(46)
         } else {
             named_words_block(r, p).then(|| named_block_len(r))
         };
