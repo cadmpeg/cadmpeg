@@ -6,9 +6,8 @@ use std::fs;
 use cadmpeg_fuzz::seed_paths::seed_dir;
 use cadmpeg_fuzz::seeds::f3d::{
     bare_zip_with_txt, corrupt_zip_magic, empty_zip, f3d_with_smbh, push_tagged_f64,
-    push_u8_string, smbh_header_prefix, synthetic_f3d, synthetic_geometry_smbh,
-    synthetic_mixed_smbh, synthetic_smbh, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
-    truncated_smbh, SEED_ANGULAR_TOLERANCE, SEED_LINEAR_TOLERANCE,
+    push_u8_string, synthetic_f3d, synthetic_geometry_smbh, synthetic_mixed_smbh, synthetic_smbh,
+    t_end, t_ident, t_long, t_ref, truncated_smbh, SEED_ANGULAR_TOLERANCE, SEED_LINEAR_TOLERANCE,
 };
 
 type SeedError = Box<dyn std::error::Error>;
