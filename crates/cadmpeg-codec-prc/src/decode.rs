@@ -211,6 +211,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     body.losses.extend(losses);
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,
