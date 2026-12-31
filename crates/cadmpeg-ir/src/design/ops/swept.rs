@@ -1650,6 +1650,14 @@ pub struct Section {
     pub spine_point: Option<Construction<kinds::Point>>,
 }
 
+impl Section {
+    /// A plain section whose profile lies where it is stated.
+    #[must_use]
+    pub fn of(profile: ProfileRef) -> Self {
+        Self::new(SectionForm::Profile(profile))
+    }
+}
+
 /// A loft section's profile and where it lies.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

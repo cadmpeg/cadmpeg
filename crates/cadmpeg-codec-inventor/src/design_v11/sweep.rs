@@ -109,7 +109,7 @@ pub(super) fn project(
             };
             let further = match partial.further_sections {
                 0 => String::new(),
-                count => format!("; it leaves {count} further section selection(s) unread"),
+                count => format!("; it leaves {count} further rings of the profile unread"),
             };
             losses.push(InventorLossCode::FeatureSweepDefinitionPartial.note(format!(
             "{retained}{further}; the path law, orientation, controls, and result topology remain unresolved."

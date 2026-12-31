@@ -4009,7 +4009,7 @@ fn plane_angle_scale(
     Ok(unique_scale(&scales).map_or(AngleUnitScale::Unresolved, AngleUnitScale::Resolved))
 }
 
-const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
+const DEGREE_RADIANS: f64 = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
 /// The bound is half a unit in the ninth significant digit of `π/180`,

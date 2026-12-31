@@ -156,8 +156,8 @@ impl<'a> ObjectTree<'a> {
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";
 const MILLIMETER_NEWTON_SECOND: &str = "millimeter Newton Second (mmNs)";
 const INCH_POUND_MASS_SECOND: &str = "Inch lbm Second (Pro/E Default)";
-const LEGACY_INCH_TO_MM: f64 = 25.4;
-const CENTIMETER_TO_MM: f64 = 10.0;
+const LEGACY_INCH_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
+const CENTIMETER_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 const LEGACY_LENGTH_UNIT_TYPE: i32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

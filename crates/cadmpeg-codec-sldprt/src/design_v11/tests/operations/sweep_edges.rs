@@ -9,6 +9,75 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::carchive::walk_of;
 
 #[test]
+fn a_path_that_one_configuration_retains_is_charged() {
+    use cadmpeg_ir::design::ids::ConfigurationId;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="5"/><Feature Name="Last" id="9"/></Keywords>"#,
+        &[
+            ("moExtrusion_c", "Boss", 5),
+            ("moSweepRefSurface_c", "Last", 9),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let lanes = &native.feature_input_lanes;
+    let datums = crate::resolved_features::datums::Datums::default();
+    let read = || {
+        let objects = objects(histories, lanes);
+        let hops = crate::design_v11::read::selections::Hops::default();
+        crate::design_v11::read::Read::new(
+            histories,
+            lanes,
+            &datums,
+            &datums,
+            hops,
+            objects,
+            ir.tolerances,
+        )
+    };
+    let id =
+        |key: &str| ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap();
+    let configured = [(id("active"), read()), (id("other"), read())];
+    let active = id("active");
+    for retains in ["active", "other"] {
+        let retained = SweepPath::Retained("its path record".to_owned());
+        let paths = std::collections::HashMap::from([(record_id(&native, "Last"), retained)]);
+        let stated = crate::design_read::DesignRead {
+            nodes: crate::node_read::read(histories, &datums, lanes).unwrap(),
+            configuration_sweep_paths: [(id(retains), paths)].into_iter().collect(),
+            ..Default::default()
+        };
+        let mut timeline = crate::design_v11::tree::timeline(histories).unwrap();
+        let entries =
+            crate::design_v11::parameters::Entries::new(histories, histories, &timeline).unwrap();
+        let typed = crate::design_v11::typed::project(
+            &ir.model.tessellations,
+            &stated,
+            &read(),
+            &mut timeline,
+            &entries,
+            &crate::design_v11::typed::Scope {
+                ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+                definition: &ir.design.scopes[0].definition,
+                outside_profile: &std::collections::HashSet::new(),
+                geometry: &ir.geometry,
+                linear: ir.tolerances.linear.get(),
+                configured: &configured,
+                active: Some(&active),
+                built: None,
+                sheet: crate::design_v11::sheet_metal::Inputs::default(),
+            },
+            crate::design_v11::tests::no_ids(),
+        )
+        .unwrap();
+        let code = SldprtLossCode::FeatureSweepPathRetained.kind();
+        let notes = typed.operations.iter().filter(|note| note.code == code);
+        assert_eq!(notes.count(), 1, "{retains}");
+    }
+}
+
+#[test]
 fn a_sweep_along_edges_takes_those_of_its_second_group() {
     let side = |local: u32| vec![74, 5, 7, 0, local];
     let edge = |first| WalkedEntity::Edge(vec![side(first), side(first + 1)]);
