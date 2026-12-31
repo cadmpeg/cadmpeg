@@ -935,15 +935,24 @@ fn assigned_member_slots(
     Some(assigned.collect())
 }
 
-/// The selected edges that no member states, in selection order, when there are
+/// The selected slots that no member states, in selection order, when there are
 /// as many of them as open members.
-fn unstated_edges(members: &[Option<i64>], slots: &[i64], open: usize) -> Option<Vec<i64>> {
+pub(in crate::design) fn unstated_slots(
+    members: &[Option<i64>],
+    slots: &[i64],
+    open: usize,
+) -> Option<Vec<i64>> {
     let unstated = slots
         .iter()
         .copied()
         .filter(|slot| !members.contains(&Some(*slot)))
         .collect::<Vec<_>>();
-    (!unstated.is_empty() && unstated.len() == open).then_some(unstated)
+    (unstated.len() == open).then_some(unstated)
+}
+
+/// [`unstated_slots`] where at least one edge is left.
+fn unstated_edges(members: &[Option<i64>], slots: &[i64], open: usize) -> Option<Vec<i64>> {
+    unstated_slots(members, slots, open).filter(|unstated| !unstated.is_empty())
 }
 
 fn clause_allows(clause: &[i64], edge: i64) -> bool {
