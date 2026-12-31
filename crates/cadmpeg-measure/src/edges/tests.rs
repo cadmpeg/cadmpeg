@@ -421,9 +421,11 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
 }
 
 /// Two coincident planes, and a parameterized tolerant intersection along +X
-/// on them whose solved cache lies 1 mm above.
-fn charted_intersection_with_a_cache() -> (cadmpeg_ir::CadIr, cadmpeg_ir::geometry::Curve) {
-    use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+/// on them that stores `cache` as its solved curve.
+fn charted_intersection_with_a_cache(
+    cache: SolvedCurveGeometry,
+) -> (cadmpeg_ir::CadIr, cadmpeg_ir::geometry::Curve) {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::intersection_curves::{
         TolerantIntersectionConstruction, TolerantIntersectionParameterization,
     };
@@ -450,11 +452,9 @@ fn charted_intersection_with_a_cache() -> (cadmpeg_ir::CadIr, cadmpeg_ir::geomet
         id
     });
     let curve = CurveId::mint("test:model:curve#charted").unwrap();
-    let cache = LineCurve::try_new(Point3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
-    ir.geometry.curves.push(Curve::new(
-        curve.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(cache.unwrap())),
-    ));
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(cache)));
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
     let along = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
@@ -478,7 +478,11 @@ fn charted_intersection_with_a_cache() -> (cadmpeg_ir::CadIr, cadmpeg_ir::geomet
 
 #[test]
 fn a_parameterized_tolerant_intersection_is_read_on_its_supports_before_its_cache() {
-    let (ir, curve) = charted_intersection_with_a_cache();
+    let above = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let (ir, curve) = charted_intersection_with_a_cache(SolvedCurveGeometry::Line(above.unwrap()));
     let ctx = service_context();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
@@ -490,4 +494,35 @@ fn a_parameterized_tolerant_intersection_is_read_on_its_supports_before_its_cach
     };
     let chart = CurveChart::new(&index, &curve, Placement::identity()).unwrap();
     assert_eq!(chart.point(&eval, 0.5).unwrap(), Point3::new(0.5, 0.0, 0.0));
+}
+
+#[test]
+fn a_cache_that_is_not_read_states_no_domain_breaks_or_period() {
+    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![2.0, 2.0, 3.0, 3.0],
+        vec![Point3::new(0.0, 0.0, 1.0), Point3::new(1.0, 0.0, 1.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    for cache in [
+        SolvedCurveGeometry::Nurbs(nurbs),
+        SolvedCurveGeometry::Circle(circle),
+    ] {
+        let (ir, curve) = charted_intersection_with_a_cache(cache);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let chart = CurveChart::new(&index, &curve, Placement::identity()).unwrap();
+        assert_eq!(chart.domain(), None);
+        assert_eq!(chart.breaks(), Vec::<f64>::new());
+        assert_eq!(chart.period(), None);
+        assert_eq!(chart.cubic_box_magnitude(), None);
+    }
 }

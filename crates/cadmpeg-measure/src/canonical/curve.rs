@@ -287,6 +287,9 @@ impl<'ir> CurveChart<'ir> {
         if matches!(self.shape, CurveShape::Conic { .. }) {
             return Some(std::f64::consts::TAU);
         }
+        if self.uncached {
+            return None;
+        }
         let period = self.curve.geometry.solved()?.period()?;
         Some(period.upper() - period.lower())
     }
@@ -328,31 +331,17 @@ impl<'ir> CurveChart<'ir> {
         if let Some(range) = self.curve.parameter_range {
             return Some(range.endpoints());
         }
-        match self.curve.geometry.solved().map(leaf) {
-            Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => {
-                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
-            }
-            _ => None,
-        }
+        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(self.nurbs?)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     }
 
     pub(crate) fn breaks(&self) -> Vec<f64> {
-        match self.curve.geometry.solved().map(leaf) {
-            Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => nurbs.knots().to_vec(),
-            _ => Vec::new(),
-        }
+        self.nurbs
+            .map_or_else(Vec::new, |nurbs| nurbs.knots().to_vec())
     }
 
     pub(crate) fn cubic_box_magnitude(&self) -> Option<f64> {
-        let (SolvedCurveGeometry::Nurbs(nurbs), _) = self
-            .curve
-            .geometry
-            .solved()
-            .and_then(|geometry| leaf(geometry).ok())?
-        else {
-            return None;
-        };
+        let nurbs = self.nurbs?;
         let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows()
         else {
             return None;
