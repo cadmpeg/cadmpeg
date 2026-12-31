@@ -362,8 +362,8 @@ pub(super) struct Read<'a> {
     pub(super) sketch_owner_components: FastMap<FeatureId, ProductDefinitionId>,
     sketch_owners: FastMap<&'a SketchId, &'a FeatureId>,
     spatial_sketch_owners: FastMap<&'a SpatialSketchId, &'a FeatureId>,
-    /// The model owner of each feature of an archive member, which states no
-    /// component.
+    /// The model owner of each feature of an archive member, for a feature that
+    /// states no component.
     pub(super) member_owners: HashMap<FeatureId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
@@ -1970,6 +1970,16 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Whether each of `picks` names a planar Sketch that states its component:
+    /// the model owner of the Sketch reads and belongs to the span of the scope.
+    pub(super) fn sketches_state_component(&self, picks: &[Picked]) -> bool {
+        picks.iter().all(|pick| {
+            self.picked_sketch(pick)
+                .and_then(|sketch| self.sketch_components.get(sketch))
+                .is_some_and(|component| self.scope.spanned.contains(component))
+        })
+    }
+
     /// Whether the two paths of `places` lead to the model owner of `scope` and
     /// to the model owner of the Sketch of each of `picks`, in the document of
     /// `scope`. `None` where a path or an owner does not read and nothing
@@ -2887,9 +2897,19 @@ impl<'a> Read<'a> {
             (Some(_), Some(_)) => None,
             (None, _) => {
                 let root = self.index.root_component_uuids.get(stream);
-                (member.is_none() && root.is_some_and(|root| root == uuid)).then_some(definition)
+                (self.scope_is_document_of(stream) && root.is_some_and(|root| root == uuid))
+                    .then_some(definition)
             }
         }
+    }
+
+    /// Whether the scope definition is the document that holds `stream`, and so
+    /// stands for the root component of that document.
+    fn scope_is_document_of(&self, stream: &str) -> bool {
+        cadmpeg_f3d_native::ids::member_key(stream).is_none_or(|key| {
+            cadmpeg_f3d_native::ids::member_definition_key(self.scope.definition.as_str())
+                == Some(key)
+        })
     }
 
     pub(super) fn datum_context(
@@ -2907,8 +2927,8 @@ impl<'a> Read<'a> {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
-            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
-                .is_none()
+            DesignScopeOwner::Document => self
+                .scope_is_document_of(stream)
                 .then_some(self.scope.definition)?,
         })
     }

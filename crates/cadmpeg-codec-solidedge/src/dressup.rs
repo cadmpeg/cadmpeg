@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     ScalarDimension, Subject,
@@ -28,7 +29,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
-    StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
+    Stations, ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -137,7 +138,8 @@ const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 #[derive(Default)]
 struct ThreadNotes {
     unread: bool,
-    standard_absent: bool,
+    /// The designation of a thread with no stored standard name.
+    designation: Option<NonBlankString>,
     depth_assumed: bool,
 }
 
@@ -192,9 +194,9 @@ fn edges_of<O: MemberOrder>(
 }
 
 /// The thread a tapped hole's properties object stores (§7.2): the diameters
-/// in millimetres and the designation, which stands as the thread's standard.
-/// `None` where a value does not read.
-fn thread_spec(prop: &Object<'_>, major_at: usize) -> Option<ThreadSpec> {
+/// in millimetres, and the designation, which names no standard. `None` where
+/// a value does not read.
+fn thread_spec(prop: &Object<'_>, major_at: usize) -> Option<(ThreadSpec, NonBlankString)> {
     let bytes = prop.bytes;
     let length = |at: usize| View::f64_le_at(bytes, at).and_then(PositiveLength::new);
     let minor = length(hole_thread::MINOR_DIAMETER)?;
@@ -205,13 +207,13 @@ fn thread_spec(prop: &Object<'_>, major_at: usize) -> Option<ThreadSpec> {
     let depth = length(hole_prop_data::THREAD_DEPTH).map(Dimension::Literal);
     let (designation, _) =
         crate::thread::read_utf16_counted(bytes, hole_thread::DESIGNATION_LENGTH)?;
-    Some(ThreadSpec {
-        standard: Some(crate::thread::standard_size(designation, None)?),
+    let spec = ThreadSpec {
         major_diameter: Some(Dimension::Literal(major)),
         minor_diameter: Some(Dimension::Literal(minor)),
         length: depth.map(ThreadLength::Blind),
         ..ThreadSpec::new()
-    })
+    };
+    Some((spec, NonBlankString::new(designation)?))
 }
 
 fn is_threaded_bore(prop: &Object<'_>, diameter: f64) -> bool {
@@ -250,16 +252,17 @@ fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
 
 /// The thread block stored after the update slots of a threaded
 /// `CLSID_JMHolePropData` object whose offset-80 flag is `1` (§7.2). Returns
-/// the spec and whether the thread standard name was absent.
-fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, bool)> {
+/// the spec, and the designation where the thread standard name is absent.
+fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, Option<NonBlankString>)> {
     let bytes = prop.bytes;
     let last_end = last_update_name_end(bytes)?;
     let parsed = crate::thread::parse_inline_thread(bytes, last_end)?;
     if parsed.kind != crate::thread::ThreadKind::Internal {
         return None;
     }
-    let standard_absent = parsed.standard.is_none();
-    let standard = crate::thread::standard_size(parsed.designation, parsed.standard)?;
+    let designation = NonBlankString::new(parsed.designation)?;
+    let standard = crate::thread::standard_size(&designation, parsed.standard);
+    let designation = standard.is_none().then_some(designation);
     let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
     let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
     let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)
@@ -268,13 +271,13 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, bool)> {
         .map(Dimension::Literal);
     Some((
         ThreadSpec {
-            standard: Some(standard),
+            standard,
             major_diameter: Some(major_mm),
             minor_diameter: Some(minor_mm),
             length: depth.map(ThreadLength::Blind),
             ..ThreadSpec::new()
         },
-        standard_absent,
+        designation,
     ))
 }
 
@@ -407,16 +410,13 @@ fn variable_size(
     let points = points
         .into_iter()
         .map(|(fraction, value)| {
-            Ok(ValueStation {
-                value: Some(value),
-                ..ValueStation::new(StationAt::Parameter {
-                    along: Along::Chain {},
-                    fraction: Some(Dimension::Literal(
-                        Fraction::new(fraction)
-                            .ok_or_else(|| "the fraction is invalid".to_owned())?,
-                    )),
-                })
-            })
+            let fraction =
+                Fraction::new(fraction).ok_or_else(|| "the fraction is invalid".to_owned())?;
+            Ok(ValueStation::at_fraction(
+                Along::Chain {},
+                Dimension::Literal(fraction),
+                Some(value),
+            ))
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(FilletSize::Variable(Stations {
@@ -719,10 +719,10 @@ fn hole(
         HOLE_SIMPLE => {
             if assumed_thread {
                 if diameter.is_some() {
-                    thread = thread_spec(&prop, hole_thread::NOMINAL_DIAMETER);
+                    (thread, thread_notes.designation) =
+                        thread_spec(&prop, hole_thread::NOMINAL_DIAMETER).unzip();
                 }
                 thread_notes.unread = thread.is_none();
-                thread_notes.standard_absent = thread.is_some();
                 thread_notes.depth_assumed =
                     thread.as_ref().is_some_and(|spec| spec.length.is_some());
                 losses.push(SolidEdgeLossCode::FeatureHoleThreadAssumed.note(format!(
@@ -752,9 +752,9 @@ fn hole(
         HOLE_COUNTERBORE | HOLE_TAPPED => {
             let sizes = [read_head_diameter(), read_head_depth()];
             if code == HOLE_TAPPED {
-                thread = thread_spec(&prop, hole_thread::MAJOR_DIAMETER);
+                (thread, thread_notes.designation) =
+                    thread_spec(&prop, hole_thread::MAJOR_DIAMETER).unzip();
                 thread_notes.unread = thread.is_none();
-                thread_notes.standard_absent = thread.is_some();
                 thread_notes.depth_assumed = thread
                     .as_ref()
                     .is_some_and(|thread| thread.length.is_some());
@@ -779,9 +779,9 @@ fn hole(
     };
     if code != HOLE_TAPPED && threaded {
         match threaded_hole_spec(&prop) {
-            Some((spec, absent)) => {
+            Some((spec, designation)) => {
                 thread_notes.depth_assumed = spec.length.is_some();
-                thread_notes.standard_absent = absent;
+                thread_notes.designation = designation;
                 thread = Some(spec);
             }
             None => {
@@ -863,6 +863,12 @@ fn hole(
             _ => second_side_unstated = true,
         }
     }
+    native_options.extend(
+        thread_notes
+            .designation
+            .clone()
+            .map(crate::thread::designation_option),
+    );
     if let Some(spec) = thread.as_mut() {
         if let Some(ThreadLength::Blind(Dimension::Literal(depth))) = spec.length {
             if both {
@@ -1315,10 +1321,10 @@ pub(crate) fn project(
                     "feature object {object_id:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides"
                 )));
             }
-            if read.thread.standard_absent {
+            if read.thread.designation.is_some() {
                 losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
                     "feature object {object_id:#x}: no thread standard name is stored; the \
-                     designation is placed in standard with size omitted"
+                     designation is kept as a native option"
                 )));
             }
             let selection_unstated = read.selection_unread

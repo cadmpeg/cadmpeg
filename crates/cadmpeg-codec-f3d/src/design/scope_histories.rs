@@ -120,3 +120,78 @@ impl ScopeHistories {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::HistoryDraft;
+    use crate::design::features::ordinals;
+    use crate::design::stored_results;
+    use crate::test_support::reverse_normal::timeline_in;
+    use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+    use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
+
+    fn derived(record: u32, owner: u32, state: i64, previous: Option<i64>) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
+            DesignFeatureKind::native("Derived Base Feature"),
+            record,
+        )
+        .unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state);
+                draft.previous_history_state_id = previous;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+            record_index: Located {
+                value: owner,
+                offset: 0,
+            },
+            repeat_offset: 0,
+            result_body: None,
+        });
+        scope
+    }
+
+    #[test]
+    fn an_inference_in_a_derived_base_group_is_one_of_the_scope_that_produces_its_bodies() {
+        let scopes = [
+            derived(70, 50, 1, None),
+            derived(79, 50, 2, Some(1)),
+            derived(90, 60, 5, None),
+            derived(99, 60, 6, Some(5)),
+        ];
+        let timelines = [timeline_in("f3d:Design/BulkStream.dat", &[50, 60])];
+        let producers = stored_results::read(
+            &scopes,
+            &timelines,
+            &ordinals(&scopes, &timelines),
+            &BodyRows::new(&[]),
+        );
+        let produced = producers
+            .iter()
+            .map(|producer| producer.scope.record_index)
+            .collect::<Vec<_>>();
+        assert_eq!(produced, [70, 90]);
+
+        let mut draft = HistoryDraft::default();
+        for scope in [&scopes[0], &scopes[2], &scopes[3]] {
+            draft.bind(&scope.id, "f3d:asm-history#1");
+        }
+        draft.infer(scopes[1].id.clone(), "f3d:asm-history#1".to_owned());
+        let settled = draft.settle(&producers);
+        assert_eq!(
+            scopes
+                .each_ref()
+                .map(|scope| settled.is_inferred(&scope.id)),
+            [true, true, false, false]
+        );
+        assert!(scopes
+            .iter()
+            .all(|scope| settled.of(&scope.id) == Some("f3d:asm-history#1")));
+    }
+}

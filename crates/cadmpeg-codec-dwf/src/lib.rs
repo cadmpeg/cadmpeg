@@ -23,7 +23,10 @@ mod object_data;
 mod planar;
 mod stream;
 mod w2d;
+mod w2d_binary;
+mod w2d_state;
 mod w3d;
+mod w3d_geom;
 mod xml;
 mod xps;
 
@@ -89,3 +92,5 @@ mod integration_tests;
 mod test_support;
 #[cfg(test)]
 mod wave1_tests;
+#[cfg(test)]
+mod wave2_tests;

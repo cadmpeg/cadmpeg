@@ -1419,3 +1419,101 @@ fn a_group_binds_no_linked_member_by_a_yielding_key() {
         );
     }
 }
+
+#[test]
+fn conflicting_rigid_group_proposals_report_loss() {
+    let (mut ir, scope_a) = linked_group(def_id("holder"), Transform::identity());
+    ir.model.occurrences[1].transform = Some(Transform::identity());
+    let scope_b = format!("{STREAM}:design-parameter-scope#101");
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &service_decode_context(),
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[rigid_scope(&scope_a, None), rigid_scope(&scope_b, None)],
+    )
+    .unwrap();
+    let joints = [
+        joint_pair(
+            "ga",
+            &scope_a,
+            member("a", Transform::identity()),
+            member("b", translate(5.0, 0.0, 0.0)),
+        ),
+        joint_pair(
+            "gb",
+            &scope_b,
+            member("a", Transform::identity()),
+            member("b", translate(20.0, 0.0, 0.0)),
+        ),
+    ];
+    let mut losses = Vec::new();
+    let updated = state(&mut ir, &joints, &mut losses);
+    assert_eq!(updated, 0);
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&F3dLossCode::AssemblyRigidGroupMemberUnplaced.kind()]
+    );
+}
+
+#[test]
+fn majority_targets_counts_conflicting_poses_for_one_carrier() {
+    let (mut ir, _) = linked_group(def_id("holder"), Transform::identity());
+    ir.model.occurrences[2].transform = Some(Transform::identity());
+    let instance_scopes = BTreeMap::new();
+    let tree = super::InstanceTree::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        &instance_scopes,
+    );
+    let conn = member("a", Transform::identity());
+    let connectors = [&conn];
+    let resolved = [
+        super::ResolvedMember {
+            occ_idx: Some(2),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: translate(1.0, 0.0, 0.0),
+            anchor_explicit: false,
+            unplaced_identity: false,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(2),
+            parent_world: Transform::identity(),
+            locator: translate(5.0, 0.0, 0.0),
+            member_world: Transform::identity(),
+            frame: translate(1.0, 0.0, 0.0),
+            anchor_explicit: false,
+            unplaced_identity: false,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(1),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: false,
+            unplaced_identity: false,
+        },
+        super::ResolvedMember {
+            occ_idx: Some(0),
+            parent_world: Transform::identity(),
+            locator: Transform::identity(),
+            member_world: Transform::identity(),
+            frame: Transform::identity(),
+            anchor_explicit: true,
+            unplaced_identity: false,
+        },
+    ];
+    let (targets, unposed) = super::majority_targets(
+        &ir,
+        &resolved,
+        &connectors,
+        &tree,
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+        |_| false,
+    )
+    .unwrap();
+    assert!(targets.is_empty());
+    assert_eq!(unposed, 1);
+}
