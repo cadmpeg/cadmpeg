@@ -1357,7 +1357,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
                 ],
             },
             TableData {
@@ -1450,7 +1450,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
                 ],
             },
             TableData {

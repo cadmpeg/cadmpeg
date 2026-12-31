@@ -25,6 +25,7 @@ pub(crate) enum IronCadLossCode {
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
+    LegacyResultAssumed,
     GeometryFramedWithoutCarriers,
     FaceBoundaryUnstated,
     FacesNotEmitted,
@@ -119,6 +120,9 @@ impl IronCadLossCode {
                 "body.feature-shape-retained",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::LegacyResultAssumed => {
+                ("body.legacy-result-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::GeometryFramedWithoutCarriers => (
                 "geometry.framed-without-carriers",
                 LossTaxonomy::GeometryNotTransferred,

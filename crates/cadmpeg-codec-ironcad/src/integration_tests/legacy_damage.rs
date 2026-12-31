@@ -177,3 +177,22 @@ fn a_damaged_brep_record_does_not_stop_the_walk() {
     assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
     assert_eq!(count(&result, IronCadLossCode::FrameUnreadable), 1);
 }
+
+#[test]
+fn an_unreadable_last_brep_record_leaves_the_record_before_it_as_the_result() {
+    let mut brep = sat_record(&minimal_sat_plane());
+    brep.extend(sat_record(b"not a kernel stream"));
+    let brep = crate::test_support::framed_with(&brep, crate::frame::LEGACY_BLOCK_SIZE, 0x3_0000);
+    let document = legacy_doc_data(0x14, 0.0254, "Inches", "in");
+    let bytes = scene_cfb(&[
+        (BREP_DATA, &brep),
+        (DOCUMENT_DATA, &document),
+        (SHAPE_DATA, &[0_u8; 4096]),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
+    assert_eq!(count(&result, IronCadLossCode::LegacyResultAssumed), 1);
+}

@@ -83,3 +83,14 @@ fn a_flange_corner_joins_two_edges() {
         "design.flange-corner-fewer-two-edges",
     );
 }
+
+#[test]
+fn a_literal_k_factor_outside_the_sheet_is_refused() {
+    let outside = BendAllowance::KFactor(Dimension::Literal(
+        cadmpeg_ir::scalar::FiniteReal::new(1.5).unwrap(),
+    ));
+    assert_finding(
+        &stating(flange(&[1], None), outside),
+        "design.kfactor-outside-sheet",
+    );
+}

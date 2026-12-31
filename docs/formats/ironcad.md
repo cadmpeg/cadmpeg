@@ -497,6 +497,9 @@ little-endian `u32` byte length. Active part result offsets come from
 last active part result that is not an active part result is the record of a
 shape, whose sweep item holds its offset (§6.2). Stale bytes written past the
 active scene records are ignored.
+When `Shape Contents` or `Shape Data` is unavailable, the decoder takes the
+last record that reads as the part result. If a record after it does not read,
+`ironcad/body.legacy-result-assumed` reports the assumption.
 
 In a legacy scene without `Brep Data` (`Shape Contents` version `0x88`), each
 part's `kind = 0x0c` item in `Shape Data` embeds one `[u32(1), u32(1), u32

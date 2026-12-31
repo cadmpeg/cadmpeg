@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 
 use super::picks::{self, Class};
 use super::{assembly, error, missing_record, warning, Site};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendEquations, BendSet, BendTable, ConnectBetween, ConvertBend, ConvertFrom,
-    Flange, FlangeHeight, FlangeWidth, HeightDatum, KFactorTable, Rip, RipPath, SheetMetal,
-    SheetMetalKind, StampForm, StampOutline,
+    k_factor_in_sheet, BendAllowance, BendEquations, BendSet, BendTable, ConnectBetween,
+    ConvertBend, ConvertFrom, Flange, FlangeHeight, FlangeWidth, HeightDatum, KFactorTable, Rip,
+    RipPath, SheetMetal, SheetMetalKind, StampForm, StampOutline,
 };
 use cadmpeg_ir::design::options::{ProfileRef, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, SetSelection};
@@ -45,7 +46,19 @@ fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Findi
         BendAllowance::KFactorTable(table) => check_k_factor_table(id, table, findings),
         BendAllowance::Table(table) => check_bend_table(id, table, findings),
         BendAllowance::Equations(equations) => check_equations(id, equations, findings),
-        BendAllowance::KFactor(_) => {}
+        BendAllowance::KFactor(Dimension::Literal(factor)) => {
+            if !k_factor_in_sheet(factor.get()) {
+                error(
+                    findings,
+                    id,
+                    cadmpeg_ir::rule!(
+                        "design.kfactor-outside-sheet",
+                        "a literal K-factor is below 0 or above 1"
+                    ),
+                );
+            }
+        }
+        BendAllowance::KFactor(Dimension::Parameter(_)) => {}
     }
 }
 

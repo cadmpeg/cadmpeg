@@ -200,3 +200,32 @@ fn unconsumed_wall_limit_and_flange_angle_kind_stay_as_options() {
         2
     );
 }
+
+#[test]
+fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
+    let part = |factor| {
+        user(
+            feature("ShePart")
+                .one("Thickness", 31)
+                .one("BendRadius", 32)
+                .one("KFactor", 33),
+            vec![
+                length(31, "Thickness", 1.5),
+                length(32, "BendRadius", 2.0),
+                number(33, "KFactor", factor),
+            ],
+        )
+    };
+    let refusals = |result: &EditableDecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| CatiaLossCode::DesignSheetMetalReadingAssumed.matches(loss))
+            .count()
+    };
+    let (inside, outside) = (part(0.4), part(1.5));
+    assert!(inside.ir().design.sheet_metal_rules[0].allowance.is_some());
+    assert!(outside.ir().design.sheet_metal_rules[0].allowance.is_none());
+    assert_eq!(refusals(&outside), refusals(&inside) + 1);
+}

@@ -1547,8 +1547,8 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10,20]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#)]),
-                    (20, vec![Field::Int(20), Field::Int(2), Field::Text(r#"{"functionName":"Delete","stepName":"Delete","parameters":[]}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                    (20, vec![Field::Int(20), Field::Int(2), Field::Text(r#"{"functionName":"Delete","stepName":"Delete"}"#)]),
                 ],
             },
             TableData {

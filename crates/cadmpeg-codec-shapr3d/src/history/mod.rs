@@ -63,9 +63,11 @@ pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, cadmpeg_core::C
     };
     if let Some(tree) = HistoryTree::load(db, &BTreeMap::new())? {
         steps.scan_capped = tree.scan_capped;
-        for step in tree.steps {
-            steps.order.push(step.id);
-            steps.ops.insert(step.id, step.op_name);
+        for (id, op_name) in tree.ranked {
+            steps.order.push(id);
+            if let Some(op_name) = op_name {
+                steps.ops.insert(id, op_name);
+            }
         }
     }
     names::read_calls(db, steps)

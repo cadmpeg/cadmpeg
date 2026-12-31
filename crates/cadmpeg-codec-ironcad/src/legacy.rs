@@ -554,11 +554,16 @@ fn brep_records<'a>(
     let limit = limit.min(bytes.len());
     let mut records = Vec::new();
     let mut unread = Vec::new();
+    // The zero tail of the stream holds no record.
+    let end_of_records = bytes
+        .get(..limit)
+        .and_then(|head| head.iter().rposition(|byte| *byte != 0))
+        .map_or(0, |last| last + 1);
     let mut pos = 0usize;
-    while let Some(rest) = bytes.get(pos..limit).filter(|rest| !rest.is_empty()) {
-        if rest.iter().all(|byte| *byte == 0) {
+    while pos < end_of_records {
+        let Some(rest) = bytes.get(pos..limit) else {
             break;
-        }
+        };
         let record = View::u32_le_at(rest, 0)
             .and_then(|len| usize::try_from(len).ok())
             .and_then(|len| {
@@ -575,6 +580,7 @@ fn brep_records<'a>(
                 "legacy `Brep Data` record at offset {pos} states a length beyond its stream; \
                  the records from there are not read"
             )));
+            records.push((pos, None));
             break;
         };
         if len != 4 {
@@ -614,13 +620,20 @@ pub(crate) fn feature_records_in_range<'a>(
 
 /// Walks a legacy `Brep Data` stream when `Shape Contents` or `Shape Data` is
 /// unavailable, returning `(is_result, sat_views)` for each record that reads.
-/// The last record of the stream is the result.
+/// The last record that reads is the result. A later record that does not read
+/// makes that an assumption.
 pub(crate) fn fallback_brep_records<'a>(
     brep: View<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<(bool, Vec<View<'a>>)> {
     let records = brep_records(brep, brep.window().len(), losses);
-    let last = records.len().checked_sub(1);
+    let last = records.iter().rposition(|(_, sats)| sats.is_some());
+    if last.is_some() && records.last().is_some_and(|(_, sats)| sats.is_none()) {
+        losses.push(IronCadLossCode::LegacyResultAssumed.note(
+            "the last legacy `Brep Data` record does not read; the last record that reads is \
+             assumed to be the result",
+        ));
+    }
     records
         .into_iter()
         .enumerate()
