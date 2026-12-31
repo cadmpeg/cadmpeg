@@ -12,7 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::names::object_name;
-use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS};
+use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS, SCALE_BODY_GAP};
 use crate::declaration::declaration_at;
 use crate::loss::SldprtLossCode;
 use crate::word::{back_ref_at, class_tag_at};

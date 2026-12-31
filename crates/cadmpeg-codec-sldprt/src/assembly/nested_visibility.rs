@@ -7,7 +7,6 @@
 //! decoded assembly makes for a component further down.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::declaration::declaration_at;
 use crate::word::{class_tag_at, LONG_TAG_WORD};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +24,8 @@ use super::AssemblyProjection;
 
 /// Marker that opens a class declaration, and one that ends a reference.
 const FOUR_SET: [u8; 4] = [0xff; 4];
+/// The shortest and the longest class name.
+const CLASS_NAME: std::ops::RangeInclusive<usize> = 4..=61;
 /// The most components on one path.
 // resource-cap: MAX_PATH = 2
 const MAX_PATH: u32 = 64;
@@ -87,12 +88,6 @@ fn word(bytes: &[u8], at: usize) -> Option<u16> {
 
 fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
     bytes.get(at..).is_some_and(|rest| rest.starts_with(mark))
-}
-
-/// The class that a declaration at `at` names, and the offset after it.
-fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    let found = declaration_at(bytes, at).filter(crate::declaration::Declaration::is_distinct)?;
-    Some((found.name.as_bytes(), found.body()?))
 }
 
 /// The framed string at `at` and the offset after it, or `None` where there is
