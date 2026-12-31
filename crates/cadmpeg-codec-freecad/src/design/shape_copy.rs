@@ -69,7 +69,7 @@ pub(super) fn read_scale(
 ) -> Result<Option<ReadScale>, CodecError> {
     let base = required!(super::singular_operand(properties, "Base"));
     let factor = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?.and_then(NonZeroReal::from_finite))
+        Ok(super::scalar_named(properties, name).and_then(NonZeroReal::from_finite))
     };
     let uniform = required!(super::bool_selector(ctx, properties, "Uniform", true)?);
     let factors = if uniform {
@@ -112,9 +112,9 @@ pub(super) fn read_offset(
     links: &Links<'_>,
 ) -> Result<Option<ReadOffset>, CodecError> {
     let source = required!(super::singular_operand(properties, "Source"));
-    let distance =
-        required!(super::scalar_named(ctx, properties, "Value")?
-            .and_then(NonZeroLength::from_assigned_real));
+    let distance = required!(
+        super::scalar_named(properties, "Value").and_then(NonZeroLength::from_assigned_real)
+    );
     let mode = match crate::native::property(properties, "Mode") {
         Some(_) => Some(required!(super::dressup::offset_mode(kind, properties))),
         None => None,
