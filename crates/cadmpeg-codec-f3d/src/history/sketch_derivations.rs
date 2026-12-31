@@ -2762,7 +2762,7 @@ mod tests {
         });
         let (derivation, losses) = resolved_derivation(
             &archive,
-            &[SKETCH, BODY_SCOPE, COPY_SCOPE],
+            &[BODY_SCOPE, COPY_SCOPE, SKETCH],
             &histories,
             None,
             None,
