@@ -400,40 +400,49 @@ fn decodes_all_new_parametric_and_voided_profiles() {
 
     let (ir, _losses) = decode_checked(&synthetic_ifc("IFC4", "2;1", body));
 
-    let (v, t) = mesh_for_def(&ir, "ArbVoidSlab");
-    assert!((signed_volume(&v, &t) - 420_000.0).abs() < 1.0);
+    // Straight-edged planar and perpendicular circular extrusions now lower to exact B-rep solids.
+    for (name, min_faces) in [
+        ("ArbVoidSlab", 10usize),
+        ("CircHollowCol", 4),
+        ("IBeam", 14),
+        ("LMember", 8),
+        ("TMember", 10),
+        ("UMember", 10),
+        ("CMember", 14),
+    ] {
+        let def = def_named(&ir, name);
+        assert_eq!(def.bodies.len(), 1, "{name} should emit exact B-rep");
+        let b = ir
+            .geometry
+            .bodies
+            .iter()
+            .find(|b| b.id == def.bodies[0])
+            .expect("body");
+        assert_eq!(b.kind, cadmpeg_ir::topology::BodyKind::Solid, "{name}");
+        let body_regions: Vec<_> = ir
+            .geometry
+            .regions
+            .iter()
+            .filter(|r| r.body == b.id)
+            .flat_map(cadmpeg_ir::topology::Region::stated_shells)
+            .collect();
+        let face_count = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|f| body_regions.contains(&&f.shell))
+            .count();
+        assert_eq!(face_count, min_faces, "{name} face count");
+    }
 
+    // Filleted, elliptical, and arc-segmented profiles remain on tessellation fallback.
     let (v, t) = mesh_for_def(&ir, "RectHollowCol");
     let rh_vol = signed_volume(&v, &t);
     assert!(rh_vol > 100_000.0 && rh_vol < 400_000.0, "rh_vol={rh_vol}");
 
-    let (v, t) = mesh_for_def(&ir, "CircHollowCol");
-    let ch_exp = PI * (2500.0 - 900.0) * 100.0;
-    assert!((signed_volume(&v, &t) - ch_exp).abs() / ch_exp < 0.02);
-
     let (v, t) = mesh_for_def(&ir, "EllipseCol");
     let el_exp = PI * 60.0 * 30.0 * 100.0;
     assert!((signed_volume(&v, &t) - el_exp).abs() / el_exp < 0.02);
-
-    // I: 2 flanges (100*20) + web (160*10) = 5600 mm^2 * 100 = 560,000
-    let (v, t) = mesh_for_def(&ir, "IBeam");
-    assert!((signed_volume(&v, &t) - 560_000.0).abs() < 1.0);
-
-    // L: 80*10 + 90*10 = 1700 mm^2 * 100 = 170,000
-    let (v, t) = mesh_for_def(&ir, "LMember");
-    assert!((signed_volume(&v, &t) - 170_000.0).abs() < 1.0);
-
-    // T: 120*20 + 80*10 = 3200 mm^2 * 100 = 320,000
-    let (v, t) = mesh_for_def(&ir, "TMember");
-    assert!((signed_volume(&v, &t) - 320_000.0).abs() < 1.0);
-
-    // U: 2*60*15 + 70*10 = 2500 mm^2 * 100 = 250,000
-    let (v, t) = mesh_for_def(&ir, "UMember");
-    assert!((signed_volume(&v, &t) - 250_000.0).abs() < 1.0);
-
-    // C: 100*5 + 2*(55*5) + 2*(15*5) = 500 + 550 + 150 = 1200 mm^2 * 100 = 120,000
-    let (v, t) = mesh_for_def(&ir, "CMember");
-    assert!((signed_volume(&v, &t) - 120_000.0).abs() < 1.0);
 
     // Semicircle R=50 extruded 20: 0.5 * pi * 2500 * 20
     let (v, t) = mesh_for_def(&ir, "SemiPlate");

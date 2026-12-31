@@ -2045,8 +2045,8 @@ name = "offset_cns_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
 section = "5.5"
-anchor = "A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes"
-size = 12
+anchor = "A `CLSID_JOffsetCns2d` object holds `N` pairs of curves"
+size = 36
 
 [[record.gap]]
 offset = 0
@@ -2058,24 +2058,38 @@ name = "count"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "where `N` is the pair"
+anchor = "| 8 | `u32` pair count `N` |"
+
+[[record.field]]
+name = "distance"
+offset = 12
+type = "f64"
+source = "spec"
+anchor = "| 12 | `f64` signed offset distance |"
+
+[[record.gap]]
+offset = 20
+size = 12
+note = "Bytes after the distance."
+
+[[record.field]]
+name = "source_kind"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "| 32 | `u32` source kind |"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
-contains = "const OFFSET_FIRST_ENTRY: usize = 40;"
-note = "Entries of CLSID_JOffsetCns2d start at offset 40."
-
-[[record.code]]
-path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
-contains = "const OFFSET_MIN_LEN: usize = 42;"
-note = "Minimum CLSID_JOffsetCns2d length is 42 bytes."
+contains = "const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];"
+note = "Length without entries and first entry offset of the three forms of CLSID_JOffsetCns2d."
 
 [[record]]
 name = "offset_cns_2d_entry"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
 section = "5.5"
-anchor = "`N` entries of 12 bytes follow at offset 40"
+anchor = "`N` entries of 12 bytes follow"
 size = 12
 
 [[record.field]]
@@ -2098,6 +2112,95 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "holds a source curve identifier, a result curve identifier and a zero word."
+
+[[record]]
+name = "link_cns_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs"
+section = "5.5"
+anchor = "A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes"
+size = 26
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "source"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the source proxy |"
+
+[[record.field]]
+name = "result"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the linked sketch curve |"
+
+[[record.field]]
+name = "curve_kind"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` linked curve kind |"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[6]"
+source = "spec"
+anchor = "| 20 | six zero bytes |"
+
+[[record]]
+name = "link_cns_2d_long"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs"
+section = "5.5"
+anchor = "A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes"
+size = 30
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "source"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the source proxy |"
+
+[[record.field]]
+name = "result"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the linked sketch curve |"
+
+[[record.field]]
+name = "curve_kind"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` linked curve kind |"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[6]"
+source = "spec"
+anchor = "| 20 | six zero bytes |"
+
+[[record.field]]
+name = "last_word"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "| 26 | `u32` `0` or `4`, only in the 30-byte form |"
 
 [[record]]
 name = "sketch_dim_header"
