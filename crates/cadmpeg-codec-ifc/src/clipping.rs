@@ -160,7 +160,15 @@ pub(crate) fn clip_mesh_by_half_space(
         let loops = extract_closed_loops(&mut adj);
         if !loops.is_empty() {
             let (u_ax, v_ax) = orthonormal_xy_from_z(cap_normal, fallback_x_for_z(cap_normal));
-            append_cap_loops(&out_verts, &loops, plane_pt, u_ax, v_ax, &mut out_tris);
+            append_cap_loops(
+                &out_verts,
+                &loops,
+                plane_pt,
+                u_ax,
+                v_ax,
+                &mut out_tris,
+                off_outline,
+            );
         }
     }
 
@@ -255,6 +263,7 @@ fn append_cap_loops(
     u_ax: Vec3,
     v_ax: Vec3,
     out_tris: &mut Vec<[u32; 3]>,
+    off_outline: &std::cell::Cell<usize>,
 ) {
     let mut outers: Vec<(Vec<Vec2>, Vec<usize>, f64)> = Vec::new();
     let mut holes: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::new();
@@ -481,7 +490,8 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
         plane_pt[1] + SLICE_OFFSET_EPS * keep_normal[1],
         plane_pt[2] + SLICE_OFFSET_EPS * keep_normal[2],
     ];
-    let base_slice_tris = slice_mesh_into_filled_triangles(mesh, keep_probe_pt, cap_normal);
+    let base_slice_tris =
+        slice_mesh_into_filled_triangles(mesh, keep_probe_pt, cap_normal, off_outline);
     for mut tri3 in base_slice_tris {
         // Snap onto exact BaseSurface plane.
         for pt in &mut tri3 {
@@ -544,7 +554,7 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
             wall_origin[1] - SLICE_OFFSET_EPS * n_in[1],
             wall_origin[2] - SLICE_OFFSET_EPS * n_in[2],
         ];
-        let wall_tris = slice_mesh_into_filled_triangles(mesh, wall_probe, n_in);
+        let wall_tris = slice_mesh_into_filled_triangles(mesh, wall_probe, n_in, off_outline);
         let end_pt = [
             wall_origin[0] + edge_len * t_dir[0],
             wall_origin[1] + edge_len * t_dir[1],
@@ -721,6 +731,7 @@ fn slice_mesh_into_filled_triangles(
     mesh: &RawMesh,
     plane_pt: Vec3,
     out_normal: Vec3,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Vec<[Vec3; 3]> {
     let mut verts: Vec<Vec3> = Vec::new();
     let mut vmap: BTreeMap<QKey, u32> = BTreeMap::new();
@@ -805,7 +816,15 @@ fn slice_mesh_into_filled_triangles(
     }
     let (u_ax, v_ax) = orthonormal_xy_from_z(out_normal, fallback_x_for_z(out_normal));
     let mut cap_tris_idx: Vec<[u32; 3]> = Vec::new();
-    append_cap_loops(&verts, &loops, plane_pt, u_ax, v_ax, &mut cap_tris_idx);
+    append_cap_loops(
+        &verts,
+        &loops,
+        plane_pt,
+        u_ax,
+        v_ax,
+        &mut cap_tris_idx,
+        off_outline,
+    );
     cap_tris_idx
         .into_iter()
         .filter_map(|[a, b, c]| {
