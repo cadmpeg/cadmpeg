@@ -93,6 +93,18 @@ fn an_empty_list_after_the_mark_record_of_a_shell_keeps_its_place() {
     assert_eq!(lists, [0, 0]);
 }
 
+#[test]
+fn a_shell_names_the_assumption_on_the_bytes_it_does_not_read() {
+    let bytes = shell_stream(&[0; 10]);
+    let assumed = read_with_classes(&bytes, shell_classes(), 20, Some(10000), |reader| {
+        reader.open.push(("moShell_c".into(), 0));
+        shell(reader).expect("the shell");
+        let assumptions = reader.layout_assumptions.iter();
+        assumptions.filter(|text| text.contains("EV-53")).count()
+    });
+    assert_eq!(assumed, 1);
+}
+
 /// A class that the open bytes declare and its object take map indices, so a later tag names the
 /// class it stands for.
 #[test]

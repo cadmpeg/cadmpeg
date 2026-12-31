@@ -381,10 +381,16 @@ macro_rules! declare_topology {
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("nested topology references")?;
                 let mut local = std::collections::HashSet::new();
-                $(for entity in &self.$field {local.insert(entity.id.as_str());})*
-                $(self.$field.visit_identity_references(ctx, &mut |id| if local.contains(id) {Ok(())} else {visitor(id)})?;)*
+                $(for entity in &self.$field {local.insert((entity.id.as_str(), <$ty as crate::schema::EntitySchema>::KIND));})*
+                $(self.$field.visit_typed_references(ctx, &mut |id, kind| match kind {
+                    crate::schema::rewrite::typed::ReferenceKind::Arena(arena) if local.contains(&(id, arena)) => Ok(()),
+                    _ => visitor(id, kind),
+                })?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self,cadmpeg_core::CodecError> {
@@ -819,26 +825,6 @@ impl Topology {
         self.regions
             .iter()
             .filter(move |region| &region.body == body)
-    }
-
-    /// Total number of records across all 15 topology and carrier arenas.
-    #[must_use]
-    pub fn record_count(&self) -> usize {
-        self.bodies.len()
-            + self.regions.len()
-            + self.shells.len()
-            + self.faces.len()
-            + self.loops.len()
-            + self.coedges.len()
-            + self.edges.len()
-            + self.vertices.len()
-            + self.points.len()
-            + self.surfaces.len()
-            + self.curves.len()
-            + self.subds.len()
-            + self.pcurves.len()
-            + self.procedural_surfaces.len()
-            + self.procedural_curves.len()
     }
 
     /// Every shell's faces and every body's regions, derived from the parent

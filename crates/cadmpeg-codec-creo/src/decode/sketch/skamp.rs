@@ -510,7 +510,8 @@ fn saved_section_point(
         (crate::feature::definitions::FeatureSavedEntity::Circle(circle), 4) => circle.center,
         (crate::feature::definitions::FeatureSavedEntity::Conic(conic), 4) => {
             let frame = conic.local_system?;
-            [Some(frame[9]), Some(frame[10]), Some(frame[11])]
+            let [.., origin] = crate::vecmath::local_system_lanes(frame.get());
+            origin.map(Some)
         }
         _ => return None,
     };

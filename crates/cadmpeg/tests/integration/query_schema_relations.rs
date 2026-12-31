@@ -8,7 +8,7 @@ use crate::binary_support::{cadmpeg, success_json};
 use crate::query_support::write;
 
 const REL_DOC: &str = r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "design": {
     "features": [
       {

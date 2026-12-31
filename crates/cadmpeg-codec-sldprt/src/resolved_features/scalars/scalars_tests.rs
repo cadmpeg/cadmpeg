@@ -1,11 +1,11 @@
 //! Tests for the `scalars` module.
 
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::sole::sole;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[test]
 fn indexed_feature_names_preserve_precedence_and_ambiguity() {

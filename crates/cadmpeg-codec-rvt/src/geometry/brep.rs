@@ -651,18 +651,6 @@ pub(crate) fn emit_geometry_solid(
         ir.geometry.edges.push(edge);
     }
 
-    // Emit coedges with radial_next cycling around each shared edge.
-    let mut radial_next_for: Vec<CoedgeId> = draft_coedges.iter().map(|c| c.id.clone()).collect();
-    for be in &edges {
-        let n = be.coedges.len();
-        if n >= 2 {
-            for k in 0..n {
-                let cur = be.coedges[k];
-                let nxt = be.coedges[(k + 1) % n];
-                radial_next_for[cur] = draft_coedges[nxt].id.clone();
-            }
-        }
-    }
     // Orient every loop from its own face's geometry: signed area in the
     // face's `(u, v)` parameter space compared with the finalized outward
     // normal. Nesting depth determines outer (even -> CCW) vs hole (odd -> CW),
@@ -734,12 +722,13 @@ pub(crate) fn emit_geometry_solid(
         }
     }
 
-    for (idx, dc) in draft_coedges.iter().cloned().enumerate() {
+    let coedges_start = ir.geometry.coedges.len();
+    for dc in draft_coedges.iter().cloned() {
         let mut coedge = Coedge::new(
-            dc.id,
+            dc.id.clone(),
             dc.owner_loop,
             edges[dc.edge_idx].edge_id.clone(),
-            radial_next_for[idx].clone(),
+            dc.id,
             dc.sense,
         );
         if let Some(pu) = dc.pcurve_use {
@@ -749,6 +738,7 @@ pub(crate) fn emit_geometry_solid(
         }
         ir.geometry.coedges.push(coedge);
     }
+    cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges[coedges_start..]);
 
     for lp in draft_loops {
         ir.geometry.loops.push(lp);

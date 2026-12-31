@@ -30,8 +30,6 @@ use std::fmt;
 use std::sync::Arc;
 
 use cadmpeg_asm::brep::incremental::OrderKey;
-#[cfg(test)]
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -254,35 +252,43 @@ impl CarrierAdmits {
         }
     }
 
-    fn add_stated(&mut self, construction: &str, carrier: &str) {
-        let before = self.is_conflicting(construction);
-        if let Some(entry) = self.stated.get_mut(construction) {
+    fn insert_carrier_entry(
+        map: &mut FastMap<Box<str>, StatedCarriers>,
+        construction: &str,
+        carrier: &str,
+    ) -> bool {
+        if let Some(entry) = map.get_mut(construction) {
             match entry {
                 StatedCarriers::One(first) => {
                     let first = first.clone();
                     *entry = StatedCarriers::Many(vec![first, carrier.into()]);
+                    true
                 }
                 StatedCarriers::Many(list) => {
                     list.push(carrier.into());
+                    false
                 }
             }
         } else {
-            self.stated
-                .insert(construction.into(), StatedCarriers::One(carrier.into()));
+            map.insert(construction.into(), StatedCarriers::One(carrier.into()));
+            false
         }
-        self.update_conflict(before, construction);
     }
 
-    fn remove_stated(&mut self, construction: &str, carrier: &str) {
-        let before = self.is_conflicting(construction);
-        let Some(entry) = self.stated.get_mut(construction) else {
-            return;
+    fn remove_carrier_entry(
+        map: &mut FastMap<Box<str>, StatedCarriers>,
+        construction: &str,
+        carrier: &str,
+    ) -> bool {
+        let Some(entry) = map.get_mut(construction) else {
+            return false;
         };
         match entry {
             StatedCarriers::One(first) => {
                 if first.as_ref() == carrier {
-                    self.stated.remove(construction);
+                    map.remove(construction);
                 }
+                false
             }
             StatedCarriers::Many(list) => {
                 if let Some(pos) = list.iter().position(|id| id.as_ref() == carrier) {
@@ -291,30 +297,33 @@ impl CarrierAdmits {
                 if list.len() == 1 {
                     let only = list.swap_remove(0);
                     *entry = StatedCarriers::One(only);
+                    true
                 } else if list.is_empty() {
-                    self.stated.remove(construction);
+                    map.remove(construction);
+                    true
+                } else {
+                    false
                 }
             }
         }
+    }
+
+    fn add_stated(&mut self, construction: &str, carrier: &str) {
+        let before = self.is_conflicting(construction);
+        Self::insert_carrier_entry(&mut self.stated, construction, carrier);
+        self.update_conflict(before, construction);
+    }
+
+    fn remove_stated(&mut self, construction: &str, carrier: &str) {
+        let before = self.is_conflicting(construction);
+        Self::remove_carrier_entry(&mut self.stated, construction, carrier);
         self.update_conflict(before, construction);
     }
 
     fn add_proc(&mut self, construction: &str, owner: &str) {
         let before = self.is_conflicting(construction);
-        if let Some(entry) = self.proc_owners.get_mut(construction) {
-            match entry {
-                StatedCarriers::One(first) => {
-                    let first = first.clone();
-                    *entry = StatedCarriers::Many(vec![first, owner.into()]);
-                    Self::bump_usize(&mut self.proc_dups, true);
-                }
-                StatedCarriers::Many(list) => {
-                    list.push(owner.into());
-                }
-            }
-        } else {
-            self.proc_owners
-                .insert(construction.into(), StatedCarriers::One(owner.into()));
+        if Self::insert_carrier_entry(&mut self.proc_owners, construction, owner) {
+            Self::bump_usize(&mut self.proc_dups, true);
         }
         self.update_conflict(before, construction);
 
@@ -331,30 +340,9 @@ impl CarrierAdmits {
 
     fn remove_proc(&mut self, construction: &str, owner: &str) {
         let before = self.is_conflicting(construction);
-        if let Some(entry) = self.proc_owners.get_mut(construction) {
-            match entry {
-                StatedCarriers::One(first) => {
-                    if first.as_ref() == owner {
-                        self.proc_owners.remove(construction);
-                    }
-                }
-                StatedCarriers::Many(list) => {
-                    if let Some(pos) = list.iter().position(|id| id.as_ref() == owner) {
-                        list.swap_remove(pos);
-                    }
-                    if list.len() == 1 {
-                        let only = list.swap_remove(0);
-                        *entry = StatedCarriers::One(only);
-                        if let Some(next) = self.proc_dups.checked_sub(1) {
-                            self.proc_dups = next;
-                        }
-                    } else if list.is_empty() {
-                        self.proc_owners.remove(construction);
-                        if let Some(next) = self.proc_dups.checked_sub(1) {
-                            self.proc_dups = next;
-                        }
-                    }
-                }
+        if Self::remove_carrier_entry(&mut self.proc_owners, construction, owner) {
+            if let Some(next) = self.proc_dups.checked_sub(1) {
+                self.proc_dups = next;
             }
         }
         self.update_conflict(before, construction);
@@ -1839,28 +1827,7 @@ impl RetentionAdmissionState {
         self.localize_dirty_subsets()?;
 
         // 2. Exact entity-count admission charge matching `finalize_state_topology`.
-        let counts = [
-            topology.bodies.len(),
-            topology.regions.len(),
-            topology.shells.len(),
-            topology.faces.len(),
-            topology.loops.len(),
-            topology.coedges.len(),
-            topology.edges.len(),
-            topology.vertices.len(),
-            topology.points.len(),
-            topology.surfaces.len(),
-            topology.curves.len(),
-            topology.pcurves.len(),
-            topology.procedural_surfaces.len(),
-            topology.procedural_curves.len(),
-            attributes,
-        ];
-        let total = counts.into_iter().try_fold(0_u64, |acc, count| {
-            acc.checked_add(u64_from_index(count))
-                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-        })?;
-        ctx.charge_entities(total, "admit ASM entities")?;
+        cadmpeg_asm::brep::transfer::charge_topology(ctx, topology, attributes)?;
 
         // 3. Validate procedural carrier invariants and attach unattached carriers
         //    (matching `finalize_state_topology` -> `attach_constructions` before `admit_parts`).
@@ -2007,6 +1974,81 @@ impl RetentionAdmissionState {
         }
     }
 
+    fn attach_procedural_surface(
+        &mut self,
+        current_surface: Option<Arc<Surface>>,
+        ps_id: &ProceduralSurfaceId,
+        owner_id: &SurfaceId,
+        ps_arc: &ProceduralSurface,
+    ) -> Result<Option<Arc<Surface>>, CodecError> {
+        let Some(current_surface) = current_surface else {
+            return Err(CodecError::malformed(format!(
+                "procedural surface {ps_id} names absent owner {owner_id}"
+            )));
+        };
+        let already_attached_with_cache = matches!(
+            &current_surface.geometry,
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: Some(_),
+            } if construction == ps_id
+        );
+        if already_attached_with_cache {
+            return Ok(None);
+        }
+        let mut attached = (*current_surface).clone();
+        attached
+            .attach(ps_arc)
+            .map_err(|err| CodecError::malformed(err.to_string()))?;
+        if attached == *current_surface {
+            return Ok(None);
+        }
+        self.admits_tracker.remove_surface_carrier(&current_surface);
+        self.admits_tracker.add_surface_carrier(&attached);
+        Ok(Some(Arc::new(attached)))
+    }
+
+    fn attach_procedural_curve(
+        &mut self,
+        pc_id: &ProceduralCurveId,
+        owner_id: &CurveId,
+        pc_arc: &ProceduralCurve,
+    ) -> Result<bool, CodecError> {
+        let Some(current_curve) = self.localized_curves.get(owner_id).cloned() else {
+            return Err(CodecError::malformed(format!(
+                "procedural curve {pc_id} names absent owner {owner_id}"
+            )));
+        };
+        let already_attached_with_cache = matches!(
+            &current_curve.geometry,
+            CurveGeometry::Procedural {
+                construction,
+                cache: Some(_),
+            } if construction == pc_id
+        );
+        let mut changed = false;
+        if !already_attached_with_cache {
+            let mut attached = (*current_curve).clone();
+            attached
+                .attach(pc_arc)
+                .map_err(|err| CodecError::malformed(err.to_string()))?;
+            if attached != *current_curve {
+                self.unlink_curve_construction(owner_id, &current_curve);
+                self.link_curve_construction(owner_id, &attached);
+                self.localized_curves
+                    .insert(owner_id.clone(), Arc::new(attached));
+                self.notify_spring_watchers(owner_id.as_str());
+                changed = true;
+            }
+        }
+        self.construction_to_curves
+            .entry(pc_id.clone())
+            .or_default()
+            .insert(owner_id.clone());
+        self.notify_spring_watchers(pc_id.as_str());
+        Ok(changed)
+    }
+
     fn attach_dirty_constructions(&mut self) -> Result<(), CodecError> {
         let dirty_ps: Vec<ProceduralSurfaceId> =
             self.dirty_attach_proc_surfaces.iter().cloned().collect();
@@ -2015,36 +2057,17 @@ impl RetentionAdmissionState {
                 self.dirty_attach_proc_surfaces.remove(&ps_id);
                 continue;
             };
-            let Some(current_surface) = self
+            let current = self
                 .attached_surfaces
                 .get(&owner_id)
                 .or_else(|| self.raw_surfaces.get(&owner_id))
-                .cloned()
-            else {
-                return Err(CodecError::malformed(format!(
-                    "procedural surface {ps_id} names absent owner {owner_id}"
-                )));
-            };
-            let already_attached_with_cache = matches!(
-                &current_surface.geometry,
-                SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(_),
-                } if *construction == ps_id
-            );
-            if !already_attached_with_cache {
-                let mut attached = (*current_surface).clone();
-                attached
-                    .attach(&ps_arc)
-                    .map_err(|err| CodecError::malformed(err.to_string()))?;
-                if attached != *current_surface {
-                    self.admits_tracker.remove_surface_carrier(&current_surface);
-                    self.admits_tracker.add_surface_carrier(&attached);
-                    self.attached_surfaces
-                        .insert(owner_id.clone(), Arc::new(attached));
-                    self.writebacks.surfaces.push(owner_id.clone());
-                    self.notify_spring_watchers(owner_id.as_str());
-                }
+                .cloned();
+            if let Some(attached) =
+                self.attach_procedural_surface(current, &ps_id, &owner_id, &ps_arc)?
+            {
+                self.attached_surfaces.insert(owner_id.clone(), attached);
+                self.writebacks.surfaces.push(owner_id.clone());
+                self.notify_spring_watchers(owner_id.as_str());
             }
             self.dirty_attach_proc_surfaces.remove(&ps_id);
         }
@@ -2061,37 +2084,9 @@ impl RetentionAdmissionState {
                 self.dirty_attach_proc_curves.remove(&pc_id);
                 continue;
             };
-            let Some(current_curve) = self.localized_curves.get(&owner_id).cloned() else {
-                return Err(CodecError::malformed(format!(
-                    "procedural curve {pc_id} names absent owner {owner_id}"
-                )));
-            };
-            let already_attached_with_cache = matches!(
-                &current_curve.geometry,
-                CurveGeometry::Procedural {
-                    construction,
-                    cache: Some(_),
-                } if *construction == pc_id
-            );
-            if !already_attached_with_cache {
-                let mut attached = (*current_curve).clone();
-                attached
-                    .attach(&pc_arc)
-                    .map_err(|err| CodecError::malformed(err.to_string()))?;
-                if attached != *current_curve {
-                    self.unlink_curve_construction(&owner_id, &current_curve);
-                    self.link_curve_construction(&owner_id, &attached);
-                    self.localized_curves
-                        .insert(owner_id.clone(), Arc::new(attached));
-                    self.writebacks.curves.push(owner_id.clone());
-                    self.notify_spring_watchers(owner_id.as_str());
-                }
+            if self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc)? {
+                self.writebacks.curves.push(owner_id.clone());
             }
-            self.construction_to_curves
-                .entry(pc_id.clone())
-                .or_default()
-                .insert(owner_id);
-            self.notify_spring_watchers(pc_id.as_str());
             self.dirty_attach_proc_curves.remove(&pc_id);
         }
         Ok(())
@@ -2109,30 +2104,12 @@ impl RetentionAdmissionState {
             })
             .collect();
         for (ps_id, owner_id, ps_arc) in proc_surfaces {
-            let Some(current_surface) = self.raw_surfaces.get(&owner_id).cloned() else {
-                return Err(CodecError::malformed(format!(
-                    "procedural surface {ps_id} names absent owner {owner_id}"
-                )));
-            };
-            let already_attached_with_cache = matches!(
-                &current_surface.geometry,
-                SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(_),
-                } if *construction == ps_id
-            );
-            if !already_attached_with_cache {
-                let mut attached = (*current_surface).clone();
-                attached
-                    .attach(&ps_arc)
-                    .map_err(|err| CodecError::malformed(err.to_string()))?;
-                if attached != *current_surface {
-                    self.admits_tracker.remove_surface_carrier(&current_surface);
-                    self.admits_tracker.add_surface_carrier(&attached);
-                    self.raw_surfaces
-                        .insert(owner_id.clone(), Arc::new(attached));
-                    self.notify_spring_watchers(owner_id.as_str());
-                }
+            let current = self.raw_surfaces.get(&owner_id).cloned();
+            if let Some(attached) =
+                self.attach_procedural_surface(current, &ps_id, &owner_id, &ps_arc)?
+            {
+                self.raw_surfaces.insert(owner_id.clone(), attached);
+                self.notify_spring_watchers(owner_id.as_str());
             }
             self.owner_to_proc_surfaces
                 .entry(owner_id)
@@ -2152,36 +2129,7 @@ impl RetentionAdmissionState {
             })
             .collect();
         for (pc_id, owner_id, pc_arc) in proc_curves {
-            let Some(current_curve) = self.localized_curves.get(&owner_id).cloned() else {
-                return Err(CodecError::malformed(format!(
-                    "procedural curve {pc_id} names absent owner {owner_id}"
-                )));
-            };
-            let already_attached_with_cache = matches!(
-                &current_curve.geometry,
-                CurveGeometry::Procedural {
-                    construction,
-                    cache: Some(_),
-                } if *construction == pc_id
-            );
-            if !already_attached_with_cache {
-                let mut attached = (*current_curve).clone();
-                attached
-                    .attach(&pc_arc)
-                    .map_err(|err| CodecError::malformed(err.to_string()))?;
-                if attached != *current_curve {
-                    self.unlink_curve_construction(&owner_id, &current_curve);
-                    self.link_curve_construction(&owner_id, &attached);
-                    self.localized_curves
-                        .insert(owner_id.clone(), Arc::new(attached));
-                    self.notify_spring_watchers(owner_id.as_str());
-                }
-            }
-            self.construction_to_curves
-                .entry(pc_id.clone())
-                .or_default()
-                .insert(owner_id);
-            self.notify_spring_watchers(pc_id.as_str());
+            self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc)?;
         }
         Ok(())
     }
@@ -2207,29 +2155,30 @@ impl RetentionAdmissionState {
         }
     }
 
+    fn mark_dirty_edges<K: Eq + std::hash::Hash>(
+        index: &FastMap<K, FastSet<EdgeId>>,
+        key: &K,
+        dirty: &mut FastSet<EdgeId>,
+    ) {
+        if let Some(edges) = index.get(key) {
+            dirty.extend(edges.iter().cloned());
+        }
+    }
+
     fn invalidate_edges_for_point(&mut self, point_id: &PointId) {
         if let Some(vertices) = self.point_to_vertices.get(point_id) {
-            let vids: Vec<VertexId> = vertices.iter().cloned().collect();
-            for vid in vids {
-                self.invalidate_edges_for_vertex(&vid);
+            for vid in vertices {
+                Self::mark_dirty_edges(&self.vertex_to_edges, vid, &mut self.dirty_edges);
             }
         }
     }
 
     fn invalidate_edges_for_vertex(&mut self, vertex_id: &VertexId) {
-        if let Some(edges) = self.vertex_to_edges.get(vertex_id) {
-            for eid in edges {
-                self.dirty_edges.insert(eid.clone());
-            }
-        }
+        Self::mark_dirty_edges(&self.vertex_to_edges, vertex_id, &mut self.dirty_edges);
     }
 
     fn invalidate_edges_for_curve(&mut self, curve_id: &CurveId) {
-        if let Some(edges) = self.curve_to_edges.get(curve_id) {
-            for eid in edges {
-                self.dirty_edges.insert(eid.clone());
-            }
-        }
+        Self::mark_dirty_edges(&self.curve_to_edges, curve_id, &mut self.dirty_edges);
     }
 
     /// Returns the unique owning `CurveId` whose `geometry.procedural_construction()` names

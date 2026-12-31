@@ -897,7 +897,7 @@ fn map_database_to_ir(
 
     // 7. Bind resolved appearances/colors/visibility across all bodies,
     //    occurrences, and PMI records.
-    crate::looks::bind_all_appearances(db, &display_only, ir);
+    crate::looks::bind_all_appearances(db, &display_only, ir, losses);
 
     // Enforce strictly sorted, deduplicated arenas across all slices.
     ir.geometry
