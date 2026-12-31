@@ -641,7 +641,13 @@ impl SolidsWalker<'_, '_> {
                 parent_transform,
                 &mut self.ir.model.tessellations,
             ) {
-                Ok(tess_id) => {
+                Ok((tess_id, approximated)) => {
+                    if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                        self.losses.push(
+                            VwxLossCode::SolidBodyPartial
+                                .note(format!("record {} (type 85): {message}", child_rec.index())),
+                        );
+                    }
                     inc_u64(
                         &mut self.missing.prim_95_mesh_fallback,
                         "prim_95_mesh_fallback",
@@ -764,7 +770,15 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.model.tessellations,
         ) {
-            Ok(tess_id) => self.record_tess(rec, owner_layer, owner_symdef, tess_id)?,
+            Ok((tess_id, approximated)) => {
+                if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                    self.losses.push(
+                        VwxLossCode::SolidBodyPartial
+                            .note(format!("record {} (type 40): {message}", rec.index())),
+                    );
+                }
+                self.record_tess(rec, owner_layer, owner_symdef, tess_id)?;
+            }
             Err(primitives::MeshError::BudgetExceeded) => self.missing.scan_capped = true,
             Err(primitives::MeshError::Policy(err)) => return Err(err),
             Err(primitives::MeshError::Malformed(msg)) => self.losses.push(

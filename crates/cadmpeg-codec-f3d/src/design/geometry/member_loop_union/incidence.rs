@@ -312,17 +312,23 @@ fn arrangement_nodes(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
-    let mut nodes = PointGrid::<_, 2>::new(tolerance);
+    let mut ends = Vec::new();
     let mut curves = Vec::with_capacity(entities.len());
     for entity in entities {
         let Some(curve) = ArrangementCurveKind::of(entity) else {
             return Ok(None);
         };
         curves.push(curve);
-        for end in sketch_entity_endpoints(entity, ctx)?.into_iter().flatten() {
-            nodes.weld(end);
-        }
+        ends.extend(sketch_entity_endpoints(entity, ctx)?.into_iter().flatten());
     }
+    let joints = PointGrid::<_, 2>::of(tolerance, ends.iter().copied()).joints();
+    let firsts = ends
+        .into_iter()
+        .zip(joints)
+        .enumerate()
+        .filter(|(number, (_, joint))| number == joint)
+        .map(|(_, (end, _))| end);
+    let mut nodes = PointGrid::<_, 2>::of(tolerance, firsts);
     let mut met = Vec::new();
     for (index, left) in curves.iter().enumerate() {
         let Some(rest) = index

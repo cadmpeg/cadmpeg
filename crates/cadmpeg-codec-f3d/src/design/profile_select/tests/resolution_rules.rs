@@ -768,7 +768,7 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            groups: &[],
+                            groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
                                 operands: Operands::held(&[]),
                                 profile_curves: &[],
@@ -888,7 +888,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            groups: &[],
+                            groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
                                 operands: Operands::held(&[]),
                                 profile_curves: &[],
@@ -1140,7 +1140,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -1344,7 +1344,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &profile_groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&profile_groups),
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &selections,

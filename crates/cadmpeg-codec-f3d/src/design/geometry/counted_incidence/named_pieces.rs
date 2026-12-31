@@ -917,18 +917,21 @@ fn directed_loops(
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
     edges.reverse();
-    let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
+    let open = edges.iter().filter(|edge| !edge.closed);
+    let joints =
+        PointGrid::<Point2, 2>::of(2.0 * tolerance, open.flat_map(|edge| edge.ends)).joints();
+    let mut joints = joints.chunks_exact(2);
     let ends = edges
         .iter()
         .enumerate()
         .map(|(index, edge)| {
             if edge.closed {
-                [(true, index); 2]
-            } else {
-                edge.ends.map(|end| (false, nodes.weld(end)))
+                return Some([(true, index); 2]);
             }
+            let pair = joints.next()?;
+            Some([(false, pair[0]), (false, pair[1])])
         })
-        .collect::<Vec<_>>();
+        .collect::<Option<Vec<_>>>()?;
     let mut edges = edges.into_iter().map(Some).collect::<Vec<_>>();
     chains(&ends)
         .into_iter()

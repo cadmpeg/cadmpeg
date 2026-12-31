@@ -167,7 +167,7 @@ fn bound_scopes(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -609,7 +609,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],

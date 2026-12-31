@@ -90,11 +90,11 @@ pub(super) fn of_extrude(
         let path = selection.paths;
         return resolve_operand(stream, operand, &path, resolution, coincident);
     }
-    let mut groups = selection.groups.iter().filter(|group| {
-        native_stream(&group.id) == Some(stream)
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-    });
+    let mut groups = selection
+        .groups
+        .of_scope(scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::PROFILE);
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
@@ -125,12 +125,9 @@ pub(super) fn operand_is_whole(
 ) -> bool {
     selection
         .groups
+        .of_scope(scope)
         .iter()
-        .filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        })
+        .filter(|group| group.role() == DesignOperandRole::PROFILE)
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 

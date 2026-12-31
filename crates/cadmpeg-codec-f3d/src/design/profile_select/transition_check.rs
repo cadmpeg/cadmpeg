@@ -323,11 +323,12 @@ pub(super) fn profile_groups<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
 ) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> {
-    selection.groups.iter().filter(move |group| {
-        native_stream(&group.id) == native_stream(&scope.id)
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-    })
+    selection
+        .groups
+        .at(native_stream(&scope.id), scope.record_index)
+        .iter()
+        .copied()
+        .filter(|group| group.role() == DesignOperandRole::PROFILE)
 }
 
 fn names_curves(

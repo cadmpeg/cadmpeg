@@ -482,12 +482,10 @@ pub(crate) fn build_multiple_extrude(
         return Ok(None);
     }
 
-    let top_collapsed = top_pts
-        .iter()
-        .all(|p| dist3(*p, top_pts[0]) <= VERTEX_MATCH_TOL);
-    let bot_collapsed = bot_pts
-        .iter()
-        .all(|p| dist3(*p, bot_pts[0]) <= VERTEX_MATCH_TOL);
+    let top_collapsed = cadmpeg_ir::geometry::nurbs::sides::side_extent(top_pts.iter().copied())
+        .is_some_and(|extent| extent <= VERTEX_MATCH_TOL);
+    let bot_collapsed = cadmpeg_ir::geometry::nurbs::sides::side_extent(bot_pts.iter().copied())
+        .is_some_and(|extent| extent <= VERTEX_MATCH_TOL);
     if bot_collapsed {
         return Ok(None);
     }

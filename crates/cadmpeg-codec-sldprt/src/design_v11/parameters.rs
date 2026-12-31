@@ -1100,20 +1100,20 @@ impl<'a> Entries<'a> {
                 }
             }
         }
-        let mut held = NamedCount::default();
+        let mut held = Vec::new();
         for (place, assumed) in self.repeat_readings(&mut read_entries) {
             if assumed {
-                held.push(self.list[place].id.as_str());
+                held.push(self.list[place].id.clone());
             }
         }
         let as_text = link_bare_references(&self.list, &mut read_entries, &readings.driven);
         let mut rounded = NamedCount::default();
         let mut class_unread = NamedCount::default();
-        let mut assumed = NamedCount::default();
-        let mut numbered = NamedCount::default();
-        let mut shown = NamedCount::default();
-        let mut loose = NamedCount::default();
-        let mut by_name = NamedCount::default();
+        let mut assumed = Vec::new();
+        let mut numbered = Vec::new();
+        let mut shown = Vec::new();
+        let mut loose = Vec::new();
+        let mut by_name = Vec::new();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1132,23 +1132,23 @@ impl<'a> Entries<'a> {
                 }
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
-                    numbered.push(entry.id.as_str());
+                    numbered.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Record)
                     && readings.decoded.loose.contains(&key)
                 {
-                    loose.push(entry.id.as_str());
+                    loose.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Record)
                     && readings.decoded.shown.contains(&key)
                 {
-                    shown.push(entry.id.as_str());
+                    shown.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Name) {
-                    by_name.push(entry.id.as_str());
+                    by_name.push(entry.id.clone());
                 }
                 if reading.assumed {
-                    assumed.push(entry.id.as_str());
+                    assumed.push(entry.id.clone());
                 }
                 if reading.decided {
                     decided.push(entry.id.as_str());
@@ -1213,54 +1213,41 @@ impl<'a> Entries<'a> {
                 class_unread.count()
             )));
         }
-        if !numbered.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions take the value of a dimension object of the Config-N stream that \
-                 no record binds to a sketch. Its object number follows that of their sketch with \
-                 no other history record between, and its value shows their display: {numbered}",
-                numbered.count()
-            )));
-        }
-        if !loose.is_empty() {
-            losses.push(SldprtLossCode::DesignLooseParameterAssumed.note(format!(
-                "{} dimensions that no feature object states take the parameter of their name in \
-                 Contents/Config-N, which names no feature: {loose}",
-                loose.count()
-            )));
-        }
-        if !shown.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions take the length that a display object of their feature shows. The \
-                 feature holds no scalar under their name, and the display object states no name: \
-                 its length shows their number: {shown}",
-                shown.count()
-            )));
-        }
-        if !held.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions that no scalar of their feature gives a value have the name and the text \
-                 of a dimension of a sketch in the object of the feature, or of the plane of the \
-                 sketch. They are read as that dimension: {held}",
-                held.count()
-            )));
-        }
-        if !by_name.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions have a name of their own under which their feature holds no \
-                 scalar. They take the one value of the scalars of that name that shows their \
-                 number: {by_name}",
-                by_name.count()
-            )));
-        }
-        if !assumed.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterClassAssumed.note(format!(
-                "{} dimensions take their kind from the parameter class that a compound-file \
-                 lane's own declarations alone give their scalar's class token. The stream does \
-                 not state the index at which the Config-N class map ends, so the decoder reads \
-                 the token as the lane's own: {assumed}",
-                assumed.count()
-            )));
-        }
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &numbered,
+            "the dimension takes the value of a dimension object of the Config-N stream that no \
+             record binds to a sketch. Its object number follows that of its sketch with no other \
+             history record between, and its value shows the display",
+        ));
+        losses.extend(SldprtLossCode::DesignLooseParameterAssumed.notes_about(
+            &loose,
+            "no feature object states the dimension, which takes the parameter of its name in \
+             Contents/Config-N, which names no feature",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &shown,
+            "the dimension takes the length that a display object of its feature shows. The \
+             feature holds no scalar under its name, and the display object states no name: its \
+             length shows the number of the dimension",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &held,
+            "no scalar of its feature gives the dimension a value, and it has the name and the \
+             text of a dimension of a sketch in the object of the feature, or of the plane of the \
+             sketch. It is read as that dimension",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &by_name,
+            "the dimension has a name of its own under which its feature holds no scalar. It takes \
+             the one value of the scalars of that name that shows its number",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterClassAssumed.notes_about(
+            &assumed,
+            "the dimension takes its kind from the parameter class that a compound-file lane's own \
+             declarations alone give the class token of its scalar. The stream does not state the \
+             index at which the Config-N class map ends, so the decoder reads the token as the \
+             lane's own",
+        ));
         if !decided.is_empty() {
             losses.push(SldprtLossCode::DesignParameterClassesDisagree.note(format!(
                 "{} dimensions whose scalars' parameter classes the decoder's class sources name \

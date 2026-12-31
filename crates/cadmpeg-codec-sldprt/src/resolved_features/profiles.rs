@@ -278,6 +278,19 @@ impl ExactProfiles {
         cuts.next().filter(|_| cuts.next().is_none())
     }
 
+    /// The sections of boundary features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn boundary_sections(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::boundary::BoundarySection] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let sections = surfaces.map_or(&[][..], |surfaces| surfaces.sections.as_slice());
+        let first = sections.partition_point(|section| section.at < span.start);
+        let last = sections.partition_point(|section| section.at < span.end);
+        sections.get(first..last).unwrap_or_default()
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
@@ -899,7 +912,11 @@ impl ExactProfiles {
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
     /// for each step that changes the sheet.
-    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+    pub(crate) fn flat_face(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::FixedFace> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
@@ -949,6 +966,7 @@ impl ExactProfiles {
                 target: Some(place(false)?),
                 own: place(true),
             }),
+            plane: None,
         })
     }
 
@@ -2595,7 +2613,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
-    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2733,7 +2750,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         {
             let Some((start, feature)) = (|| {
                 let start = names
-                    .of_flat_sketch(feature, &flat_sketches)
+                    .of_sketch(feature)
                     .map(|name| name.offset)
                     .or_else(|| {
                         markers_by_feature

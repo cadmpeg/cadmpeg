@@ -685,8 +685,7 @@ fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNot
                     }
                 )
             })
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<crate::loss::named_records::NamedRecords>();
         let kept = candidates
             .iter()
             .take(selected)
@@ -700,7 +699,7 @@ fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNot
             ),
             slots => format!(
                 " The transition keeps the higher-ranked candidates at slots {}, and the reading skips them because it assumes that the transition deletes the rounded edge.",
-                slots.join(", ")
+                slots.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         };
         notes.push(F3dLossCode::HistoricalFilletEdgeAmbiguous.note(format!(
@@ -726,8 +725,7 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
                 }
             )
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<crate::loss::named_records::NamedRecords>();
     F3dLossCode::HistoricalFilletEdgeCovering.note(format!(
         "{at} is inferred from the blend geometry, because the blend's supports share {} edges along its axis. The reading assumes the following about the rounded edge. It is the one shared edge whose span between its end points covers the blend's axial extent within 1e-6 mm at each end. Its interior sample point lies more than 1e-6 mm beyond the radius from the axis line. The transition deletes it. The reading also assumes that the blend consumes the other shared edges within its axial extent that the transition deletes. Shared edges within the axial extent in slot order: {status}.",
         shared.len()

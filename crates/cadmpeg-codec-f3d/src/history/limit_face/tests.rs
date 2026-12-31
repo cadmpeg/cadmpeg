@@ -31,16 +31,20 @@ use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
 const GROUP: &str = "f3d:test:group#20";
 fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
-    let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": GROUP, "scope_record_index": 10, "scope_reference_ordinal": 2,
-        "record_index": 20, "byte_offset": 0, "class_tag": "338",
-        "role": 0x10_0000_0000_u64, "members": [21], "member_offsets": [0], "frame": {
-            "member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        }, "role_offset": 0, "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let mut group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            GROUP,
+            10,
+            &[21],
+            &cadmpeg_core::json!({
+                "scope_reference_ordinal": 2,
+                "record_index": 20,
+                "class_tag": "338",
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding: DesignExtrudeFaceEncoding::Faces,
         usage,
@@ -334,16 +338,20 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
         Some(1),
     );
     let end_group = limit_group(DesignExtrudeFaceRole::Termination);
-    let mut start_group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": START_GROUP, "scope_record_index": 10, "scope_reference_ordinal": 1,
-        "record_index": 30, "byte_offset": 0, "class_tag": "338",
-        "role": 0x10_0000_0000_u64, "members": [31], "member_offsets": [0], "frame": {
-            "member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        }, "role_offset": 0, "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let mut start_group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            START_GROUP,
+            10,
+            &[31],
+            &cadmpeg_core::json!({
+                "scope_reference_ordinal": 1,
+                "record_index": 30,
+                "class_tag": "338",
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     start_group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding: DesignExtrudeFaceEncoding::Faces,
         usage: DesignExtrudeFaceRole::Start,

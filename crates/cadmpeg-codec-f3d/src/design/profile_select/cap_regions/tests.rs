@@ -1800,6 +1800,39 @@ fn a_cap_selection_refuses_when_a_changed_face_at_its_height_has_no_cap() {
 }
 
 #[test]
+fn a_cap_selection_compares_the_faces_before_when_a_new_cap_is_only_sampled() {
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+    let sketch = xy_sketch();
+    let entities = polygon("held", &corners);
+    // The face at height 0 keeps the changed planes from being empty.
+    let before = plane_faces(&[
+        (1, 2.0, vec![corners.to_vec()]),
+        (3, 0.0, vec![corners.to_vec()]),
+    ]);
+    let mut after = plane_faces_from(&[(2, 2.0, vec![corners.to_vec()])], 1000);
+    // Without curve axes every edge of the new cap is read from samples.
+    after.curve_axes.clear();
+    let history = cut_history(before, after);
+    let context = ctx();
+    let work = ProfileGeometryWork::new();
+    let resolution = super::super::ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &context,
+    };
+    assert!(
+        super::cap_profile_selection(&sketch, resolution, (2, 1), None, super::CapPlane::At(2.0))
+            .unwrap()
+            .is_none(),
+        "a region that a face at the cap height held before is not new"
+    );
+}
+
+#[test]
 fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece() {
     let shared = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#shared-arc").unwrap(),
