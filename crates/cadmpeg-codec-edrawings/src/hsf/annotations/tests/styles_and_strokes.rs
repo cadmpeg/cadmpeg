@@ -401,3 +401,46 @@ fn resolves_layername_on_annotation_layers_and_charges_narrow_encoding() {
         .expect("expected assumed encoding loss for narrow layername");
     assert!(enc_loss.message.starts_with("1 "), "{}", enc_loss.message);
 }
+
+#[test]
+fn dim_annot_colour_by_index_missing_or_oob_palette_reports_loss() {
+    for (with_map, mask, index, expect_loss) in [
+        (false, 0x08_u8, 0_u8, true),
+        (true, 0x08_u8, 5_u8, true),
+        (false, 0x01_u8, 0_u8, false),
+    ] {
+        let mut s = Stream::new();
+        s.header(0)
+            .open("dim_annot")
+            .open("dim1")
+            .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1");
+        if with_map {
+            s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+        }
+        s.raw(&[8, mask, index]);
+        s.close().close().separator().trailer_and_end();
+
+        let bytes = s.into_bytes();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+        let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+        let mut ir = CadIr::empty();
+        let mut root =
+            ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+        root.kind = Some(ProductDefinitionKind::Part);
+        ir.model.product_definitions.push(root);
+        let mut claimed = ClaimedSide::default();
+        let mut losses = Vec::new();
+        super::super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+        let has_loss = losses.iter().any(|l| {
+            l.code.namespace() == "edrawings"
+                && l.code.local_code() == "annotation.colour-unresolved"
+        });
+        assert_eq!(
+            has_loss, expect_loss,
+            "with_map={with_map} mask={mask:#x} index={index}, losses={losses:?}"
+        );
+    }
+}

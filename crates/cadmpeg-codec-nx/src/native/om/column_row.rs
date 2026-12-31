@@ -7,11 +7,10 @@ use super::{column_storage_block_at, control_index_data_block};
 use crate::container::Container;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::{CompactIndexAtom, PositionedIndex};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
 mod borrowed_wires;
-pub(super) mod wire;
+pub(in crate::native) mod wire;
 
 /// Self-framed column row in contiguous offset-store column storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,8 +142,7 @@ fn project_column_rows<R, F>(
             let Some(storage_offset) = records.first().map(|record| record.offset) else {
                 return Ok(());
             };
-            let source_base = entry_offset
-                .checked_add(u64_from_index(storage_offset))
+            let source_base = crate::om::checked_relocate(entry_offset, storage_offset)
                 .ok_or_else(|| CodecError::malformed("NX column row source base overflows"))?;
             let block_count = records
                 .len()

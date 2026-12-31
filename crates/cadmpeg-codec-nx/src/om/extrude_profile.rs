@@ -24,11 +24,18 @@ impl ExtrudeProfileReferenceField {
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
         let tokens = self.references.as_slice();
-        self.primary_offset =
-            super::reference_index::relocate_token_field(self.primary_offset, base, 3_u64, tokens)?;
+        self.primary_offset = super::reference_index::relocate_token_field(
+            self.primary_offset,
+            base,
+            3_u64,
+            tokens.iter().map(Some),
+        )?;
         if let Some(offset) = self.witness_offset {
             self.witness_offset = Some(super::reference_index::relocate_token_field(
-                offset, base, 2_u64, tokens,
+                offset,
+                base,
+                2_u64,
+                tokens.iter().map(Some),
             )?);
         }
         Some(self)
