@@ -19,6 +19,7 @@ use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
 use crate::records::classify;
+use crate::records::is_sketch;
 use crate::records::FeatureInputLane;
 use crate::sole::{same_ends, sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;
@@ -173,7 +174,7 @@ pub(crate) fn hole_profiles<'a>(
                 || !candidate
                     .source_value()
                     .is_some_and(|candidate| source < candidate && candidate < upper)
-                || classify(candidate) != Some(FeatureClass::Sketch)
+                || !is_sketch(candidate)
                 || !is_hole_profile_construction(candidate)
             {
                 continue;
@@ -238,7 +239,7 @@ fn hole_profile_from_position_source<'a>(
     let unique_position = || {
         sole(history.features.iter().filter(|candidate| {
             (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
-                && classify(candidate) == Some(FeatureClass::Sketch)
+                && is_sketch(candidate)
         }))
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
@@ -270,8 +271,7 @@ fn hole_profile_from_position_source<'a>(
                     skipped_threads = true;
                     continue;
                 }
-                if classify(candidate) != Some(FeatureClass::Sketch) || !profile_matches(candidate)
-                {
+                if !is_sketch(candidate) || !profile_matches(candidate) {
                     return None;
                 }
                 successor = Some((candidate, if skipped_threads { 3 } else { 4 }));
@@ -302,7 +302,7 @@ fn hole_profile_from_position_source<'a>(
         if !candidate
             .source_value()
             .is_some_and(|source| adjacent_sources.contains(&Some(source)))
-            || classify(candidate) != Some(FeatureClass::Sketch)
+            || !is_sketch(candidate)
             || !profile_matches(candidate)
         {
             continue;
@@ -329,7 +329,7 @@ fn hole_profile_from_position_source<'a>(
         if !candidate
             .source_value()
             .is_some_and(|source| lower < source && source < upper)
-            || classify(candidate) != Some(FeatureClass::Sketch)
+            || !is_sketch(candidate)
             || !profile_matches(candidate)
         {
             continue;
@@ -351,7 +351,7 @@ fn hole_profile_from_position_source<'a>(
     for candidate in &history.features {
         if !adjacent_ordinals.contains(&Some(candidate.source_ordinal()))
             || candidate.id == position.id
-            || classify(candidate) != Some(FeatureClass::Sketch)
+            || !is_sketch(candidate)
             || !profile_matches(candidate)
         {
             continue;
@@ -447,10 +447,7 @@ fn hole_profile_from_child_order<'a>(
         return None;
     };
     let children = [first_child, second_child];
-    if children
-        .iter()
-        .any(|child| classify(child) != Some(FeatureClass::Sketch))
-    {
+    if children.iter().any(|child| !is_sketch(child)) {
         return None;
     }
     let mut first = None;
@@ -673,7 +670,7 @@ fn drawn_profile_of_hole<'a>(
                 .and_then(FeatureSource::value)
                 .and_then(|source| features_by_source.get(&source).copied().flatten())
                 .or_else(|| sole(history_features.iter().filter(|record| record.id == child)))
-                .filter(|record| classify(record) == Some(FeatureClass::Sketch))?;
+                .filter(|record| is_sketch(record))?;
             Some((record, drawn_hole(record, &display_length)?))
         });
     sole(drawn)
@@ -1127,7 +1124,7 @@ impl<'a> HolePositionSketches<'a> {
         let mut by_source = HashMap::new();
         let mut sources = Vec::new();
         for candidate in histories.iter().flat_map(|history| &history.features) {
-            if classify(candidate) != Some(FeatureClass::Sketch) {
+            if !is_sketch(candidate) {
                 continue;
             }
             sources.clear();
@@ -1664,7 +1661,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         for feature in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
+            .filter(|feature| is_sketch(feature))
         {
             let Some(interval) = profile_interval(objects, feature) else {
                 continue;

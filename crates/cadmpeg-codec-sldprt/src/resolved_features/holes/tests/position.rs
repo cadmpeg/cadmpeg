@@ -1,6 +1,7 @@
 //! Source records that identify hole position and profile sketches.
 
 use super::{lane, lane_with_position_reference, native_history};
+use crate::records::is_sketch;
 use crate::records::{
     Feature, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
     FeatureInputScalarRole, FeatureSource, ObjectId,
@@ -47,7 +48,7 @@ fn position_sketch_index_matches_the_candidate_scan() {
             .collect::<Vec<_>>();
         let mut position = None;
         for candidate in histories.iter().flat_map(|history| &history.features) {
-            if classify(candidate) != Some(FeatureClass::Sketch) {
+            if !is_sketch(candidate) {
                 continue;
             }
             let matches = lane_names.iter().any(|names| {

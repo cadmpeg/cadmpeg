@@ -668,7 +668,9 @@ pub(crate) fn type_display_relation_parameters(
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
-                    let angle = cadmpeg_ir::scalar::Angle::from_assigned_real(value);
+                    let Some(angle) = crate::history::literals::degrees(value.get()) else {
+                        continue;
+                    };
                     parameter.expression = crate::history::literals::format_angle_rad(angle);
                     parameter.value =
                         Some(crate::design_read::parameters::ParameterValue::Angle(angle));

@@ -2061,6 +2061,10 @@ pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     unanimous(evidence.into_iter().flatten())
 }
 
+pub(crate) fn is_sketch(feature: &Feature) -> bool {
+    classify(feature) == Some(FeatureClass::Sketch)
+}
+
 pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
         || !feature.parameters.is_empty()
