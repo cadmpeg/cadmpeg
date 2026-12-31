@@ -307,6 +307,7 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
     }
     let nothing_held = out.is_empty();
     for record in incoming {
+        bump_count(hashed, 1_usize);
         let Some(slot) = slots.get_mut(record.record_identity()) else {
             continue;
         };
@@ -322,6 +323,7 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
             out.push(record.clone());
         }
     }
+    out.shrink_to_fit();
     out
 }
 
@@ -490,7 +492,7 @@ impl SharedState {
 }
 
 /// `parent` with `delta` applied, for a session that keeps no state: with nobody to share the
-/// records with, each is copied once and no index of the whole state is built.
+/// records with, the parent's are copied once and no index of the whole state is built.
 fn composed_state(parent: &ResolvedState, delta: &StateDelta, stats: &mut ResolverStats) -> State {
     fn mapped<K: Ord + Clone, V: Clone>(
         base: &BTreeMap<K, V>,

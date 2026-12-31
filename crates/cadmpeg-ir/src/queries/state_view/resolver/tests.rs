@@ -931,9 +931,15 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
         .evaluation_resolver()
         .resolve(&id("evaluation", 2), &limits)
         .unwrap();
-    // As text, which tells the zeros apart.
-    let text = |state: &ResolvedState| serde_json::to_string(state.records()).unwrap();
-    assert_eq!(text(&state), text(&shared));
+    // Neither a comparison nor the wire form tells the zeros apart; the debug text does.
+    let text = |points: &[crate::topology::Point]| format!("{points:?}");
+    assert_eq!(state, shared);
+    assert_eq!(
+        text(&state.records().points),
+        text(&shared.records().points)
+    );
+    assert_eq!(text(&state.records().points), text(&[point(1, 0.0)]));
+    assert_ne!(text(&[point(1, 0.0)]), text(&[point(1, -0.0)]));
     assert_eq!(state.records().points.len(), 1);
 
     // Into an empty arena the last of two records goes, also where they compare equal.
@@ -942,7 +948,6 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
     let composed = composed_arena(&[], &HashSet::default(), &signed, &mut hashed);
     let mut arena = SharedArena::from_slice(&[]);
     upsert_arena(&mut arena, &mut None, &signed, &mut hashed);
-    let text = |points: &[crate::topology::Point]| serde_json::to_string(points).unwrap();
     assert_eq!(text(&composed), text(&arena.to_vec()));
     assert_eq!(text(&composed), text(&signed[1..]));
 
