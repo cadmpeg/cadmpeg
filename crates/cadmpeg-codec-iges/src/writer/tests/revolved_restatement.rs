@@ -1943,6 +1943,8 @@ fn a_restated_support_gives_its_new_curves_ids_that_no_curve_has() {
         sector_under_helix(&["bottom", "start", "end", "cut"], 0.0),
         sector_under_helix(&["bottom", "start", "end", "cut"], 1.0),
         sector_under_helix(&[], 1.0),
+        torus_band_across_the_seam(),
+        cylinder_band_across_two_periods(),
     ] {
         let (stated, _) = crate::writer::exact::state_pcurves(&ctx, &ir, |_| true)
             .expect("the curves are stated");
