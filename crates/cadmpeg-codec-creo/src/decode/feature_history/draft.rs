@@ -49,11 +49,13 @@ use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
+use crate::decode::source_carriers::PriorBody;
 use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::is_decimal_digits;
+use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
@@ -638,24 +640,26 @@ pub(in super::super) fn schema_operation(
             return Ok(circular_sweep_operation(
                 profile,
                 &sweep,
-                section_sweep_boolean_operation(
-                    feature_recipe_effect(scan, feature_id),
+                sweep_effect(
+                    scan,
+                    source_carriers,
+                    feature_id,
                     kind,
                     output_kind.is_some(),
-                    source_carriers.prior_body(),
-                ),
+                )?,
                 output_kind,
             ));
         }
     }
     if recipe == Some(crate::feature::operations::FeatureRecipeKind::Revolve) {
         let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect);
     }
     if (!generic_sweep_without_recipe
@@ -664,12 +668,13 @@ pub(in super::super) fn schema_operation(
         || feature_is_sheet_extrusion(scan, feature_id)
     {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
@@ -778,12 +783,13 @@ pub(in super::super) fn schema_operation(
         && !feature_is_sheet_extrusion(scan, feature_id)
     {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if let Some(flange) = super::flange::flange_operation(scan, feature_id) {
@@ -1020,31 +1026,90 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
+/// Whether a feature with a stored place can have made a body. A stored-geometry record has no
+/// stored place; `SourceUnitCarriers::prior_body` weighs it.
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
     use cadmpeg_core::body_count::{no_body_before, BodyEffect};
 
     !no_body_before(features.iter().map(|feature| {
-        if !feature.outputs.is_empty()
-            || matches!(
-                feature.operation,
-                Operation::Extrude(Extrude {
-                    effect: Effect::NewBody,
-                    ..
-                }) | Operation::Revolve(Revolve {
-                    effect: Effect::NewBody,
-                    ..
-                }) | Operation::Native { .. }
-                    | Operation::StoredGeometry
-            )
-        {
-            BodyEffect::Unknown
-        } else {
-            BodyEffect::None
+        match &feature.operation {
+            Operation::Extrude(extrude)
+                if feature.class == Some(SchemaClass::Surface)
+                    && match &extrude.solid {
+                        Some(form) => *form == BodyForm::Sheet,
+                        None => feature.outputs.is_empty(),
+                    } =>
+            {
+                BodyEffect::None
+            }
+            Operation::Extrude(Extrude {
+                effect: Effect::NewBody,
+                ..
+            })
+            | Operation::Revolve(Revolve {
+                effect: Effect::NewBody,
+                ..
+            }) => BodyEffect::Unknown,
+            Operation::StoredGeometry => BodyEffect::None,
+            _ if feature
+                .class
+                .is_some_and(SchemaClass::is_reference_geometry) =>
+            {
+                BodyEffect::None
+            }
+            Operation::Extrude(Extrude {
+                effect: Effect::Unread,
+                ..
+            })
+            | Operation::Revolve(Revolve {
+                effect: Effect::Unread,
+                ..
+            }) if feature.class != Some(SchemaClass::Cut) => BodyEffect::Unknown,
+            Operation::Native { .. }
+            | Operation::Thicken(_)
+            | Operation::Wall { .. }
+            | Operation::ClassStep(super::class_steps::ClassStep::Import { .. }) => {
+                BodyEffect::Unknown
+            }
+            _ if !feature.outputs.is_empty() => BodyEffect::Unknown,
+            _ => BodyEffect::None,
         }
     }))
 }
 
-pub(in super::super) fn section_sweep_boolean_operation(
+/// The Boolean effect of a section sweep, from its recipe and the features before it.
+pub(super) fn sweep_effect(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    kind: &str,
+    has_evaluated_body: bool,
+) -> Result<Effect, cadmpeg_core::CodecError> {
+    let recipe_effect = feature_recipe_effect(scan, feature_id);
+    let effect_after = |prior_body| {
+        section_sweep_boolean_operation(recipe_effect, kind, has_evaluated_body, prior_body)
+    };
+    let prior = source_carriers.prior_body(feature_id);
+    let effect = effect_after(prior == PriorBody::Present);
+    if prior == PriorBody::AssumedAbsent && effect != effect_after(true) {
+        let feature = crate::identity::compose_checked::<cadmpeg_ir::design::ids::FeatureId>(
+            &crate::identity::MODEL_FEATURE,
+            feature_id,
+        )?;
+        source_carriers.push_loss(
+            crate::loss::CreoLossCode::FeatureFirstBodyAssumed
+                .note(format!(
+                    "Sweep feature {feature_id} is read as the first body; features that only their \
+                     geometry names have no stored place, and are assumed to follow it because their \
+                     identifiers are greater"
+                ))
+                .with_entity(feature.as_str()),
+        );
+    }
+    Ok(effect)
+}
+
+fn section_sweep_boolean_operation(
     recipe_effect: Option<crate::feature::operations::FeatureRecipeEffect>,
     kind: &str,
     has_evaluated_body: bool,

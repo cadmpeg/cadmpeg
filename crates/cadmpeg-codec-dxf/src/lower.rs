@@ -69,7 +69,6 @@ const MIN_LENGTH_MM: f64 = 1.0e-12;
 /// Summary produced by lowering a [`DxfDocument`] into [`CadIr`].
 #[derive(Debug, Default)]
 pub(crate) struct LowerStats {
-    pub(crate) transferred: bool,
     pub(crate) unit_label: Option<&'static str>,
 }
 
@@ -110,8 +109,7 @@ struct Lowerer<'a> {
     minsert_capped: bool,
 }
 
-/// Lowers `doc` into `ir`, returning whether any geometry, tessellation,
-/// product structure, layer, or annotation data was transferred.
+/// Lowers `doc` into `ir`, returning the length unit that the file states.
 pub(crate) fn lower_document(
     ctx: &DecodeContext<'_>,
     doc: &DxfDocument,
@@ -414,20 +412,9 @@ pub(crate) fn lower_document(
             )));
     }
 
-    let transferred = !lowerer.ir.geometry.bodies.is_empty()
-        || !lowerer.ir.geometry.curves.is_empty()
-        || !lowerer.ir.model.tessellations.is_empty()
-        || !lowerer.ir.model.pmi.is_empty()
-        || !lowerer.ir.model.occurrences.is_empty()
-        || !lowerer.ir.model.saved_views.is_empty()
-        || !doc.layers.is_empty();
-
     lowerer.ir.finalize();
 
-    Ok(LowerStats {
-        transferred,
-        unit_label,
-    })
+    Ok(LowerStats { unit_label })
 }
 
 impl Lowerer<'_> {

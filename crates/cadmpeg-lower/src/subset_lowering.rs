@@ -194,7 +194,7 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
 }
 
 struct SubsetIndex<'a> {
-    owners: cadmpeg_ir::brep::ProceduralOwners<'a, CurveId>,
+    owners: cadmpeg_ir::brep::ProceduralOwners<'a, &'a CurveId>,
     curves: BTreeMap<&'a CurveId, usize>,
     constructions: BTreeMap<&'a ProceduralCurveId, Vec<usize>>,
     edges: BTreeMap<&'a CurveId, Vec<usize>>,

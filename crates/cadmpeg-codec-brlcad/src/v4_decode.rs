@@ -474,7 +474,7 @@ fn parse_v4_polysolid(g: &[u8], root: &mut View<'_>, budget: &WorkBudget) -> Opt
 /// Lowers decoded v4 objects into CADIR `ProductDefinition`s, `Occurrence`s,
 /// exact B-rep solids, and polysolid tessellations.
 ///
-/// Returns `(geometry_transferred, pending_count)`.
+/// Returns the count of pending granules.
 pub(crate) fn lower_v4_model(
     ctx: &DecodeContext<'_>,
     title: &str,
@@ -482,7 +482,7 @@ pub(crate) fn lower_v4_model(
     bodies: &DecodedV4Bodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(bool, usize), CodecError> {
+) -> Result<usize, CodecError> {
     let mut root_def =
         ProductDefinition::root(ids::document(), cadmpeg_ir::ExternalDocument::default());
     root_def.kind = Some(ProductDefinitionKind::Assembly);
@@ -646,7 +646,6 @@ pub(crate) fn lower_v4_model(
         root_def.occurrences.push(occ_id);
     }
 
-    let mut geometry_transferred = false;
     let mut pending = bodies.pending_granules;
 
     for (obj_idx, obj) in bodies.objects.iter().enumerate() {
@@ -658,19 +657,14 @@ pub(crate) fn lower_v4_model(
                         if let Some(def) = object_defs.get_mut(obj_idx) {
                             def.bodies.push(body_id);
                         }
-                        geometry_transferred = true;
                     }
-                    Some(LoweredCsg::Tessellated) => {
-                        geometry_transferred = true;
-                    }
+                    Some(LoweredCsg::Tessellated) => {}
                     None => add_pending(&mut pending),
                 }
             }
             V4Object::Polysolid(poly) => {
                 let color = member_colors.get(&obj_idx).copied();
-                if emit_v4_polysolid(ctx, obj_idx, poly, color, ir)? {
-                    geometry_transferred = true;
-                } else {
+                if !emit_v4_polysolid(ctx, obj_idx, poly, color, ir)? {
                     add_pending(&mut pending);
                 }
             }
@@ -685,7 +679,7 @@ pub(crate) fn lower_v4_model(
         ir.model.product_definitions.push(def);
     }
 
-    Ok((geometry_transferred, pending))
+    Ok(pending)
 }
 
 fn emit_v4_polysolid(

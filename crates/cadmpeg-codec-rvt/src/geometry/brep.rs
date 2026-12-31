@@ -5,6 +5,7 @@
 use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsPoles};
 use cadmpeg_ir::geometry::pcurve::{
@@ -765,40 +766,21 @@ pub(crate) fn emit_geometry_solid(
             }
         }
     }
-    let n_kept = kept_indices.len();
-    let mut parent: Vec<usize> = (0..n_kept).collect();
-    let uf_union = |parent: &mut [usize], a: usize, b: usize| {
-        let ra = uf_find(parent, a);
-        let rb = uf_find(parent, b);
-        if ra != rb {
-            parent[rb] = ra;
-        }
-    };
-    let mut vert_first_face: HashMap<usize, usize> = HashMap::new();
-    for be in &edges {
-        let mut first_slot: Option<usize> = None;
+    let mut uses = Vec::new();
+    for (edge, be) in edges.iter().enumerate() {
         for &ce_idx in &be.coedges {
             if let Some(&slot) = loop_face_slot.get(draft_coedges[ce_idx].owner_loop.as_str()) {
-                match first_slot {
-                    None => first_slot = Some(slot),
-                    Some(prev) => uf_union(&mut parent, prev, slot),
-                }
-                for v_idx in [be.start_vert_idx, be.end_vert_idx] {
-                    if let Some(&other) = vert_first_face.get(&v_idx) {
-                        uf_union(&mut parent, other, slot);
-                    } else {
-                        vert_first_face.insert(v_idx, slot);
-                    }
-                }
+                let [start, end] = [be.start_vert_idx, be.end_vert_idx].map(Shared::Vertex);
+                uses.extend([Shared::Edge(edge), start, end].map(|key| (slot, key)));
             }
         }
     }
+    let labels = disjoint_set::labels(kept_indices.len(), uses);
     let mut comp_shell_id: BTreeMap<usize, cadmpeg_ir::ids::ShellId> = BTreeMap::new();
     let mut shell_ids_out: Vec<cadmpeg_ir::ids::ShellId> = Vec::new();
     for (slot, &p_idx) in kept_indices.iter().enumerate() {
-        let root = uf_find(&mut parent, slot);
         let sid = comp_shell_id
-            .entry(root)
+            .entry(labels[slot])
             .or_insert_with(|| {
                 let s_ord = alloc.next_shell;
                 alloc.next_shell += 1;
@@ -883,12 +865,11 @@ pub(crate) fn emit_geometry_solid(
     })
 }
 
-fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
-    while parent[x] != x {
-        parent[x] = parent[parent[x]];
-        x = parent[x];
-    }
-    x
+/// What joins two faces into one shell.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shared {
+    Edge(usize),
+    Vertex(usize),
 }
 
 fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {

@@ -187,8 +187,6 @@ pub(crate) fn decode(
 
     let mut ir = CadIr::empty();
     let mut losses = parsed.losses.clone();
-    let mut transferred_model = false;
-
     if !ctx.container_only() {
         let root_def = ProductDefinitionId::mint("openscad:model:product-definition#root")
             .map_err(|err| CodecError::Malformed(format!("invalid root product id: {err}")))?;
@@ -241,7 +239,6 @@ pub(crate) fn decode(
             let mut def = ProductDefinition::root(root_def, ExternalDocument::default());
             def.kind = Some(ProductDefinitionKind::Part);
             lowerer.ir.model.product_definitions.push(def);
-            transferred_model = true;
         }
 
         // Persist typed native records for declarations, directives, and control flow.
@@ -282,7 +279,10 @@ pub(crate) fn decode(
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_model));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

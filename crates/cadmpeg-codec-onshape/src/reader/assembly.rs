@@ -346,7 +346,7 @@ pub(super) fn read<'a>(
     }
     model.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
         ctx.depth(),
-        !model.ir.geometry.bodies.is_empty(),
+        model.ir.has_transferred_geometry(),
     );
     if root_id.is_none()
         && manifest
