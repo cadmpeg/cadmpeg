@@ -446,6 +446,8 @@ pub(super) fn path_covers(over: Option<&OccurrencePath>, base: Option<&Occurrenc
     match (over, base) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(over), Some(base)) => base.0.ends_with(&over.0) || base.0.starts_with(&over.0),
+        (Some(over), Some(base)) => {
+            over.0.is_empty() || base.0.windows(over.0.len()).any(|steps| steps == over.0)
+        }
     }
 }
