@@ -2594,15 +2594,12 @@ impl<'b> Reader<'b> {
     pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
         self.check_depth_stop()?;
         let at = self.p;
-        let word = self.pu16(at)?;
         let class = self
-            .known
-            .get(&u32::from(word & !CLASS_TAG_BIT))
-            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .tagged_class_at(at)
             .cloned()
             .ok_or_else(|| bad(format!("no class tag at {at}")))?;
         self.count_skipped_object(class, at)?;
-        self.skip(TAG_LEN);
+        self.p = self.tag_end(at);
         Ok(())
     }
 
