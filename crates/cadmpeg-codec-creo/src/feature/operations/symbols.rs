@@ -21,12 +21,11 @@ pub(crate) fn parameters(payload: &[u8], owner: u32) -> Option<Vec<(String, Valu
             (payload.get(after..end) == Some(&[3, 0xe1, 0])).then_some((start, id, end))
         })
         .collect::<Vec<_>>();
-    let mut matches = sets
+    let matches = sets
         .iter()
         .enumerate()
         .filter(|(_, (_, id, _))| *id == owner);
-    let (index, (_, _, start)) = matches.next()?;
-    matches.next().is_none().then_some(())?;
+    let (index, (_, _, start)) = cadmpeg_core::decode::exactly_one(matches)?;
     let end = sets
         .get(index.checked_add(1)?)
         .map_or(payload.len(), |(start, _, _)| *start);

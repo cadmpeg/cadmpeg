@@ -136,7 +136,7 @@ fn prototype_local_frame(
         record.family,
         crate::surface::SurfacePrototypeFamily::Torus(_)
     );
-    let mut second_candidates =
+    let second_candidates =
         [(middle, torus), (third, true)]
             .into_iter()
             .filter_map(|(candidate, eligible)| {
@@ -152,8 +152,7 @@ fn prototype_local_frame(
                     })
                     .and_then(|()| normalize(candidate))
             });
-    let second = second_candidates.next()?;
-    second_candidates.next().is_none().then_some(())?;
+    let second = cadmpeg_core::decode::exactly_one(second_candidates)?;
     let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }
@@ -466,7 +465,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         let Some(relative) = record.offset.checked_sub(section.offset()) else {
             continue;
         };
-        let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
+        let owners = complete.iter().enumerate().filter(|(index, (row, end))| {
             let next = index
                 .checked_add(1)
                 .and_then(|next_index| complete.get(next_index))
@@ -474,12 +473,9 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
                 .map_or(*end, |(next, _)| next.offset);
             row.offset < relative && relative < next
         });
-        let Some((_, (local_row, _))) = owners.next() else {
+        let Some((_, (local_row, _))) = cadmpeg_core::decode::exactly_one(owners) else {
             continue;
         };
-        if owners.next().is_some() {
-            continue;
-        }
         let Some(offset) = section.offset().checked_add(local_row.offset) else {
             continue;
         };
@@ -851,18 +847,15 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if row.kind != crate::surface::SurfaceKind::Spline || row.offset != parameter.offset {
             continue;
         }
-        let mut sections = scan
+        let sections = scan
             .framing
             .sections
             .iter()
             .enumerate()
             .filter(|(_, section)| section.contains(row.offset));
-        let Some((section_index, section)) = sections.next() else {
+        let Some((section_index, section)) = cadmpeg_core::decode::exactly_one(sections) else {
             continue;
         };
-        if sections.next().is_some() {
-            continue;
-        }
         let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {
             continue;
         };

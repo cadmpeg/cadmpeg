@@ -14,7 +14,7 @@ use cadmpeg_core::decode::View;
 
 use super::super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::SimpleDrilledDimensionFamily;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const ARRAY: &[u8] = b"\xe0\x00feat_defs_911\0";
 const NEXT_ARRAY: &[u8] = b"\xe0\x00feat_defs_";

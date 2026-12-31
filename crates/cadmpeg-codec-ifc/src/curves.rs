@@ -6,9 +6,10 @@
 use std::f64::consts::TAU;
 
 use crate::geom_math::{
-    axis2_placement_2d, axis2_placement_3d, cartesian_point_2d, cartesian_point_3d, cross,
-    cross_2d, direction_3d, dot, normalize, one_based_usize, points_close_2d, read_point_list_2d,
-    read_point_list_3d, scale, strip_closing_duplicate_2d, sub, Vec2, Vec3, CIRCLE_SEGMENTS,
+    axis2_placement_2d, axis2_placement_3d, bridge_holes_2d, cartesian_point_2d,
+    cartesian_point_3d, cross, cross_2d, direction_3d, dot, ear_clip_2d, normalize,
+    one_based_usize, points_close_2d, read_point_list_2d, read_point_list_3d, scale,
+    signed_area_2d, strip_closing_duplicate_2d, sub, Vec2, Vec3, CIRCLE_SEGMENTS,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -27,6 +28,69 @@ const MIN_FILLET_RADIUS_TOL: f64 = 1e-9;
 pub(crate) struct Profile2D {
     pub(crate) outer: Vec<Vec2>,
     pub(crate) voids: Vec<Vec<Vec2>>,
+}
+
+/// Normalized and cap-triangulated 2D profile ready for extrusion/revolution sweeps.
+pub(crate) struct PreparedProfile {
+    pub(crate) all_pts: Vec<Vec2>,
+    pub(crate) outer: Vec<Vec2>,
+    pub(crate) voids: Vec<Vec<Vec2>>,
+    pub(crate) cap_tris: Vec<[usize; 3]>,
+}
+
+/// Normalizes a `Profile2D` so outer loop is CCW and all voids are CW.
+pub(crate) fn prepare_profile_mesh_data(
+    mut profile: Profile2D,
+) -> Result<PreparedProfile, &'static str> {
+    if profile.outer.len() < 3 {
+        return Err("profile has fewer than 3 vertices");
+    }
+    if signed_area_2d(&profile.outer) < 0.0 {
+        profile.outer.reverse();
+    }
+    let mut voids = Vec::new();
+    for mut v in profile.voids {
+        if v.len() < 3 {
+            continue;
+        }
+        if signed_area_2d(&v) > 0.0 {
+            v.reverse();
+        }
+        voids.push(v);
+    }
+
+    let mut all_pts: Vec<Vec2> = profile.outer.clone();
+    let outer_ids: Vec<usize> = (0..profile.outer.len()).collect();
+    let mut holes_for_bridge: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::with_capacity(voids.len());
+    for v in &voids {
+        let base = all_pts.len();
+        let mut h_ids = Vec::with_capacity(v.len());
+        for (i, &p) in v.iter().enumerate() {
+            all_pts.push(p);
+            h_ids.push(base.checked_add(i).ok_or("vertex index overflow")?);
+        }
+        holes_for_bridge.push((v.clone(), h_ids));
+    }
+
+    let (merged_2d, merged_ids) = if holes_for_bridge.is_empty() {
+        (profile.outer.clone(), outer_ids)
+    } else {
+        bridge_holes_2d(profile.outer.clone(), outer_ids, holes_for_bridge)
+    };
+    let raw_cap = ear_clip_2d(&merged_2d);
+    if raw_cap.is_empty() {
+        return Err("profile triangulation produced no triangles");
+    }
+    let cap_tris = raw_cap
+        .into_iter()
+        .map(|[a, b, c]| [merged_ids[a], merged_ids[b], merged_ids[c]])
+        .collect();
+    Ok(PreparedProfile {
+        all_pts,
+        outer: profile.outer,
+        voids,
+        cap_tris,
+    })
 }
 
 /// Decodes any supported ISO 16739-1 2D profile entity into outer and void loops.
@@ -621,7 +685,7 @@ pub(crate) fn decode_curve_3d(
             Ok(pts)
         }
         "IFCBSPLINECURVEWITHKNOTS" | "IFCRATIONALBSPLINECURVEWITHKNOTS" => {
-            let nurbs = crate::brep::decode_ifc_nurbs_curve(graph, curve, length_to_mm)
+            let nurbs = crate::nurbs_eval::decode_ifc_nurbs_curve(graph, curve, length_to_mm)
                 .map_err(|_| "invalid NURBS 3D curve")?;
             crate::brep::sample_nurbs_curve_3d(&nurbs)
         }

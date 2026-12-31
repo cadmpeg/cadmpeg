@@ -68,8 +68,7 @@ pub(super) fn decode_ruled_arc_z_body(
         }
     }
     let first_close = body.iter().position(|&b| b == psb::token::COMPOUND_CLOSE)?;
-    let prefix = body.get(..first_close)?;
-    if prefix.contains(&psb::token::NAMED_RECORD) {
+    if psb::next_named_record_header(body, 0, first_close).is_some() {
         return None;
     }
     let start = first_close.checked_add(1)?;

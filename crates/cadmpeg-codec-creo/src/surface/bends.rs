@@ -105,7 +105,7 @@ impl Envelope {
         let mut view = View::over_retained(body);
         view.seek(self.end)?;
         (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
-        crate::uniqueness::exactly_one(
+        cadmpeg_core::decode::exactly_one(
             rotation_radius_splits(body, cache, view.read_len()).filter_map(|split| {
                 let frame = PositionalCylinderFrame::new(
                     split.origin,

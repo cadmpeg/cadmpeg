@@ -21,7 +21,8 @@ use super::drilled::paired_corner_envelope_axis_spans;
 use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
+use cadmpeg_core::decode::exactly_one;
 
 pub(in crate::decode) mod section;
 

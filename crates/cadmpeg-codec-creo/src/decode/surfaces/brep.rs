@@ -60,7 +60,8 @@ use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
+use crate::uniqueness::{ExactIdPositions, NumberedIdentityPositions};
+use cadmpeg_core::decode::exactly_one;
 
 use super::NativeSurfaceNamespaces;
 
@@ -4143,7 +4144,9 @@ pub(in super::super) fn transfer_native_brep(
                         .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     });
                     if let (Some(_), [Some(first_frame), Some(second_frame)]) = (
-                        parameter.filter(|parameter| parameter.type_byte == row.type_byte),
+                        parameter.filter(|parameter| {
+                            crate::curve::record_matches_topology_row(parameter, row)
+                        }),
                         frames,
                     ) {
                         cylinder_intersection::bounded::carrier(

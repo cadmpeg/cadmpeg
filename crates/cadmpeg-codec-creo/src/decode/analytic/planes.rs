@@ -1174,14 +1174,14 @@ fn select_stored_frame_carrier_pcurve_branches(
             let Some(carrier) = carriers.get(&other_face).copied() else {
                 continue;
             };
-            let mut retained = options.iter().copied().filter(|candidate| {
+            let retained = options.iter().copied().filter(|candidate| {
                 plane_candidate_pcurve_lies_on_carrier(
                     *candidate,
                     endpoint_sets[face_index],
                     carrier,
                 )
             });
-            if let (Some(candidate), None) = (retained.next(), retained.next()) {
+            if let Some(candidate) = cadmpeg_core::decode::exactly_one(retained) {
                 let selected = vec![candidate];
                 domains.insert(plane_id, selected);
             }
@@ -1198,16 +1198,13 @@ fn unique_tangent_candidate(
     options: &[PlaneCandidate],
     witnesses: &[super::equations::CylinderEquation],
 ) -> Option<PlaneCandidate> {
-    let mut retained = options.iter().copied().filter(|candidate| {
+    let retained = options.iter().copied().filter(|candidate| {
         witnesses
             .iter()
             .copied()
             .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
     });
-    match (retained.next(), retained.next()) {
-        (Some(candidate), None) => Some(candidate),
-        _ => None,
-    }
+    cadmpeg_core::decode::exactly_one(retained)
 }
 
 fn retain_arc_consistent_side(

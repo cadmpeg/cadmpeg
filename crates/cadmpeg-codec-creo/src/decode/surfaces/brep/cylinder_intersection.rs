@@ -19,8 +19,9 @@ use cadmpeg_ir::math::Point3;
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
+use cadmpeg_core::decode::exactly_one;
 
 use super::fitted_curve::fitted_spline;
 

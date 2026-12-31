@@ -56,6 +56,8 @@ pub(crate) struct ProductLosses {
     unread_components: bool,
     recorded_part_number: bool,
     assumed_paths: u64,
+    external_occurrences: u64,
+    external_documents: u64,
     inactive: u64,
     connections: ConnectionLosses,
 }
@@ -222,6 +224,16 @@ pub(crate) fn record_losses(
                         .with_count(found.assumed_paths),
                 );
             }
+            if found.external_occurrences > 0 {
+                losses.push(
+                    CatiaLossCode::AssemblyComponentsExternal
+                        .note(format!(
+                            "{} occurrence(s) reference {} external document(s) that are not opened",
+                            found.external_occurrences, found.external_documents
+                        ))
+                        .with_count(found.external_occurrences),
+                );
+            }
         }
         ProductAdmission::NotTransferred if kind.is_non_part() => {
             losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
@@ -354,6 +366,19 @@ fn losses(structure: &Structure) -> Result<ProductLosses, CodecError> {
     let inactive = inactive_instances
         .checked_add(inactive_contextual)
         .ok_or_else(|| CodecError::malformed("CATIA inactive product instance count overflow"))?;
+    let mut external_occurrences = 0_usize;
+    let mut external_documents = HashSet::new();
+    for instance in structure.instances() {
+        if matches!(
+            instance.component,
+            Component::Document(_) | Component::Unlinked { .. }
+        ) {
+            external_occurrences = external_occurrences
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("external occurrence count overflows"))?;
+            external_documents.insert(&instance.component);
+        }
+    }
     Ok(ProductLosses {
         placements: PlacementLosses {
             unread: placed(Placement::Unread),
@@ -376,6 +401,8 @@ fn losses(structure: &Structure) -> Result<ProductLosses, CodecError> {
                 && !matches!(instance.component, Component::Embedded(_))
         }),
         assumed_paths: 0,
+        external_occurrences: u64_from_index(external_occurrences),
+        external_documents: u64_from_index(external_documents.len()),
         inactive,
         connections: ConnectionLosses::of(&structure.constraints),
     })

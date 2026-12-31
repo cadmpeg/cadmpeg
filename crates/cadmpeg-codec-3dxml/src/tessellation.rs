@@ -22,7 +22,9 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, ParameterInterval};
+use cadmpeg_ir::scalar::{
+    FinitePoint2, FinitePoint3, FiniteReal, FiniteVector3, ParameterInterval,
+};
 use cadmpeg_ir::tessellation::{
     Meshed, ShadedVertex, Tessellation, TessellationMesh, TessellationTriangleGroup,
     TextureCoordinateAddressing, TextureCoordinates,
@@ -32,6 +34,7 @@ use cadmpeg_ir::CadIr;
 use roxmltree::Node;
 
 use crate::loss::ThreeDxmlLossCode;
+use crate::materials::ResolvedMaterialSpec;
 use crate::xml::{self, ColorParse, RgbaColor};
 
 // resource-cap: MAX_REP_TREE_NODES = 4
@@ -70,6 +73,7 @@ pub(crate) struct ParsedMesh {
     pub(crate) positions: Vec<FinitePoint3>,
     pub(crate) normals: Option<Vec<FiniteVector3>>,
     pub(crate) uvs: Option<Vec<FinitePoint2>>,
+    pub(crate) uv_addressing: TextureCoordinateAddressing,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) face_groups: Vec<ParsedFaceGroup>,
     pub(crate) has_face_colors: bool,
@@ -80,6 +84,7 @@ pub(crate) struct ParsedMesh {
 pub(crate) struct ParsedPolyline {
     pub(crate) name: Option<String>,
     pub(crate) color: Option<RgbaColor>,
+    pub(crate) width: Option<f64>,
     pub(crate) points: Vec<FinitePoint3>,
 }
 
@@ -129,6 +134,58 @@ impl AppearanceCache {
         Ok(Some(id))
     }
 
+    pub(crate) fn ensure_line_style(
+        &mut self,
+        ir: &mut CadIr,
+        ctx: &DecodeContext<'_>,
+        schema: &str,
+        color: Option<RgbaColor>,
+        width: Option<f64>,
+    ) -> Result<Option<AppearanceId>, CodecError> {
+        let ir_color = color.and_then(rgba_to_ir_color);
+        let ir_width = width.and_then(FiniteReal::new);
+        if ir_color.is_none() && ir_width.is_none() {
+            return Ok(None);
+        }
+        let color_key = match color {
+            Some(c) => format!(
+                "{:016x}|{:016x}|{:016x}|{:016x}",
+                c.r.to_bits(),
+                c.g.to_bits(),
+                c.b.to_bits(),
+                c.a.to_bits()
+            ),
+            None => "none".to_owned(),
+        };
+        let width_key = match width {
+            Some(w) => format!("{:016x}", w.to_bits()),
+            None => "none".to_owned(),
+        };
+        let key = format!("line|{schema}|{color_key}|{width_key}");
+        if let Some(existing) = self.by_key.get(&key) {
+            return Ok(Some(existing.clone()));
+        }
+        let ordinal = self.by_key.len();
+        let id = AppearanceId::mint(format!("3dxml:model:appearance#a{ordinal}"))
+            .map_err(|err| CodecError::malformed(format!("invalid appearance id: {err}")))?;
+        let mut app = match ir_color {
+            Some(c) => Appearance::of_color(id.clone(), schema, c),
+            None => {
+                let mut bare = Appearance::new(id.clone());
+                bare.schema = Some(schema.to_owned());
+                bare
+            }
+        };
+        if let Some(w) = ir_width {
+            app.properties
+                .insert(cadmpeg_core::nonblank_const!("line_width"), w);
+        }
+        ctx.charge_entities(1, "3DXML line appearance")?;
+        ir.model.appearances.push(app);
+        self.by_key.insert(key, id.clone());
+        Ok(Some(id))
+    }
+
     pub(crate) fn ensure_material(
         &mut self,
         ir: &mut CadIr,
@@ -136,19 +193,34 @@ impl AppearanceCache {
         schema: &str,
         mat_key: &str,
         name: Option<&str>,
-        color: Option<RgbaColor>,
+        spec: &ResolvedMaterialSpec,
     ) -> Result<AppearanceId, CodecError> {
-        let ir_color = color.and_then(rgba_to_ir_color);
-        let key = match color {
+        let ir_color = spec.color.and_then(rgba_to_ir_color);
+        let props_key = spec
+            .properties
+            .iter()
+            .map(|(k, v)| format!("{k}={:016x}", v.get().to_bits()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let tex_key = spec
+            .textures
+            .iter()
+            .map(|t| format!("{}@{}", t.slot, t.paths.join("/")))
+            .collect::<Vec<_>>()
+            .join(",");
+        let key = match spec.color {
             Some(c) => format!(
-                "mat|{schema}|{mat_key}|{:016x}|{:016x}|{:016x}|{:016x}|{}",
+                "mat|{schema}|{mat_key}|{:016x}|{:016x}|{:016x}|{:016x}|{}|{props_key}|{tex_key}",
                 c.r.to_bits(),
                 c.g.to_bits(),
                 c.b.to_bits(),
                 c.a.to_bits(),
                 name.unwrap_or("")
             ),
-            None => format!("mat|{schema}|{mat_key}|none|{}", name.unwrap_or("")),
+            None => format!(
+                "mat|{schema}|{mat_key}|none|{}|{props_key}|{tex_key}",
+                name.unwrap_or("")
+            ),
         };
         if let Some(existing) = self.by_key.get(&key) {
             return Ok(existing.clone());
@@ -165,6 +237,8 @@ impl AppearanceCache {
             }
         };
         app.name = name.map(str::to_owned);
+        app.properties.clone_from(&spec.properties);
+        app.textures.clone_from(&spec.textures);
         ctx.charge_entities(1, "3DXML material appearance")?;
         ir.model.appearances.push(app);
         self.by_key.insert(key, id.clone());
@@ -206,6 +280,7 @@ pub(crate) fn parse_xml_rep_str(
         depth: usize,
         inherited_surface: Option<RgbaColor>,
         inherited_line: Option<RgbaColor>,
+        inherited_line_width: Option<f64>,
     }
 
     let text = raw_text.strip_prefix('\u{feff}').unwrap_or(raw_text);
@@ -237,6 +312,7 @@ pub(crate) fn parse_xml_rep_str(
         depth: 0,
         inherited_surface: None,
         inherited_line: None,
+        inherited_line_width: None,
     }];
 
     while let Some(frame) = stack.pop() {
@@ -262,6 +338,7 @@ pub(crate) fn parse_xml_rep_str(
 
         let mut surface_color = frame.inherited_surface;
         let mut line_color = frame.inherited_line;
+        let mut line_width = frame.inherited_line_width;
         for child in node.children().filter(Node::is_element) {
             match child.tag_name().name() {
                 "SurfaceAttributes" => match xml::parse_surface_color(child) {
@@ -274,16 +351,21 @@ pub(crate) fn parse_xml_rep_str(
                     }
                     ColorParse::Absent => {}
                 },
-                "LineAttributes" => match xml::parse_line_color(child) {
-                    ColorParse::Color(c) => line_color = Some(c),
-                    ColorParse::Invalid => {
-                        out.had_errors = true;
-                        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                            "`{label}` contains an invalid `<LineAttributes>` color"
-                        )));
+                "LineAttributes" => {
+                    if let Some(w) = xml::parse_line_width(child) {
+                        line_width = Some(w);
                     }
-                    ColorParse::Absent => {}
-                },
+                    match xml::parse_line_color(child) {
+                        ColorParse::Color(c) => line_color = Some(c),
+                        ColorParse::Invalid => {
+                            out.had_errors = true;
+                            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                                "`{label}` contains an invalid `<LineAttributes>` color"
+                            )));
+                        }
+                        ColorParse::Absent => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -296,17 +378,24 @@ pub(crate) fn parse_xml_rep_str(
                 )));
                 continue;
             }
-            parse_polygonal_rep(node, label, surface_color, line_color, &mut out, losses);
+            parse_polygonal_rep(
+                node,
+                label,
+                surface_color,
+                (line_color, line_width),
+                &mut out,
+                losses,
+            );
             continue;
         }
 
         if tag == "Edges" {
-            parse_edges_element(node, label, line_color, &mut out, losses);
+            parse_edges_element(node, label, line_color, line_width, &mut out, losses);
             continue;
         }
 
         if tag == "Polyline" {
-            parse_polyline_element(node, label, line_color, &mut out, losses);
+            parse_polyline_element(node, label, line_color, line_width, &mut out, losses);
             continue;
         }
 
@@ -343,6 +432,7 @@ pub(crate) fn parse_xml_rep_str(
                     depth: next_depth,
                     inherited_surface: surface_color,
                     inherited_line: line_color,
+                    inherited_line_width: line_width,
                 });
             }
         }
@@ -382,10 +472,11 @@ fn parse_polygonal_rep(
     rep_node: Node<'_, '_>,
     label: &str,
     rep_surface_color: Option<RgbaColor>,
-    rep_line_color: Option<RgbaColor>,
+    rep_line_style: (Option<RgbaColor>, Option<f64>),
     out: &mut ParsedXmlRep,
     losses: &mut Vec<LossNote>,
 ) {
+    let (rep_line_color, rep_line_width) = rep_line_style;
     let rep_name =
         xml::attr_non_empty(rep_node, "name").or_else(|| xml::attr_non_empty(rep_node, "id"));
     let mut parent_vb: Option<Node<'_, '_>> = None;
@@ -400,8 +491,12 @@ fn parse_polygonal_rep(
             "VertexBuffer" => parent_vb = Some(child),
             "Faces" => primary_faces_nodes.push(child),
             "PolygonalLOD" => lod_nodes.push(child),
-            "Edges" => parse_edges_element(child, label, rep_line_color, out, losses),
-            "Polyline" => parse_polyline_element(child, label, rep_line_color, out, losses),
+            "Edges" => {
+                parse_edges_element(child, label, rep_line_color, rep_line_width, out, losses);
+            }
+            "Polyline" => {
+                parse_polyline_element(child, label, rep_line_color, rep_line_width, out, losses);
+            }
             _ => {}
         }
     }
@@ -450,12 +545,21 @@ fn parse_polygonal_rep(
                     lod_nodes.len()
                 )));
             }
+            let (uvs, uv_addressing) = resolve_uv_addressing(
+                vb.uvs,
+                vb.positions.len(),
+                triangles.len(),
+                label,
+                out,
+                losses,
+            );
             out.meshes.push(ParsedMesh {
                 name: rep_name,
                 rep_color: faces_color,
                 positions: vb.positions,
                 normals: vb.normals,
-                uvs: vb.uvs,
+                uvs,
+                uv_addressing,
                 triangles,
                 face_groups,
                 has_face_colors,
@@ -536,10 +640,24 @@ fn parse_polygonal_rep(
                 );
             }
             "Edges" => {
-                parse_edges_element(child, label, rep_line_color, lod_acc.out, lod_acc.losses);
+                parse_edges_element(
+                    child,
+                    label,
+                    rep_line_color,
+                    rep_line_width,
+                    lod_acc.out,
+                    lod_acc.losses,
+                );
             }
             "Polyline" => {
-                parse_polyline_element(child, label, rep_line_color, lod_acc.out, lod_acc.losses);
+                parse_polyline_element(
+                    child,
+                    label,
+                    rep_line_color,
+                    rep_line_width,
+                    lod_acc.out,
+                    lod_acc.losses,
+                );
             }
             _ => {}
         }
@@ -554,15 +672,24 @@ fn parse_polygonal_rep(
         face_groups,
         has_face_colors,
         out,
-        ..
+        losses,
     } = lod_acc;
     if !triangles.is_empty() {
+        let (uvs, uv_addressing) = resolve_uv_addressing(
+            vb.uvs,
+            vb.positions.len(),
+            triangles.len(),
+            label,
+            out,
+            losses,
+        );
         out.meshes.push(ParsedMesh {
             name: rep_name,
             rep_color: lod_color,
             positions: vb.positions,
             normals: vb.normals,
-            uvs: vb.uvs,
+            uvs,
+            uv_addressing,
             triangles,
             face_groups,
             has_face_colors,
@@ -658,18 +785,6 @@ fn parse_vertex_buffer(
         }
     }
 
-    if let Some(ref uv_vec) = uvs {
-        if uv_vec.len() != positions.len() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<TextureCoordinates>` count ({}) does not match `<Positions>` count ({}); dropped UVs",
-                uv_vec.len(),
-                positions.len()
-            )));
-            uvs = None;
-        }
-    }
-
     let valid = !positions.is_empty();
     VertexBufferData {
         positions,
@@ -677,6 +792,32 @@ fn parse_vertex_buffer(
         uvs,
         valid,
     }
+}
+
+fn resolve_uv_addressing(
+    uvs: Option<Vec<FinitePoint2>>,
+    vertex_count: usize,
+    triangle_count: usize,
+    label: &str,
+    out: &mut ParsedXmlRep,
+    losses: &mut Vec<LossNote>,
+) -> (Option<Vec<FinitePoint2>>, TextureCoordinateAddressing) {
+    let Some(uv_vec) = uvs else {
+        return (None, TextureCoordinateAddressing::Vertex);
+    };
+    if uv_vec.len() == vertex_count {
+        return (Some(uv_vec), TextureCoordinateAddressing::Vertex);
+    }
+    if triangle_count.checked_mul(3) == Some(uv_vec.len()) {
+        return (Some(uv_vec), TextureCoordinateAddressing::Corner);
+    }
+    out.had_errors = true;
+    losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+        "`{label}` `<TextureCoordinates>` count ({}) does not match `<Positions>` count ({vertex_count}) or triangle corners ({}); dropped UVs",
+        uv_vec.len(),
+        triangle_count.checked_mul(3).unwrap_or(0)
+    )));
+    (None, TextureCoordinateAddressing::Vertex)
 }
 
 fn parse_positions(
@@ -1145,23 +1286,32 @@ fn parse_edges_element(
     edges_node: Node<'_, '_>,
     label: &str,
     inherited_line: Option<RgbaColor>,
+    inherited_width: Option<f64>,
     out: &mut ParsedXmlRep,
     losses: &mut Vec<LossNote>,
 ) {
     let mut line_color = inherited_line;
+    let mut line_width = inherited_width;
     for child in edges_node.children().filter(Node::is_element) {
         match child.tag_name().name() {
-            "LineAttributes" => match xml::parse_line_color(child) {
-                ColorParse::Color(c) => line_color = Some(c),
-                ColorParse::Invalid => {
-                    out.had_errors = true;
-                    losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                        "`{label}` contains an invalid `<Edges>` `<LineAttributes>` color"
-                    )));
+            "LineAttributes" => {
+                if let Some(w) = xml::parse_line_width(child) {
+                    line_width = Some(w);
                 }
-                ColorParse::Absent => {}
-            },
-            "Polyline" => parse_polyline_element(child, label, line_color, out, losses),
+                match xml::parse_line_color(child) {
+                    ColorParse::Color(c) => line_color = Some(c),
+                    ColorParse::Invalid => {
+                        out.had_errors = true;
+                        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                            "`{label}` contains an invalid `<Edges>` `<LineAttributes>` color"
+                        )));
+                    }
+                    ColorParse::Absent => {}
+                }
+            }
+            "Polyline" => {
+                parse_polyline_element(child, label, line_color, line_width, out, losses);
+            }
             _ => {}
         }
     }
@@ -1171,6 +1321,7 @@ fn parse_polyline_element(
     node: Node<'_, '_>,
     label: &str,
     inherited_line: Option<RgbaColor>,
+    inherited_width: Option<f64>,
     out: &mut ParsedXmlRep,
     losses: &mut Vec<LossNote>,
 ) {
@@ -1183,8 +1334,12 @@ fn parse_polyline_element(
         return;
     }
     let mut color = inherited_line;
+    let mut width = inherited_width;
     for child in node.children().filter(Node::is_element) {
         if child.tag_name().name() == "LineAttributes" {
+            if let Some(w) = xml::parse_line_width(child) {
+                width = Some(w);
+            }
             match xml::parse_line_color(child) {
                 ColorParse::Color(c) => color = Some(c),
                 ColorParse::Invalid => {
@@ -1254,6 +1409,7 @@ fn parse_polyline_element(
         out.polylines.push(ParsedPolyline {
             name: xml::attr_non_empty(node, "name").or_else(|| xml::attr_non_empty(node, "id")),
             color,
+            width,
             points,
         });
     }
@@ -1394,10 +1550,7 @@ fn lower_mesh(
     if let Some(uvs) = &mesh.uvs {
         let tc = TextureCoordinates {
             values: uvs.clone(),
-            ..TextureCoordinates::new(
-                cadmpeg_core::nonblank_const!("UV0"),
-                TextureCoordinateAddressing::Vertex,
-            )
+            ..TextureCoordinates::new(cadmpeg_core::nonblank_const!("UV0"), mesh.uv_addressing)
         };
         match tess.with_texture_coordinates(vec![tc]) {
             Ok(updated) => tess = updated,
@@ -1583,22 +1736,23 @@ fn lower_polyline(
             body.color = rgba_to_ir_color(color);
         }
     }
-    if let Some(color) = polyline.color {
-        if let Some(app_id) =
-            appearances.ensure_color(ir, ctx, "3DXMLLineAttributes", color, None)?
-        {
-            let bind_id =
-                AppearanceBindingId::mint(format!("3dxml:model:appearance_binding#{key}"))
-                    .map_err(|err| {
-                        CodecError::malformed(format!("invalid appearance binding id: {err}"))
-                    })?;
-            ctx.charge_entities(1, "3DXML polyline appearance binding")?;
-            ir.model.appearance_bindings.push(AppearanceBinding::new(
-                bind_id,
-                AppearanceTarget::Body(body_id.clone()),
-                app_id,
-            ));
-        }
+    if let Some(app_id) = appearances.ensure_line_style(
+        ir,
+        ctx,
+        "3DXMLLineAttributes",
+        polyline.color,
+        polyline.width,
+    )? {
+        let bind_id = AppearanceBindingId::mint(format!("3dxml:model:appearance_binding#{key}"))
+            .map_err(|err| {
+                CodecError::malformed(format!("invalid appearance binding id: {err}"))
+            })?;
+        ctx.charge_entities(1, "3DXML polyline appearance binding")?;
+        ir.model.appearance_bindings.push(AppearanceBinding::new(
+            bind_id,
+            AppearanceTarget::Body(body_id.clone()),
+            app_id,
+        ));
     }
     Ok(Some(body_id))
 }

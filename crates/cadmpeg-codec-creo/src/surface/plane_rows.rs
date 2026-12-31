@@ -142,7 +142,7 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
             scalar::constant_bits(selector).map(f64::from_bits)
         })
         .filter(|value| value.is_finite())?,
-        0x19..=0x4a => lattice(head, view)?,
+        0x19..=0x4a => scalar::decode_grouped_ieee_f64(head, view)?,
         0xe4..=0xe7 => {
             let at = view.position().checked_sub(1)?;
             let (count, end) = psb::repeat_run(body, at, psb::reference_repeat_count)?;
@@ -154,17 +154,10 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
     Some((value, 1))
 }
 
-fn lattice(head: u8, view: &mut View<'_>) -> Option<f64> {
-    let mut raw = [0; 8];
-    scalar::decode_grouped_ieee(head, view, &mut raw)?;
-    View::f64_be_at(&raw, 0)
-}
-
 fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {
     let mut image = [0; 8];
-    let (head, rest) = image.split_at_mut_checked(lead.len())?;
-    head.copy_from_slice(lead);
-    rest.get_mut(..tail.len())?.copy_from_slice(tail);
+    cadmpeg_core::bytes::overwrite(&mut image, 0, lead).ok()?;
+    cadmpeg_core::bytes::overwrite(&mut image, lead.len(), tail).ok()?;
     View::f64_be_at(&image, 0)
 }
 

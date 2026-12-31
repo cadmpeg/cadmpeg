@@ -5,7 +5,7 @@
 //! definition of the array as its component, so the layout is in the frame of
 //! the copies.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -31,8 +31,8 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::super::component_parameters;
+use super::super::feature_id;
 use super::super::stored::StoredParameter;
-use super::super::{feature_id, parameter_id, ParameterPlace};
 use super::operations::{dimension, linear_layout, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
@@ -54,14 +54,8 @@ pub(super) fn parameters(
     if patterns.is_empty() {
         return Ok(parameters);
     }
-    let mut existing = HashSet::new();
-    let mut existing_owned = HashSet::new();
-    for parameter in reads.iter().chain(existing_minted) {
-        existing.insert(parameter.id.clone());
-        if let Some(owner) = parameter.owner.as_ref() {
-            existing_owned.insert((owner.clone(), parameter.name.clone()));
-        }
-    }
+    let (mut existing, mut existing_owned) =
+        component_parameters::seed_existing(reads.iter().chain(existing_minted));
     let by_id = objects
         .iter()
         .map(|object| (object.id().as_str(), object))
@@ -102,28 +96,15 @@ pub(super) fn parameters(
                 )));
                 continue;
             };
-            let value = read.value;
-            let id = parameter_id(object, ParameterPlace::Property(path))?;
-            if !existing.insert(id.clone())
-                || !existing_owned.insert((owner.clone(), path.to_owned()))
-            {
-                continue;
-            }
-            let position = u32::try_from(property.order)
-                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-            parameters.push(StoredParameter {
-                id,
-                owner: Some(owner.clone()),
-                position,
-                name: path.to_owned(),
-                expression: expression.to_owned(),
-                value: Some(value),
-                properties: BTreeMap::from([(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    engine.id.clone(),
-                )]),
-                native_ref: Some(property.id.clone()),
-            });
+            component_parameters::push_bound_parameter(
+                &mut parameters,
+                (&mut existing, &mut existing_owned),
+                object,
+                Some(owner.clone()),
+                path,
+                read,
+                Some((engine.id.as_str(), expression)),
+            )?;
         }
     }
     component_parameters::append_referenced(

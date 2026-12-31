@@ -92,7 +92,7 @@ fn bind_start(
     }
     let state = scope_selection_state(
         extrusion.scope,
-        input.scope_histories,
+        input.scope_histories.of(&extrusion.scope.id),
         input.histories,
         |_, _| true,
     )?;

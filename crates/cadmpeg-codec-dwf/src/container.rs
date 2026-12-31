@@ -33,6 +33,9 @@ const ZIP_LOCAL_SIG: &[u8; 4] = b"PK\x03\x04";
 // resource-cap: MAX_XML_MEMBER_BYTES = 2
 pub(crate) const MAX_XML_MEMBER_BYTES: u64 = 16 * 1024 * 1024;
 
+// resource-cap: MAX_STREAM_MEMBER_BYTES = 2
+pub(crate) const MAX_STREAM_MEMBER_BYTES: u64 = 64 * 1024 * 1024;
+
 // resource-cap: MAX_PROBE_BYTES = 1
 pub(crate) const MAX_PROBE_BYTES: usize = 64 * 1024;
 
@@ -586,6 +589,33 @@ pub(crate) fn read_xml_member<T>(
             )));
             Ok(None)
         }
+    }
+}
+
+/// Reads bounded raw bytes from an archive member, returning `Ok(None)` when
+/// the entry is missing, encrypted, oversized, or fails decompression.
+pub(crate) fn read_member_bytes(
+    ctx: &DecodeContext<'_>,
+    snapshot: &ArchiveSnapshot<'_>,
+    member_name: &str,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    let Some(entry) = snapshot.entry(member_name) else {
+        return Ok(None);
+    };
+    if entry.encrypted
+        || entry.uncompressed_size > max_bytes
+        || !matches!(
+            entry.compression,
+            ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
+        )
+    {
+        return Ok(None);
+    }
+    match snapshot.open(ctx, member_name) {
+        Ok(view) => Ok(Some(view.window().to_vec())),
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+        Err(_) => Ok(None),
     }
 }
 

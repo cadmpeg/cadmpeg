@@ -8,7 +8,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::helpers::canonical_identifier;
-use crate::psb::{array_header, expect, skip_class_ref};
+use crate::psb::{self, array_header, expect, skip_class_ref};
 
 #[derive(Clone, Copy)]
 struct Classes {
@@ -42,12 +42,7 @@ fn reference(view: &mut View<'_>) -> Option<u32> {
 }
 
 fn framing(view: &mut View<'_>) -> Option<()> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
-    Some(())
+    psb::skip_wrapper(view, &[0xf1, 0xf2, 0xf3], &[0x04])
 }
 
 fn field_class(payload: &[u8], name: &[u8]) -> Option<u32> {

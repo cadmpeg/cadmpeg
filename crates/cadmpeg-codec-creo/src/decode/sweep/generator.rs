@@ -6,8 +6,8 @@
 use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::surface::PositionalCylinderFrame;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::geometry::{analytic::LineCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::f64::consts::TAU;
@@ -100,7 +100,7 @@ pub(in crate::decode) fn resolve_curve_generator<'a>(
     row: &crate::curve::CurveTopologyRow,
     mut patch_for_face: impl FnMut(u32) -> Option<CylinderPatch>,
 ) -> Option<ResolvedCurveGenerator<'a>> {
-    (record.type_byte == row.type_byte).then_some(())?;
+    crate::curve::record_matches_topology_row(record, row).then_some(())?;
     let [Some(first_face), Some(second_face)] = row.faces else {
         return None;
     };

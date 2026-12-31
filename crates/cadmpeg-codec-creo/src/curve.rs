@@ -857,13 +857,8 @@ pub(crate) fn expression_records_with_model_name(
                 let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
                 };
-                let body_end = cadmpeg_core::bytes::find_byte_in(
-                    payload,
-                    psb::token::NAMED_RECORD,
-                    body_start,
-                    end,
-                )
-                .unwrap_or(end);
+                let body_end =
+                    psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
                 let body = payload
                     .get(body_start..body_end)
                     .ok_or_else(|| {
@@ -6439,10 +6434,9 @@ fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
     if topology_prefix_fields(segment, 0).is_some() {
         return Some(0);
     }
-    let mut offsets =
+    let offsets =
         (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
-    let first = offsets.next()?;
-    offsets.next().is_none().then_some(first)
+    cadmpeg_core::decode::exactly_one(offsets)
 }
 
 fn known_curve_face_ids(
@@ -7407,13 +7401,20 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
-fn topology_row_of<'a>(
+pub(crate) fn record_matches_topology_row(
+    record: &CurveParameterRecord,
+    row: &CurveTopologyRow,
+) -> bool {
+    record.curve_id == row.id && record.type_byte == row.type_byte
+}
+
+pub(crate) fn topology_row_of<'a>(
     record: &CurveParameterRecord,
     topology: &UniqueById<'a, CurveTopologyRow>,
 ) -> Option<&'a CurveTopologyRow> {
     topology
         .get(record.curve_id)
-        .filter(|row| row.type_byte == record.type_byte)
+        .filter(|row| record_matches_topology_row(record, row))
 }
 
 pub(crate) fn pcurve_endpoints(
@@ -7481,7 +7482,7 @@ fn two_chart_scalar_run(
         return Some((0.25, 1, cursor.checked_add(1)?));
     }
     if body.get(cursor) == Some(&0xa4) {
-        return scalar::ieee7_dict(body, cursor, 0xbfc0)
+        return scalar::ieee7_dict(body, cursor, scalar::DICT_A4_HEAD)
             .filter(|(value, _)| value.is_finite())
             .map(|(value, end)| (value, 1, end));
     }
@@ -7510,7 +7511,7 @@ fn two_chart_scalar_run(
         TwoChartScalarMode::Legacy => {}
     }
     if slot.is_multiple_of(4) && body.get(cursor) == Some(&0x53) {
-        let (value, end) = scalar::ieee7_with_prefix(body, cursor, 0x3f, 0xc5)?;
+        let (value, end) = scalar::ieee7_dict(body, cursor, scalar::positive_dict_head(0x53)?)?;
         return Some((value, 1, end));
     }
     if slot.is_multiple_of(2) && body.get(cursor) == Some(&0x32) {
@@ -7736,15 +7737,11 @@ fn two_chart_scalar_frames<'a>(
                     prefix.type_byte,
                 ))?;
                 let parse = |candidate: &'_ [u8]| {
-                    let mut candidates = counts
+                    let candidates = counts
                         .iter()
                         .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
-                    let first = candidates.next();
-                    if candidates.next().is_some() {
-                        None
-                    } else {
-                        first.map(|count| (0, count, candidate.len()))
-                    }
+                    cadmpeg_core::decode::exactly_one(candidates)
+                        .map(|count| (0, count, candidate.len()))
                 };
                 parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
             })
@@ -8290,17 +8287,7 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     if matches!(prefix, 0xe0..=0xe3 | 0xf7 | 0xf8) || offset.checked_add(7_usize)? > body.len() {
         return None;
     }
-    if let Some(head) = scalar::positive_dict_head(prefix) {
-        return scalar::ieee7_dict(body, offset, head);
-    }
-    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-    let byte_1 = prefix.wrapping_sub(0x8b);
-    scalar::ieee7_with_prefix(
-        body,
-        offset,
-        if byte_1 >= 0x80 { 0x3f } else { 0x40 },
-        byte_1,
-    )
+    scalar::decode_positive_dict_head_or_continuation(body, offset)
 }
 
 /// Returns the widest triangle `(first, second, third)` in `points` along with
@@ -8838,8 +8825,8 @@ fn topology_suffix_with_face_ids(
     known_face_ids: Option<&BTreeSet<u32>>,
 ) -> Option<(TopologySuffixCandidate, bool)> {
     let candidates = topology_suffix_candidates(row)?;
-    let mut initial = candidates.iter().flatten().copied();
-    if let (Some(candidate), None) = (initial.next(), initial.next()) {
+    if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.iter().flatten().copied())
+    {
         return Some((candidate, false));
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
@@ -8869,7 +8856,7 @@ fn topology_suffix_by_complete_body(
     candidates: &[Option<TopologySuffixCandidate>],
     cache: &scalar::ScalarCache,
 ) -> Option<TopologySuffixCandidate> {
-    let mut complete = candidates.iter().flatten().copied().filter(|candidate| {
+    let complete = candidates.iter().flatten().copied().filter(|candidate| {
         let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
             return false;
         };
@@ -8878,8 +8865,7 @@ fn topology_suffix_by_complete_body(
                 .get(prefix.end..candidate.start)
                 .is_some_and(|bytes| body::complete_samples(bytes, cache))
     });
-    let candidate = complete.next()?;
-    complete.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(complete)
 }
 
 fn topology_suffix_by_face_ids(
@@ -8906,15 +8892,14 @@ fn topology_suffix_by_face_ids(
         }
     }
     let ids = known_face_ids.filter(|ids| !ids.is_empty())?;
-    let mut role_matches = candidates.iter().flatten().copied().filter(|candidate| {
+    let role_matches = candidates.iter().flatten().copied().filter(|candidate| {
         candidate
             .faces
             .iter()
             .flatten()
             .all(|id| ids.contains(&id.get()))
     });
-    let candidate = role_matches.next()?;
-    role_matches.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(role_matches)
 }
 
 fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCandidate> {
@@ -8928,8 +8913,8 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
         let Some(candidates) = topology_suffix_candidates(&segment[..row_end]) else {
             continue;
         };
-        let mut unique = candidates.into_iter().flatten();
-        if let (Some(candidate), None) = (unique.next(), unique.next()) {
+        if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
+        {
             return Some(candidate);
         }
     }

@@ -14,7 +14,7 @@ use super::super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::counterbore::{cylinder_plane_boundary_circles, BoundaryCircle};
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 /// Sine of the largest angle between two directions of one axis: their cosine
 /// is within `1e-9` of one.
