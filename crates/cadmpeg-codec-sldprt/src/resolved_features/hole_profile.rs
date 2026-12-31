@@ -288,6 +288,22 @@ impl<'a> ProfileSizes<'a> {
                     ..HoleProfile::plain(*diameter)
                 })
             }
+            ([diameter, entry_diameter], [entry_depth, depth], [])
+                if self.flat_bottom
+                    && self.order.last() == Some(&Diameter)
+                    && diameter.get() < entry_diameter.get()
+                    && entry_depth.get() < depth.get() =>
+            {
+                Some(HoleProfile {
+                    depth: Some(*depth),
+                    tip: Some(HoleTip::Flat),
+                    head: HoleHead::Counterbore {
+                        diameter: *entry_diameter,
+                        depth: *entry_depth,
+                    },
+                    ..HoleProfile::plain(*diameter)
+                })
+            }
             ([diameter, entry_diameter], [entry_depth, depth], [drill_point_angle])
                 if self.order.last() == Some(&Diameter)
                     && diameter.get() < entry_diameter.get()
@@ -385,5 +401,96 @@ mod tests {
         assert_eq!(counterbored.diameter, 5.5);
         let plain = HoleProfile::<f64, f64>::plain(5.5);
         assert_eq!(plain.of_family(Some(Family::Counterbore)), plain);
+    }
+
+    #[test]
+    fn a_flat_bottom_counterbore_uses_its_180_degree_angle() {
+        use super::{ProfileSizes, Shown};
+        use crate::history::literals::parse_positive_dimension_length_mm;
+        use crate::records::Feature;
+        use std::collections::BTreeMap;
+
+        let parameters = BTreeMap::from([
+            (cadmpeg_core::nonblank_literal!("D1"), "4mm".into()),
+            (cadmpeg_core::nonblank_literal!("D2"), "Ø6mm".into()),
+            (cadmpeg_core::nonblank_literal!("D3"), "10mm".into()),
+            (cadmpeg_core::nonblank_literal!("D4"), "Ø12mm".into()),
+            (cadmpeg_core::nonblank_literal!("D5"), "180deg".into()),
+        ]);
+        let feature = Feature {
+            id: "profile".into(),
+            parent: "history".into(),
+            xml_tag: "Sketch".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 0,
+            name: "Profile".into(),
+            kind: "Sketch".into(),
+            input_class: Some("moProfileFeature_c".into()),
+            suppressed: false,
+            parameters,
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let length = |_: &str, text: &str| parse_positive_dimension_length_mm(text);
+        let sizes = ProfileSizes::of(&feature, &length).expect("profile sizes");
+        let drawn = sizes.drawn_hole().expect("flat-bottom counterbore");
+        assert_eq!(drawn.tip, Some(HoleTip::Flat));
+        assert_eq!(drawn.diameter.value.get(), 6.0);
+        assert_eq!(drawn.depth.map(|depth| depth.value.get()), Some(10.0));
+        assert_eq!(
+            drawn.head,
+            HoleHead::Counterbore {
+                diameter: Shown {
+                    name: Some("D4"),
+                    value: parse_positive_dimension_length_mm("Ø12mm").unwrap(),
+                },
+                depth: Shown {
+                    name: Some("D1"),
+                    value: parse_positive_dimension_length_mm("4mm").unwrap(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn a_flat_bottom_counterbore_accepts_any_order_ending_in_diameter() {
+        use super::ProfileSizes;
+        use crate::history::literals::parse_positive_dimension_length_mm;
+        use crate::records::Feature;
+        use std::collections::BTreeMap;
+
+        let parameters = BTreeMap::from([
+            (cadmpeg_core::nonblank_literal!("D1"), "Ø12mm".into()),
+            (cadmpeg_core::nonblank_literal!("D2"), "4mm".into()),
+            (cadmpeg_core::nonblank_literal!("D3"), "10mm".into()),
+            (cadmpeg_core::nonblank_literal!("D4"), "Ø6mm".into()),
+            (cadmpeg_core::nonblank_literal!("D5"), "180deg".into()),
+        ]);
+        let feature = Feature {
+            id: "profile".into(),
+            parent: "history".into(),
+            xml_tag: "Sketch".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 0,
+            name: "Profile".into(),
+            kind: "Sketch".into(),
+            input_class: Some("moProfileFeature_c".into()),
+            suppressed: false,
+            parameters,
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let length = |_: &str, text: &str| parse_positive_dimension_length_mm(text);
+        let sizes = ProfileSizes::of(&feature, &length).expect("profile sizes");
+        let drawn = sizes.drawn_hole().expect("flat-bottom counterbore");
+        assert_eq!(drawn.tip, Some(HoleTip::Flat));
+        assert_eq!(drawn.diameter.value.get(), 6.0);
+        assert_eq!(drawn.depth.map(|depth| depth.value.get()), Some(10.0));
     }
 }

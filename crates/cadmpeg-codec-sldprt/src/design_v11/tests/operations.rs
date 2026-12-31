@@ -41,6 +41,7 @@ mod fillet_sizes;
 mod flexes;
 mod helix;
 mod members;
+mod molds;
 mod patches;
 mod projected_curves;
 mod replaced_faces;

@@ -174,7 +174,7 @@ fn fold_radial_construction_state<'a>(
     let mut roster = feature_markers
         .filter(|marker| marker.coordinates_m.is_some())
         .collect::<Vec<_>>();
-    roster.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut roster);
     for &(_, radial_index, construction) in records {
         let Some(radial) = roster.get(radial_index) else {
             continue;
@@ -1614,14 +1614,20 @@ pub(crate) fn project_marker_dimensioned_circles(
         if let Some((carrier_id, carrier_ref, radial_index, carrier_construction)) =
             circle_only_carrier
         {
-            let mut roster = (markers.iter().copied().filter(|(marker, _)| {
-                matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-            }))
-            .collect::<Vec<_>>();
-            roster.sort_unstable_by_key(|(left, _)| left.offset());
+            let mut roster = markers
+                .iter()
+                .copied()
+                .filter(|(marker, _)| {
+                    matches!(
+                        marker.kind(),
+                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                    )
+                })
+                .collect::<Vec<_>>();
+            roster.sort_unstable_by(|(left, _), (right, _)| {
+                super::endpoints::marker_position_key(left)
+                    .cmp(&super::endpoints::marker_position_key(right))
+            });
             if let Some(center_index) = roster
                 .len()
                 .checked_sub(radial_dimensions.len())
@@ -1724,13 +1730,13 @@ pub(crate) fn project_marker_dimensioned_circles(
             if *construction {
                 continue;
             }
-            let mut roster = (group
+            let mut roster = group
                 .markers
                 .iter()
                 .copied()
-                .filter(|marker| marker.coordinates_m.is_some()))
-            .collect::<Vec<_>>();
-            roster.sort_unstable_by_key(|left| left.offset());
+                .filter(|marker| marker.coordinates_m.is_some())
+                .collect::<Vec<_>>();
+            super::endpoints::sort_markers_by_position(&mut roster);
             for (parameter, radius) in &radial_dimensions {
                 let Some(pairs) = terminal_repeated_radial_circle_pairs(
                     *radial_index,
@@ -1810,14 +1816,20 @@ pub(crate) fn project_marker_dimensioned_circles(
             let mut resolved = Vec::new();
             for (group, (offset, radial_index, construction)) in radial_records {
                 let lane = group.lane;
-                let mut roster = (group.markers.iter().copied().filter_map(|marker| {
-                    marker
-                        .coordinates_m
-                        .map(|coordinates| (marker, coordinates.get()))
-                }))
-                .collect::<Vec<_>>();
-                roster.sort_unstable_by_key(|(left, _)| left.offset());
-                let Some((radial, [ru, rv])) = roster.get(radial_index).copied() else {
+                let mut roster = group
+                    .markers
+                    .iter()
+                    .copied()
+                    .filter(|marker| marker.coordinates_m.is_some())
+                    .collect::<Vec<_>>();
+                super::endpoints::sort_markers_by_position(&mut roster);
+                let Some(radial) = roster.get(radial_index).copied() else {
+                    continue;
+                };
+                let Some([ru, rv]) = radial
+                    .coordinates_m
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                else {
                     continue;
                 };
                 let mut candidates = Vec::new();

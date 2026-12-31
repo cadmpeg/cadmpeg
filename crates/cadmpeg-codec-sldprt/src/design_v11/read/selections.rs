@@ -402,6 +402,18 @@ impl Read<'_> {
         self.listed(record, ExactProfiles::weld_beads)
     }
 
+    /// What the object of the mold feature `record` names, where it is one.
+    pub(in crate::design_v11) fn mold(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::molds::WalkedMold> {
+        let molds = self.listed(record, ExactProfiles::molds);
+        match molds {
+            [(_, mold)] => mold.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The parts that the object of the structural member `record` holds.
     pub(in crate::design_v11) fn member_parts(
         &self,
