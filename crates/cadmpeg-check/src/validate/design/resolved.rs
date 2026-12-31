@@ -80,7 +80,7 @@ pub(super) fn check_resolved_states<'a>(
     if !has_evaluations {
         return Ok(());
     }
-    let large_graph = resolver.graph.entity_count() >= 150_000;
+    let large_graph = resolver.graph.record_count() >= 150_000;
     let resolved_workers = if large_graph {
         workers.min(12)
     } else {

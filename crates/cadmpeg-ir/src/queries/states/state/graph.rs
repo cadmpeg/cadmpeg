@@ -783,7 +783,7 @@ mod tests {
             let (ctx, _) =
                 DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
             let graph = RefGraph::new(&ctx, [&first, &second], None).unwrap();
-            let names: Vec<String> = (0..u32::try_from(graph.entity_count()).unwrap())
+            let names: Vec<String> = (0..u32::try_from(graph.record_count()).unwrap())
                 .map(|id| graph.name(id).to_owned())
                 .collect();
             let own: Vec<u32> = (0..u32::try_from(first.points.len() + second.points.len())
@@ -826,7 +826,7 @@ mod tests {
             let (ctx, _) =
                 DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
             let graph = RefGraph::new(&ctx, std::iter::once(&topo), None).unwrap();
-            let count = u32::try_from(graph.entity_count()).unwrap();
+            let count = u32::try_from(graph.record_count()).unwrap();
             let targets: Vec<Vec<u32>> = (0..count).map(|s| graph.targets(s).to_vec()).collect();
             let referrers: Vec<Vec<u32>> =
                 (0..count).map(|id| graph.referrers(id).to_vec()).collect();

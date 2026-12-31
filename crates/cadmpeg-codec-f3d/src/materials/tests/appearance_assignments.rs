@@ -34,10 +34,8 @@ fn record_node_candidate_scans_from_start_without_preceding_library_marker() {
         out,
         [(
             42,
-            cadmpeg_f3d_native::records::presentation::DesignVisualToken::try_from(
-                token.to_owned()
-            )
-            .unwrap()
+            cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(token.to_owned())
+                .unwrap()
         )]
     );
 }

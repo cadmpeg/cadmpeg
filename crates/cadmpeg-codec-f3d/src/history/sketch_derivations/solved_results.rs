@@ -375,7 +375,7 @@ impl SolvedResults {
         budget: &WorkBudget,
     ) -> Result<Vec<(usize, Fit)>, BudgetExhausted> {
         let mut fits = BTreeMap::new();
-        let mut compare = |index: usize| -> Result<(), BudgetExhausted> {
+        let compare = |index: usize| -> Result<(), BudgetExhausted> {
             spend(budget)?;
             let fit = self.curves[index].fit(edge);
             if fit != Fit::No {
