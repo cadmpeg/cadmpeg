@@ -378,9 +378,10 @@ impl<const N: usize> PolynomialRoots<N> {
     }
 
     fn push(&mut self, root: PolynomialRoot) {
-        if let Some(slot) = self.values.as_flattened_mut().get_mut(self.len) {
+        let slots = (1..).zip(self.values.as_flattened_mut());
+        if let Some((len, slot)) = { slots }.nth(self.len) {
             *slot = root;
-            self.len = self.len.saturating_add(1);
+            self.len = len;
         }
     }
 }
@@ -463,7 +464,7 @@ impl<const N: usize> Scaled<N> {
         let cut = scaled.terms[..coefficients.len()]
             .iter()
             .rposition(|coefficient| coefficient.value.abs() > coefficient.bound)?;
-        scaled.len = cut.saturating_add(1).max(1);
+        scaled.len = cut.checked_add(1)?;
         (scaled.len > 1).then_some(scaled)
     }
 
@@ -474,14 +475,16 @@ impl<const N: usize> Scaled<N> {
     fn derivative(&self) -> ([BoundedCoefficient; N], usize) {
         let mut derivative = [BoundedCoefficient::default(); N];
         let mut power = 0.0;
-        for (slot, coefficient) in derivative.iter_mut().zip(self.terms().iter().skip(1)) {
+        let above_constant = self.terms().iter().skip(1);
+        let len = above_constant.len();
+        for (slot, coefficient) in derivative.iter_mut().zip(above_constant) {
             power += 1.0;
             *slot = BoundedCoefficient {
                 value: coefficient.value * power,
                 bound: coefficient.bound * power,
             };
         }
-        (derivative, self.len.saturating_sub(1))
+        (derivative, len)
     }
 }
 
@@ -495,12 +498,12 @@ pub fn real_polynomial_roots<const N: usize>(
     let mut chain = [Scaled::<N>::ZERO; N];
     let mut levels = 0usize;
     let mut next = Scaled::new(coefficients);
-    for slot in &mut chain {
+    for (count, slot) in (1..).zip(&mut chain) {
         let Some(polynomial) = next else {
             break;
         };
         *slot = polynomial;
-        levels = levels.saturating_add(1);
+        levels = count;
         if polynomial.len == 2 {
             break;
         }
@@ -541,13 +544,13 @@ fn isolated<const N: usize>(
     }
     let (derivative, len) = polynomial.derivative();
     let derivative = &derivative[..len];
-    let Some(leading) = scaled.last() else {
+    let Some((leading, lower)) = scaled.split_last() else {
         return roots;
     };
     // Twice the Cauchy bound: a root as large as the bound itself, where the
     // one rounds off, stays inside the interval.
     let bound = 1.0
-        + scaled[..scaled.len().saturating_sub(1)]
+        + lower
             .iter()
             .map(|coefficient| coefficient.value.abs() + coefficient.bound)
             .fold(0.0, f64::max)
@@ -568,14 +571,14 @@ fn isolated<const N: usize>(
         let station_lower = station.value - station.error;
         let station_upper = station.value + station.error;
         if gap_lower < station_lower {
-            if let Some(gap) = gaps.get_mut(gap_count) {
+            if let Some((count, gap)) = (1..).zip(&mut gaps).nth(gap_count) {
                 *gap = (
                     gap_lower,
                     gap_lower_sign,
                     station_lower,
                     polynomial_sign(scaled, station_lower),
                 );
-                gap_count = gap_count.saturating_add(1);
+                gap_count = count;
             }
         }
         let (station_value, _) = polynomial_value_and_bound(scaled, station.value);
@@ -724,17 +727,17 @@ fn polynomial_interval_value_bound<const N: usize>(
     let mut factorial = 1.0;
     for order in 1..coefficients.len() {
         let mut factor = 0.0;
-        for power in 1..len {
+        for (lower, power) in (0..).zip(1..len) {
             factor += 1.0;
             let value = derivative[power].value * factor;
-            derivative[power.saturating_sub(1)] = BoundedCoefficient {
+            derivative[lower] = BoundedCoefficient {
                 value,
                 bound: inflate_positive_bound(
                     derivative[power].bound * factor + operation_rounding_bound(value),
                 ),
             };
         }
-        len = len.saturating_sub(1);
+        len = len.checked_sub(1).unwrap_or_default();
         let Ok(order) = u32::try_from(order) else {
             return f64::INFINITY;
         };

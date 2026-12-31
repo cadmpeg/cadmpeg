@@ -441,7 +441,6 @@ modules = [
     "src/decode/pmi/dimensions.rs",
     "src/decode/pmi/elements.rs",
     "src/decode/pmi/tags.rs",
-    "src/decode/quadratic.rs",
     "src/decode/records.rs",
     "src/decode/records/double_xar.rs",
     "src/decode/sketch/coordinates.rs",

@@ -26,6 +26,7 @@ use crate::eval::finite_or_refusal;
 use crate::geometry::nurbs::KnotVector;
 use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use crate::math::period::nearest_turn;
+use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::numeric::solve::solve_dense;
 use crate::scalar::FinitePoint2;
@@ -57,7 +58,7 @@ pub fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
         .fold([1.0_f64; 2], |[u, v], point| {
             [u.max(point.u.abs()), v.max(point.v.abs())]
         });
-    EPS_POLAR_FIT_RELATIVE * (reach[0] * radius).hypot(reach[1])
+    EPS_POLAR_FIT_RELATIVE * (reach[0] * radius).portable_hypot(reach[1])
 }
 
 /// The fitted B-curve of `geometry` over `interval`, or `None` where the
@@ -92,7 +93,7 @@ pub fn fitted_polar_pcurve(
             let first = usize::from(!poles.is_empty());
             poles.extend_from_slice(&segment[first..]);
             previous_angle = Some(segment[FIT_DEGREE][0]);
-            spans = spans.saturating_add(1);
+            spans = poles.len() / FIT_DEGREE;
             if pending.is_empty() {
                 knots.extend([span[1]; FIT_DEGREE + 1]);
             } else {
@@ -101,9 +102,11 @@ pub fn fitted_polar_pcurve(
             continue;
         }
         let middle = 0.5 * (span[0] + span[1]);
+        let halved = spans
+            .checked_add(pending.len())
+            .and_then(|count| count.checked_add(2));
         if fit == SpanFit::NoValue
-            || spans.saturating_add(pending.len()).saturating_add(2)
-                > usize::from(MAX_POLAR_FIT_SPANS)
+            || halved.is_none_or(|count| count > usize::from(MAX_POLAR_FIT_SPANS))
             || !(span[0] < middle && middle < span[1])
         {
             return Ok(None);
@@ -261,7 +264,7 @@ fn interior_nodes() -> [f64; FIT_DEGREE - 3] {
     let count = f64::from(FIT_DEGREE_STORED - 2);
     let mut nodes = [0.0; FIT_DEGREE - 3];
     for (node, index) in nodes.iter_mut().zip(1_u32..) {
-        *node = 0.5 * (1.0 - (PI * f64::from(index) / count).cos());
+        *node = 0.5 * (1.0 - (PI * f64::from(index) / count).portable_cos());
     }
     nodes
 }
