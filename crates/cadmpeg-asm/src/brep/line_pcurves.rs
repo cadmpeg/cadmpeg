@@ -107,7 +107,8 @@ pub(super) fn verify_restated_pcurve_range(
     )
 }
 
-/// The pcurves whose line the pass extends past their knot span.
+/// Extend each line pcurve whose stated interval passes its knot span, and
+/// return the pcurves that it extends.
 pub(super) fn restate_line_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,

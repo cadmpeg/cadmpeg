@@ -1141,8 +1141,8 @@ pub(super) fn collapsed_edges_dense(
     collapsed
 }
 
-/// Give each native point edge a degenerate carrier at its vertex.
-/// The records of the point edges that take a degenerate curve at their vertex.
+/// Give each native point edge a degenerate carrier at its vertex, and return
+/// the records of the edges that take one.
 pub(super) fn attach_point_edge_carriers_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
