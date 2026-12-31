@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
+use crate::design::feature::FeatureOperation;
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::names::{InstanceIndex, NameKind};
 use crate::design::ops::shared::{
