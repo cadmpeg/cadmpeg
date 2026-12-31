@@ -1607,3 +1607,44 @@ fn malformed_cam_enumeration_is_rejected_and_charges_loss() {
         Some("Climb")
     );
 }
+
+#[test]
+fn a_profile_on_a_missing_edge_states_no_side() {
+    for (version, bytes) in CAM {
+        let missing =
+            crate::test_support::test_archive::rewrite_entry(bytes, "Document.xml", |xml| {
+                let text = std::str::from_utf8(xml).unwrap();
+                assert!(text.contains(r#"sub="Face3""#));
+                text.replace(r#"sub="Face3""#, r#"sub="?Edge3""#)
+                    .into_bytes()
+            });
+        let read = Read::new(version, &missing);
+        assert_eq!(
+            read.operation("Profile", "/technology/compensation"),
+            Value::Null
+        );
+    }
+}
+
+#[test]
+fn an_element_before_the_value_of_the_type_is_not_read_for_it() {
+    for (version, bytes) in CAM {
+        let preceded =
+            crate::test_support::test_archive::rewrite_entry(bytes, "Document.xml", |xml| {
+                let text = std::str::from_utf8(xml).unwrap();
+                let mut parts = text.split(r#"name="UseComp""#);
+                let mut out = parts.next().unwrap().to_owned();
+                for part in parts {
+                    out.push_str(r#"name="UseComp""#);
+                    out.push_str(&part.replacen("<Bool ", "<Note/><Bool ", 1));
+                }
+                assert!(out.contains("<Note/>"));
+                out.into_bytes()
+            });
+        let read = Read::new(version, &preceded);
+        assert_eq!(
+            read.operation("Profile", "/technology/compensation/value/kind"),
+            "right"
+        );
+    }
+}

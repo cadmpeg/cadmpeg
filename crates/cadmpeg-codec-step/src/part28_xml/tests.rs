@@ -474,3 +474,17 @@ fn supports_href_entity_references() {
         "default"
     );
 }
+
+#[test]
+fn text_without_an_xml_form_is_refused() {
+    let options = StepWriteOptions {
+        author: "first\u{1}last".to_owned(),
+        ..StepWriteOptions::default()
+    };
+    let written = write_part28_xml(
+        &two_occurrence_assembly_ir(),
+        &Part28XmlProfile::ap242_ed3(),
+        &options,
+    );
+    assert!(matches!(written, Err(Part28XmlError::Codec { .. })));
+}

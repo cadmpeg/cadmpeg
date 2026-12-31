@@ -1020,3 +1020,30 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
         assert!(resolves, "{property}");
     }
 }
+
+#[test]
+fn a_label_of_two_strings_keeps_the_first_and_is_reported() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="App::Part" name="Part"/></Objects>
+<ObjectData Count="1"><Object name="Part"><Properties Count="1">
+ <Property name="Label" type="App::PropertyString"><String value="one"/><String value="two"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("two label strings");
+    let properties = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace")
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("properties");
+    assert_eq!(properties[0].label(), Some("one"));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == crate::loss::FreecadLossCode::PersistencePropertyRepeated
+            .note(String::new())
+            .code));
+}
