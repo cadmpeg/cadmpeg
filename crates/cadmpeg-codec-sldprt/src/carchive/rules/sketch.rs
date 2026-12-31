@@ -6944,21 +6944,6 @@ const CHOOSER_WORD_MAX: u32 = 64;
 /// How far a handle block's i32 `-12345` run can stand after that u32.
 const CHOOSER_WORD_HANDLE_REACH: usize = 40;
 
-/// The bytes of a contour group block with no groups after a small u32: eight zero bytes, the u32,
-/// u32 `100000` and u16 `0`.
-const CHOOSER_WORD_GROUP: usize = 18;
-
-/// Whether those bytes stand at the reader's position.
-fn empty_group_after_word_at(r: &Reader<'_>) -> bool {
-    r.zeros(r.p, 8)
-        && off(r.p, 8).is_some_and(|p| {
-            r.pu32(p)
-                .is_ok_and(|word| (1..=CHOOSER_WORD_MAX).contains(&word))
-        })
-        && off(r.p, 12).is_some_and(|p| contour_group_at(r, p) == Some(0))
-        && off(r.p, 16).is_some_and(|p| r.zeros(p, 2))
-}
-
 fn chooser_word_one_at(r: &Reader<'_>) -> bool {
     r.pu32(r.p)
         .is_ok_and(|w| (1..=CHOOSER_WORD_MAX).contains(&w))
@@ -7272,10 +7257,6 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         let bid = read_chooser_bid(r)?;
         read_chooser_chain_arrays(r, true)?;
         chooser_handle(r)?;
-        if empty_group_after_word_at(r) {
-            r.skip(CHOOSER_WORD_GROUP);
-            return Ok(V::List(vec![V::Int(0), V::List(vec![triple(bid, 0, 0)])]));
-        }
         skip_chooser_group_id(r)?;
         skip_chooser_tail_word(r);
         let (n, m) = hops2(r)?;
