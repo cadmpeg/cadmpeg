@@ -955,7 +955,7 @@ pub(super) fn decode(
     let mut strings = BTreeSet::new();
     losses.retain(|loss| {
         loss.code != StepLossCode::MetadataStringInvalid.kind()
-            || strings.insert(loss.message.clone())
+            || strings.insert(loss.subjects().map(str::to_owned).collect::<Vec<_>>())
     });
     Ok(StageOutcome {
         value: presentations,

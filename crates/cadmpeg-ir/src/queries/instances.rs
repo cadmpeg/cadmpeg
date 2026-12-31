@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use crate::tessellation::Meshed;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -213,19 +213,16 @@ impl ProductGraph<'_> {
             .map(|occurrence| &occurrence.prototype)
             .collect::<HashSet<_>>();
         placed.extend(graph.shared_products.keys());
-        let mut owners = HashMap::<&OccurrenceId, &ProductDefinitionId>::new();
-        for definition in &graph.definitions {
-            for occurrence in &definition.occurrences {
-                owners.entry(occurrence).or_insert(&definition.id);
-            }
-        }
+        let definitions = graph.definitions.iter().map(AsRef::as_ref);
+        let owners: HashMap<_, _> =
+            first_listing(definitions, |definition| &definition.occurrences);
         let mut incoming = HashMap::new();
         let mut children = HashMap::<_, Vec<_>>::new();
         for occurrence in &graph.occurrences {
             *incoming.entry(&occurrence.prototype).or_insert(0usize) += 1;
-            if let Some(&owner) = owners.get(&occurrence.id) {
+            if let Some(owner) = owners.get(&occurrence.id) {
                 children
-                    .entry(owner)
+                    .entry(&owner.id)
                     .or_default()
                     .push(&occurrence.prototype);
             }

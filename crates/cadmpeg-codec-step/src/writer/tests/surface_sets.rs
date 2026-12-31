@@ -178,13 +178,8 @@ fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {
 }
 
 fn references(arguments: &str) -> Vec<u64> {
-    arguments
-        .split('#')
-        .skip(1)
-        .filter_map(|tail| {
-            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
-            digits.parse().ok()
-        })
+    crate::writer::instance_tokens(arguments)
+        .filter_map(|(_, target)| u64::try_from(target + 1).ok())
         .collect()
 }
 

@@ -465,7 +465,7 @@ fn browser_node_entities_ignores_untyped_guid_patterns_and_reports_conflict() {
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
     use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
     use cadmpeg_f3d_native::records::presentation::{
-        BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+        BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
     };
 
     let guid = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
@@ -496,7 +496,7 @@ fn browser_node_entities_ignores_untyped_guid_patterns_and_reports_conflict() {
             type_guid_offset: 0,
             base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                 value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
-                    BROWSER_NODE_BASE_TYPE_GUID.to_owned(),
+                    cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID.to_owned(),
                 )
                 .unwrap(),
                 offset: 0,

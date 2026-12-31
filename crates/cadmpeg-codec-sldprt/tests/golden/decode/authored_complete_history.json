@@ -2,8 +2,6 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [],
@@ -21,7 +19,6 @@
           "scope": "sldprt:model:product-definition#root"
         }
       ],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -122,8 +119,6 @@
           "unstated": "members"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -200,8 +195,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -414,7 +408,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -657,7 +650,8 @@
             "namespace": "sldprt"
           }
         },
-        "message": "extrudes without a resolved profile sketch or region selection: sldprt:model:feature#386:0",
+        "entity": "sldprt:model:feature#386:0",
+        "message": "sldprt:model:feature#386:0: the decoder does not resolve the profile of an extrude",
         "severity": "warning"
       },
       {
@@ -713,33 +707,9 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#2": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "sldprt:brep:region#3": {
           "fields": {
             "body": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:surf#0": {
-          "fields": {
-            "geometry": "derived"
           },
           "kind": "fields"
         },

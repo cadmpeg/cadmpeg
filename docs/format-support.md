@@ -81,7 +81,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Vectorworks `.vwx`                                            | L2    |
 | 3DXML (`.3dxml`)                                              | L0    |
 | SketchUp `.skp`                                               | L3    |
-| PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                              | L3    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L3    |
 | Siemens JT `.jt`                                              | L1    |
 | AutoCAD `.dwg`                                                | L3    |
@@ -353,6 +353,7 @@ Connected Parasolid B-rep together with typed feature operations, sketch geometr
 - **Product structure (Partial):**
   - **Component trees and BOM exclusions:** `.sldasm` component trees transfer as product definitions and placed occurrences with external references; suppressed instances transfer as suppressed occurrences, and instances preserve bill-of-materials exclusion flags. Unchanged assemblies write back byte for byte.
   - **Flexible sub-assemblies:** Component placements solved inside a flexible sub-assembly instance transfer from the active configuration's display data ([`formats/sldprt.md`](formats/sldprt.md#116-display-instance-placements)); flexible instances whose display data omits a component placement are reported as not transferred (`assembly.flexible-placements-not-transferred`).
+  - **Flexible parts:** The native arena `assembly_flexible_parts` states the circular edges, the straight edges, and the planes of the flat faces that a flexible part follows, and its display mesh ([`formats/sldprt.md`](formats/sldprt.md#1110-flexible-parts)). Faces on other surfaces are not read.
   - **Mates and joints:** Mate lists retain typed native records (class, name, suppression, alignment, component occurrences, distance or angle value, dimension flip, and concentric rotation lock). In the active configuration, mates with decoded entities (concentric, coincident, parallel, perpendicular, distance, angle, width, gear, point, and line mates, in-place mates, and mates on assembly planes) transfer as joint features whose connectors are plane, axis, and point constructions on picks of the mated entities ([`formats/sldprt.md`](formats/sldprt.md#118-joints)).
   - **Fallback face-string picking:** For a coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate whose entities do not decode and whose record specifies one face on each of two components, each face is picked by its stored surface string in the component's occurrence; if the string resolves to no face on a decoded body, `assembly.joint-faces-unresolved` is reported.
   - **Untransferred items and limits:** Gear ratios and limit-mate bounds do not transfer (`assembly.mate-value-unread`, `assembly.mate-limits-unread`). Mate lists with undecoded records, mates of other configurations, embedded component documents, and other configurations' component trees are reported as not transferred.
@@ -1022,7 +1023,7 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- generated: dialects prc -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -1032,13 +1033,21 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- /generated: dialects prc -->
 
-Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` metadata establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. The decoder reads each section into typed records and maps the product structure, geometry, display meshes, appearance, views, and markups into the neutral model. Connected B-rep transfer from bodies through vertices, with ownership, orientation, trimming, placement, and transforms, establishes L3 for `prc:stream` and `prc:pdf-3d`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
-- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents that carry PRC payloads, with encrypted and filtered streams as section 1 of the format specification states. Reads the file header, file-structure tables, uncompressed file blocks, and model-file data. Attached files are named and not decoded.
+- **Geometry (Partial):** Plain and compressed B-rep bodies, wire bodies, and their analytic, NURBS, and procedural surfaces and curves, in millimetres. A carrier that the reader cannot build is a typed `prc:*` loss.
+- **Topology (Partial):** Bodies, regions, shells, faces, loops, coedges, edges, and vertices with face and coedge senses. A face that the file stores without a loop is bounded by its surface; a face on an unbounded surface without a loop is a loss. A compressed shell whose stored directions leave a shared edge used twice in one direction is resolved by reversing the fewest loops.
+- **Tessellation (Partial):** Plain and compressed triangle meshes and wire meshes. An item that has exact geometry and a mesh is one body with the mesh as its display form.
+- **Product structure (Partial):** Part definitions, occurrences, placements, visibility, names, attributes, and layers.
+- **Appearance (Partial):** Colours, materials, textures, and line styles of items and faces. A style per primitive and a mapped texture are losses.
+- **Views and markups (Partial):** PRC views, 3D PDF views, markups, leaders, and annotation sets.
+- **Design history:** None. PRC stores no feature history.
 - **Write:** None.
+
+Open proof criteria: no evaluation is recorded in [`evaluations.toml`](evaluations.toml); some compressed edge and vertex positions lie off their carriers by more than the stated tolerance ([open items](formats/prc-open-items.md)).
 
 See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
 

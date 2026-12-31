@@ -11,6 +11,7 @@ use crate::topology::{Edge, EdgeEnds};
 use std::collections::BTreeMap;
 use std::io::Write;
 
+use crate::codec::{DecodeResult, Unchanged};
 use crate::design::container::Container;
 use crate::design::nested_override::RepresentationRef;
 use crate::document::CadIr;
@@ -698,14 +699,7 @@ fn visit_occurrence_representations<'a>(
     ),
 ) {
     for occurrence in &ir.model.occurrences {
-        if let Some(shown) = &occurrence.representation {
-            visit(occurrence.id.as_str(), None, shown);
-        }
-        for nested in &occurrence.overrides {
-            if let Some(shown) = &nested.representation {
-                visit(occurrence.id.as_str(), Some(&nested.path), shown);
-            }
-        }
+        occurrence.visit_representations(|path, shown| visit(occurrence.id.as_str(), path, shown));
     }
     for overrides in ir
         .design
@@ -1269,7 +1263,8 @@ fn planned_outputs(
 static PERMISSIVE: Strictness = Strictness::new(false);
 
 /// Borrowed inputs used to plan an export. Build one with
-/// [`EncodeInput::new`] and its `with_` methods.
+/// [`EncodeInput::of_decode`] or [`EncodeInput::new`] and the `with_`
+/// methods.
 ///
 /// Use neutral records for cross-format synthesis. A backend can read its
 /// own preserved records for same-format replay, patching, or regeneration.
@@ -1310,12 +1305,8 @@ pub struct EncodeInput<'a> {
     /// ([`Encoder::uses_spool`]) writes the payload there and not into
     /// memory. Every other writer, and an encode set, ignores it.
     pub spool: Option<&'a dyn Spool>,
-    /// The caller states that [`Self::ir`] is the document that its decode
-    /// returned with [`Self::fidelity`], unchanged. [`Self::edited`] is then
-    /// false without computing the document's digest.
-    pub unedited: bool,
+    unchanged: Option<&'a Unchanged>,
     borrowed_annotations: bool,
-    bounds_clean: bool,
 }
 
 /// A document and the report of the check that ran on it, in one value.
@@ -1345,6 +1336,17 @@ pub enum MissingStateForm {
 
 impl<'a> EncodeInput<'a> {
     /// Borrows a document and its decode-time fidelity for one export.
+    /// Whether the document is the one its decode returned is then a
+    /// comparison ([`Self::edited`]). Nothing states it of a document that
+    /// did not come from its [`DecodeResult`] ([`Self::of_decode`]):
+    ///
+    /// ```compile_fail,E0616
+    /// use cadmpeg_ir::codec::write::EncodeInput;
+    /// fn stated<'a>(decoded: EncodeInput<'a>, edited: &'a cadmpeg_ir::CadIr) {
+    ///     let mut input = EncodeInput::new(edited, decoded.fidelity());
+    ///     input.unchanged = decoded.unchanged;
+    /// }
+    /// ```
     #[must_use]
     pub const fn new(ir: &'a CadIr, fidelity: Option<&'a SourceFidelity>) -> Self {
         Self {
@@ -1360,9 +1362,33 @@ impl<'a> EncodeInput<'a> {
             strictness: &PERMISSIVE,
             validation: None,
             spool: None,
-            unedited: false,
+            unchanged: None,
             borrowed_annotations: false,
-            bounds_clean: false,
+        }
+    }
+
+    /// Borrows the document of `decoded` and its fidelity for one export,
+    /// with what the decode found of the document while it is unchanged
+    /// ([`DecodeResult::ir_mut`]). [`Self::edited`] is then false without
+    /// computing the document's digest, and the first CADIR export writes the
+    /// file that the decode rendered into its spool, where it has one. A later
+    /// one renders the document again.
+    ///
+    /// The document cannot change before the export:
+    ///
+    /// ```compile_fail,E0502
+    /// use cadmpeg_ir::codec::write::EncodeInput;
+    /// fn changed(decoded: &mut cadmpeg_ir::DecodeResult) {
+    ///     let input = EncodeInput::of_decode(decoded);
+    ///     decoded.ir_mut().finalize();
+    ///     input.ir();
+    /// }
+    /// ```
+    #[must_use]
+    pub fn of_decode(decoded: &'a DecodeResult) -> Self {
+        Self {
+            unchanged: decoded.unchanged(),
+            ..Self::new(decoded.ir(), Some(decoded.source_fidelity()))
         }
     }
 
@@ -1389,8 +1415,8 @@ impl<'a> EncodeInput<'a> {
 
     /// The input with the document `ir`, made from [`Self::ir`], in its
     /// place. It keeps the settings of the export and the fidelity. It keeps
-    /// nothing that a decode, a caller or a check stated of the first document,
-    /// nor the storage of the first document's payload.
+    /// nothing that a decode or a check stated of the first document, nor the
+    /// storage of the first document's payload.
     #[must_use]
     pub fn derived<'b>(self, ir: &'b CadIr) -> EncodeInput<'b>
     where
@@ -1400,8 +1426,7 @@ impl<'a> EncodeInput<'a> {
             ir,
             validation: None,
             spool: None,
-            unedited: false,
-            bounds_clean: false,
+            unchanged: None,
             ..self
         }
     }
@@ -1491,12 +1516,12 @@ impl<'a> EncodeInput<'a> {
         self
     }
 
-    /// States that the document is the one its decode returned with the
-    /// fidelity, unchanged ([`Self::unedited`]).
+    /// Whether the document is the one its decode returned, unchanged
+    /// ([`Self::of_decode`]). A document of which nothing states it can still
+    /// be ([`Self::edited`]).
     #[must_use]
-    pub const fn unedited(mut self) -> Self {
-        self.unedited = true;
-        self
+    pub const fn is_unedited(&self) -> bool {
+        self.unchanged.is_some()
     }
 
     /// Lets the planner omit cloning `fidelity.annotations` when the written
@@ -1508,23 +1533,15 @@ impl<'a> EncodeInput<'a> {
         self
     }
 
-    /// Records that the decode already proved [`Self::ir`] within canonical
-    /// bounds so a streaming CADIR write can skip a duplicate bounds walk.
-    #[must_use]
-    pub const fn with_bounds_clean(mut self, clean: bool) -> Self {
-        self.bounds_clean = clean;
-        self
-    }
-
     /// Whether the document differs from the one its decode returned
-    /// (§3.1, Rule B): false where the caller states it unedited, true
-    /// without fidelity, and otherwise [`SourceFidelity::edited`].
+    /// (§3.1, Rule B): false where it is unedited ([`Self::is_unedited`]),
+    /// true without fidelity, and otherwise [`SourceFidelity::edited`].
     ///
     /// # Errors
     ///
     /// A session ceiling of `ctx` ran out.
     pub fn edited(&self, ctx: &DecodeContext<'_>) -> Result<bool, CodecError> {
-        if self.unedited {
+        if self.is_unedited() {
             return Ok(false);
         }
         self.fidelity
@@ -2034,30 +2051,12 @@ impl CadirEncoder {
         &self,
         input: EncodeInput<'a>,
     ) -> Result<CadirStreamPlan<'a>, EncodeError> {
-        Self::plan_as(input, CadirDelivery::Stream).map(|(plan, ir)| CadirStreamPlan { ir, plan })
-    }
-
-    /// Plans a CADIR export that writes `rendering` where the document is the
-    /// one its decode returned, unchanged, and renders the document again
-    /// where it is any other.
-    pub fn plan_rendered(
-        &self,
-        input: EncodeInput<'_>,
-        rendering: Rendering,
-    ) -> Result<ExportPlan, EncodeError> {
-        Self::plan_as(input, CadirDelivery::Payload(Some(rendering))).map(|(plan, _)| plan)
-    }
-
-    fn plan_as<'a>(
-        input: EncodeInput<'a>,
-        delivery: CadirDelivery,
-    ) -> Result<(ExportPlan, StreamIr<'a>), EncodeError> {
         run_export_plan::<Self, StreamIr<'a>>(input, true, |session, unchecked, outputs| {
             <Self as EncoderBackend>::TARGET
                 .resolve(unchecked.ir, unchecked.target, Self::FORMAT)
                 .map_err(EncodeError::from_backend)?;
-            let (body, ir) =
-                plan_cadir_core(session, unchecked, delivery).map_err(EncodeError::from_backend)?;
+            let (body, ir) = plan_cadir_core(session, unchecked, CadirDelivery::Stream)
+                .map_err(EncodeError::from_backend)?;
             let (report, coverage, payload, _, annotations) =
                 finish_plan_output::<Self>(unchecked, &(), body);
             let census = report.census.clone();
@@ -2072,16 +2071,17 @@ impl CadirEncoder {
                 ir,
             ))
         })
+        .map(|(plan, ir)| CadirStreamPlan { ir, plan })
     }
 }
 
 /// How a CADIR plan delivers its payload.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CadirDelivery {
     /// The caller streams it after the plan.
     Stream,
-    /// The plan holds it, taken from the decode's rendering where one is given
-    /// and is current.
-    Payload(Option<Rendering>),
+    /// The plan holds it.
+    Payload,
 }
 
 fn plan_cadir_core<'a>(
@@ -2089,10 +2089,7 @@ fn plan_cadir_core<'a>(
     input: EncodeInput<'a>,
     delivery: CadirDelivery,
 ) -> Result<(ExportBody, StreamIr<'a>), CodecError> {
-    let (stream, rendering) = match delivery {
-        CadirDelivery::Stream => (true, None),
-        CadirDelivery::Payload(rendering) => (false, rendering),
-    };
+    let stream = delivery == CadirDelivery::Stream;
     let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
         CodecError::Malformed(error.to_string())
     };
@@ -2140,15 +2137,10 @@ fn plan_cadir_core<'a>(
     }
     let mut native = NativeDispositions::written();
     let spool = if stream { None } else { input.spool };
-    let decoded_digest = input
-        .fidelity
-        .filter(|_| input.unedited)
-        .and_then(|fidelity| fidelity.content_digest.as_ref());
-    let rendering = rendering
-        .filter(|rendering| owned.is_none() && decoded_digest == Some(rendering.content_digest()));
+    let unchanged = input.unchanged.filter(|_| owned.is_none());
     let (mut payload, measured) = if stream {
         let current = owned.as_ref().unwrap_or(input.ir);
-        if owned.is_none() && input.bounds_clean {
+        if unchanged.is_some_and(Unchanged::within_bounds) {
             (None, crate::past_bounds::Measured::default())
         } else {
             match crate::document_digest::probe_bounds(
@@ -2176,7 +2168,7 @@ fn plan_cadir_core<'a>(
             }
         }
     } else {
-        match rendering {
+        match unchanged.and_then(Unchanged::take_rendering) {
             Some(rendering) => (
                 Some(CadirPayload::Spooled(rendering)),
                 crate::past_bounds::Measured::default(),
@@ -2292,7 +2284,7 @@ impl EncoderBackend for CadirEncoder {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        plan_cadir_core(ctx, input, CadirDelivery::Payload(None)).map(|(body, _)| body)
+        plan_cadir_core(ctx, input, CadirDelivery::Payload).map(|(body, _)| body)
     }
 }
 

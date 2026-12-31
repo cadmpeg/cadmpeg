@@ -235,6 +235,8 @@ pub(crate) fn lanes(
                 }
             }
             exact.measured_lengths.insert(lane.id.clone(), lengths);
+            let drafts = super::setbacks::draft_points(source.payload());
+            exact.draft_points.insert(lane.id.clone(), drafts);
             scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
                 let features = histories
@@ -886,13 +888,9 @@ pub(crate) fn supplemental_config_lanes(
             continue;
         };
         if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
-            lanes.push(feature_input_lane(
-                ctx,
-                source,
-                section,
-                CONFIG_OBJECTS,
-                annotations,
-            )?);
+            let mut lane = feature_input_lane(ctx, source, section, CONFIG_OBJECTS, annotations)?;
+            super::parameter_classes::recover_lane_real_cells(&mut lane);
+            lanes.push(lane);
         }
     }
     Ok(lanes)

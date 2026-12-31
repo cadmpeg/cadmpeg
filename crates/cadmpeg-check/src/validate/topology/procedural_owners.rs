@@ -5,93 +5,80 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
-
 use crate::validate::record_finding;
+use cadmpeg_ir::brep::procedural_carriers;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
 pub(in crate::validate) fn check_procedural_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     let geometry = &ir.geometry;
-    check_family(
-        findings,
-        "surface",
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|p| (p.id.as_str(), p.cache_fit_tolerance().is_some())),
-        geometry.surfaces.iter().map(|s| {
-            (
-                s.geometry
-                    .procedural_construction()
-                    .map(cadmpeg_ir::ids::ProceduralSurfaceId::as_str),
-                s.geometry.solved_cache().is_some(),
-            )
-        }),
-    );
-    check_family(
-        findings,
-        "curve",
-        geometry
-            .procedural_curves
-            .iter()
-            .map(|p| (p.id.as_str(), p.cache_fit_tolerance().is_some())),
-        geometry.curves.iter().map(|c| {
-            (
-                c.geometry
-                    .procedural_construction()
-                    .map(cadmpeg_ir::ids::ProceduralCurveId::as_str),
-                c.geometry.solved_cache().is_some(),
-            )
-        }),
-    );
+    let surfaces = procedural_carriers(&geometry.surfaces);
+    for construction in &geometry.procedural_surfaces {
+        let carriers = surfaces.get(construction.id.as_str());
+        check_construction(
+            findings,
+            "surface",
+            construction.id.as_str(),
+            construction.cache_fit_tolerance().is_some(),
+            carriers
+                .into_iter()
+                .flatten()
+                .map(|carrier| carrier.geometry.solved_cache().is_some()),
+        );
+    }
+    let curves = procedural_carriers(&geometry.curves);
+    for construction in &geometry.procedural_curves {
+        let carriers = curves.get(construction.id.as_str());
+        check_construction(
+            findings,
+            "curve",
+            construction.id.as_str(),
+            construction.cache_fit_tolerance().is_some(),
+            carriers
+                .into_iter()
+                .flatten()
+                .map(|carrier| carrier.geometry.solved_cache().is_some()),
+        );
+    }
 }
 
-fn check_family<'a>(
+/// `cached` states for each carrier of the construction whether it has a solved
+/// cache.
+fn check_construction(
     findings: &mut Vec<Finding>,
     kind: &str,
-    constructions: impl IntoIterator<Item = (&'a str, bool)>,
-    users: impl IntoIterator<Item = (Option<&'a str>, bool)>,
+    id: &str,
+    has_fit: bool,
+    cached: impl Iterator<Item = bool>,
 ) {
-    let mut counts: BTreeMap<&'a str, (usize, bool)> = constructions
-        .into_iter()
-        .map(|(id, has_fit)| (id, (0, has_fit)))
-        .collect();
-    for (construction, has_cache) in users {
-        if let Some(id) = construction {
-            if let Some((count, has_fit)) = counts.get_mut(id) {
-                if let Some(next) = count.checked_add(1_usize) {
-                    *count = next;
-                }
-                if !has_cache && *has_fit {
-                    record_finding(
-                        findings,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(id),
-                        cadmpeg_ir::rule!(
-                            "topology.procedural-cacheless-carrier-has-fit-tolerance",
-                            "cacheless procedural {kind} carries a cache_fit_tolerance"
-                        ),
-                    );
-                }
-            }
-        }
-    }
-    for (id, (count, _)) in counts {
-        if count != 1 {
+    let mut count = 0_usize;
+    for (position, has_cache) in (1_usize..).zip(cached) {
+        count = position;
+        if !has_cache && has_fit {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 Severity::Error,
                 Some(id),
                 cadmpeg_ir::rule!(
-                    "topology.procedural-construction-construction-exactly-one",
-                    "procedural {kind} is the construction of {count} {kind}s; it is the construction of exactly one"
+                    "topology.procedural-cacheless-carrier-has-fit-tolerance",
+                    "cacheless procedural {kind} carries a cache_fit_tolerance"
                 ),
             );
         }
+    }
+    if count != 1 {
+        record_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(id),
+            cadmpeg_ir::rule!(
+                "topology.procedural-construction-construction-exactly-one",
+                "procedural {kind} is the construction of {count} {kind}s; it is the construction of exactly one"
+            ),
+        );
     }
 }
 

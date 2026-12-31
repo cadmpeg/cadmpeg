@@ -473,6 +473,30 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             definition.id.as_str(),
             "product fields other than label, body membership and occurrence membership",
         );
+        if !definition.instance_bodies.is_empty() {
+            let paths = definition
+                .instance_bodies
+                .iter()
+                .map(|entry| {
+                    let steps = entry.occurrence.occurrence_ids().map_or_else(
+                        || "<unresolved>".to_owned(),
+                        |ids| {
+                            ids.iter()
+                                .map(|id| id.as_str())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        },
+                    );
+                    format!("{steps} ({} bodies)", entry.bodies.len())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            dropped(
+                &mut losses,
+                definition.id.as_str(),
+                &format!("per-instance body overrides (instance_bodies): {paths}"),
+            );
+        }
         if let Some(home) = home {
             let written = if definition.name().is_none() {
                 "name, prototype"

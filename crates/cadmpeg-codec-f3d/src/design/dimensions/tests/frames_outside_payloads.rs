@@ -258,6 +258,9 @@ fn a_frame_outside_the_payloads_takes_no_own_circle_from_another_dimension() {
     }
 }
 
+/// The repeated diameter of the companion, whose circles are found by size.
+const SIZED: &str = "f3d:model:sketch-constraint#dimension:11:7:f3d%3AA2017:companion-payload";
+
 #[test]
 fn a_frame_outside_the_payloads_leaves_a_repeated_diameter_as_it_is() {
     let sketch = Diameters::new(&[(20, 5.0)], &[(101, 5.0), (102, 5.0), (103, 8.0)]);
@@ -274,6 +277,7 @@ fn a_frame_outside_the_payloads_leaves_a_repeated_diameter_as_it_is() {
         assert_eq!(read, expected, "{style} {member} {held}");
         let expected = TypedFrameConflicts {
             kept: reported.then_some(frame.id).into_iter().collect(),
+            found_by_size: [SIZED.to_owned()].into(),
             ..TypedFrameConflicts::default()
         };
         assert_eq!(conflicts, expected, "{style} {member} {held}");
@@ -291,6 +295,7 @@ fn a_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_does_not_
         assert_eq!(read[0].1 .0, [circle(101)], "{style} {radius}");
         let expected = TypedFrameConflicts {
             other_values: reported.then_some(frame.id).into_iter().collect(),
+            found_by_size: [SIZED.to_owned()].into(),
             ..TypedFrameConflicts::default()
         };
         assert_eq!(conflicts, expected, "{style} {radius}");

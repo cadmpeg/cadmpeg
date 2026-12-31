@@ -158,53 +158,41 @@ impl CadIr {
         for container in &self.design.containers {
             containers.entry(container.id()).or_insert(container);
         }
-        let mut stored: HashMap<&Evaluated, &EvaluationId> = HashMap::new();
-        let mut status_only: HashMap<&Evaluated, EvaluationStatus> = HashMap::new();
-        for evaluation in &self.design.evaluations {
-            if &evaluation.scope != scope
-                || evaluation.configuration.as_ref() != Some(configuration)
-            {
-                continue;
-            }
+        // The evaluation that the incoming configuration holds for a
+        // position: its id where it has a state, else its status where that
+        // says why it has none.
+        let held = |of: &Evaluated| {
+            let evaluation = self
+                .design
+                .evaluation_of(Some(scope), Some(configuration), of)?;
             if evaluation.content.is_some() {
-                stored.entry(&evaluation.of).or_insert(&evaluation.id);
-            } else if matches!(
+                return Some(Ok(&evaluation.id));
+            }
+            matches!(
                 evaluation.status,
                 EvaluationStatus::Stale | EvaluationStatus::Failed
-            ) {
-                status_only.insert(&evaluation.of, evaluation.status);
-            }
-        }
+            )
+            .then_some(Err(evaluation.status))
+        };
         let mut states = self.evaluation_resolver();
         let mut exchanges = Vec::new();
         let mut consumed_status: Vec<Evaluated> = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
             let exact = Evaluated::State(current.at.clone());
             let fallback = Self::unstated_end(&containers, &current.at).map(Evaluated::State);
-            let (incoming, incoming_status) = match stored.get(&exact).copied() {
-                Some(id) => (Some(id.clone()), None),
-                None => match status_only.get(&exact).copied() {
-                    Some(status) => {
-                        consumed_status.push(exact.clone());
-                        (None, Some(status))
-                    }
-                    None => match fallback
-                        .as_ref()
-                        .and_then(|end| stored.get(end).copied().map(|id| (id, end)))
-                    {
-                        Some((id, _)) => (Some(id.clone()), None),
-                        None => match fallback
-                            .as_ref()
-                            .and_then(|end| status_only.get(end).copied().map(|s| (end, s)))
-                        {
-                            Some((end, status)) => {
-                                consumed_status.push(end.clone());
-                                (None, Some(status))
-                            }
-                            None => (None, None),
-                        },
-                    },
-                },
+            let found = held(&exact)
+                .map(|found| (exact.clone(), found))
+                .or_else(|| {
+                    let end = fallback.as_ref()?;
+                    Some((end.clone(), held(end)?))
+                });
+            let (incoming, incoming_status) = match found {
+                Some((_, Ok(id))) => (Some(id.clone()), None),
+                Some((position, Err(status))) => {
+                    consumed_status.push(position);
+                    (None, Some(status))
+                }
+                None => (None, None),
             };
             let incoming = match incoming {
                 Some(id) => {

@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -99,8 +96,6 @@
           "id": "ironcad:design:feature#0-1-sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -323,8 +318,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2989,7 +2983,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -3861,6 +3854,12 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
+        "ironcad:brep:entity#102": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "ironcad:brep:entity#105": {
           "fields": {
             "geometry.value.direction": "derived"
@@ -3899,10 +3898,34 @@
           },
           "kind": "fields"
         },
+        "ironcad:brep:entity#24": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "ironcad:brep:entity#29": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#34": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#36": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#38": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -3919,9 +3942,27 @@
           },
           "kind": "fields"
         },
+        "ironcad:brep:entity#53": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#55": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "ironcad:brep:entity#58": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#60": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -3937,10 +3978,22 @@
           },
           "kind": "fields"
         },
+        "ironcad:brep:entity#68": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "ironcad:brep:entity#76": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#79": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -3957,6 +4010,12 @@
           },
           "kind": "fields"
         },
+        "ironcad:brep:entity#84": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "ironcad:brep:entity#87": {
           "fields": {
             "geometry.value.direction": "derived"
@@ -3966,6 +4025,12 @@
         "ironcad:brep:entity#92": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "ironcad:brep:entity#95": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -4565,7 +4630,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "246bd01aa3e67679604b703867140e7cee869937dae8f80cf18aa0e34aabb8b7",
+    "content_digest": "f2f14e1e666561cc2c56ea6d55570173b0962a5e8e9012b5e794a66ed30a9e63",
     "decode_digest": "7ecf075d0e83a221c2c79a6ec97ae4434c9cc5cd46d9ea457f24a3da65eaed2f",
     "file_digests": {},
     "retained_records": {

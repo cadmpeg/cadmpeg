@@ -170,7 +170,8 @@ impl<'a> ArenaChains<'a> {
     }
 
     /// Every state, each after its base.
-    pub(crate) fn bases_first(&self) -> Vec<usize> {
+    #[doc(hidden)]
+    pub fn bases_first(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.chains.len()).collect();
         order.sort_by_key(|&at| self.chains[at].1.depth);
         order
