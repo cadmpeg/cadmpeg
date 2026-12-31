@@ -610,10 +610,11 @@ fn malformed_optional_ufrx_is_a_warning_without_weakening_required_links() {
     let findings = InventorCodec
         .validate_native(&ctx, &broken, None)
         .expect("required arena validation");
-    assert!(findings.iter().any(
-        |finding| finding.severity == cadmpeg_ir::report::Severity::Error
+    assert!(findings.iter().any(|finding| {
+        finding.severity == cadmpeg_ir::report::Severity::Error
+            && finding.rule.as_str() == "inventor/validate.native-arenas"
             && finding.message.contains("missing arenas")
-    ));
+    }));
     assert!(decoded.report().losses.iter().any(|loss| loss.code
         == cadmpeg_ir::unknown::part::record_unreadable_kind()
         && loss.message.contains("ufrx")));

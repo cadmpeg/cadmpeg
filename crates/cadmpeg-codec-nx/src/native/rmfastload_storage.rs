@@ -144,11 +144,11 @@ pub(super) struct RmFastLoadStorage(StorageWire);
 
 impl<'de> Deserialize<'de> for RmFastLoadStorage {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = StorageWire::deserialize(deserializer)?;
-        if !wire.is_complete() {
-            return Err(serde::de::Error::custom("RMFastLoad storage must have complete consistent physical arrays and terminal rows"));
-        }
-        Ok(Self(wire))
+        cadmpeg_core::absent_key::deserialize_validated::<_, StorageWire, _>(
+            deserializer,
+            |wire| wire.is_complete().then_some(Self(wire)),
+            "RMFastLoad storage must have complete consistent physical arrays and terminal rows",
+        )
     }
 }
 

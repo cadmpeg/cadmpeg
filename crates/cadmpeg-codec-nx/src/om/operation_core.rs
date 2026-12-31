@@ -11,7 +11,7 @@ use super::move_face::{CoreView as MoveFaceView, MoveFaceCore};
 use super::operation_record::OperationPayload;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", content = "bytes", rename_all = "snake_case")]
@@ -28,25 +28,19 @@ pub(crate) enum OperationCore {
     MoveObject(#[serde(deserialize_with = "deserialize_move_object")] NativeBytes<Vec<u8>>),
 }
 
-pub(crate) fn deserialize_validated_bytes<'de, D: serde::Deserializer<'de>>(
-    d: D,
-    validate: impl FnOnce(&[u8]) -> Result<(), &'static str>,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    let bytes = NativeBytes::<Vec<u8>>::deserialize(d)?;
-    validate(&bytes).map_err(serde::de::Error::custom)?;
-    Ok(bytes)
-}
-
 fn deserialize_frame<'de, D: serde::Deserializer<'de>>(
     d: D,
     family: frames::Family,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        frames::read(bytes, family)
-            .filter(|frame| frame.byte_len == bytes.len())
-            .map(|_| ())
-            .ok_or("core: invalid complete family frame")
-    })
+    cadmpeg_core::absent_key::deserialize_validated(
+        d,
+        |bytes: NativeBytes<Vec<u8>>| {
+            frames::read(&bytes, family)
+                .filter(|frame| frame.byte_len == bytes.len())
+                .map(|_| bytes)
+        },
+        "core: invalid complete family frame",
+    )
 }
 fn deserialize_cylinder<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -69,55 +63,40 @@ fn deserialize_sphere<'de, D: serde::Deserializer<'de>>(
     deserialize_frame(d, frames::Family::Sphere)
 }
 
-fn deserialize_delete_face<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        delete_face::read(bytes)
-            .map(|_| ())
-            .ok_or("core: invalid complete delete_face frame")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_delete_face,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| delete_face::read(&bytes).map(|_| bytes),
+    "core: invalid complete delete_face frame"
+);
 
-fn deserialize_threads<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        thread::read(bytes, thread::Family::Threads)
-            .map(|_| ())
-            .ok_or("core: invalid complete threads frame")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_threads,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| thread::read(&bytes, thread::Family::Threads).map(|_| bytes),
+    "core: invalid complete threads frame"
+);
 
-fn deserialize_detailed_thread<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        thread::read(bytes, thread::Family::DetailedThread)
-            .map(|_| ())
-            .ok_or("core: invalid complete detailed_thread frame")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_detailed_thread,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| thread::read(&bytes, thread::Family::DetailedThread).map(|_| bytes),
+    "core: invalid complete detailed_thread frame"
+);
 
-fn deserialize_copy_face<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        copy_face::read(bytes)
-            .map(|_| ())
-            .ok_or("core: invalid complete face-copy frame")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_copy_face,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| copy_face::read(&bytes).map(|_| bytes),
+    "core: invalid complete face-copy frame"
+);
 
-fn deserialize_curve_mesh<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    deserialize_validated_bytes(d, |bytes| {
-        curve_mesh::read(bytes)
-            .map(|_| ())
-            .ok_or("core: invalid complete curve-mesh frame")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_curve_mesh,
+    NativeBytes<Vec<u8>> => NativeBytes<Vec<u8>>,
+    |bytes: NativeBytes<Vec<u8>>| curve_mesh::read(&bytes).map(|_| bytes),
+    "core: invalid complete curve-mesh frame"
+);
 
 impl OperationCore {
     pub(crate) fn as_bytes(&self) -> &[u8] {

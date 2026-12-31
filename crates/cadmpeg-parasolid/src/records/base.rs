@@ -40,11 +40,19 @@ const fn with_field<const N: usize, const M: usize>(
 ) -> [BorrowedField<'static>; N] {
     let mut out = [field; N];
     let mut i = 0_usize;
+    let mut next_source = 0_usize;
     while i < N {
         if i != at {
-            out[i] = source[if i < at { i } else { i.saturating_sub(1) }];
+            out[i] = source[next_source];
+            match next_source.checked_add(1) {
+                Some(next) => next_source = next,
+                None => break,
+            }
         }
-        i = i.saturating_add(1);
+        match i.checked_add(1) {
+            Some(next) => i = next,
+            None => break,
+        }
     }
     out
 }

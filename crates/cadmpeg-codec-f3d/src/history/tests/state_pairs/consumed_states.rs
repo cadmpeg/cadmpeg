@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding through the scope that continues from a state.
 
-use crate::history::scope_histories::{bind_scope_histories, named_by_stored_data};
+use crate::history::scope_histories::{self, named_by_stored_data};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -67,8 +67,8 @@ fn bind(
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     timelines: &[DesignFeatureTimeline],
-) -> std::collections::HashMap<String, String> {
-    bind_scope_histories(
+) -> crate::design::scope_histories::HistoryDraft {
+    scope_histories::read(
         scopes,
         &[],
         &[],
@@ -84,15 +84,15 @@ fn a_state_pair_in_two_histories_takes_the_history_that_continues_from_it() {
     let histories = [history("a", &[2, 3, 5, 7]), history("b", &[2, 3, 5, 6, 7])];
     let scopes = [scope(10, 3, 5), scope(20, 5, 7), scope(30, 3, 5)];
     let bound = bind(&scopes, &histories, &[timeline(&[10, 20, 30])]);
-    assert_eq!(bound[&scopes[1].id], histories[0].id);
-    assert_eq!(bound[&scopes[0].id], histories[0].id);
-    assert_eq!(bound[&scopes[2].id], histories[1].id);
+    assert_eq!(bound.of(&scopes[1].id), Some(histories[0].id.as_str()));
+    assert_eq!(bound.of(&scopes[0].id), Some(histories[0].id.as_str()));
+    assert_eq!(bound.of(&scopes[2].id), Some(histories[1].id.as_str()));
 
     let scopes = [scope(10, 3, 5), scope(15, 3, 5), scope(20, 5, 7)];
     let bound = bind(&scopes, &histories, &[timeline(&[10, 15, 20])]);
-    assert_eq!(bound[&scopes[2].id], histories[0].id);
-    assert!(!bound.contains_key(&scopes[0].id));
-    assert!(!bound.contains_key(&scopes[1].id));
+    assert_eq!(bound.of(&scopes[2].id), Some(histories[0].id.as_str()));
+    assert_eq!(bound.of(&scopes[0].id), None);
+    assert_eq!(bound.of(&scopes[1].id), None);
 }
 
 #[test]
@@ -100,9 +100,9 @@ fn the_timeline_not_the_record_order_says_which_scope_left_the_state() {
     let histories = [history("a", &[2, 3, 5, 7]), history("b", &[2, 3, 5, 6, 7])];
     let scopes = [scope(10, 3, 5), scope(20, 5, 7), scope(30, 3, 5)];
     let bound = bind(&scopes, &histories, &[timeline(&[30, 20, 10])]);
-    assert_eq!(bound[&scopes[1].id], histories[0].id);
-    assert_eq!(bound[&scopes[2].id], histories[0].id);
-    assert_eq!(bound[&scopes[0].id], histories[1].id);
+    assert_eq!(bound.of(&scopes[1].id), Some(histories[0].id.as_str()));
+    assert_eq!(bound.of(&scopes[2].id), Some(histories[0].id.as_str()));
+    assert_eq!(bound.of(&scopes[0].id), Some(histories[1].id.as_str()));
 }
 
 /// The scopes at the records 10 and 30 take their histories from the bindings
@@ -111,10 +111,8 @@ fn the_timeline_not_the_record_order_says_which_scope_left_the_state() {
 fn stored_data_names_no_history_that_only_another_scope_gives() {
     let histories = [history("a", &[2, 3, 5, 7]), history("b", &[2, 3, 5, 6])];
     let scopes = [scope(10, 3, 5), scope(20, 5, 7), scope(30, 3, 5)];
-    assert_eq!(
-        bind(&scopes, &histories, &[timeline(&[10, 20, 30])]).len(),
-        3
-    );
+    let bound = bind(&scopes, &histories, &[timeline(&[10, 20, 30])]);
+    assert!(scopes.iter().all(|scope| bound.of(&scope.id).is_some()));
     let named = named_by_stored_data(&scopes, &[], &histories);
     assert_eq!(
         named.into_iter().collect::<Vec<_>>(),

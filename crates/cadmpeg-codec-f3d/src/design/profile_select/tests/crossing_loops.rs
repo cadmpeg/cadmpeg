@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -59,7 +60,7 @@ fn resolve_selections(
     let mut resolution =
         planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = selections;
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
             entities: &[],
@@ -343,7 +344,7 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     let mut resolution =
         planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     for allow_assumptions in [false, true] {
         let work = ProfileGeometryWork::new();
         let profile = crate::test_support::with_decode_context(|ctx| {

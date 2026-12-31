@@ -137,9 +137,12 @@ fn grounded_object(property: &PropertyRecord) -> Result<Option<LinkTarget>, Code
 
 fn family(property: &PropertyRecord) -> Result<PairedJointFamily, CodecError> {
     let selected = Enumeration::of(property);
-    let family = selected.and_then(|selected| match selected.label() {
-        Some(label) => Some(label.to_owned()),
-        None => selected.index.map(|index| index.to_string()),
+    let family = selected.and_then(|selected| {
+        if selected.has_own_entries() {
+            selected.label().map(str::to_owned)
+        } else {
+            selected.index.map(|index| index.to_string())
+        }
     });
     let family = family.ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -150,9 +153,18 @@ fn family(property: &PropertyRecord) -> Result<PairedJointFamily, CodecError> {
     PairedJointFamily::new(family).map_err(CodecError::Malformed)
 }
 
+fn parameter_tag(kind: ParameterKind, type_name: &str) -> Option<&'static str> {
+    let spec = crate::property_type::property_type(type_name)?;
+    let matches = match kind {
+        ParameterKind::Angle => matches!(type_name, "App::PropertyAngle" | "App::PropertyFloat"),
+        ParameterKind::Length => matches!(type_name, "App::PropertyLength" | "App::PropertyFloat"),
+        ParameterKind::Boolean => type_name == "App::PropertyBool",
+    };
+    matches.then_some(spec.root).flatten()
+}
+
 fn parameter(kind: ParameterKind, property: &PropertyRecord) -> Result<JointParameter, CodecError> {
-    let raw = kind
-        .tag(&property.type_name)
+    let raw = parameter_tag(kind, &property.type_name)
         .and_then(|tag| property.sole_value(tag)?.attributes.get("value"))
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -200,10 +212,10 @@ pub(crate) mod tests {
     fn scalar_property(type_name: &str, xml: &str) -> crate::native::PropertyRecord {
         let mut property = diagnostic_property("Angle", type_name, xml);
         let document = roxmltree::Document::parse(xml).expect("valid scalar property XML");
-        let values = document
-            .root_element()
-            .children()
-            .filter(roxmltree::Node::is_element)
+        let root = document.root_element();
+        let values = root
+            .descendants()
+            .filter(|node| node.is_element() && *node != root)
             .enumerate()
             .map(|(order, node)| crate::native::ValueRecord {
                 tag: node.tag_name().name().into(),
@@ -382,12 +394,12 @@ pub(crate) mod tests {
     #[test]
     fn primary_bool_values_are_retained_and_projected_exactly() {
         for (raw, expected) in [
-            ("true", true),
-            ("false", false),
-            ("1", false),
-            ("0", false),
-            ("TRUE", false),
-            ("maybe", false),
+            ("true", Some(true)),
+            ("false", Some(false)),
+            ("1", Some(false)),
+            ("0", Some(false)),
+            ("TRUE", Some(false)),
+            ("maybe", None),
         ] {
             let document = format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
@@ -415,22 +427,58 @@ pub(crate) mod tests {
                 .expect("native")
                 .arena_as::<crate::native::joint::JointRecord>("joints")
                 .expect("joints");
-            assert_eq!(joints[0].parameters().raw("Suppressed"), Some(raw));
+            assert_eq!(joints[0].parameters().bool_value("Suppressed"), expected);
+            if expected.is_some() {
+                assert_eq!(joints[0].parameters().raw("Suppressed"), Some(raw));
+                let restored = cadmpeg_ir::CadIr::from_json(
+                    &json::to_string(result.ir()).expect("CADIR serialization"),
+                )
+                .expect("complete CADIR admission");
+                let restored_joints = restored
+                    .native
+                    .namespace_any("fcstd")
+                    .expect("native")
+                    .arena_as::<crate::native::joint::JointRecord>("joints")
+                    .expect("joints");
+                assert_eq!(restored_joints[0].parameters().raw("Suppressed"), Some(raw));
+            } else {
+                assert_eq!(joints[0].parameters().raw("Suppressed"), None);
+                assert!(result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code.to_string() == "decode/record.unreadable"));
+            }
+        }
+    }
+
+    #[test]
+    fn custom_enum_index_past_end_is_rejected() {
+        for (xml, count) in [
+            (
+                r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>"#,
+                1,
+            ),
+            (
+                r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="0"/></Property>"#,
+                0,
+            ),
+        ] {
+            let document = roxmltree::Document::parse(xml).expect("valid XML");
             assert_eq!(
-                joints[0].parameters().bool_value("Suppressed"),
-                Some(expected)
+                crate::enumeration::check(document.root_element()),
+                Err(crate::enumeration::EnumerationFault::Range { index: 1, count }),
+                "out-of-range custom enum index must fail check() for count={count}"
             );
-            let restored = cadmpeg_ir::CadIr::from_json(
-                &json::to_string(result.ir()).expect("CADIR serialization"),
-            )
-            .expect("complete CADIR admission");
-            let restored_joints = restored
-                .native
-                .namespace_any("fcstd")
-                .expect("native")
-                .arena_as::<crate::native::joint::JointRecord>("joints")
-                .expect("joints");
-            assert_eq!(restored_joints[0].parameters().raw("Suppressed"), Some(raw));
+            let property = scalar_property("App::PropertyEnumeration", xml);
+            assert!(
+                matches!(
+                    super::family(&property),
+                    Err(cadmpeg_core::CodecError::Malformed(_))
+                ),
+                "out-of-range custom enum index must not become a joint family name for count={count}: {:?}",
+                super::family(&property)
+            );
         }
     }
 }

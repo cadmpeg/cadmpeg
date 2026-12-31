@@ -2245,12 +2245,7 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
                 .find_map(|region| region.stated_shells().next()),
             "shell",
         )?;
-        let body_type = match body.kind {
-            BodyKind::Solid => 1,
-            BodyKind::Wire => 2,
-            BodyKind::Sheet => 3,
-            BodyKind::General => 6,
-        };
+        let body_type = crate::records::body_type_code(body.kind);
         let ref_instance = sources.parts_indices.body_instance(&body.id);
         let heads = sources.links.heads(xmt);
         let attribute_chains = sources.links.attribute_chains(xmt);

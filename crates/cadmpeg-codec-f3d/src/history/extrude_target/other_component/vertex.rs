@@ -99,12 +99,15 @@ impl Inputs<'_> {
             return Ok(None);
         };
         let entered = if places.same_component() {
-            extrude_selection_state(extrusion.scope, self.scope_histories, self.histories).map(
-                |state| {
-                    let history = &self.histories[state.history];
-                    (history, &history.states()[state.previous])
-                },
+            extrude_selection_state(
+                extrusion.scope,
+                self.scope_histories.of(&extrusion.scope.id),
+                self.histories,
             )
+            .map(|state| {
+                let history = &self.histories[state.history];
+                (history, &history.states()[state.previous])
+            })
         } else {
             self.entered(extrusion.scope, places, ordinals)
         };
@@ -218,7 +221,11 @@ impl Inputs<'_> {
         let [face] = operand.resolved_face_slots[..] else {
             return None;
         };
-        let state = extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+        let state = extrude_selection_state(
+            extrusion.scope,
+            self.scope_histories.of(&extrusion.scope.id),
+            self.histories,
+        )?;
         let history = &self.histories[state.history];
         let before = history.topology(&history.states()[state.previous])?;
         let plane = exact_plane(&before, face)?;

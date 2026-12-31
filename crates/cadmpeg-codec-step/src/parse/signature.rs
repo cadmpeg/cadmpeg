@@ -157,9 +157,11 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
             if octets == 0 || octets > std::mem::size_of::<usize>() {
                 return Err("unsupported BER length".into());
             }
-            let end = self.at.checked_add(octets).ok_or("BER length overflow")?;
-            let bytes = self.input.get(self.at..end).ok_or("truncated BER length")?;
-            self.at = end;
+            let bytes = cadmpeg_core::bytes::take_at_checked(self.input, &mut self.at, octets)
+                .map_err(|error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => "truncated BER length",
+                    _ => "BER length overflow",
+                })?;
             bytes.iter().try_fold(0usize, |value, byte| {
                 value
                     .checked_shl(8)
@@ -199,9 +201,11 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
         let (tag, len) = self.take_header()?;
         match len {
             BerLen::Definite(length) => {
-                let end = self.at.checked_add(length).ok_or("BER value overflow")?;
-                let slice = self.input.get(self.at..end).ok_or("truncated BER value")?;
-                self.at = end;
+                let slice = cadmpeg_core::bytes::take_at_checked(self.input, &mut self.at, length)
+                    .map_err(|error| match error {
+                        cadmpeg_core::bytes::RangeError::Truncated => "truncated BER value",
+                        _ => "BER value overflow",
+                    })?;
                 let mut child = Ber::new(slice, self.ctx);
                 let out = f(tag, &mut child)?;
                 child.finish()?;

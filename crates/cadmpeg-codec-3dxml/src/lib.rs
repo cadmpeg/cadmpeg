@@ -20,8 +20,12 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+mod material_xml;
+mod materials;
 mod tessellation;
+mod views;
 mod xml;
+mod xml_util;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -85,3 +89,5 @@ mod integration_tests;
 mod tessellation_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave2_tests;
