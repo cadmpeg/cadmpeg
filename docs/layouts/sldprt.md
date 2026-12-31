@@ -3265,7 +3265,7 @@ Spec §11.3 · layout: byte offsets · size: 13 B
 Offsets are from the end of the name tail.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+- `crates/cadmpeg-codec-sldprt/src/stored.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
