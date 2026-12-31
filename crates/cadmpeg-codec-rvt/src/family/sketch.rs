@@ -2,6 +2,8 @@
 //! Family sketches, curves, planes, reference planes, dimensions, labels,
 //! alignments, and closed-loop assembly.
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
@@ -1110,46 +1112,17 @@ pub(super) fn assemble_profile_loops(curves: &[Curve2]) -> Result<Vec<ClosedLoop
             pts
         })
         .collect();
-    for i in 0..loops.len() {
-        let Some(&probe) = polys[i].first() else {
-            continue;
-        };
-        let mut depth = 0_usize;
-        for (j, poly) in polys.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if loops[j].signed_area.abs() > loops[i].signed_area.abs()
-                && point_in_polygon(probe, poly)
-            {
-                depth += 1;
-            }
-        }
-        loops[i].depth = depth;
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        loops[outer].signed_area.abs() > loops[inner].signed_area.abs()
+            && polys[inner]
+                .first()
+                .is_some_and(|&probe| encloses(polys[outer].iter().copied(), probe))
+    });
+    for (inner, lp) in loops.iter_mut().enumerate() {
+        lp.depth = nesting.around(inner).len();
     }
 
     Ok(loops)
-}
-
-fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
-    if poly.len() < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let pi = poly[i];
-        let pj = poly[j];
-        let crosses = (pi[1] > p[1]) != (pj[1] > p[1]);
-        if crosses {
-            let x_int = (pj[0] - pi[0]) * (p[1] - pi[1]) / (pj[1] - pi[1]) + pi[0];
-            if p[0] < x_int {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 fn pair_f64(val: &FieldValue) -> Option<[f64; 2]> {

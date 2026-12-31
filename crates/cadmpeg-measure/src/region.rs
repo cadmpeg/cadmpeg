@@ -46,16 +46,9 @@ pub(crate) struct LoopIntegral {
 }
 
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
-    let p = Point2::new(point[0], point[1]);
-    let segments =
-        polyline.windows(2).map(
-            |pair| cadmpeg_ir::numeric::planar::segment::PlanarSegment::Line {
-                start: Point2::new(pair[0][0], pair[0][1]),
-                end: Point2::new(pair[1][0], pair[1][1]),
-            },
-        );
-    i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
-        p, segments,
+    let point = Point2::new(point[0], point[1]);
+    i64::from(cadmpeg_ir::numeric::planar::segment::polyline_winding(
+        point, polyline,
     ))
 }
 

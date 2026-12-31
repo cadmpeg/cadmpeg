@@ -12,12 +12,12 @@ use cadmpeg_ir::{CadIr, ExternalDocument};
 use super::history::{SolidHistoryData, SolidHistoryKind};
 use super::map_solids;
 use super::parser::{AcisPayload, SolidEntityData, SolidEntityKind};
-use super::scale::{scale_asm_brep, ScaleOutcome};
 use crate::dialect::DwgVersion;
 use crate::ids::{self, ObjectKey};
 use crate::loss::DwgLossCode;
 use crate::model::{BlockHeaderEntry, DwgDatabase, ObjectPayload, ObjectRecord};
 use crate::record::{CommonData, CommonEntityData, CommonObjectData};
+use cadmpeg_asm::brep::unit_scale::{scale_asm_brep, ScaleOutcome};
 
 fn disk_region_sat(header_lines: &str, radius: f64, with_transform: bool) -> Vec<u8> {
     let body_xf = if with_transform { "$11" } else { "$-1" };

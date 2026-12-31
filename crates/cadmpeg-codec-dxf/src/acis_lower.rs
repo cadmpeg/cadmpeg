@@ -20,9 +20,9 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
 
 use crate::acis;
-use crate::acis_scale::{scale_asm_brep, ScaleOutcome};
 use crate::loss::DxfLossCode;
 use crate::model::{AcdsRecord, AcisEntityKind};
+use cadmpeg_asm::brep::unit_scale::{scale_asm_brep, ScaleOutcome};
 
 /// Drawing unit context used when converting ACIS/ASM coordinates to mm.
 #[derive(Debug, Clone, Copy)]

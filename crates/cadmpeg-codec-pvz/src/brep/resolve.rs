@@ -576,12 +576,9 @@ pub(crate) fn face_regions(
         })
         .ok()?;
     for hole in holes {
-        let owner = nesting
-            .around(hole)
-            .iter()
-            .filter_map(|outer| outers.iter().position(|id| id == outer))
-            .min_by(|a, b| areas[*a].total_cmp(&areas[*b]));
-        match owner.and_then(|rank| regions.get_mut(rank)) {
+        let rank = |outer: usize| outers.iter().position(|id| *id == outer);
+        let owner = nesting.least_around(hole, |outer| rank(outer).map(|rank| areas[rank]));
+        match owner.and_then(rank).and_then(|rank| regions.get_mut(rank)) {
             Some(region) => region.loops.push(hole),
             None => regions.push(RegionLoops {
                 loops: vec![hole],

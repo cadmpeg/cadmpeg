@@ -4,6 +4,8 @@
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::numeric::planar::encloses;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -153,20 +155,15 @@ impl Profile {
             .zip(&signed_areas)
             .map(|(poly, &area)| interior_point(poly, area > 0.0))
             .collect();
+        let nesting = Nesting::new(self.loops.len(), |outer, inner| {
+            areas[outer] > areas[inner] && encloses(polygons[outer].iter().copied(), probes[inner])
+        });
         let parents: Vec<Option<usize>> = (0..self.loops.len())
-            .map(|inner| {
-                (0..self.loops.len())
-                    .filter(|&outer| {
-                        outer != inner
-                            && areas[outer] > areas[inner]
-                            && point_in_polygon(probes[inner], &polygons[outer])
-                    })
-                    .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
-            })
+            .map(|inner| nesting.least_around(inner, |outer| Some(areas[outer])))
             .collect();
         let mut groups = Vec::new();
         for (index, &area) in signed_areas.iter().enumerate() {
-            let outer = nesting_depth(index, &parents).is_multiple_of(2);
+            let outer = nesting.around(index).len().is_multiple_of(2);
             if (area > 0.0) != outer {
                 self.loops[index] = reversed_loop(&self.loops[index]);
             }
@@ -360,35 +357,6 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
             (prev[1] + vertex[1] + next[1]) / 3.0,
         ],
     }
-}
-
-fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let count = polygon.len();
-    for index in 0..count {
-        let [ax, ay] = polygon[index];
-        let next = index
-            .checked_add(1)
-            .and_then(|n| n.checked_rem(count))
-            .unwrap_or(0);
-        let [bx, by] = polygon[next];
-        if (ay > py) != (by > py) {
-            let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
-            if px < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
-fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
-    let mut depth: usize = 0;
-    while let Some(parent) = parents[index] {
-        depth = depth.checked_add(1).unwrap_or(depth);
-        index = parent;
-    }
-    depth
 }
 
 fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {

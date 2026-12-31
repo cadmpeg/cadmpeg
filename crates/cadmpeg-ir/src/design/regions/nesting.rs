@@ -121,6 +121,20 @@ impl Nesting {
             .filter(|outer| !around.iter().any(|between| self.contains(*outer, *between)))
     }
 
+    /// The loop around `inner` that `size` ranks least, among the loops that
+    /// `size` ranks. The first of equal ones.
+    pub fn least_around(
+        &self,
+        inner: usize,
+        mut size: impl FnMut(usize) -> Option<f64>,
+    ) -> Option<usize> {
+        self.around(inner)
+            .iter()
+            .filter_map(|&outer| Some((outer, size(outer)?)))
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map(|(outer, _)| outer)
+    }
+
     /// The one loop that no other loop holds. `None` where no loop or more
     /// than one is.
     pub fn outermost(&self) -> Option<usize> {

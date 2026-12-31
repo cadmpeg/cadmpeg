@@ -38,6 +38,7 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
+pub mod unit_scale;
 
 use crate::fast_hash::FastMap;
 #[cfg(test)]

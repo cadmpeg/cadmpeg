@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Unit scaling for ACIS/ASM B-rep graphs decoded from `AutoCAD` `.dwg`.
+//! Unit scaling of a decoded B-rep graph.
 //!
-//! `cadmpeg-asm` converts declared-unit SAT text streams to centimetres and
-//! then applies its uniform `10.0` cm-to-mm factor during B-rep emission.
-//! Binary SAB streams inside `.dwg` store coordinates directly in drawing
-//! units (recording millimetres per unit in `header.scale`), so emitting them
-//! straight through `cadmpeg-asm` yields lengths scaled by `10.0 / mm_per_unit`.
-//! Unitless SAT streams similarly keep raw drawing units until scaled here.
-//!
-//! All carrier scaling reuses `cadmpeg-ir`'s own admission-checked scaling
-//! primitives (`scaled_owned`, `scaled_coordinates_owned`,
-//! `PcurveMetadata::scale_chart`, `scale_cache_fit_tolerance`,
-//! `HelixCurveConstruction::try_scale_lengths`, `scaled_translation`).
+//! B-rep emission converts centimetres to millimetres. A container that
+//! stores another unit scales the emitted graph by one factor here.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_asm::brep::AsmBrep;
+use crate::brep::AsmBrep;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -40,7 +33,7 @@ const IDENTITY_SCALE_TOL: f64 = 1.0e-12;
 
 /// Outcome of scaling an [`AsmBrep`] graph into millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScaleOutcome {
+pub enum ScaleOutcome {
     /// No scaling required (`factor == 1.0`).
     Identity,
     /// All supported lengths were scaled accurately.
@@ -52,7 +45,7 @@ pub(crate) enum ScaleOutcome {
 }
 
 /// Scales every length-bearing field of `brep` by `factor` (in-place).
-pub(crate) fn scale_asm_brep(
+pub fn scale_asm_brep(
     ctx: &DecodeContext<'_>,
     brep: &mut AsmBrep,
     factor: f64,
@@ -70,7 +63,7 @@ pub(crate) fn scale_asm_brep(
     // parameter ranges and pcurves know their underlying chart kind.
     let mut line_curves = HashSet::new();
     for curve in &brep.curves {
-        if is_line_curve_geometry(ctx, &curve.geometry)? {
+        if is_line_curve_geometry(&curve.geometry) {
             line_curves.insert(curve.id.clone());
         }
     }
@@ -290,29 +283,15 @@ pub(crate) fn scale_asm_brep(
     })
 }
 
-fn is_line_curve_geometry(
-    ctx: &DecodeContext<'_>,
-    geom: &CurveGeometry,
-) -> Result<bool, CodecError> {
-    match geom {
-        CurveGeometry::Solved(solved) => is_solved_line(ctx, solved),
-        CurveGeometry::Procedural { cache: Some(c), .. } => is_solved_line(ctx, c),
-        CurveGeometry::Procedural { cache: None, .. } => Ok(false),
-    }
-}
-
-fn is_solved_line(
-    ctx: &DecodeContext<'_>,
-    solved: &SolvedCurveGeometry,
-) -> Result<bool, CodecError> {
-    match solved {
-        SolvedCurveGeometry::Line(_) => Ok(true),
-        SolvedCurveGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("dwg curve parameter scale nesting")?;
-            is_solved_line(ctx, placed.basis())
-        }
-        _ => Ok(false),
-    }
+fn is_line_curve_geometry(geometry: &CurveGeometry) -> bool {
+    let solved = match geometry {
+        CurveGeometry::Solved(solved) => solved,
+        CurveGeometry::Procedural { cache, .. } => match cache {
+            Some(cache) => cache,
+            None => return false,
+        },
+    };
+    matches!(solved.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 /// Parameter scales `[u_scale, v_scale]` for each analytic or freeform surface.
@@ -336,7 +315,7 @@ fn solved_surface_parameter_scales(
         | SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Polygonal(_) => Some([1.0, 1.0]),
         SolvedSurfaceGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("dwg surface parameter scale nesting")?;
+            let _depth = ctx.enter_nested("asm surface parameter scale nesting")?;
             solved_surface_parameter_scales(ctx, placed.basis(), factor)?
         }
         SolvedSurfaceGeometry::Unknown { .. } => None,
@@ -424,7 +403,7 @@ fn resolve_surface_scales(
                 ProceduralSurfaceDefinition::Replica { source, .. } => source,
                 _ => return Ok(None),
             };
-            let _depth = ctx.enter_nested("dwg surface parameter scale nesting")?;
+            let _depth = ctx.enter_nested("asm surface parameter scale nesting")?;
             let Some(support_geom) = surface_by_id.get(support) else {
                 return Ok(None);
             };

@@ -4,6 +4,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::numeric::planar::segment::polyline_winding;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
@@ -130,6 +132,25 @@ pub(crate) fn classify_and_orient_loops(
         })
         .collect();
 
+    let mut windings = vec![0i32; metrics.len()];
+    let nesting = Nesting::new(metrics.len(), |outer, inner| {
+        let (m_i, m_j) = (&metrics[inner], &metrics[outer]);
+        if m_j.polygon.len() < 3
+            || m_j.abs_area <= m_i.abs_area + AREA_EPS
+            || !bbox_contains(m_j.bbox, m_i.bbox)
+        {
+            return false;
+        }
+        let Some(test_pt) = pick_test_point(&m_i.polygon, &m_j.polygon) else {
+            return false;
+        };
+        let winding = polyline_winding(test_pt.into(), &m_j.polygon);
+        windings[inner] = windings[inner]
+            .checked_add(winding)
+            .unwrap_or(windings[inner]);
+        winding != 0
+    });
+
     let roles: Vec<LoopRole> = metrics
         .iter()
         .enumerate()
@@ -139,27 +160,8 @@ pub(crate) fn classify_and_orient_loops(
             }
             let orient_i: i32 = if m_i.signed_area >= 0.0 { 1 } else { -1 };
 
-            let mut enclosing_parity = 0usize;
-            let mut enclosing_winding = 0i32;
-
-            for (j, m_j) in metrics.iter().enumerate() {
-                if i == j || m_j.polygon.len() < 3 || m_j.abs_area <= m_i.abs_area + AREA_EPS {
-                    continue;
-                }
-                if !bbox_contains(m_j.bbox, m_i.bbox) {
-                    continue;
-                }
-                let Some(test_pt) = pick_test_point(&m_i.polygon, &m_j.polygon) else {
-                    continue;
-                };
-                let w = winding_number(test_pt, &m_j.polygon);
-                if w != 0 {
-                    enclosing_parity = enclosing_parity.checked_add(1).unwrap_or(enclosing_parity);
-                    enclosing_winding = enclosing_winding
-                        .checked_add(w)
-                        .unwrap_or(enclosing_winding);
-                }
-            }
+            let enclosing_parity = nesting.around(i).len();
+            let enclosing_winding = windings[i];
 
             match fill_rule {
                 FillRule::EvenOdd => {
@@ -397,32 +399,6 @@ fn point_on_polygon(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
         }
     }
     false
-}
-
-/// Computes the exact winding number of `pt` relative to closed polygon `poly`
-/// using the crossing-direction algorithm (Dan Sunday).
-pub(crate) fn winding_number(pt: [f64; 2], poly: &[[f64; 2]]) -> i32 {
-    let n = poly.len();
-    if n < 3 {
-        return 0;
-    }
-    let mut wn = 0i32;
-    for (idx, a) in poly.iter().enumerate() {
-        let next_idx = idx.checked_add(1).map_or(0, |v| if v == n { 0 } else { v });
-        let b = poly[next_idx];
-        if a[1] <= pt[1] {
-            if b[1] > pt[1] && is_left(*a, b, pt) > 0.0 {
-                wn = wn.checked_add(1).unwrap_or(wn);
-            }
-        } else if b[1] <= pt[1] && is_left(*a, b, pt) < 0.0 {
-            wn = wn.checked_sub(1).unwrap_or(wn);
-        }
-    }
-    wn
-}
-
-fn is_left(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1])
 }
 
 /// Builds a closed loop helper with default `Outer` role.

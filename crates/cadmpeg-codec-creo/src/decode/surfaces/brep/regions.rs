@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -799,15 +800,11 @@ pub(super) fn group_polygons(
         return None;
     }
     let mut groups: Vec<Vec<usize>> = outer_indices.iter().map(|index| vec![*index]).collect();
+    let nesting = Nesting::new(count, |outer, inner| contains[outer][inner]);
     for index in (0..count).filter(|index| !same_sign(*index)) {
-        let mut owner: Option<(f64, usize)> = None;
-        for (group, &outer) in outer_indices.iter().enumerate() {
-            if contains[outer][index] && owner.is_none_or(|(area, _)| areas[outer].abs() < area) {
-                owner = Some((areas[outer].abs(), group));
-            }
-        }
-        let (_, group) = owner?;
-        groups[group].push(index);
+        let owner =
+            nesting.least_around(index, |outer| same_sign(outer).then(|| areas[outer].abs()))?;
+        groups[outer_indices.binary_search(&owner).ok()?].push(index);
     }
     groups.sort_by_key(|group| group[0]);
     Some(groups)
@@ -820,56 +817,41 @@ fn partition_circle_regions<'a>(
     if count < 2 {
         return None;
     }
-    let mut contains = vec![vec![false; circles.len()]; circles.len()];
-    for i in 0..count {
-        let (ci, ri) = circles[i].1;
-        if ci.iter().any(|v| !v.is_finite()) || !ri.is_finite() || ri <= 0.0 {
-            return None;
-        }
-        let next_i = i.checked_add(1)?;
-        for j in next_i..count {
-            let (cj, rj) = circles[j].1;
-            let distance = (cj[0] - ci[0]).hypot(cj[1] - ci[1]);
-            let scale = ri.max(rj).max(distance).max(1.0);
-            let tol = EPS_REGION * scale;
-            if !distance.is_finite() {
-                return None;
-            }
-            if distance > ri + rj + tol {
-                continue;
-            }
-            if ri > rj + distance + tol {
-                contains[i][j] = true;
-            } else if rj > ri + distance + tol {
-                contains[j][i] = true;
-            } else {
-                return None;
-            }
-        }
-    }
-    let depths: Vec<usize> = (0..count)
-        .map(|i| (0..count).filter(|&k| contains[k][i]).count())
-        .collect();
-    let outer_indices: Vec<usize> = (0..count)
-        .filter(|&i| depths[i].is_multiple_of(2))
-        .collect();
-    if outer_indices.len() < 2 {
+    if circles.iter().any(|(_, (center, radius))| {
+        center.iter().any(|v| !v.is_finite()) || !radius.is_finite() || *radius <= 0.0
+    }) {
         return None;
     }
-    let mut groups: Vec<Vec<&'a crate::topology::Loop>> =
-        outer_indices.iter().map(|&i| vec![circles[i].0]).collect();
-    for i in (0..count).filter(|&i| !depths[i].is_multiple_of(2)) {
-        let mut owner: Option<(f64, usize)> = None;
-        for (group_idx, &outer) in outer_indices.iter().enumerate() {
-            if contains[outer][i]
-                && depths[outer].checked_add(1) == Some(depths[i])
-                && owner.is_none_or(|(r, _)| circles[outer].1 .1 < r)
-            {
-                owner = Some((circles[outer].1 .1, group_idx));
-            }
+    // Two circles that touch or cross have no nesting.
+    let nesting = Nesting::try_new(count, |outer, inner| {
+        let ((ci, ri), (cj, rj)) = (circles[outer].1, circles[inner].1);
+        let distance = (cj[0] - ci[0]).hypot(cj[1] - ci[1]);
+        if !distance.is_finite() {
+            return Err(());
         }
-        let (_, group_idx) = owner?;
-        groups[group_idx].push(circles[i].0);
+        let tol = EPS_REGION * ri.max(rj).max(distance).max(1.0);
+        if distance > ri + rj + tol {
+            Ok(false)
+        } else if ri > rj + distance + tol {
+            Ok(true)
+        } else if rj > ri + distance + tol {
+            Ok(false)
+        } else {
+            Err(())
+        }
+    })
+    .ok()?;
+    let mut groups: Vec<Vec<&'a crate::topology::Loop>> = nesting
+        .alternating()
+        .map(|(outer, holes)| {
+            std::iter::once(outer)
+                .chain(holes.iter().copied())
+                .map(|index| circles[index].0)
+                .collect()
+        })
+        .collect();
+    if groups.len() < 2 {
+        return None;
     }
     groups.sort_by_key(|group| group[0].half_edges()[0]);
     Some(groups)

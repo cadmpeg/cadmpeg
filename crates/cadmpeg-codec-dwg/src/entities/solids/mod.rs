@@ -7,7 +7,6 @@
 pub(crate) mod decode_acis;
 pub(crate) mod history;
 pub(crate) mod parser;
-pub(crate) mod scale;
 
 #[cfg(test)]
 mod tests;

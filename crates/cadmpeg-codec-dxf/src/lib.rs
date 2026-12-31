@@ -17,7 +17,6 @@
 
 mod acis;
 mod acis_lower;
-mod acis_scale;
 mod codepage;
 mod decode;
 mod dialect;

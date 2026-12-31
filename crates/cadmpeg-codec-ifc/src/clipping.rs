@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::Point3;
@@ -298,17 +300,18 @@ fn append_cap_loops(
 
     // Assign each hole to the smallest-area outer loop containing its first vertex.
     let mut holes_by_outer: Vec<Vec<(Vec<Vec2>, Vec<usize>)>> = vec![Vec::new(); outers.len()];
-    for hole in holes {
-        let Some(&probe) = hole.0.first() else {
-            continue;
-        };
-        let best = outers
-            .iter()
-            .enumerate()
-            .filter(|(_, (outer_pts, _, _))| point_in_polygon_2d(probe, outer_pts))
-            .min_by(|a, b| a.1 .2.total_cmp(&b.1 .2))
-            .map(|(idx, _)| idx);
-        if let Some(outer_idx) = best {
+    let outer_count = outers.len();
+    let nesting = Nesting::new(outer_count + holes.len(), |outer, inner| {
+        outer < outer_count
+            && inner >= outer_count
+            && holes[inner - outer_count]
+                .0
+                .first()
+                .is_some_and(|&probe| encloses(outers[outer].0.iter().copied(), probe))
+    });
+    for (index, hole) in holes.into_iter().enumerate() {
+        let owner = nesting.least_around(outer_count + index, |outer| Some(outers[outer].2));
+        if let Some(outer_idx) = owner {
             holes_by_outer[outer_idx].push(hole);
         }
     }
@@ -337,27 +340,6 @@ fn append_cap_loops(
             }
         }
     }
-}
-
-fn point_in_polygon_2d(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    let Some(mut j) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let pi = poly[i];
-        let pj = poly[j];
-        let crosses = (pi[1] > p[1]) != (pj[1] > p[1]);
-        if crosses {
-            let denom = pj[1] - pi[1];
-            if denom.abs() > 1e-18 && p[0] < (pj[0] - pi[0]) * (p[1] - pi[1]) / denom + pi[0] {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 const SLICE_OFFSET_EPS: f64 = 1e-4;
@@ -400,7 +382,7 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     // the cut reduces directly to an unbounded half-space clip.
     let all_inside = mesh.vertices.iter().all(|v| {
         let p2 = proj_2d([v.x, v.y, v.z]);
-        point_in_polygon_2d(p2, &poly) || point_on_polygon_edge_2d(p2, &poly)
+        encloses(poly.iter().copied(), p2) || point_on_polygon_edge_2d(p2, &poly)
     });
     if all_inside {
         return clip_mesh_by_half_space(mesh, plane_pt, keep_normal, off_outline);

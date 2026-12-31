@@ -25,8 +25,8 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
 
 use crate::entities::solids::parser::{AcisPayload, SolidEntityKind};
-use crate::entities::solids::scale::{scale_asm_brep, ScaleOutcome};
 use crate::loss::DwgLossCode;
+use cadmpeg_asm::brep::unit_scale::{scale_asm_brep, ScaleOutcome};
 
 /// Summary of one decoded ACIS/ASM stream transferred into `CadIr`.
 pub(crate) struct DecodedStreamSummary {

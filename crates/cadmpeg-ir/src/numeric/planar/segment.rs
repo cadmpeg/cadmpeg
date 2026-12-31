@@ -444,6 +444,17 @@ pub fn loop_winding(point: Point2, segments: impl IntoIterator<Item = PlanarSegm
     winding
 }
 
+/// [`loop_winding`] of the closed loop through the points of `corners`.
+pub fn polyline_winding(point: Point2, corners: &[[f64; 2]]) -> i32 {
+    loop_winding(
+        point,
+        corners.windows(2).map(|pair| PlanarSegment::Line {
+            start: pair[0].into(),
+            end: pair[1].into(),
+        }),
+    )
+}
+
 fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
     if !ray_crosses(point, start, end) {
         0
