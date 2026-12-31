@@ -766,10 +766,6 @@ impl<K: Ord + Copy> SketchRegionState<K> {
         )
     }
 
-    fn attribute(&mut self, row: &AttributeRow, change: Change) -> Result<(), CodecError> {
-        apply_attribute(&mut self.graph, row, change)
-    }
-
     /// Whether `body` holds at least one region and every one passes.
     pub(crate) fn is_sketch_region_body(&self, body: &BodyId) -> bool {
         self.bodies_graph().classified.contains(body)
