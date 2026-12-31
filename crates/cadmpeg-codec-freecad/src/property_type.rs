@@ -18,6 +18,7 @@ pub(crate) const GEOMETRY_LIST_TAG: &str = "GeometryList";
 pub(crate) const CONSTRAINT_LIST_TAG: &str = "ConstraintList";
 /// The element of a `Part::PropertyPartShape`, which other elements may follow.
 pub(crate) const PART_SHAPE_TAG: &str = "Part";
+pub(crate) const POINTS_TAG: &str = "Points";
 
 /// The form of the links that a link property stores.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,7 +190,7 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         "App::PropertyMaterialList" => (Family::Unknown, "MaterialList"),
         "Part::PropertyGeometryList" => (Family::Geometry, GEOMETRY_LIST_TAG),
         "Mesh::PropertyMeshKernel" => (Family::Geometry, "Mesh"),
-        "Points::PropertyPointKernel" => (Family::Geometry, "Points"),
+        "Points::PropertyPointKernel" => (Family::Geometry, POINTS_TAG),
         "Part::PropertyTopoShapeList" => (Family::List, "ShapeList"),
         "Sketcher::PropertyConstraintList" => (Family::List, CONSTRAINT_LIST_TAG),
         "Part::PropertyFilletEdges" => (Family::Unknown, "FilletEdges"),

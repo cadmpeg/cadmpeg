@@ -2295,15 +2295,7 @@ fn single_link<'a>(
     expected_type: &str,
     name: &str,
 ) -> Result<Option<&'a crate::native::LinkTarget>, CodecError> {
-    let root = crate::property_type::property_type(expected_type)
-        .and_then(|spec| spec.root)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has unsupported link type {expected_type} for {name}",
-                property.id
-            ))
-        })?;
-    require_root(property, expected_type, name, root)?;
+    require_root(property, expected_type, name)?;
     if property.links().len() != 1 {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {name} target, found {}",

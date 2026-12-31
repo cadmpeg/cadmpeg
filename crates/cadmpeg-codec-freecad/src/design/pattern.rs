@@ -734,7 +734,7 @@ pub(super) fn read_spacing(
     let name = |base: &str| format!("{base}{suffix}");
     let list = |name: &str| match crate::native::property(properties, name) {
         Some(property) => super::numeric_list(property, entries),
-        None => Ok(Some(Vec::new())),
+        None => Some(Vec::new()),
     };
     let intervals = usize::try_from(count)
         .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?
@@ -751,8 +751,8 @@ pub(super) fn read_spacing(
             let offset = required!(super::scalar_named(properties, &name("Offset")));
             let (mut spacings, mut pattern) = (Vec::new(), Vec::new());
             if count > 1 {
-                spacings = required!(list(&name("Spacings"))?);
-                pattern = required!(list(&name("SpacingPattern"))?);
+                spacings = required!(list(&name("Spacings")));
+                pattern = required!(list(&name("SpacingPattern")));
             }
             let fits = spacings.is_empty() || spacings.len() == intervals;
             spacings.truncate(intervals);
