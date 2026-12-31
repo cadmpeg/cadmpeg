@@ -650,22 +650,14 @@ pub(crate) fn lower_cached_brep(
 
     // Link radial_next rings on shared edges.
     for em in &edges_meta {
-        let n = em.coedges.len();
-        if n > 1 {
+        if em.coedges.len() > 1 {
             summary.stitched_edges = summary
                 .stitched_edges
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("edge counter overflow".to_owned()))?;
-            for i in 0..n {
-                let next_i = i.checked_add(1).map_or(0, |v| if v == n { 0 } else { v });
-                let cur_id = &em.coedges[i].1;
-                let next_id = em.coedges[next_i].1.clone();
-                if let Some(co) = ir.geometry.coedges.iter_mut().find(|c| &c.id == cur_id) {
-                    co.radial_next = next_id;
-                }
-            }
         }
     }
+    cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges);
 
     // Group faces into connected components across 2-manifold shared edges.
     let mut face_parent: Vec<usize> = (0..face_metas.len()).collect();

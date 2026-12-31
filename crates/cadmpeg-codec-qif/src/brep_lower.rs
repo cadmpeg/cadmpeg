@@ -260,7 +260,6 @@ pub(crate) fn lower_exact_brep(
     let mut emitted_faces: Vec<Face> = Vec::new();
     let mut emitted_loops: Vec<Loop> = Vec::new();
     let mut emitted_coedges: Vec<Coedge> = Vec::new();
-    let mut coedges_by_edge: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
 
     // Build body owner lookup.
     let mut body_owner: BTreeMap<u64, ProductDefinitionId> = BTreeMap::new();
@@ -472,9 +471,7 @@ pub(crate) fn lower_exact_brep(
                     }
                     let count = body_edge_counts.entry(eid).or_insert(0);
                     *count = count.checked_add(1).unwrap_or(*count);
-                    let pos = emitted_coedges.len();
                     emitted_coedges.push(ce);
-                    coedges_by_edge.entry(eid).or_default().push(pos);
                 }
                 emitted_loops.extend(pending_loops);
                 emitted_faces.push(face);
@@ -520,19 +517,7 @@ pub(crate) fn lower_exact_brep(
     }
 
     // Wire radial_next rings around each shared edge.
-    for indices in coedges_by_edge.values() {
-        let len = indices.len();
-        if len < 2 {
-            continue;
-        }
-        for (slot, &ce_idx) in indices.iter().enumerate() {
-            let next_slot = slot
-                .checked_add(1)
-                .map_or(0, |v| if v >= len { 0 } else { v });
-            let next_id = emitted_coedges[indices[next_slot]].id.clone();
-            emitted_coedges[ce_idx].radial_next = next_id;
-        }
-    }
+    cadmpeg_ir::topology::radial_rings::link(&mut emitted_coedges);
 
     // Emit only referenced carriers and topology.
     for pid in used_points {

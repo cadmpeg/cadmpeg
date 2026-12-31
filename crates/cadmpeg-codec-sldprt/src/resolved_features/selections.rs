@@ -21,10 +21,10 @@ use super::terminations::{
 };
 use super::{is_class_token, CLASS_MARKER, LEGACY_SKETCH_MARKER};
 use crate::brep::feature_source::FeatureSourceId;
+use crate::carchive::rules::feature::body_id_list_len;
 use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
@@ -33,6 +33,7 @@ use crate::records::{
     FeatureInputSurfaceSelection, SketchInputKind,
 };
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use std::{
     cell::LazyCell,
@@ -2620,20 +2621,16 @@ fn compact_body_selection_vector(
         {
             continue;
         }
-        let Some(count) = relative
-            .checked_add(12)
-            .and_then(|at| View::u32_le_at(payload, at))
-            .and_then(|count| usize::try_from(count).ok())
-        else {
+        let Some(list) = relative.checked_add(12) else {
+            continue;
+        };
+        let Some(list_len) = View::u32_le_at(payload, list).and_then(body_id_list_len) else {
             continue;
         };
         let Some(ids_start) = relative.checked_add(16) else {
             continue;
         };
-        let Some(ids_end) = count
-            .checked_mul(4)
-            .and_then(|byte_len| ids_start.checked_add(byte_len))
-        else {
+        let Some(ids_end) = list.checked_add(list_len) else {
             continue;
         };
         let Some(sentinel_end) = ids_end.checked_add(4) else {
