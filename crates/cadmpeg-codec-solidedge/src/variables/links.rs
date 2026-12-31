@@ -858,7 +858,6 @@ mod tests {
 
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::changes::Literal;
-    use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -878,7 +877,6 @@ mod tests {
     };
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-    use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
@@ -1272,25 +1270,12 @@ mod tests {
             &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
             cadmpeg_ir::identity_key!("timeline"),
         ));
-        let mut members = Vec::new();
+        let mut features = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
             let object = u32::try_from(idx + 100).unwrap();
-            let fid = crate::feature_list::feature_id(object);
-            members.push(Member::Feature(fid));
-            ir.design
-                .features
-                .push(crate::test_support::feature_of(object, operation));
+            features.push(crate::test_support::feature_of(object, operation));
         }
-        ir.design.containers.push(Container::Ordered {
-            id: container_id.clone(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members,
-            folders: Vec::new(),
-            rollback: None,
-            placement: None,
-        });
-        ir.scope_entry(&def).roots.push(container_id);
+        ir.add_scope_timeline(&def, container_id, features, Vec::new(), None);
 
         let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {

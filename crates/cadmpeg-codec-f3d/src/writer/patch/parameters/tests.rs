@@ -111,7 +111,12 @@ fn overlapping_parameter_edits_reach_splice_and_fail_loudly() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, root) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
-    let scan = crate::container::scan_for_write(&ctx, root).unwrap();
+    let scan = crate::container::scan_with(
+        &ctx,
+        root,
+        crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
+    )
+    .unwrap();
 
     let native = F3dNative {
         design_parameters: vec![record_a, record_b],

@@ -50,7 +50,7 @@ pub(crate) fn plan(
         "the Rhino catalog declares a default and is projected from RhinoArchiveVersion::ALL"
     );
     let version = version.unwrap_or(RhinoArchiveVersion::V8);
-    let source = input.ir;
+    let source = input.ir();
     let unjoined = unjoined_regions(source);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
         ctx,
@@ -108,7 +108,7 @@ pub(crate) fn plan(
                 consumption: Consumption::NotConsumed,
             },
             ArenaCoverage::Declared(COVERAGE),
-            native_dispositions(token, input.ir),
+            native_dispositions(token, input.ir()),
         );
         body.losses = losses;
         body.notes = vec![format!("3DM archive version {}", version.value())];

@@ -118,10 +118,20 @@ pub(crate) enum B2ParameterPointPayload {
         /// Ordered finite scalar lane.
         values: FiniteVector<3>,
     },
+    /// Four stored scalars in source order.
+    FourScalars {
+        /// Ordered finite scalar lane.
+        values: FiniteVector<4>,
+    },
     /// Unsplit five-scalar layout.
     FiveScalars {
         /// Stored scalar payload.
         values: FiniteVector<5>,
+    },
+    /// Six stored scalars in source order.
+    SixScalars {
+        /// Ordered finite scalar lane.
+        values: FiniteVector<6>,
     },
 }
 
@@ -131,18 +141,27 @@ impl B2ParameterPointPayload {
             Self::Scalar { .. } => 9,
             Self::TwoScalars { .. } => 17,
             Self::ThreeScalars { .. } => 25,
+            Self::FourScalars { .. } => 33,
             Self::FiveScalars { .. } => 41,
+            Self::SixScalars { .. } => 49,
         };
-        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 41 (sum <= 46 <= u8::MAX).
+        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 49 (sum <= 54 <= u8::MAX).
         operand.byte_len().wrapping_add(payload_len)
     }
 
     fn line(&self, control: u8) -> Option<LineRecord> {
         let (scalars, count) = match self {
-            Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0], 1),
-            Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0], 2),
-            Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0], 3),
-            Self::FiveScalars { values } => (values.get(), 5),
+            Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0, 0.0], 1),
+            Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0, 0.0], 2),
+            Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0, 0.0], 3),
+            Self::FourScalars { values } => {
+                ([values[0], values[1], values[2], values[3], 0.0, 0.0], 4)
+            }
+            Self::FiveScalars { values } => (
+                [values[0], values[1], values[2], values[3], values[4], 0.0],
+                5,
+            ),
+            Self::SixScalars { values } => (values.get(), 6),
         };
         LineRecord::compact(control, &scalars[..count])
     }
@@ -1445,6 +1464,16 @@ fn b2_adjacent_face_owners(data: &[u8]) -> Vec<B2AdjacentFaceOwner> {
     b2_adjacent_face_owners_from_records(data, &records)
 }
 
+pub(crate) fn names_following_owner(
+    terminal: &[u8],
+    target: u32,
+    last: u32,
+    compact: bool,
+) -> bool {
+    let terminal_is_admitted = terminal == [0x03, 0x05] || (terminal == [0x03, 0x03] && compact);
+    terminal_is_admitted && target.checked_add(1) == Some(last)
+}
+
 pub(crate) fn b2_adjacent_face_owners_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1475,10 +1504,12 @@ pub(crate) fn b2_adjacent_face_owners_from_records(
         else {
             continue;
         };
-        let terminal_is_admitted = face_node.terminal == [0x03, 0x05]
-            || (face_node.terminal == [0x03, 0x03]
-                && owner.reference_encoding == B2OwnerReferenceEncoding::AllCompact);
-        if terminal_is_admitted && face_node.target.checked_add(1) == Some(owner.references[8]) {
+        if names_following_owner(
+            &face_node.terminal,
+            face_node.target,
+            owner.references[8],
+            owner.reference_encoding == B2OwnerReferenceEncoding::AllCompact,
+        ) {
             adjacent.push(B2AdjacentFaceOwner {
                 face_node: *face_node,
                 owner: owner.clone(),
@@ -1525,13 +1556,16 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             {
                 let owner_pos = (source_index, next_record.byte_offset());
                 if let Some((_, owner)) = owners.get(&owner_pos) {
-                    if (face_node.terminal == [0x03, 0x05]
-                        || face_node.terminal == [0x03, 0x03]
-                            && face_node.target_encoding == B2FaceNode5fTargetEncoding::Compact
-                            && owner.reference_encodings.last()
-                                == Some(&AllocationReferenceEncoding::WidthCoded))
-                        && face_node.target.checked_add(1) == owner.references.last().copied()
-                    {
+                    if owner.references.last().copied().is_some_and(|last| {
+                        names_following_owner(
+                            &face_node.terminal,
+                            face_node.target,
+                            last,
+                            face_node.target_encoding == B2FaceNode5fTargetEncoding::Compact
+                                && owner.reference_encodings.last()
+                                    == Some(&AllocationReferenceEncoding::WidthCoded),
+                        )
+                    }) {
                         if let Some((_, owner)) = owners.remove(&owner_pos) {
                             adjacent.push(B2AdjacentFaceCountedOwner { face_node, owner });
                             continue;
@@ -1606,10 +1640,17 @@ fn b2_parameter_points(data: &[u8]) -> Vec<B2ParameterPoint> {
     b2_parameter_points_from_records(data, &records).collect()
 }
 
-pub(crate) fn b2_parameter_points_from_records<'a>(
+fn class18_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
+) -> impl Iterator<
+    Item = (
+        crate::wire::records::ConsolidatedFrame,
+        CompactUnsigned,
+        u8,
+        &'a [u8],
+    ),
+> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x18).filter_map(move |frame| {
         if frame.header_token != 5 {
             return None;
@@ -1618,33 +1659,117 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
         let mut at = 0_usize;
         let operand = CompactUnsigned::read(bytes, &mut at)?;
         let control = *bytes.get(at)?;
-        at = at.checked_add(1_usize)?;
-        let payload = match bytes.len().checked_sub(at)? {
-            8 => B2ParameterPointPayload::Scalar {
-                value: f64_le(bytes, at)?,
-            },
-            16 => B2ParameterPointPayload::TwoScalars {
-                values: read_f64_array::<2>(bytes, at)?.into(),
-            },
-            24 => B2ParameterPointPayload::ThreeScalars {
-                values: read_f64_array::<3>(bytes, at)?.into(),
-            },
-            40 => B2ParameterPointPayload::FiveScalars {
-                values: read_f64_array::<5>(bytes, at)?.into(),
-            },
-            _ => return None,
-        };
-        if !payload.matches_control(control) {
-            return None;
-        }
-        Some(B2ParameterPoint {
-            pos: frame.pos,
-            end: frame.end,
-            operand,
-            control,
-            payload,
-        })
+        let lane = bytes.get(at.checked_add(1_usize)?..)?;
+        Some((frame, operand, control, lane))
     })
+}
+
+fn is_sn05_class25_descriptor(
+    records: &[ConsolidatedRecord],
+    record_index: usize,
+    control: u8,
+    lane_len: usize,
+) -> bool {
+    if control != 0x80 || lane_len != 32 {
+        return false;
+    }
+    let Some(next_index) = record_index.checked_add(1_usize) else {
+        return false;
+    };
+    let Some(next) = records.get(next_index) else {
+        return false;
+    };
+    next.family() == ConsolidatedFamily::B
+        && next.class() == 0x25
+        && records
+            .get(record_index..=next_index)
+            .is_some_and(records_are_contiguous)
+}
+
+fn parse_parameter_point(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    record_index: usize,
+    record: &ConsolidatedRecord,
+) -> Option<Result<B2ParameterPoint, ()>> {
+    let (frame, operand, control, lane) =
+        class18_records(data, std::slice::from_ref(record)).next()?;
+    if is_sn05_class25_descriptor(records, record_index, control, lane.len()) {
+        return Some(Err(()));
+    }
+    let payload = match lane.len() {
+        8 => B2ParameterPointPayload::Scalar {
+            value: f64_le(lane, 0)?,
+        },
+        16 => B2ParameterPointPayload::TwoScalars {
+            values: read_f64_array::<2>(lane, 0)?.into(),
+        },
+        24 => B2ParameterPointPayload::ThreeScalars {
+            values: read_f64_array::<3>(lane, 0)?.into(),
+        },
+        32 => B2ParameterPointPayload::FourScalars {
+            values: read_f64_array::<4>(lane, 0)?.into(),
+        },
+        40 => B2ParameterPointPayload::FiveScalars {
+            values: read_f64_array::<5>(lane, 0)?.into(),
+        },
+        48 => B2ParameterPointPayload::SixScalars {
+            values: read_f64_array::<6>(lane, 0)?.into(),
+        },
+        _ => return None,
+    };
+    if !payload.matches_control(control) {
+        return None;
+    }
+    Some(Ok(B2ParameterPoint {
+        pos: frame.pos,
+        end: frame.end,
+        operand,
+        control,
+        payload,
+    }))
+}
+
+pub(crate) fn b2_parameter_points_from_records<'a>(
+    data: &'a [u8],
+    records: &'a [ConsolidatedRecord],
+) -> impl Iterator<Item = B2ParameterPoint> + 'a {
+    records
+        .iter()
+        .enumerate()
+        .filter_map(move |(record_index, record)| {
+            parse_parameter_point(data, records, record_index, record)?.ok()
+        })
+}
+
+pub(crate) fn b2_parameter_points_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Vec<B2ParameterPoint> {
+    let mut points = Vec::new();
+    let mut skipped_sn05 = 0_usize;
+    for (record_index, record) in records.iter().enumerate() {
+        match parse_parameter_point(data, records, record_index, record) {
+            Some(Ok(point)) => points.push(point),
+            Some(Err(())) => {
+                if let Some(next) = skipped_sn05.checked_add(1) {
+                    skipped_sn05 = next;
+                }
+            }
+            None => {}
+        }
+    }
+    if skipped_sn05 > 0 {
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid,
+            cadmpeg_core::decode::u64_from_index(skipped_sn05),
+            format!(
+                "{skipped_sn05} b2 03 18 control-0x80 descriptor record(s) precede class 0x25 (SN-05) and were skipped from parameter points."
+            ),
+        );
+    }
+    points
 }
 
 /// Decode complete consolidated class-`0x27` plane-carrier records.
@@ -1783,36 +1908,19 @@ pub(in crate::families) fn b2_class25_descriptors_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2Class25Descriptor> {
-    let mut descriptors = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x18) {
-        let parsed = (|| {
-            if frame.header_token != 5 {
+    class18_records(data, records)
+        .filter_map(|(frame, operand, control, lane)| {
+            if !matches!(control, 0x02 | 0x0a) || !matches!(lane.len(), 16 | 24) {
                 return None;
             }
-            let mut at = frame.payload;
-            let record_id = compact_int(data, &mut at)?;
-            let control = *data.get(at)?;
-            at = at.checked_add(1_usize)?;
-            if !matches!(control, 0x02 | 0x0a) {
-                return None;
-            }
-            let lane = data.get(at..frame.end)?;
-            matches!(lane.len(), 16 | 24).then_some((record_id, control, lane))
-        })();
-        let Some((record_id, control, lane)) = parsed else {
-            continue;
-        };
-        let Some(values) = finite_f64_lane(lane) else {
-            continue;
-        };
-        descriptors.push(B2Class25Descriptor {
-            pos: frame.pos,
-            record_id,
-            control,
-            values,
-        });
-    }
-    descriptors
+            Some(B2Class25Descriptor {
+                pos: frame.pos,
+                record_id: operand.value(),
+                control,
+                values: finite_f64_lane(lane)?,
+            })
+        })
+        .collect()
 }
 
 /// Shared-edge parameter range stored in a `b2 03 23` packet.
@@ -2015,16 +2123,58 @@ fn b2_cones(data: &[u8]) -> Vec<ConeChart> {
     b2_cones_from_records(data, &records).collect()
 }
 
+fn parse_b2_analytic<T>(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    class: u8,
+    label: &str,
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
+    parse: impl Fn(crate::wire::records::ConsolidatedFrame, &[u8]) -> Option<Option<T>>,
+) -> Vec<T> {
+    let mut out = Vec::new();
+    for frame in family_frames_from_records(records, ConsolidatedFamily::B, class) {
+        let Some(payload) = data.get(frame.payload..frame.end) else {
+            continue;
+        };
+        let Some(parsed) = parse(frame, payload) else {
+            continue;
+        };
+        match parsed {
+            Some(item) => out.push(item),
+            None => {
+                if let Some(refusal) = refusal.as_deref_mut() {
+                    refusal.push_solver(
+                        format_args!("b2 03 {class:02x} {label} record at byte {}", frame.pos),
+                        "states an invalid frame, radius, angle, or range",
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = ConeChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x29)
-        .filter_map(|frame| {
-            let payload = data.get(frame.payload..frame.end)?;
+    b2_cones_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_cones_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<ConeChart> {
+    parse_b2_analytic(data, records, 0x29, "cone", refusal, |frame, payload| {
+        if payload.len() != 184 {
+            return None;
+        }
+        Some(
             ConeChart::read(frame.pos, payload, |surface| surface)
-        })
-        .filter(|cone| cone.slant_shift == FiniteReal::ZERO)
+                .filter(|cone| cone.slant_shift == FiniteReal::ZERO),
+        )
+    })
 }
 
 /// Decode `b2 03 2d` axis-and-profile surfaces of revolution.
@@ -2039,102 +2189,77 @@ pub(crate) fn b2_revolutions_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Revolution> + 'a {
-    let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x2d);
-    std::iter::from_fn(move || loop {
-        let frame = frames.next()?;
-        let p = frame.payload;
-        let Ok(reference_token) = data.get(p).copied().ok_or(()).and_then(|token| {
-            crate::families::b2::records::CatiaRevolutionReferenceToken::try_from(token)
-                .map_err(|_| ())
-        }) else {
-            continue;
-        };
-        if frame.end.checked_sub(p) != Some(0xae)
-            || p.checked_add(131_usize)
-                .zip(p.checked_add(133_usize))
-                .and_then(|(s, e)| data.get(s..e))
-                != Some(&[0x05, 0x05])
-            || p.checked_add(141_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
-            || p.checked_add(149_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
-            || p.checked_add(157_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ZERO)
-            || p.checked_add(165_usize).and_then(|at| data.get(at)) != Some(&0x01)
-        {
-            continue;
-        }
-        let Some(profile_reference) = p
-            .checked_add(1_usize)
-            .and_then(|at| View::u16_le_at(data, at))
-        else {
-            continue;
-        };
-        let Some(axis_frame) = p
-            .checked_add(3_usize)
-            .and_then(|at| read_f64_array::<12>(data, at))
-        else {
-            continue;
-        };
-        let Some(bounds) = p
-            .checked_add(99_usize)
-            .and_then(|at| read_f64_array::<4>(data, at))
-        else {
-            continue;
-        };
-        let Some(angular_scale) = p.checked_add(133_usize).and_then(|at| f64_le(data, at)) else {
-            continue;
-        };
-        let Some(mean_angle_parameter) = p.checked_add(166_usize).and_then(|at| f64_le(data, at))
-        else {
-            continue;
-        };
-        let origin = FinitePoint3::from_coordinates(axis_frame[0], axis_frame[1], axis_frame[2]);
-        let axis_frame = axis_frame.map(FiniteReal::get);
-        let bounds = bounds.map(FiniteReal::get);
-        let mean_angle_parameter = mean_angle_parameter.get();
-        let direction_x: [f64; 3] = [axis_frame[3], axis_frame[4], axis_frame[5]];
-        let direction_y: [f64; 3] = [axis_frame[6], axis_frame[7], axis_frame[8]];
-        let axis: [f64; 3] = [axis_frame[9], axis_frame[10], axis_frame[11]];
-        let unit = ExactUnitVector3::new;
-        let (Some(direction_x), Some(direction_y), Some(axis)) =
-            (unit(direction_x), unit(direction_y), unit(axis))
-        else {
-            continue;
-        };
-        let Some(profile_frame) = UnitFrame3::right_handed(direction_x, direction_y, axis) else {
-            continue;
-        };
-        let (Some(angular_range), Some(profile_range), Some(angular_scale)) = (
-            IncreasingParameterInterval::new([bounds[0], bounds[1]]),
-            IncreasingParameterInterval::new([bounds[2], bounds[3]]),
-            PositiveReal::new(angular_scale.get()),
-        ) else {
-            continue;
-        };
-        let Some(angular_interval) = IncreasingParameterInterval::new([
-            bounds[0] / angular_scale.get(),
-            bounds[1] / angular_scale.get(),
-        ]) else {
-            continue;
-        };
-        if profile_reference == 0
-            || angular_interval.lower() != 0.5
-            || (bounds[1] - bounds[0]) / angular_scale.get() != std::f64::consts::TAU
-            || mean_angle_parameter / angular_scale.get() != std::f64::consts::PI + 0.5
-        {
-            continue;
-        }
-        return Some(B2Revolution {
-            pos: frame.pos,
-            reference_token,
-            profile_reference,
-            origin,
-            profile_frame,
-            axis,
-            angular_range,
-            angular_interval,
-            profile_range,
-            angular_scale,
-        });
-    })
+    b2_revolutions_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_revolutions_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2Revolution> {
+    parse_b2_analytic(
+        data,
+        records,
+        0x2d,
+        "revolution",
+        refusal,
+        |frame, payload| {
+            if !(payload.len() == 0xae
+                && payload.get(131..133) == Some(&[0x05, 0x05])
+                && f64_le(payload, 141) == Some(FiniteReal::ONE)
+                && f64_le(payload, 149) == Some(FiniteReal::ONE)
+                && f64_le(payload, 157) == Some(FiniteReal::ZERO)
+                && payload.get(165) == Some(&0x01))
+            {
+                return None;
+            }
+            let parse = || -> Option<B2Revolution> {
+                let reference_token =
+                    crate::families::b2::records::CatiaRevolutionReferenceToken::try_from(
+                        *payload.first()?,
+                    )
+                    .ok()?;
+                let profile_reference = View::u16_le_at(payload, 1)?;
+                let axis_frame = read_f64_array::<12>(payload, 3)?;
+                let bounds = read_f64_array::<4>(payload, 99)?;
+                let angular_scale = f64_le(payload, 133)?;
+                let mean_angle_parameter = f64_le(payload, 166)?.get();
+                let origin =
+                    FinitePoint3::from_coordinates(axis_frame[0], axis_frame[1], axis_frame[2]);
+                let axis_frame = axis_frame.map(FiniteReal::get);
+                let bounds = bounds.map(FiniteReal::get);
+                let unit = ExactUnitVector3::new;
+                let direction_x = unit([axis_frame[3], axis_frame[4], axis_frame[5]])?;
+                let direction_y = unit([axis_frame[6], axis_frame[7], axis_frame[8]])?;
+                let axis = unit([axis_frame[9], axis_frame[10], axis_frame[11]])?;
+                let profile_frame = UnitFrame3::right_handed(direction_x, direction_y, axis)?;
+                let angular_range = IncreasingParameterInterval::new([bounds[0], bounds[1]])?;
+                let profile_range = IncreasingParameterInterval::new([bounds[2], bounds[3]])?;
+                let angular_scale = PositiveReal::new(angular_scale.get())?;
+                let angular_interval = IncreasingParameterInterval::new([
+                    bounds[0] / angular_scale.get(),
+                    bounds[1] / angular_scale.get(),
+                ])?;
+                (profile_reference != 0
+                    && angular_interval.lower() == 0.5
+                    && (bounds[1] - bounds[0]) / angular_scale.get() == std::f64::consts::TAU
+                    && mean_angle_parameter / angular_scale.get() == std::f64::consts::PI + 0.5)
+                    .then_some(B2Revolution {
+                        pos: frame.pos,
+                        reference_token,
+                        profile_reference,
+                        origin,
+                        profile_frame,
+                        axis,
+                        angular_range,
+                        angular_interval,
+                        profile_range,
+                        angular_scale,
+                    })
+            };
+            Some(parse())
+        },
+    )
 }
 
 #[must_use]
@@ -2148,8 +2273,16 @@ pub(crate) fn b2_resolved_revolutions_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2ResolvedRevolution> {
+    b2_resolved_revolutions_with_refusals(data, records, None)
+}
+
+pub(in crate::families) fn b2_resolved_revolutions_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2ResolvedRevolution> {
     let mut profiles = std::collections::BTreeMap::new();
-    for circle in b2_circles_from_records(data, records) {
+    for circle in b2_circles_with_refusals(data, records, refusal) {
         let key = (
             circle.range.lower().to_bits(),
             circle.range.upper().to_bits(),
@@ -2184,23 +2317,40 @@ pub(crate) fn b2_line_profiles_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2LineProfile> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x0e).filter_map(|frame| {
-        if frame.end.checked_sub(frame.payload) != Some(9 * 8) {
-            return None;
-        }
-        let values = read_f64_array::<9>(data, frame.payload)?;
-        let origin = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-        let values = values.map(FiniteReal::get);
-        let direction: [f64; 3] = [values[3], values[4], values[5]];
-        let direction = ExactUnitVector3::new(direction)?;
-        let range = IncreasingParameterInterval::new([values[7], values[8]])?;
-        (values[6].to_bits() == 1.0_f64.to_bits()).then_some(B2LineProfile {
-            pos: frame.pos,
-            origin,
-            direction,
-            range,
-        })
-    })
+    b2_line_profiles_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_line_profiles_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2LineProfile> {
+    parse_b2_analytic(
+        data,
+        records,
+        0x0e,
+        "line profile",
+        refusal,
+        |frame, payload| {
+            if payload.len() != 9 * 8 {
+                return None;
+            }
+            let parse = || -> Option<B2LineProfile> {
+                let values = read_f64_array::<9>(payload, 0)?;
+                let origin = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
+                let values = values.map(FiniteReal::get);
+                let direction = ExactUnitVector3::new([values[3], values[4], values[5]])?;
+                let range = IncreasingParameterInterval::new([values[7], values[8]])?;
+                (values[6].to_bits() == 1.0_f64.to_bits()).then_some(B2LineProfile {
+                    pos: frame.pos,
+                    origin,
+                    direction,
+                    range,
+                })
+            };
+            Some(parse())
+        },
+    )
 }
 
 /// Decode `b2 03 2b` doubly periodic torus charts.
@@ -2211,20 +2361,32 @@ fn b2_tori(data: &[u8]) -> Vec<TorusChart> {
     b2_tori_from_records(data, &records).collect()
 }
 
-/// The torus charts with a right-handed frame.
+/// The torus charts of either handedness (`docs/formats/catia.md` §5.14).
 pub(crate) fn b2_tori_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = TorusChart> + 'a {
-    b2_torus_charts(data, records).filter(|torus| !torus.is_left_handed())
+    b2_tori_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_tori_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<TorusChart> {
+    parse_b2_analytic(data, records, 0x2b, "torus", refusal, |frame, payload| {
+        if payload.len() != 200 {
+            return None;
+        }
+        Some(TorusChart::read(frame.pos, payload))
+    })
 }
 
 pub(in crate::families) fn b2_torus_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = TorusChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2b)
-        .filter_map(|frame| TorusChart::read(frame.pos, data.get(frame.payload..frame.end)?))
+    b2_tori_with_refusals(data, records, None).into_iter()
 }
 
 /// Decode `b2 03 2a` radius-scaled sphere charts.
@@ -2239,8 +2401,20 @@ pub(crate) fn b2_spheres_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = SphereChart> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2a)
-        .filter_map(|frame| SphereChart::read(frame.pos, data.get(frame.payload..frame.end)?))
+    b2_spheres_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_spheres_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<SphereChart> {
+    parse_b2_analytic(data, records, 0x2a, "sphere", refusal, |frame, payload| {
+        if !matches!(payload.len(), 144 | 152) {
+            return None;
+        }
+        Some(SphereChart::read(frame.pos, payload))
+    })
 }
 
 #[must_use]
@@ -2270,72 +2444,74 @@ pub(crate) fn b2_cylinders_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cylinder> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x28).filter_map(move |frame| {
-        let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
-        let width = ConsolidatedFrameWidth::try_from(u8::try_from(width).ok()?).ok()?;
-        Some(B2Cylinder {
-            header: crate::wire::records::WidthCodedToken::new(width, frame.header_token).ok()?,
-            pos: frame.pos,
-            carrier: CylinderChart::read(data.get(frame.payload..frame.end)?)?,
-        })
-    })
+    b2_cylinders_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_cylinders_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2Cylinder> {
+    parse_b2_analytic(
+        data,
+        records,
+        0x28,
+        "cylinder",
+        refusal,
+        |frame, payload| {
+            let carrier = match CylinderChart::read_framed(payload) {
+                crate::analytic::charts::FramedRecord::NotAFrame => return None,
+                crate::analytic::charts::FramedRecord::Invalid => return Some(None),
+                crate::analytic::charts::FramedRecord::Valid(chart) => chart,
+            };
+            let parse_header = || -> Option<B2Cylinder> {
+                let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
+                let width = ConsolidatedFrameWidth::try_from(u8::try_from(width).ok()?).ok()?;
+                Some(B2Cylinder {
+                    header: crate::wire::records::WidthCodedToken::new(width, frame.header_token)
+                        .ok()?,
+                    pos: frame.pos,
+                    carrier,
+                })
+            };
+            Some(parse_header())
+        },
+    )
 }
 
 pub(crate) fn b2_circles_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Circle> + 'a {
-    let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x19);
-    std::iter::from_fn(move || loop {
-        let frame = frames.next()?;
-        let pos = frame.pos;
-        let Some(layout) = frame
-            .end
-            .checked_sub(frame.payload)
-            .and_then(|len| u8::try_from(len).ok())
-            .and_then(|layout| {
-                crate::families::b2::records::CatiaCircleLayout::try_from(layout).ok()
-            })
-        else {
-            continue;
-        };
-        let Ok(frame_token) = u8::try_from(frame.header_token) else {
-            continue;
-        };
-        let mut at = frame.payload;
-        let Some(record_id) = compact_int(data, &mut at) else {
-            continue;
-        };
-        let Some(values) = read_f64_array::<5>(data, at) else {
-            continue;
-        };
-        let Some(values_end) = 5_usize
-            .checked_mul(size_of::<f64>())
-            .and_then(|len| at.checked_add(len))
-        else {
-            continue;
-        };
-        if values_end.checked_add(9_usize) != Some(frame.end) || data.get(values_end) != Some(&0x01)
+    b2_circles_with_refusals(data, records, None).into_iter()
+}
+
+pub(in crate::families) fn b2_circles_with_refusals(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<B2Circle> {
+    parse_b2_analytic(data, records, 0x19, "circle", refusal, |frame, payload| {
+        let len = u8::try_from(payload.len()).ok()?;
+        let layout = crate::families::b2::records::CatiaCircleLayout::try_from(len).ok()?;
+        let mut at = 0_usize;
+        let record_id = compact_int(payload, &mut at)?;
+        let values_end = at.checked_add(5 * 8)?;
+        if values_end.checked_add(9) != Some(payload.len())
+            || payload.get(values_end) != Some(&0x01)
         {
-            continue;
+            return None;
         }
-        let Some(chart_shift) = values_end
-            .checked_add(1_usize)
-            .and_then(|at| f64_le(data, at))
-        else {
-            continue;
-        };
-        let center_pair = FiniteVector::from([values[0], values[1]]);
-        let [c1, c2, radius, lo, hi] = values.map(FiniteReal::get);
-        let (Some(radius), Some(range)) = (
-            PositiveLength::new(radius),
-            IncreasingParameterInterval::new([lo, hi]),
-        ) else {
-            continue;
-        };
-        if c1.abs() <= 1e6 && c2.abs() <= 1e6 {
-            return Some(B2Circle {
-                pos,
+        let parse = || -> Option<B2Circle> {
+            let frame_token = u8::try_from(frame.header_token).ok()?;
+            let values = read_f64_array::<5>(payload, at)?;
+            let chart_shift = f64_le(payload, values_end.checked_add(1)?)?;
+            let center_pair = FiniteVector::from([values[0], values[1]]);
+            let [c1, c2, radius, lo, hi] = values.map(FiniteReal::get);
+            let radius = PositiveLength::new(radius)?;
+            let range = IncreasingParameterInterval::new([lo, hi])?;
+            (c1.abs() <= 1e6 && c2.abs() <= 1e6).then_some(B2Circle {
+                pos: frame.pos,
                 layout,
                 record_id,
                 frame_token,
@@ -2343,8 +2519,9 @@ pub(crate) fn b2_circles_from_records<'a>(
                 radius,
                 range,
                 chart_shift,
-            });
-        }
+            })
+        };
+        Some(parse())
     })
 }
 

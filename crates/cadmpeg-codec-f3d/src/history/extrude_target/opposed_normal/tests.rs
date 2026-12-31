@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::extrude_target::tests::{add_plane, state};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
 use crate::test_support::history::history_scope;
@@ -146,7 +147,7 @@ fn opposed_from(
         placements: &placements,
         sketches: &[sketch],
         histories: &[history],
-        scope_histories: &HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1.0e-6,
         angular_tolerance: 1.0e-9,
     };

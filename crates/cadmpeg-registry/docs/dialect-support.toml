@@ -3021,13 +3021,13 @@ reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProd
 dialect = "kompas:a3d-zip"
 read = "detected"
 write = "none"
-reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and external assembly component reference projection into CADIR v11, C3D/model/preview stream inventory, and explicit pending losses for opaque C3D geometry, feature tree, sketches, and unresolved external components."
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and external assembly component reference projection into CADIR, C3D/model/preview stream inventory, and explicit pending losses for opaque C3D geometry, feature tree, sketches, and unresolved external components."
 
 [[support]]
 dialect = "kompas:cdw-zip"
 read = "detected"
 write = "none"
-reason = "Content detection and ZIP package disambiguation, `MetaInfo` XML metadata, sheet stub and referenced source-model projection into CADIR v11, `Graphic`/`Stamp`/preview stream inventory, and explicit pending losses for 2D drawing views, annotations, and unresolved source models."
+reason = "Content detection and ZIP package disambiguation, `MetaInfo` XML metadata, sheet stub and referenced source-model projection into CADIR, `Graphic`/`Stamp`/preview stream inventory, and explicit pending losses for 2D drawing views, annotations, and unresolved source models."
 
 [[support]]
 dialect = "kompas:ole2"

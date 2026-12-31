@@ -34,6 +34,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 
 pub(super) mod blends;
+mod datums;
 pub(in crate::decode) mod names;
 mod operations;
 mod options;
@@ -89,6 +90,7 @@ pub(super) fn project(
     )?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
+    datums::project(scan, carriers, &names, ir, losses);
     ir.separate_unproduced_bodies();
     for record in &timeline {
         if let Operation::ClassStep(step) = &record.operation {

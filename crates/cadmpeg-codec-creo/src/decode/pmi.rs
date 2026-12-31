@@ -645,14 +645,12 @@ fn give_up_neutral(
 }
 
 fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
-    let mut sections = scan
+    let sections = scan
         .framing
         .sections
         .iter()
         .filter(|section| section.name() == name);
-    let (Some(section), None) = (sections.next(), sections.next()) else {
-        return None;
-    };
+    let section = cadmpeg_core::decode::exactly_one(sections)?;
     View::over_retained(&scan.framing.data).child(section.offset(), section.end())
 }
 

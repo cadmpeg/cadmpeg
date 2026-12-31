@@ -32,7 +32,10 @@ pub(super) fn read(
     {
         return Ok(None);
     }
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let Some(states) = states_of_scope(scope, histories) else {
         return Ok(None);
     };

@@ -41,8 +41,8 @@ pub(super) fn state(
         [places] if sole => Some(places),
         _ => None,
     };
-    if source.is_of_member() {
-        state_in_member(
+    if lacks_component(picks, source) {
+        state_without_component(
             stored,
             sole.as_slice(),
             picks,
@@ -66,12 +66,19 @@ pub(super) fn state(
     }
 }
 
-/// Keep the placement at the pick for a selection of an archive member. Neither
-/// the feature nor its Sketch states a component there, so the present
-/// placements reach no reader, and a component that stands as at the pick needs
-/// the placement as well. `covered` are the entries of `stored` for the groups
-/// of `picks`; they give one placement.
-fn state_in_member(
+/// Whether the feature belongs to an archive member, and it or one of `picks`
+/// states no component. A pick states one through its planar Sketch.
+fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
+    source.lacks_member_component()
+        || source.is_of_member() && !source.read.sketches_state_component(picks)
+}
+
+/// Keep the placement at the pick for a selection of an archive member where
+/// the feature or its Sketch states no component. The present placements then reach no reader,
+/// and a component that stands as at the pick needs the placement as well.
+/// `covered` are the entries of `stored` for the groups of `picks`; they give
+/// one placement.
+fn state_without_component(
     stored: &[DesignProfilePlaces],
     covered: &[&DesignProfilePlaces],
     picks: &[Picked],
@@ -225,12 +232,12 @@ pub(in crate::design_v11) fn state_revolve(
         }
         _ => None,
     };
-    if source.is_of_member() {
+    if lacks_component(&picks, source) {
         let covered: &[_] = match &pair {
             Some(pair) => pair,
             None => &[],
         };
-        state_in_member(
+        state_without_component(
             stored,
             covered,
             &picks,
@@ -274,17 +281,18 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    let known = if source.is_of_member() {
-        stored.iter().all(coincides)
-    } else {
-        stored.iter().all(|places| stands(places, source))
-    };
-    if !known {
+    if !stored.iter().all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
 
+/// Whether an operand group whose picks state no context needs none. In an
+/// archive member nothing shows that the picks state their component, so only
+/// one frame at the pick settles it.
 fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
+    if source.is_of_member() {
+        return coincides(places);
+    }
     source
         .read
         .place_stands(places, (source.component, None), agree)

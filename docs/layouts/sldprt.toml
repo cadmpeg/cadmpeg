@@ -19003,7 +19003,7 @@ value = 0
 [[record.gap]]
 offset = 4
 size = 120
-note = "fifteen f64 values; the rule reads none of them (DR-1178)."
+note = "Fifteen f64 values: two unit normals and three points. The rule reads none of them."
 
 [[record]]
 name = "corner_relief_tail"
@@ -21253,12 +21253,11 @@ anchor = "an f64 angle that is greater than zero and less than π and equals π 
 note = "Radians."
 
 [[record.field]]
-name = "constant"
+name = "relief_ratio"
 offset = 8
 type = "f64"
 source = "spec"
-anchor = "the f64 `0.5`"
-note = "The f64 0.5."
+anchor = "an f64 relief ratio, two f64 lengths in metres"
 
 [[record.field]]
 name = "first_length"
@@ -21284,12 +21283,12 @@ source = "spec"
 anchor = "The word at +32 is `0` or `1`"
 
 [[record.field]]
-name = "zero_word"
+name = "second_flag"
 offset = 36
 type = "u32"
 source = "spec"
-anchor = "the word at +36 is `0`"
-value = 0
+anchor = "the word at +36 is `0` or `1`"
+note = "Its meaning is open (DR-1172)."
 
 [[record.field]]
 name = "bend_position"
@@ -21297,12 +21296,19 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "The word at +40 states where the bend lies against the picked edge"
-note = "1 is material inside the plane of the edge, 2 is material outside it."
+note = "1 is material inside the plane of the edge, 2 is material outside it, 3 is a bend that starts at the edge, 6 is the outer sharp at the edge."
 
 [[record.gap]]
 offset = 44
-size = 20
-note = "Five u32 words that the specification does not state."
+size = 4
+note = "A u32 word of `0`, `1` or `2` whose meaning is open (DR-1172)."
+
+[[record.field]]
+name = "zero_words"
+offset = 48
+type = "bytes[16]"
+source = "spec"
+anchor = "the four words from +48 are `0`"
 
 [[record.field]]
 name = "height_datum"
@@ -23958,3 +23964,37 @@ offset = 24
 type = "f64[3]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record]]
+name = "loft_group_member_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+size = 142
+endianness = "little"
+
+[[record.field]]
+name = "zeros_first"
+offset = 0
+type = "bytes[66]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "words"
+offset = 66
+type = "bytes[5]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
+value = [2, 0, 0, 0, 2]
+
+[[record.field]]
+name = "zeros_last"
+offset = 71
+type = "bytes[71]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
