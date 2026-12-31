@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::withdraw;
+use super::{withdraw, FaceSources};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history::face_operand_history::UnnamedFaces;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{bounded_face_member, history_scope, operand_group_wire};
@@ -34,11 +35,13 @@ struct Withdrawn {
 /// `beside`. The first two losses name `root`, the third the first member, and
 /// the last another record.
 fn withdrawn(marker: &str, members: &[(u32, &[i64])], profile: PlanarProfileRef) -> Withdrawn {
-    withdrawn_under(GROUP, marker, members, &[], profile)
+    withdrawn_under((GROUP, &[]), marker, members, &[], profile)
 }
 
+/// The state that [`withdraw`] leaves where the losses name `root` and the
+/// transition gives the faces `unnamed` of member records.
 fn withdrawn_under(
-    root: &str,
+    (root, unnamed): (&str, &[(u32, i64)]),
     marker: &str,
     members: &[(u32, &[i64])],
     beside: &[i64],
@@ -69,11 +72,17 @@ fn withdrawn_under(
     let mut extrusion = new_body(&scope, ProfileRef::Planar(profile));
     extrusion.inferred = true;
     let mut losses = losses(root, &operands[0].id);
+    let unnamed = unnamed
+        .iter()
+        .map(|(record, face)| (member(*record), *face));
     withdraw(
         std::slice::from_mut(&mut extrusion),
         &mut operands,
         &groups,
-        &lost_selection(STREAM, CACHED, marker),
+        &FaceSources {
+            lost: &lost_selection(STREAM, CACHED, marker),
+            unnamed: &unnamed.collect::<UnnamedFaces>(),
+        },
         &mut losses,
     );
     Withdrawn {
@@ -152,6 +161,22 @@ fn a_profile_that_the_transition_gives_stays() {
 }
 
 #[test]
+fn a_cached_member_keeps_the_face_that_the_transition_gives() {
+    let profile = || faces(&[7, 8], &[GROUP]);
+    let members: [(u32, &[i64]); 2] = [(CACHED, &[7]), (FOUND, &[8])];
+    let given = [(CACHED, 7), (FOUND, 8)];
+    let left = withdrawn_under((GROUP, &given), USE_CACHE, &members, &[], profile());
+    assert_eq!(left.profile, planar(profile()));
+    assert!(left.inferred);
+    assert_eq!(left.slots, [vec![7], vec![8]]);
+    assert_eq!(left.losses, losses(GROUP, &member(CACHED)));
+
+    let left = withdrawn_under((GROUP, &[(CACHED, 9)]), USE_CACHE, &members, &[], profile());
+    assert_eq!(left.profile, planar(native(GROUP)));
+    assert_eq!(left.slots, [vec![], vec![8]]);
+}
+
+#[test]
 fn a_native_profile_keeps_the_loss_that_gives_its_reason() {
     let left = withdrawn(USE_CACHE, &[(CACHED, &[7])], native(GROUP));
     assert_eq!(left.profile, planar(native(GROUP)));
@@ -164,7 +189,7 @@ fn a_native_profile_keeps_the_loss_that_gives_its_reason() {
 fn the_losses_of_the_root_group_go_with_the_faces_of_a_nested_group() {
     let root = &format!("{STREAM}:design-construction-operand-group#90");
     let members: [(u32, &[i64]); 1] = [(CACHED, &[7])];
-    let left = withdrawn_under(root, USE_CACHE, &members, &[], faces(&[7], &[root]));
+    let left = withdrawn_under((root, &[]), USE_CACHE, &members, &[], faces(&[7], &[root]));
     assert_eq!(left.profile, planar(native(root)));
     assert_eq!(left.losses, losses(root, &member(CACHED))[3..]);
 }
@@ -173,7 +198,7 @@ fn the_losses_of_the_root_group_go_with_the_faces_of_a_nested_group() {
 fn a_profile_of_several_groups_becomes_the_profile_of_the_feature() {
     for (beside, first) in [(&[8][..], 0), (&[], 1)] {
         let left = withdrawn_under(
-            GROUP,
+            (GROUP, &[]),
             USE_CACHE,
             &[(CACHED, &[7])],
             beside,

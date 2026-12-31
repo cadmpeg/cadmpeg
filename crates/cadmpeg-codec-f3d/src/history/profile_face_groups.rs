@@ -127,6 +127,9 @@ pub(super) fn bind_profile_face_group_cardinality(
                 operands[index].changed_candidate_faces =
                     std::iter::once(face_id).collect::<Vec<_>>();
                 operands[index].resolved_face_slots = vec![face];
+                withdrawals
+                    .unnamed_faces
+                    .insert(operands[index].id.clone(), face);
             }
         }
     }

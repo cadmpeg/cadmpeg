@@ -262,6 +262,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         crate::test_support::history::drafted_histories([(scope.id.clone(), bound_history_id)]);
 
     let unbound = operands.clone();
+    let mut sources = crate::history::fallback_face::Withdrawals::default();
     crate::test_support::with_decode_context(|decode_ctx| {
         bind_profile_face_group_cardinality(
             decode_ctx,
@@ -270,12 +271,15 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
             &groups,
             &histories,
             &scope_histories,
-            &mut crate::history::fallback_face::Withdrawals::default(),
+            &mut sources,
         )
     })
     .unwrap();
     assert_eq!(operands[0].resolved_face_slots, [10]);
     assert_eq!(operands[1].resolved_face_slots, [11]);
+    let given =
+        [(&operands[0], 10), (&operands[1], 11)].map(|(operand, face)| (operand.id.clone(), face));
+    assert_eq!(sources.unnamed_faces, given.into_iter().collect());
     let profile = crate::test_support::with_decode_context(|decode_ctx| {
         crate::design::face_resolve::resolved_extrude_profile_face_group(
             decode_ctx,

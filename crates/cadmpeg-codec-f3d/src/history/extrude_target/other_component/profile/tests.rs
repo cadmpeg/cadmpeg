@@ -10,9 +10,9 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::face_profile_sets::disputed;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::deleted_named_face::search_exhausted;
-use crate::history::extrude_target::cached_profile::withdraw;
+use crate::history::extrude_target::cached_profile::{withdraw, FaceSources};
 use crate::history::extrude_target::tests::state;
-use crate::history::face_operand_history::bind_face_operand_history_candidates;
+use crate::history::face_operand_history::{bind_face_operand_history_candidates, UnnamedFaces};
 use crate::history::face_recipe::boundary_search_exhausted;
 use crate::history::limit_face::bound_face_loss;
 use crate::loss::F3dLossCode;
@@ -297,7 +297,10 @@ fn a_member_that_uses_cached_geometry_keeps_its_face_of_the_other_component() {
             std::slice::from_mut(&mut extrusion),
             &mut operands,
             &[profile_group(&[operand()])],
-            &lost,
+            &FaceSources {
+                lost: &lost,
+                unnamed: &UnnamedFaces::default(),
+            },
             &mut losses,
         );
         assert_eq!(extrusion.profile, ProfileRef::Planar(native.clone()));

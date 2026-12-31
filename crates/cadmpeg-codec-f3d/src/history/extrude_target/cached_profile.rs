@@ -12,30 +12,46 @@ use crate::design::decode::operands::limit_places::selects_profile;
 use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history::face_operand_history::UnnamedFaces;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
-/// Take the face from each profile member whose selection uses cached geometry.
-/// The profile of its Extrude becomes native, and the losses about the withdrawn
-/// faces go. A profile that the end caps or the deleted faces of the transition
-/// give stays, where its cached members hold no face of their own. A face of
-/// another component binds after this pass.
+/// What gives the faces of the profile members.
+pub(crate) struct FaceSources<'a> {
+    pub(crate) lost: &'a LostReferences,
+    pub(crate) unnamed: &'a UnnamedFaces,
+}
+
+impl FaceSources<'_> {
+    /// Whether the names of a recipe with cached geometry give the face of
+    /// `operand`.
+    fn names_cached(&self, operand: &DesignFaceOperand) -> bool {
+        native_stream(&operand.id)
+            .is_some_and(|stream| self.lost.uses_cache(stream, operand.record_index()))
+            && self
+                .unnamed
+                .get(&operand.id)
+                .is_none_or(|face| operand.resolved_face_slots != [*face])
+    }
+}
+
+/// Take the face from each profile member whose selection uses cached geometry
+/// and whose recipe names give its face. The profile of its Extrude becomes
+/// native, and the losses about the withdrawn faces go. A face that the pick tag
+/// or the transition gives stays, and so does a profile whose cached members
+/// hold no other face. A face of another component binds after this pass.
 pub(crate) fn withdraw(
     extrusions: &mut [Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
     groups: &[DesignConstructionOperandGroup],
-    lost: &LostReferences,
+    sources: &FaceSources<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    if lost.is_empty() {
+    if sources.lost.is_empty() {
         return;
     }
-    let is_cached = |operand: &DesignFaceOperand| {
-        native_stream(&operand.id)
-            .is_some_and(|stream| lost.uses_cache(stream, operand.record_index()))
-    };
     let holds_face = |operand: &DesignFaceOperand| {
         !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some()
     };
@@ -43,7 +59,7 @@ pub(crate) fn withdraw(
         let mut withdrawn = HashSet::new();
         for operand in operands
             .iter_mut()
-            .filter(|operand| in_group(operand, group) && is_cached(operand))
+            .filter(|operand| in_group(operand, group) && sources.names_cached(operand))
         {
             if holds_face(operand) {
                 clear(operand);
@@ -82,7 +98,9 @@ pub(crate) fn withdraw(
             })
             .any(|other| {
                 operands.iter().any(|operand| {
-                    in_group(operand, other) && !is_cached(operand) && holds_face(operand)
+                    in_group(operand, other)
+                        && !sources.names_cached(operand)
+                        && holds_face(operand)
                 })
             });
         let order = F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();

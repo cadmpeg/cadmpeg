@@ -129,10 +129,15 @@ impl OwnNameFace {
     }
 }
 
+/// The face of each operand that its pick tag or the transition gives, by
+/// operand id. The names of its recipe do not select it.
+pub(crate) type UnnamedFaces = FastMap<String, i64>;
+
 #[derive(Default)]
 pub(crate) struct FaceOperandLosses {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) own_names: Vec<OwnNameFace>,
+    pub(crate) unnamed_faces: UnnamedFaces,
 }
 
 /// The loss of an operand that selects `face` by the names of negative Design
@@ -1244,6 +1249,9 @@ impl FaceOperandPlan<'_> {
             withdrawals.faces.extend(batch.withdrawals.faces);
             withdrawals.own_names.extend(batch.withdrawals.own_names);
             withdrawals
+                .unnamed_faces
+                .extend(batch.withdrawals.unnamed_faces);
+            withdrawals
                 .kept_readings
                 .extend(batch.withdrawals.kept_readings);
             withdrawals
@@ -1276,6 +1284,7 @@ impl FaceOperandPlan<'_> {
         Ok(FaceOperandLosses {
             losses: withdrawals.losses,
             own_names: withdrawals.own_names,
+            unnamed_faces: withdrawals.unnamed_faces,
         })
     }
 }
@@ -1318,6 +1327,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     let FaceOperandLosses {
         mut losses,
         own_names,
+        ..
     } = plan.finish(
         decode,
         results,
@@ -1394,6 +1404,7 @@ fn select_tagged_face<'a>(
     withdrawals.deleted_candidates.remove(&operand.id);
     withdrawals.faces.remove(&operand.id);
     OwnNameFace::settle(&mut withdrawals.own_names, &operand.id);
+    withdrawals.unnamed_faces.insert(operand.id.clone(), face);
 }
 
 fn is_sole_member(
