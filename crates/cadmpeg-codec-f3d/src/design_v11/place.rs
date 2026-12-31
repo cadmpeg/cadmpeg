@@ -50,6 +50,9 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
+/// The operand of an occurrence that the scope of the feature does not place.
+const PLACED: &str = "a placed component";
+
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
@@ -567,11 +570,10 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .cloned()
         .collect::<Vec<_>>();
     if occurrences.len() != placed.occurrences.len() {
-        const COMPONENT: &str = "a placed component";
         if occurrences.is_empty() {
-            source.unread.push(COMPONENT);
+            source.unread.push(PLACED);
         } else {
-            source.unstated(COMPONENT);
+            source.unstated(PLACED);
         }
     }
     Some(match occurrences.as_slice() {
@@ -702,9 +704,33 @@ fn mirror_plane(planes: Vec<Option<StepPlane>>, source: &mut Source<'_>) -> Opti
     Some(best.plane)
 }
 
+/// The parts of a step that places one mirror image: its construction, its
+/// mirror, the occurrence of its seed, and that of its result.
+fn mirrored(
+    scope: &DesignParameterScope,
+) -> Option<(
+    &DesignDerivedInstanceConstruction,
+    &DesignComponentMirrorStep,
+    &OccurrenceId,
+    &OccurrenceId,
+)> {
+    let construction = scope.derived_instance_construction()?;
+    let placed = scope.placed_occurrences.as_ref()?;
+    let [result] = placed.occurrences.as_slice() else {
+        return None;
+    };
+    placed.complete().then_some((
+        construction,
+        construction.component_mirror.as_ref()?,
+        placed.mirror_seed.as_ref()?,
+        result,
+    ))
+}
+
 /// The mirror that a component-mirror item states with its steps, or that one
 /// step states whose item is no operation of its own: each result is the
-/// opposite-hand copy of the seed at the same position.
+/// opposite-hand copy of the seed at the same position. A step whose seed or
+/// result is not read gives neither.
 fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<FeatureOperation> {
     const SEED: &str = "the mirrored component";
     const PLANE: &str = "the mirror plane";
@@ -716,28 +742,34 @@ fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<Fe
     let mut seeds = Vec::with_capacity(steps.len());
     let mut results = Vec::with_capacity(steps.len());
     let mut planes = Vec::with_capacity(steps.len());
+    let (mut seed_unread, mut result_unread) = (false, false);
     for scope in steps {
-        let construction = scope.derived_instance_construction()?;
-        let step = construction.component_mirror.as_ref()?;
-        let placed = scope.placed_occurrences.as_ref()?;
-        let [result] = placed.occurrences.as_slice() else {
-            return None;
+        let Some((construction, step, seed_occurrence, result)) =
+            mirrored(scope).filter(|(.., result)| source.read.places_occurrence(result))
+        else {
+            result_unread = true;
+            continue;
         };
-        if !placed.complete() || !source.read.places_occurrence(result) {
-            return None;
-        }
-        let seed_occurrence = placed.mirror_seed.as_ref()?;
         let Some((seed, holder)) =
             source
                 .read
                 .held_component(&step.seed_path, seed_occurrence, source.component)
         else {
-            source.unread.push(SEED);
-            return None;
+            seed_unread = true;
+            continue;
         };
         planes.push(StepPlane::read(step, construction, holder, source));
         seeds.push(seed);
         results.push(MirrorResult::new(result.clone()));
+    }
+    if seed_unread {
+        source.unread.push(SEED);
+    }
+    if seeds.is_empty() {
+        return None;
+    }
+    if result_unread {
+        source.unstated(PLACED);
     }
     let stored = scope
         .derived_instance_construction()?

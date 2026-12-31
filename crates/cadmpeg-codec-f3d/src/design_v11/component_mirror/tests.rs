@@ -150,10 +150,48 @@ fn an_item_states_each_seed_and_its_result_in_one_mirror() {
     }
 }
 
+/// The occurrences `lost` and `foreign` are not part of the design.
 #[test]
-fn an_item_with_a_seed_that_has_no_path_places_each_copy() {
+fn an_item_states_the_steps_that_are_read() {
+    for (unread, operand) in [
+        ((Some("lost"), "d"), "the mirrored component"),
+        ((Some("c"), "foreign"), "a placed component"),
+    ] {
+        for first in [true, false] {
+            let (seed, result) = unread;
+            let mut steps = vec![step(50, Some("a"), "b", 8.0), step(51, seed, result, 8.0)];
+            if first {
+                steps = vec![step(50, seed, result, 8.0), step(51, Some("a"), "b", 8.0)];
+            }
+            let stated = document(steps, &[ITEM, 50, 51]).stated();
+            assert!(stated.lost(operand), "{operand} {first}");
+            let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
+                panic!("expected a component mirror")
+            };
+            let [seed] = picks(&mirror.seeds) else {
+                panic!("expected one seed")
+            };
+            let Some(PickContext::Occurrence(path)) = &seed.context else {
+                panic!("a seed names an occurrence")
+            };
+            let named = super::super::body::tests::occurrence;
+            assert_eq!(
+                path.0.last().unwrap().occurrence,
+                StepRef::Occurrence(named("a"))
+            );
+            let [result] = mirror.results.as_slice() else {
+                panic!("expected one result")
+            };
+            assert_eq!(result.occurrence, named("b"));
+            assert!(mirror.plane.resolved.is_some());
+        }
+    }
+}
+
+#[test]
+fn an_item_without_a_seed_that_has_a_path_places_each_copy() {
     let steps = vec![
-        step(50, Some("a"), "b", 8.0),
+        step(50, Some("gone"), "b", 8.0),
         step(51, Some("lost"), "d", 8.0),
     ];
     let stated = document(steps, &[ITEM, 50, 51]).stated();
