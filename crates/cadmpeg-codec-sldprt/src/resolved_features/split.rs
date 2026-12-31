@@ -81,9 +81,6 @@ fn identity_words(
     let Some(producer_at) = class_body(bytes, fr_at, fr, "moFR_c") else {
         return Some(words);
     };
-    let Some(producer) = View::u16_le_at(bytes, producer_at) else {
-        return Some(words);
-    };
     let Some(producer_tag) = tag_at(bytes, producer_at) else {
         return Some(words);
     };

@@ -234,7 +234,7 @@ fn scan_transformed_reference_plane(
             section,
             offset,
             &cadmpeg_ir::identity_component!("transformed_reference_enclosure"),
-            TOKEN,
+            TRANSFORMED_PLANE_CLASS.as_bytes(),
             vec![center, upper, lower, radius],
             annotations,
         )?);

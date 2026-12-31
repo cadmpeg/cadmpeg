@@ -6,7 +6,7 @@
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
-use crate::declaration::{declaration_at, Declaration};
+use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
