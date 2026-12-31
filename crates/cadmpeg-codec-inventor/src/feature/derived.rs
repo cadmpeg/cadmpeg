@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::file_name;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
@@ -377,7 +378,7 @@ pub(crate) fn external_document<'a>(
 }
 
 fn path_leaf(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).trim()
+    file_name(path).trim()
 }
 
 fn same_leaf(candidate: &str, leaf: &str) -> bool {

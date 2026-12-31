@@ -13,9 +13,7 @@
 //! the per-instance message to the caller. Local codes appear on
 //! [`LossNote::code`] under the `f3d` namespace.
 
-pub(crate) mod named_records;
-
-use self::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
@@ -1149,11 +1147,7 @@ impl F3dLossCode {
     /// Build a [`LossNote`] that counts and names `records`. `finding` is the
     /// sentence that follows the count.
     #[must_use]
-    pub(crate) fn note_records(
-        self,
-        records: &named_records::NamedRecords,
-        finding: &str,
-    ) -> LossNote {
+    pub(crate) fn note_records(self, records: &NamedCount, finding: &str) -> LossNote {
         self.note(format!("{} {finding} Records: {records}.", records.count()))
     }
 
@@ -1161,7 +1155,7 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note_records_if_any(
         self,
-        records: &named_records::NamedRecords,
+        records: &NamedCount,
         finding: &str,
     ) -> Option<LossNote> {
         (!records.is_empty()).then(|| self.note_records(records, finding))
@@ -1169,7 +1163,7 @@ impl F3dLossCode {
 
     /// Build a [`LossNote`] that counts and comma-joins `items` when non-empty.
     #[must_use]
-    pub(crate) fn note_named_list(self, records: &NamedRecords, finding: &str) -> Option<LossNote> {
+    pub(crate) fn note_named_list(self, records: &NamedCount, finding: &str) -> Option<LossNote> {
         (!records.is_empty())
             .then(|| self.note(format!("{} {finding}: {records}.", records.count())))
     }

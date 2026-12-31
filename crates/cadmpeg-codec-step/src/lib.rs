@@ -40,6 +40,7 @@ mod locally_refined;
 mod loss;
 mod lost;
 mod manufacturing;
+mod metadata_field;
 mod native;
 mod options;
 mod parse;

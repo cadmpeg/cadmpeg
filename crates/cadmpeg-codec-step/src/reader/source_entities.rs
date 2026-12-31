@@ -163,40 +163,45 @@ macro_rules! impl_from_source_entity {
 
 pub(super) use impl_from_source_entity;
 
+/// Gives `take` the entities of one kind that the reader made from record `id`:
+/// the first kind in the topology maps, the identity of the record itself, or
+/// the carriers of the record. Reports whether there is such a kind.
+/// `in_model` answers for bodies, faces, edges and vertices.
 pub(super) fn first_entities(
     id: u64,
     topology: &TopologyData,
+    carriers: &Carriers,
     in_model: impl Fn(&SourceEntity) -> bool,
     mut take: impl FnMut(SourceEntity),
 ) -> bool {
-    let mut kind = None;
-    for entity in topology_entities(id, topology) {
-        let this = std::mem::discriminant(&entity);
-        if *kind.get_or_insert(this) != this {
-            break;
-        }
-        if in_model(&entity) {
-            take(entity);
-        }
-    }
-    if kind.is_some() {
+    let mut mapped = topology_entities(id, topology).peekable();
+    if let Some(kind) = mapped.peek().map(std::mem::discriminant) {
+        mapped
+            .take_while(|entity| std::mem::discriminant(entity) == kind)
+            .filter(|entity| in_model(entity))
+            .for_each(take);
         return true;
     }
-    let candidates: [fn(u64) -> SourceEntity; 8] = [
+    let candidates: [fn(u64) -> SourceEntity; 4] = [
         |id| SourceEntity::Body(ids::data(kind!("body"), id).into()),
         |id| SourceEntity::Face(ids::data(kind!("face"), id).into()),
         |id| SourceEntity::Edge(ids::data(kind!("edge"), id).into()),
         |id| SourceEntity::Vertex(ids::data(kind!("vertex"), id).into()),
-        |id| SourceEntity::Point(ids::data(kind!("point"), id).into()),
-        |id| SourceEntity::Curve(ids::data(kind!("curve"), id).into()),
-        |id| SourceEntity::Surface(ids::data(kind!("surface"), id).into()),
-        |id| SourceEntity::Mesh(ids::tessellation(kind!("mesh"), id).into()),
     ];
-    let named = candidates
+    if let Some(named) = candidates
         .into_iter()
         .map(|candidate| candidate(id))
-        .find(in_model);
-    let found = named.is_some();
-    named.into_iter().for_each(take);
-    found
+        .find(|entity| in_model(entity))
+    {
+        take(named);
+        return true;
+    }
+    let mut carried = carriers.of_record(id).peekable();
+    let Some(kind) = carried.peek().map(std::mem::discriminant) else {
+        return false;
+    };
+    carried
+        .take_while(|entity| std::mem::discriminant(entity) == kind)
+        .for_each(take);
+    true
 }

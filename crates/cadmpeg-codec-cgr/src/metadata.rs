@@ -6,6 +6,7 @@
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::image::jpeg_extent;
 
 /// Little-endian byte-order marker opening a `CATPropertySets` stream.
 const LITTLE_ENDIAN_MARKER: [u8; 3] = [0x01, 0x01, 0x00];
@@ -31,7 +32,7 @@ const MIN_LIST_ITEM_BYTES: usize = 5;
 // resource-cap: MAX_LIST_DEPTH = 2
 const MAX_LIST_DEPTH: usize = 4;
 /// Four-byte zero prefix preceding a JPEG stream inside `CATPreview`.
-const PREVIEW_PREFIX: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+pub(crate) const PREVIEW_PREFIX: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Endian {
@@ -374,61 +375,11 @@ fn tagged_value<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
 /// Validates a `CATPreview` logical stream and returns its JPEG dimensions.
 pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
     let body = bytes.strip_prefix(&PREVIEW_PREFIX).unwrap_or(bytes);
-    if body.get(..2) != Some(&[0xff, 0xd8]) {
-        return None;
-    }
-    let mut at = 2usize;
-    let mut frame: Option<(u16, u16, u8)> = None;
-    let mut in_entropy = false;
-    while let Some(next_at) = at.checked_add(1) {
-        if next_at >= body.len() {
-            break;
-        }
-        if body[at] != 0xff {
-            if in_entropy {
-                at = next_at;
-                continue;
-            }
-            return None;
-        }
-        at = next_at;
-        while body.get(at) == Some(&0xff) {
-            at = at.checked_add(1)?;
-        }
-        let marker = *body.get(at)?;
-        at = at.checked_add(1)?;
-        if in_entropy && marker == 0x00 {
-            continue;
-        }
-        if marker == 0xd9 {
-            let (width, height, components) = frame?;
-            return Some(PreviewInfo {
-                width,
-                height,
-                components,
-                byte_len: at,
-            });
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd8) {
-            continue;
-        }
-        let length = usize::from(View::u16_be_at(body, at)?);
-        if length < 2 {
-            return None;
-        }
-        // The length counts its own two bytes.
-        let segment = take_at(body, &mut at, length)?.get(2..)?;
-        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            let height = View::u16_be_at(segment, 1)?;
-            let width = View::u16_be_at(segment, 3)?;
-            let components = *segment.get(5)?;
-            if width == 0 || height == 0 || components == 0 {
-                return None;
-            }
-            frame = Some((width, height, components));
-        } else if marker == 0xda {
-            in_entropy = true;
-        }
-    }
-    None
+    let (byte_len, frame) = jpeg_extent(body)?;
+    Some(PreviewInfo {
+        width: frame.width,
+        height: frame.height,
+        components: frame.components,
+        byte_len,
+    })
 }

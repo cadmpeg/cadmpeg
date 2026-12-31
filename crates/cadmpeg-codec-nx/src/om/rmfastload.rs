@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::text::hex_byte;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
@@ -80,19 +81,13 @@ impl<'de> Deserialize<'de> for TerminalAtom {
                         "terminal token width must be one through four bytes",
                     ));
                 }
-                let digit = |b: u8| match b {
-                    b'0'..=b'9' => b.checked_sub(b'0'),
-                    b'a'..=b'f' => b.checked_sub(b'a').and_then(|n| n.checked_add(10)),
-                    _ => None,
-                };
+                let lowercase = || E::custom("terminal token must use lowercase hexadecimal");
+                if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                    return Err(lowercase());
+                }
                 let mut bytes = [0_u8; 4];
-                for (target, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-                    *target = digit(pair[0])
-                        .zip(digit(pair[1]))
-                        .and_then(|(a, b)| a.checked_mul(16)?.checked_add(b))
-                        .ok_or_else(|| {
-                            E::custom("terminal token must use lowercase hexadecimal")
-                        })?;
+                for (target, &pair) in bytes.iter_mut().zip(value.as_bytes().as_chunks().0) {
+                    *target = hex_byte(pair).ok_or_else(lowercase)?;
                 }
                 TerminalAtom::from_bytes(&bytes[..value.len() / 2])
                     .ok_or_else(|| E::custom("terminal token leader and width disagree"))

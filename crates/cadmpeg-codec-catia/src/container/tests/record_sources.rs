@@ -34,6 +34,7 @@ fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {
             test_descriptor("Data", before - 1, length - before + 1),
             test_descriptor("Metadata", 0, 4),
         ],
+        out_of_file: Vec::new(),
     });
 
     let sources = consolidated_record_sources(&scan);
@@ -59,6 +60,7 @@ fn overlapping_logical_record_streams_are_charged_for_what_exceeds_the_file() {
             inner: 0,
             header_offset: 0,
             descriptors,
+            out_of_file: Vec::new(),
         });
         crate::test_support::with_retained_limit(limit, |ctx| {
             logical_record_streams(ctx, &scan).map(|streams| streams.len())
@@ -100,6 +102,7 @@ fn a_stream_longer_than_the_file_is_not_a_record_source() {
         inner: 0,
         header_offset: 0,
         descriptors: vec![test_descriptor("First", 0, half), repeated],
+        out_of_file: Vec::new(),
     });
     let sources = consolidated_record_sources(&scan);
     assert_eq!(sources.len(), 1);

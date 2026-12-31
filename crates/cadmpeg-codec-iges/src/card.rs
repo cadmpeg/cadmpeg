@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::text::write_separated;
 
 use crate::error::malformed;
 use crate::loss::IgesLossCode;
@@ -963,18 +964,13 @@ struct EndingSummary([usize; 4]);
 
 impl fmt::Display for EndingSummary {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        for (name, count) in ["cr", "crlf", "lf", "none"].into_iter().zip(self.0) {
-            if count == 0 {
-                continue;
-            }
-            if !first {
-                formatter.write_str(",")?;
-            }
-            write!(formatter, "{name}:{count}")?;
-            first = false;
-        }
-        Ok(())
+        let endings = ["cr", "crlf", "lf", "none"].into_iter().zip(self.0);
+        write_separated(
+            formatter,
+            endings.filter(|&(_, count)| count != 0),
+            ",",
+            |formatter, (name, count)| write!(formatter, "{name}:{count}"),
+        )
     }
 }
 

@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use sha2::{Digest, Sha256};
 
 use crate::design::body::{
     BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
@@ -540,14 +539,12 @@ pub(super) fn dynamic_class_tag(
 
 /// Build an RFC 9562 version-8 UUID from a domain-separated stable identity.
 pub(super) fn deterministic_guid(domain: &str, identity: &str) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"cadmpeg:f3d:generated-design:v1\0");
-    digest.update(domain.as_bytes());
-    digest.update(b"\0");
-    digest.update(identity.as_bytes());
-    let digest = digest.finalize();
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
+    let mut bytes = cadmpeg_core::text::digest_guid(&[
+        b"cadmpeg:f3d:generated-design:v1\0",
+        domain.as_bytes(),
+        b"\0",
+        identity.as_bytes(),
+    ]);
     bytes[6] = (bytes[6] & 0x0f) | 0x80;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     cadmpeg_core::text::guid_text(bytes).to_ascii_uppercase()

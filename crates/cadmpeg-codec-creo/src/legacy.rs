@@ -2,6 +2,7 @@
 //! Structural grammar for legacy ASCII persistence records.
 
 use cadmpeg_core::decode::{insert_unique, unique_index};
+use cadmpeg_core::text::hex_number;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -990,8 +991,7 @@ fn compact_real_bits(bytes: &[u8]) -> Option<u64> {
     {
         return None;
     }
-    let digits = std::str::from_utf8(digits).ok()?;
-    let mut bits = u64::from_str_radix(digits, 16).ok()?;
+    let mut bits = hex_number(digits)?;
     let fill = if repeat_last { bits & 0x0f } else { 0 };
     for _ in digits.len()..16 {
         bits = bits.checked_shl(4)? | fill;

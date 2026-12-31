@@ -12,6 +12,7 @@
 //! sheets, views, dimensions, and annotations.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
@@ -341,10 +342,6 @@ fn collect_referenced_models(
     out
 }
 
-fn path_stem(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
 fn drawing_id(kind: &str, index: usize) -> DrawingId {
     let namespace = match kind {
         "set" => cadmpeg_ir::identity_namespace!("alibre", "drawing", "set"),
@@ -643,7 +640,7 @@ pub(crate) fn decode_drawing<'a>(
         let mut ext = ExternalDocument::path(&model.path);
         ext.document_id = NonBlankString::new(model.document_id.clone());
         let mut definition = ProductDefinition::new(external_model_id(idx), Storage::External(ext));
-        definition.source_name = Some(path_stem(&model.path).to_owned());
+        definition.source_name = Some(file_name(&model.path).to_owned());
         definition.kind = match model.kind {
             1 | 7 => Some(ProductDefinitionKind::Part),
             2 => Some(ProductDefinitionKind::Assembly),
@@ -720,7 +717,7 @@ pub(crate) fn decode_drawing<'a>(
 
     if !referenced_models.is_empty() {
         let names = format_examples(referenced_models.iter().map(|m| {
-            let stem = path_stem(&m.path);
+            let stem = file_name(&m.path);
             if m.document_id.is_empty() {
                 stem.to_owned()
             } else {

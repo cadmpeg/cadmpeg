@@ -5,6 +5,7 @@
 
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::file_name;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::CadIr;
@@ -283,8 +284,8 @@ fn encode_bmp24(
 }
 
 fn asset_name(path: &str) -> &str {
-    path.rsplit(['\\', '/'])
-        .find(|segment| !segment.is_empty())
+    Some(file_name(path.trim_end_matches(['/', '\\'])))
+        .filter(|name| !name.is_empty())
         .unwrap_or(path)
 }
 

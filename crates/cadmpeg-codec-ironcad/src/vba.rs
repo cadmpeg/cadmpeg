@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_bytes;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -438,13 +439,7 @@ fn quoted<'a>(line: Option<&'a str>, key: &str) -> Result<&'a str, String> {
 
 /// Decrypts a protection setting (MS-OVBA §2.4.3.3) whose project key is `key`.
 fn decrypt(stored: &str, key: u8) -> Option<Vec<u8>> {
-    if !stored.len().is_multiple_of(2) || !stored.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let bytes = (0..stored.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(stored.get(at..at.checked_add(2)?)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
+    let bytes = hex_bytes(stored.as_bytes())?;
     let (&[seed, version, stored_key], payload) = bytes.split_first_chunk()?;
     if seed ^ version != 2 || seed ^ stored_key != key {
         return None;

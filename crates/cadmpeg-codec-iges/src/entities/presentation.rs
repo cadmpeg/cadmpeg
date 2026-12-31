@@ -6,6 +6,7 @@
 use super::geometry::ProjectionOutcome;
 use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
+use cadmpeg_core::text::hex_value;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::{
@@ -414,11 +415,10 @@ pub(super) fn project(
                     .is_some_and(|pattern| {
                         pattern.len() == expected_digits
                             && pattern.iter().all(u8::is_ascii_hexdigit)
-                            && u8::from_str_radix(
-                                std::str::from_utf8(&pattern[..1]).unwrap_or_default(),
-                                16,
-                            )
-                            .is_ok_and(|first| first < limit)
+                            && pattern
+                                .first()
+                                .and_then(|&digit| hex_value(digit))
+                                .is_some_and(|first| first < limit)
                     })
             })
         };

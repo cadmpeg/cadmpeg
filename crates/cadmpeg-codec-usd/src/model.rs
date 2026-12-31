@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -1504,11 +1505,7 @@ impl Builder<'_, '_, '_, '_> {
                 asset
             });
             if known.is_none() {
-                let name = texture
-                    .file
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .filter(|name| !name.trim().is_empty());
+                let name = Some(file_name(&texture.file)).filter(|name| !name.trim().is_empty());
                 let media_type = image_media_type(&texture.file);
                 let stated = match resource {
                     Resource::Embedded {

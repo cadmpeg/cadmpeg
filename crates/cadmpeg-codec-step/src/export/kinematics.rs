@@ -3,6 +3,7 @@
 //! constraints, kinematic links, joint frames, limits, poses, motion
 //! trajectories, and Domain Model XML actuation records (`#5568`).
 
+use crate::metadata_field::escape_field;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
@@ -17,22 +18,6 @@ use crate::loss::StepLossCode;
 use crate::writer::{push_ref, push_refs, string, Ref, StepEmit};
 
 const META_PREFIX: &str = "cadmpeg.kinematics.v1:";
-
-fn escape_field(raw: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'%' | b';' | b'=' | b'\'' | b'\n' | b'\r' => {
-                out.push('%');
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-            }
-            _ => out.push(char::from(byte)),
-        }
-    }
-    out
-}
 
 fn fmt_mat4(m: &[f64; 16]) -> String {
     m.iter()
@@ -242,7 +227,7 @@ fn emit_meta(emitter: &mut impl StepEmit, kind: &str, fields: &[(&str, String)])
         }
         text.push_str(k);
         text.push('=');
-        text.push_str(&escape_field(v));
+        text.push_str(&escape_field(v, ""));
     }
     emitter.emit_entity("DESCRIPTIVE_REPRESENTATION_ITEM", |out| {
         out.push_str("'cadmpeg_kinematics',");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Generic `FreeCAD` object and property graph recovery.
 
+use cadmpeg_core::xml::required_attribute;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
@@ -335,7 +336,7 @@ pub(crate) fn parse_document(
         .filter(|node| node.has_tag_name(record_tag))
         .enumerate()
     {
-        let name = required_attr(node, "name")?;
+        let name = required_attribute(node, "name")?;
         if !object_names.insert(name) {
             return Err(CodecError::malformed(format_args!(
                 "duplicate object declaration name {name}"
@@ -966,16 +967,7 @@ fn extension_id(owner: &str, name: &str, order: usize) -> String {
 }
 
 fn retained_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Result<String, CodecError> {
-    required_attr(node, name).map(str::to_owned)
-}
-
-fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a str, CodecError> {
-    node.attribute(name).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "{} element has no {name} attribute",
-            node.tag_name().name()
-        ))
-    })
+    required_attribute(node, name).map(str::to_owned)
 }
 
 #[cfg(test)]

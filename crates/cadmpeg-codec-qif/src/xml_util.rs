@@ -173,14 +173,6 @@ pub(crate) fn parse_positive_f64(token: &str) -> Option<f64> {
     (value > 0.0).then_some(value)
 }
 
-pub(crate) fn parse_xml_bool(text: &str) -> Option<bool> {
-    match text.trim() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
-}
-
 pub(crate) fn parse_u64_attr(node: Node<'_, '_>, name: &str) -> Option<u64> {
     node.attribute(name)?.trim().parse::<u64>().ok()
 }

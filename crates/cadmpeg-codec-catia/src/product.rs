@@ -786,10 +786,7 @@ fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
 }
 
 fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_lowercase()
+    cadmpeg_core::text::file_name(path).to_lowercase()
 }
 
 fn stem(name: &str) -> String {

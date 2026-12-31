@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::text::hex_value;
 use cadmpeg_core::CodecError;
 
 use crate::object::{PdfDict, PdfObj, PdfObjId, PdfStreamRef};
@@ -37,22 +38,6 @@ pub(crate) const fn is_delim(byte: u8) -> bool {
         byte,
         b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
     )
-}
-
-/// Returns the numeric value of an ASCII hexadecimal digit.
-pub(crate) const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'a'..=b'f' => match byte.checked_sub(b'a') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        b'A'..=b'F' => match byte.checked_sub(b'A') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        _ => None,
-    }
 }
 
 /// Stateful cursor over a PDF byte slice.
@@ -280,7 +265,7 @@ impl<'a> Lexer<'a> {
                     hi_pos.and_then(|i| self.bytes.get(i)),
                     lo_pos.and_then(|i| self.bytes.get(i)),
                 ) {
-                    if let (Some(hi), Some(lo)) = (hex_nibble(*hi_b), hex_nibble(*lo_b)) {
+                    if let (Some(hi), Some(lo)) = (hex_value(*hi_b), hex_value(*lo_b)) {
                         out.push((hi << 4) | lo);
                         self.pos = self.pos.checked_add(3).ok_or_else(|| {
                             CodecError::Malformed("PDF name offset overflow".into())
@@ -423,7 +408,7 @@ impl<'a> Lexer<'a> {
                 }
                 return Ok(out);
             }
-            let nibble = hex_nibble(byte)
+            let nibble = hex_value(byte)
                 .ok_or_else(|| CodecError::Malformed("invalid hex digit in PDF string".into()))?;
             match high {
                 None => high = Some(nibble),

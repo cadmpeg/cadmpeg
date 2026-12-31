@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{hex_array, hex_value};
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -981,9 +982,9 @@ fn parse_xps_color(raw: &str) -> Option<Rgba> {
     if let Some(hex) = raw.strip_prefix('#') {
         return match hex.len() {
             3 => {
-                let r = parse_hex_nibble(hex.as_bytes()[0])?;
-                let g = parse_hex_nibble(hex.as_bytes()[1])?;
-                let b = parse_hex_nibble(hex.as_bytes()[2])?;
+                let r = hex_value(hex.as_bytes()[0])?;
+                let g = hex_value(hex.as_bytes()[1])?;
+                let b = hex_value(hex.as_bytes()[2])?;
                 Some(Rgba::rgb(
                     r.checked_mul(17)?,
                     g.checked_mul(17)?,
@@ -991,10 +992,10 @@ fn parse_xps_color(raw: &str) -> Option<Rgba> {
                 ))
             }
             4 => {
-                let a = parse_hex_nibble(hex.as_bytes()[0])?;
-                let r = parse_hex_nibble(hex.as_bytes()[1])?;
-                let g = parse_hex_nibble(hex.as_bytes()[2])?;
-                let b = parse_hex_nibble(hex.as_bytes()[3])?;
+                let a = hex_value(hex.as_bytes()[0])?;
+                let r = hex_value(hex.as_bytes()[1])?;
+                let g = hex_value(hex.as_bytes()[2])?;
+                let b = hex_value(hex.as_bytes()[3])?;
                 Some(Rgba::with_alpha(
                     r.checked_mul(17)?,
                     g.checked_mul(17)?,
@@ -1003,16 +1004,11 @@ fn parse_xps_color(raw: &str) -> Option<Rgba> {
                 ))
             }
             6 => {
-                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                let [r, g, b] = hex_array(hex.as_bytes())?;
                 Some(Rgba::rgb(r, g, b))
             }
             8 => {
-                let a = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                let r = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                let g = u8::from_str_radix(&hex[4..6], 16).ok()?;
-                let b = u8::from_str_radix(&hex[6..8], 16).ok()?;
+                let [a, r, g, b] = hex_array(hex.as_bytes())?;
                 Some(Rgba::with_alpha(r, g, b, a))
             }
             _ => None,
@@ -1041,15 +1037,6 @@ fn parse_xps_color(raw: &str) -> Option<Rgba> {
     }
 }
 
-fn parse_hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'a'..=b'f' => byte.checked_sub(b'a')?.checked_add(10),
-        b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10),
-        _ => None,
-    }
-}
-
 fn resolve_relative_path(base_dir: &str, target: &str) -> String {
     let cleaned = target.replace('\\', "/");
     if let Some(abs) = cleaned.strip_prefix('/') {
@@ -1065,4 +1052,16 @@ fn resolve_relative_path(base_dir: &str, target: &str) -> String {
 fn non_empty_attr(node: Node<'_, '_>, name: &str) -> Option<String> {
     let value = node.attribute(name)?.trim();
     (!value.is_empty()).then(|| value.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_xps_color;
+
+    #[test]
+    fn a_colour_that_is_no_hexadecimal_digits_is_not_read() {
+        for text in ["#a\u{20ac}ab", "#a\u{20ac}abcd", "#+f+f+f", "#+f+f+f+f"] {
+            assert_eq!(parse_xps_color(text), None, "{text}");
+        }
+    }
 }

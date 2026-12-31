@@ -10,6 +10,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum CgrLossCode {
     ContainerNoncanonical,
     DirectoryUnreadable,
+    StreamOutOfFile,
     MetadataUnreadable,
     MetadataHeaderControlsOmitted,
     BodyScanCapped,
@@ -29,6 +30,10 @@ impl CgrLossCode {
             Self::DirectoryUnreadable => {
                 ("directory.unreadable", LossTaxonomy::MissingGeometryStream)
             }
+            Self::StreamOutOfFile => (
+                "stream.out-of-file",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::text::{attribute_text_checked, NonBlankString};
+use cadmpeg_core::text::{attribute_text_checked, file_name, NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
@@ -411,7 +411,7 @@ fn is_plausible_ics_path(candidate: &str) -> bool {
     let Some(stem) = candidate.get(..stem_end) else {
         return false;
     };
-    let last_segment = path_basename(stem);
+    let last_segment = file_name(stem);
     !last_segment.is_empty() && last_segment.bytes().any(|b| b.is_ascii_alphanumeric())
 }
 
@@ -582,7 +582,7 @@ fn emit_products(
             scene_definition_id(idx),
             Storage::External(ExternalDocument::path(path)),
         );
-        let basename = path_basename(path);
+        let basename = file_name(path);
         if !basename.is_empty() {
             definition.source_name = Some(basename.to_owned());
         }
@@ -633,7 +633,7 @@ fn emit_drawing_losses(
             "IronCAD 2D drawing declares {} sheet(s) ({}); sheet borders, title blocks, and 2D \
              sheet geometry are not transferred",
             scan.sheets.len(),
-            format_named_list(&scan.sheets)
+            NamedCount::showing(NAMED_LIST_LIMIT).with(&scan.sheets)
         )));
     }
 
@@ -647,7 +647,7 @@ fn emit_drawing_losses(
             "IronCAD 2D drawing declares {} view(s) ({}); projected 2D view geometry and view \
              placements are not transferred",
             scan.views.len(),
-            format_named_list(&scan.views)
+            NamedCount::showing(NAMED_LIST_LIMIT).with(&scan.views)
         )));
     }
 
@@ -664,7 +664,7 @@ fn emit_drawing_losses(
             IronCadLossCode::DrawingReferencedScenesExternal.note(format!(
                 "{} referenced IronCAD scene file(s) are external and not decoded: {}",
                 scan.referenced_scenes.len(),
-                format_named_list(&scan.referenced_scenes)
+                NamedCount::showing(NAMED_LIST_LIMIT).with(&scan.referenced_scenes)
             )),
         );
     }
@@ -692,21 +692,6 @@ fn emit_drawing_losses(
             "is not decoded"
         };
         losses.push(container::drawing_pending(stream, format_args!("{state}")));
-    }
-}
-
-fn path_basename(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
-fn format_named_list(items: &[String]) -> String {
-    if let Some(more) = items.len().checked_sub(NAMED_LIST_LIMIT).filter(|&n| n > 0) {
-        format!(
-            "{}, ... (+{more} more)",
-            items[..NAMED_LIST_LIMIT].join(", ")
-        )
-    } else {
-        items.join(", ")
     }
 }
 

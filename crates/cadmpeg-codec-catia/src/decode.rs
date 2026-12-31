@@ -1535,7 +1535,7 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
-    for &note in &scan.scan_notes {
+    for note in &scan.scan_notes {
         match note {
             crate::container::ScanNote::PreviewUnreadable => {
                 body.losses
@@ -1558,10 +1558,16 @@ fn decode_result(
                     "the nested-store scan stopped at its read allowance and skipped a candidate stream",
                 ));
             }
+            crate::container::ScanNote::StreamOutOfFile(name) => {
+                body.losses
+                    .push(CatiaLossCode::SourceStreamOutOfFile.note(format!(
+                        "stream {name} states bytes past the end of the file and is not read"
+                    )));
+            }
             crate::container::ScanNote::OuterStreamAmbiguous(count) => {
                 body.losses
                     .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
-                        count,
+                        *count,
                         format!(
                             "{count} outer stream name(s) have descriptors that disagree or cannot be compared"
                         ),

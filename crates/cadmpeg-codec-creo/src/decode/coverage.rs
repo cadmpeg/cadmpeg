@@ -299,9 +299,8 @@ impl SketchSegmentTransferCoverage {
         decoded: usize,
         expected: usize,
     ) -> Result<(), CodecError> {
-        let missing = expected.checked_sub(decoded).ok_or_else(|| {
-            CodecError::malformed("decoded sketch rows exceed the declared count")
-        })?;
+        // Rows past the declared count are a loss of the table, not missing rows.
+        let missing = expected.checked_sub(decoded).unwrap_or_default();
         self.decoded_rows = self
             .decoded_rows
             .checked_add(decoded)

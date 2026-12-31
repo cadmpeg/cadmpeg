@@ -10,6 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::hex_array;
 use cadmpeg_core::CodecError;
 
 pub(crate) const fn stores_class_offsets(version: u8) -> bool {
@@ -24,43 +25,10 @@ struct ClassOffsetLayout {
 }
 
 pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
-    let digits = hex.as_bytes();
-    let mut result = [0_u8; 16];
-    let mut index = 0_usize;
-    while index < 16 {
-        let Some(even) = index.checked_mul(2) else {
-            break;
-        };
-        let Some(odd) = even.checked_add(1) else {
-            break;
-        };
-        if odd >= digits.len() {
-            break;
-        }
-        result[index] = (nibble(digits[even]) << 4) | nibble(digits[odd]);
-        let Some(next) = index.checked_add(1) else {
-            break;
-        };
-        index = next;
-    }
-    result
-}
-
-const fn nibble(digit: u8) -> u8 {
-    match digit {
-        b'0'..=b'9' => match digit.checked_sub(b'0') {
-            Some(value) => value,
-            None => 0,
-        },
-        b'a'..=b'f' => match digit.checked_sub(b'a') {
-            Some(value) => match value.checked_add(10) {
-                Some(n) => n,
-                None => 0,
-            },
-            None => 0,
-        },
-        _ => 0,
-    }
+    let Some(bytes) = hex_array(hex.as_bytes()) else {
+        panic!("a type ID is 32 hexadecimal digits");
+    };
+    bytes
 }
 
 const BOTH: &[u8] = &[10, 12, 13];

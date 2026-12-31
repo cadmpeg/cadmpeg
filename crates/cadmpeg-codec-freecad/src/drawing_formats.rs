@@ -5,6 +5,7 @@
 //! is an option of the view: `CosmeticEdges.Style` lists the `Style` of each
 //! record of `CosmeticEdges`, in record order.
 
+use cadmpeg_core::xml::child_element;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
@@ -271,7 +272,7 @@ pub(super) fn options(
         .filter_map(|field| {
             let stored = records
                 .iter()
-                .map(|record| child(*record, field.name))
+                .map(|record| child_element(*record, field.name))
                 .collect::<Vec<_>>();
             if stored.iter().all(Option::is_none) {
                 return None;
@@ -324,13 +325,6 @@ fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
             let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
             Some(NativeOption::text(texts.join(" ")))
         })
-}
-
-pub(crate) fn child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children().find(|n| n.has_tag_name(name))
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ use crate::representation::Representation;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use crate::IgesVersion;
 use cadmpeg_core::dialect::{DialectId, DialectMatch, Grammar};
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -106,13 +107,9 @@ struct VerifiedVersionNames;
 
 impl fmt::Display for VerifiedVersionNames {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, version) in IgesVersion::ALL.into_iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(", ")?;
-            }
-            formatter.write_str(version.name())?;
-        }
-        Ok(())
+        write_separated(formatter, IgesVersion::ALL, ", ", |formatter, version| {
+            formatter.write_str(version.name())
+        })
     }
 }
 

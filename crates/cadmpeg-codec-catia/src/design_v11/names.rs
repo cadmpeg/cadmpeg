@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_number;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -2551,7 +2552,9 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             let after = rest.strip_prefix('#')?;
             let end = after.find(['(', ')', '#'])?;
             let (number, after) = after.split_at(end);
-            let child = usize::from_str_radix(number, 16).ok()?.checked_sub(1)?;
+            let child = usize::try_from(hex_number(number.as_bytes())?)
+                .ok()?
+                .checked_sub(1)?;
             (nodes.get(child)?.closed != 0).then_some(())?;
             nodes[*open.last()?].children.push(child);
             rest = after;

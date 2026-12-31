@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_array;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -1524,9 +1525,7 @@ fn parse_hex_color(hex: &str, override_a: Option<f64>) -> Option<Color> {
     let bytes = hex.as_bytes();
     let (r, g, b, a) = match bytes.len() {
         6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let [r, g, b] = hex_array(bytes)?;
             (
                 f64::from(r) / 255.0,
                 f64::from(g) / 255.0,
@@ -1535,10 +1534,7 @@ fn parse_hex_color(hex: &str, override_a: Option<f64>) -> Option<Color> {
             )
         }
         8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
+            let [r, g, b, a] = hex_array(bytes)?;
             (
                 f64::from(r) / 255.0,
                 f64::from(g) / 255.0,
@@ -1553,6 +1549,13 @@ fn parse_hex_color(hex: &str, override_a: Option<f64>) -> Option<Color> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_colour_that_is_no_hexadecimal_digits_is_not_read() {
+        for text in ["a\u{20ac}ab", "a\u{20ac}abcd", "+f+f+f", "+f+f+f+f"] {
+            assert_eq!(super::parse_hex_color(text, None), None, "{text}");
+        }
+    }
+
     use cadmpeg_ir::math::Vector3;
 
     use super::{EvalBudget, EvalEnv, EvalError, FunctionDef, Mat4, Value};

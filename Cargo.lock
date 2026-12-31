@@ -837,7 +837,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "sha2",
 ]
 
 [[package]]
@@ -1004,7 +1003,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
- "zmij",
 ]
 
 [[package]]
@@ -1076,7 +1074,6 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-ident",
- "zmij",
 ]
 
 [[package]]
@@ -1174,6 +1171,7 @@ dependencies = [
  "thiserror",
  "toml",
  "xmlparser",
+ "zmij",
 ]
 
 [[package]]

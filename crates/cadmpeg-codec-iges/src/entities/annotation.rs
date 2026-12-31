@@ -13,6 +13,7 @@ use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::{CountedList, DefaultTailCount, ParameterRecord};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::hex_array;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -134,25 +135,6 @@ fn fixed_or_variable_valid(value: i64) -> bool {
     matches!(value, 0..=1)
 }
 
-fn hexadecimal_byte(bytes: &[u8]) -> Option<u8> {
-    let [high, low] = bytes else {
-        return None;
-    };
-    let high: u8 = match *high {
-        b'0'..=b'9' => high.checked_sub(b'0')?,
-        b'A'..=b'F' => high.checked_sub(b'A')?.checked_add(10_u8)?,
-        b'a'..=b'f' => high.checked_sub(b'a')?.checked_add(10_u8)?,
-        _ => return None,
-    };
-    let low: u8 = match *low {
-        b'0'..=b'9' => low.checked_sub(b'0')?,
-        b'A'..=b'F' => low.checked_sub(b'A')?.checked_add(10_u8)?,
-        b'a'..=b'f' => low.checked_sub(b'a')?.checked_add(10_u8)?,
-        _ => return None,
-    };
-    high.checked_mul(16_u8)?.checked_add(low)
-}
-
 pub(crate) fn is_v5_general_note_null_string(
     record: &ParameterRecord,
     start: usize,
@@ -184,8 +166,8 @@ fn general_note_text_valid_for_global_table(
         && text.chunks_exact(4).all(|character| {
             character
                 .split_at_checked(2)
-                .and_then(|(row, column)| hexadecimal_byte(row).zip(hexadecimal_byte(column)))
-                .is_some_and(|(row, column)| {
+                .and_then(|(row, column)| hex_array(row).zip(hex_array(column)))
+                .is_some_and(|([row], [column])| {
                     (0x21..=0x7e).contains(&row) && (0x21..=0x7e).contains(&column)
                 })
         })

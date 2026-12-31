@@ -2,6 +2,7 @@
 //! What the header of a PNG or JPEG image states about its size.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::bytes::take_at;
 use crate::decode::View;
 
 /// The width and height in the `IHDR` chunk of a PNG image, in pixels.
@@ -73,6 +74,58 @@ impl JpegFrame {
             }
         }
     }
+}
+
+/// Validate a single JPEG stream starting at offset 0 and return its exact
+/// length through `FF D9` EOI together with its start-of-frame header.
+pub fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
+    if data.get(..2) != Some(&[0xff, 0xd8]) {
+        return None;
+    }
+    let mut at = 2_usize;
+    let mut frame = None;
+    let mut in_entropy = false;
+    while let Some(next_at) = at.checked_add(1) {
+        if next_at >= data.len() {
+            break;
+        }
+        if data[at] != 0xff {
+            if in_entropy {
+                at = next_at;
+                continue;
+            }
+            return None;
+        }
+        at = next_at;
+        while data.get(at) == Some(&0xff) {
+            at = at.checked_add(1)?;
+        }
+        let marker = *data.get(at)?;
+        at = at.checked_add(1)?;
+        if in_entropy && marker == 0x00 {
+            continue;
+        }
+        if marker == 0xd9 {
+            return Some((at, frame?));
+        }
+        if matches!(marker, 0x01 | 0xd0..=0xd8) {
+            continue;
+        }
+        let length = usize::from(View::u16_be_at(data, at)?);
+        if length < 2 {
+            return None;
+        }
+        // The length counts its own two bytes.
+        let segment = take_at(data, &mut at, length)?.get(2..)?;
+        if JpegFrame::is_marker(marker) {
+            let read = JpegFrame::from_segment(segment)?;
+            if frame.replace(read).is_some() {
+                return None;
+            }
+        }
+        in_entropy = marker == 0xda;
+    }
+    None
 }
 
 #[cfg(test)]

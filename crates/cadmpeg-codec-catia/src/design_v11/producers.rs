@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_number;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
@@ -168,7 +169,7 @@ fn face_tag(face: &Face, surface: Option<&Surface>) -> Option<u32> {
     let tag = ["cgm-carrier:", "cgm-face:"]
         .into_iter()
         .find_map(|kind| source.strip_prefix(kind))?;
-    u32::from_str_radix(tag, 16).ok()
+    hex_number(tag.as_bytes()).and_then(|number| u32::try_from(number).ok())
 }
 
 #[cfg(test)]

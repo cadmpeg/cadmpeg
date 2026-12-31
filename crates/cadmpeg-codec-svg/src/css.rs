@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::text::{hex_array, hex_value};
 use roxmltree::{Document, Node};
 
 use crate::units::is_svg_whitespace;
@@ -919,40 +920,21 @@ fn parse_hex_color(hex: &str) -> Option<Rgba> {
             b: hex_nibble_byte(b[2])?,
             a: hex_nibble_byte(b[3])?,
         }),
-        6 => Some(Rgba {
-            r: hex_pair_byte(b[0], b[1])?,
-            g: hex_pair_byte(b[2], b[3])?,
-            b: hex_pair_byte(b[4], b[5])?,
-            a: 255,
-        }),
-        8 => Some(Rgba {
-            r: hex_pair_byte(b[0], b[1])?,
-            g: hex_pair_byte(b[2], b[3])?,
-            b: hex_pair_byte(b[4], b[5])?,
-            a: hex_pair_byte(b[6], b[7])?,
-        }),
-        _ => None,
-    }
-}
-
-fn hex_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'a'..=b'f' => byte.checked_sub(b'a')?.checked_add(10),
-        b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10),
+        6 => {
+            let [r, g, b] = hex_array(b)?;
+            Some(Rgba { r, g, b, a: 255 })
+        }
+        8 => {
+            let [r, g, b, a] = hex_array(b)?;
+            Some(Rgba { r, g, b, a })
+        }
         _ => None,
     }
 }
 
 fn hex_nibble_byte(byte: u8) -> Option<u8> {
-    let n = hex_val(byte)?;
+    let n = hex_value(byte)?;
     n.checked_mul(17)
-}
-
-fn hex_pair_byte(hi: u8, lo: u8) -> Option<u8> {
-    let h = hex_val(hi)?.checked_mul(16)?;
-    let l = hex_val(lo)?;
-    h.checked_add(l)
 }
 
 fn strip_ci_func<'a>(s: &'a str, name: &str) -> Option<&'a str> {

@@ -5,6 +5,7 @@
 
 /// Error returned when a hex-encoded binary chunk is malformed or overflows
 /// the caller's byte cap.
+use cadmpeg_core::text::{hex_byte, hex_number};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HexError {
     OddLength,
@@ -79,9 +80,7 @@ pub(crate) fn decode_hex_prefix(
         if out.len() >= max_bytes {
             break;
         }
-        let hi = hex_nibble(pair[0]).ok_or(HexError::InvalidDigit)?;
-        let lo = hex_nibble(pair[1]).ok_or(HexError::InvalidDigit)?;
-        out.push((hi << 4) | lo);
+        out.push(hex_byte([pair[0], pair[1]]).ok_or(HexError::InvalidDigit)?);
     }
     if total > max_bytes && out.len() == max_bytes {
         return Ok(total);
@@ -111,22 +110,7 @@ pub(crate) fn parse_hex_handle(raw: &str) -> Option<u64> {
     if trimmed.is_empty() {
         return None;
     }
-    u64::from_str_radix(trimmed, 16).ok().filter(|&h| h != 0)
-}
-
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => b.checked_sub(b'0'),
-        b'a'..=b'f' => match b.checked_sub(b'a') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        b'A'..=b'F' => match b.checked_sub(b'A') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        _ => None,
-    }
+    hex_number(trimmed.as_bytes()).filter(|&h| h != 0)
 }
 
 #[cfg(test)]

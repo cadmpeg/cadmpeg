@@ -84,30 +84,17 @@ const WORDED_EDGE_TAIL: usize = 4;
 /// further zero bytes (§2.3).
 const GUID_LEAD: usize = 20;
 const MARK_RECORD: &str = "moPMarkRecord_c";
-/// The UTF-16 code units of a GUID: eight, four, four, four and twelve
-/// hexadecimal digits, separated by hyphens.
-const GUID_UNITS: usize = 36;
-const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
 fn guid_at(r: &Reader<'_>, at: usize) -> bool {
-    let Some(text) = text_range(r.b, at).filter(|text| text.len() == 2 * GUID_UNITS) else {
-        return false;
-    };
-    (0..GUID_UNITS).all(|i| {
-        let Some(unit_at) = i.checked_mul(2).and_then(|off| text.start.checked_add(off)) else {
-            return false;
-        };
-        let Ok(unit) = r.pu16(unit_at) else {
-            return false;
-        };
-        if GUID_HYPHENS.contains(&i) {
-            unit == u16::from(b'-')
-        } else {
-            u8::try_from(unit)
-                .ok()
-                .is_some_and(|byte| char::from(byte).is_ascii_hexdigit())
-        }
-    })
+    text_range(r.b, at)
+        .and_then(|text| r.b.get(text))
+        .is_some_and(|text| {
+            let (units, rest) = text.as_chunks();
+            rest.is_empty()
+                && cadmpeg_core::text::is_guid_units(
+                    units.iter().map(|&unit| u16::from_le_bytes(unit)),
+                )
+        })
 }
 
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {

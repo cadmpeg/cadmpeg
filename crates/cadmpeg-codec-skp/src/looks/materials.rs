@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceDimension};
@@ -510,7 +511,7 @@ impl<'a> MaterialEmitter<'a, '_> {
 }
 
 pub(super) fn sanitize_basename(raw: &str) -> Option<&str> {
-    let base = raw.rsplit(['/', '\\']).next()?.trim();
+    let base = file_name(raw).trim();
     if base.is_empty() || base.chars().any(char::is_control) {
         return None;
     }

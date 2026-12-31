@@ -4,6 +4,7 @@
 
 /// How an octet above the ASCII range that stands in a string without an escape
 /// reads. The edition of the exchange text fixes it.
+use cadmpeg_core::text::{hex_array, hex_number};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectText {
     /// One ISO 8859-1 character for each octet, as salvage: the first two
@@ -238,9 +239,8 @@ fn decode_wide(
         let Some(slice) = input.get(offset..unit_end) else {
             return error(offset, "wide escape has incomplete code unit");
         };
-        let raw = std::str::from_utf8(slice)
-            .ok()
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        let raw = hex_number(slice)
+            .and_then(|number| u32::try_from(number).ok())
             .ok_or_else(|| StringError {
                 offset,
                 message: "wide escape contains non-hexadecimal digits".into(),
@@ -305,9 +305,8 @@ fn hex_byte(input: &[u8], offset: usize) -> Result<u8, StringError> {
     else {
         return error(offset, "truncated byte escape");
     };
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+    hex_array(bytes)
+        .map(|[byte]| byte)
         .ok_or_else(|| StringError {
             offset,
             message: "byte escape contains non-hexadecimal digits".into(),

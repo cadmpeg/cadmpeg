@@ -8,6 +8,7 @@ mod presentation_native_projection;
 mod rse_native_projection;
 
 use crate::native::arena;
+use cadmpeg_core::text::file_name;
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -1472,7 +1473,7 @@ fn decode_container<'a>(
                     ),
                     Storage::External(ExternalDocument::path(path)),
                 );
-                definition.source_name = Some(path_basename(path).to_owned());
+                definition.source_name = Some(file_name(path).to_owned());
                 definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 ir.model.product_definitions.push(definition);
             }
@@ -4243,10 +4244,6 @@ fn collect_companion_referenced_models(
         push(path);
     }
     models
-}
-
-fn path_basename(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 fn is_section_parameter(property_id: u32) -> bool {

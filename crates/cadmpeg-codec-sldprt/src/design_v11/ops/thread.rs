@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads that the body holds as helical geometry (`moSweepThread_c`).
 
+use cadmpeg_core::text::file_name;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::text::NonBlankString;
@@ -98,7 +99,7 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 fn standard(walked: &WalkedThread) -> Option<StandardSize> {
-    let file = walked.profile.rsplit(['\\', '/']).next()?;
+    let file = file_name(&walked.profile);
     let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
     Some(StandardSize::sized(
         NonBlankString::new(name.to_owned())?,

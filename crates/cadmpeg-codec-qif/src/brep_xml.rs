@@ -2,13 +2,14 @@
 //! Exact ISO 23952 QIF 3.0 B-rep XML parsing (`<GeometrySet>` and `<TopologySet>`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::parse_xml_bool;
 use std::collections::BTreeMap;
 
 use roxmltree::Node;
 
 use crate::xml_util::{
     collect_id_list, parse_f64_list, parse_finite_f64, parse_id_ref_child, parse_positive_f64,
-    parse_u64_attr, parse_vec3, parse_xml_bool, trimmed_text, MAX_PRODUCT_NODES,
+    parse_u64_attr, parse_vec3, trimmed_text, MAX_PRODUCT_NODES,
 };
 
 #[derive(Debug, Default, Clone, PartialEq)]

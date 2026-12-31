@@ -24,6 +24,7 @@ use crate::reader::Cursor;
 use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::hex_array;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::NonzeroVector3;
@@ -156,7 +157,7 @@ impl Operands {
         for record in raw {
             let key = (record.token.as_str().to_owned(), record.ordinal);
             operands.lengths.insert(key.clone(), record.payload_len());
-            let type_id = hex_type(&record.type_id);
+            let type_id = hex_array::<16>(record.type_id.as_bytes());
             cadmpeg_core::decode::insert_unique_with(&mut operands.raw, key, || type_id);
         }
         for record in records {
@@ -164,7 +165,7 @@ impl Operands {
                 record.identity.segment_token.as_str().to_owned(),
                 record.identity.record_ordinal,
             );
-            let type_id = hex_type(record.identity.type_id.as_str());
+            let type_id = hex_array::<16>(record.identity.type_id.as_str().as_bytes());
             let value = if operands.raw.get(&key) == Some(&type_id)
                 && type_id.is_some_and(|type_id| operand_type(record, type_id))
             {
@@ -586,19 +587,6 @@ fn operand_type(operand: &Operand, type_id: [u8; 16]) -> bool {
         Operand::Arc { .. } => type_id == EDGE_DIRECTION_TYPE,
         Operand::Unresolved => matches!(type_id, EDGE_DIRECTION_TYPE | LINE_DIRECTION_TYPE),
     }
-}
-
-fn hex_type(text: &str) -> Option<[u8; 16]> {
-    let mut bytes = [0_u8; 16];
-    let pairs = text.as_bytes().chunks_exact(2);
-    if !pairs.remainder().is_empty() || pairs.len() != bytes.len() {
-        return None;
-    }
-    for (byte, pair) in bytes.iter_mut().zip(pairs) {
-        let chunk = std::str::from_utf8(pair).ok()?;
-        *byte = u8::from_str_radix(chunk, 16).ok()?;
-    }
-    Some(bytes)
 }
 
 fn slot(source: &PmDcPatternFeature, slot: usize) -> Option<crate::pmdc::PmDcReference> {

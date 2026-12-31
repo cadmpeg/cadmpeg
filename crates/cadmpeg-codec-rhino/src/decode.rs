@@ -3464,20 +3464,20 @@ struct ValidationFindings<'a>([Option<&'a cadmpeg_ir::report::check::Finding>; 3
 
 impl std::fmt::Display for ValidationFindings<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (position, finding) in self.0.iter().flatten().enumerate() {
-            if position != 0 {
-                formatter.write_str("; ")?;
-            }
-            match &finding.entity {
+        let findings = self.0.iter().flatten();
+        write_separated(
+            formatter,
+            findings,
+            "; ",
+            |formatter, finding| match &finding.entity {
                 Some(entity) => write!(
                     formatter,
                     "{} ({entity}): {}",
                     finding.check, finding.message
-                )?,
-                None => write!(formatter, "{}: {}", finding.check, finding.message)?,
-            }
-        }
-        Ok(())
+                ),
+                None => write!(formatter, "{}: {}", finding.check, finding.message),
+            },
+        )
     }
 }
 
@@ -5185,15 +5185,13 @@ fn stage_curve_tree(
         association: context.association,
         path,
     };
-    let mut tree = CurveTree::default();
-    let id = push_curve_tree(context.ctx, &mut tree, curve, source)?;
-    for curve in &tree.computed {
-        staged.draft.exactness(curve, Exactness::Derived);
-    }
-    for curve in &tree.curves {
-        staged.links.push(curve.id.to_string());
-    }
-    staged.draft.geometry_mut().curves.append(&mut tree.curves);
+    let (id, mut curves) = push_derived_curve_tree(context.ctx, curve, source, |computed| {
+        staged.draft.exactness(computed, Exactness::Derived);
+    })?;
+    staged
+        .links
+        .extend(curves.iter().map(|curve| curve.id.to_string()));
+    staged.draft.geometry_mut().curves.append(&mut curves);
     Ok(id)
 }
 
@@ -5591,6 +5589,20 @@ struct CurveTree {
     computed: Vec<cadmpeg_ir::ids::CurveId>,
 }
 
+/// The curves of a tree and the id of its root. `derived` takes each curve
+/// that the decoder computed.
+fn push_derived_curve_tree(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    curve: crate::decoded_curve::DecodedCurve,
+    source: CurveTreeSource<'_>,
+    derived: impl FnMut(&cadmpeg_ir::ids::CurveId),
+) -> Result<(cadmpeg_ir::ids::CurveId, Vec<Curve>), crate::geometry_error::GeometryError> {
+    let mut tree = CurveTree::default();
+    let id = push_curve_tree(ctx, &mut tree, curve, source)?;
+    tree.computed.iter().for_each(derived);
+    Ok((id, tree.curves))
+}
+
 fn push_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     tree: &mut CurveTree,
@@ -5682,12 +5694,10 @@ fn commit_curve_tree(
     curve: crate::decoded_curve::DecodedCurve,
     source: CurveTreeSource<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
-    let mut tree = CurveTree::default();
-    let id = push_curve_tree(ctx, &mut tree, curve, source)?;
-    for curve in &tree.computed {
-        annotate_derived(annotations, curve);
-    }
-    ir.geometry.curves.append(&mut tree.curves);
+    let (id, mut curves) = push_derived_curve_tree(ctx, curve, source, |computed| {
+        annotate_derived(annotations, computed);
+    })?;
+    ir.geometry.curves.append(&mut curves);
     Ok(id)
 }
 

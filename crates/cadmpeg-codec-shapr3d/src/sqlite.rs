@@ -2,6 +2,7 @@
 //! Pure-Rust streaming `SQLite` 3 header, schema, and row reader.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{hex_bytes, hex_number};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1145,7 +1146,7 @@ fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteValue<'
         return Some((SqliteValue::Text(Cow::Owned(tok.text.clone())), next_idx));
     }
     if tok.kind == TokenKind::Blob {
-        return decode_hex_blob(&tok.text)
+        return hex_bytes(tok.text.as_bytes())
             .map(|bytes| (SqliteValue::Blob(Cow::Owned(bytes)), next_idx));
     }
     if tok.kind == TokenKind::Number {
@@ -1172,7 +1173,7 @@ fn parse_numeric_default(raw: &str, neg: bool) -> Option<SqliteValue<'static>> {
         return Some(SqliteValue::Float(value));
     }
     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        let unsigned = i64::from_str_radix(hex, 16).ok()?;
+        let unsigned = i64::try_from(hex_number(hex.as_bytes())?).ok()?;
         return Some(SqliteValue::Int(if neg {
             unsigned.checked_neg()?
         } else {
@@ -1188,19 +1189,6 @@ fn parse_numeric_default(raw: &str, neg: bool) -> Option<SqliteValue<'static>> {
     } else {
         unsigned
     }))
-}
-
-fn decode_hex_blob(hex: &str) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(hex.len() / 2);
-    let bytes = hex.as_bytes();
-    for pair in bytes.chunks_exact(2) {
-        let s = std::str::from_utf8(pair).ok()?;
-        out.push(u8::from_str_radix(s, 16).ok()?);
-    }
-    Some(out)
 }
 
 fn tail_has_without_rowid(tail: &str) -> bool {

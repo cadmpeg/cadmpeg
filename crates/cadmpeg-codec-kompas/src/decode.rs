@@ -3,6 +3,7 @@
 //! assembly/drawing references, drawing sheet stubs, and explicit typed losses.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -417,7 +418,7 @@ fn external_source_name(ext_ref: &ExternalRef) -> Option<String> {
 }
 
 fn path_basename(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).trim()
+    file_name(path).trim()
 }
 
 fn build_root_description(meta: &KompasMetadata) -> Option<String> {

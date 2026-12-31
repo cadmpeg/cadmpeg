@@ -9,6 +9,7 @@ use crate::class_wrapper::{
 use crate::loss::Diagnostics;
 use crate::settings;
 use crate::wire::Uuid;
+use cadmpeg_core::xml::child_element_ignore_ascii_case;
 use cadmpeg_ir::scalar::FiniteReal;
 
 const XML_USERDATA_VERSION: i32 = 2;
@@ -422,7 +423,7 @@ fn parse_modifier_xml<T>(
             root.tag_name().name()
         )));
     }
-    let node = direct_child(root, element).ok_or_else(|| {
+    let node = child_element_ignore_ascii_case(root, element).ok_or_else(|| {
         FramingError::unpositioned(format!("{label} XML has no `{element}` child"))
     })?;
     read(node)
@@ -590,20 +591,11 @@ fn parse_sub_item(node: roxmltree::Node<'_, '_>) -> Result<DisplacementSubItem, 
     })
 }
 
-fn direct_child<'a, 'input>(
-    parent: roxmltree::Node<'a, 'input>,
-    name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    parent
-        .children()
-        .find(|node| node.is_element() && same_name(*node, name))
-}
-
 fn typed_child<'a, 'input>(
     parent: roxmltree::Node<'a, 'input>,
     name: &str,
 ) -> Option<roxmltree::Node<'a, 'input>> {
-    let node = direct_child(parent, name)?;
+    let node = child_element_ignore_ascii_case(parent, name)?;
     attribute(node, "type")?;
     Some(node)
 }
@@ -746,12 +738,12 @@ fn field_uuid(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
 }
 
 fn field_uuid_untyped(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<Uuid> {
-    let node = direct_child(parent, name)?;
+    let node = child_element_ignore_ascii_case(parent, name)?;
     Uuid::from_text(node.text().unwrap_or_default()).filter(|uuid| !uuid.is_nil())
 }
 
 fn field_bool_untyped(parent: roxmltree::Node<'_, '_>, name: &str, default: bool) -> bool {
-    let Some(node) = direct_child(parent, name) else {
+    let Some(node) = child_element_ignore_ascii_case(parent, name) else {
         return default;
     };
     let text = node.text().unwrap_or_default().trim();
@@ -765,7 +757,7 @@ fn field_i32_untyped(
     name: &str,
     default: i32,
 ) -> Result<i32, FramingError> {
-    let Some(node) = direct_child(parent, name) else {
+    let Some(node) = child_element_ignore_ascii_case(parent, name) else {
         return Ok(default);
     };
     let text = node.text().unwrap_or_default().trim();
@@ -785,7 +777,7 @@ fn field_f64_untyped(
     name: &str,
     default: FiniteReal,
 ) -> FiniteReal {
-    let Some(node) = direct_child(parent, name) else {
+    let Some(node) = child_element_ignore_ascii_case(parent, name) else {
         return default;
     };
     let text = node.text().unwrap_or_default().trim();

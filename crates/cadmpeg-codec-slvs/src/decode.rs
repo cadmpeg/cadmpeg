@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -445,7 +446,7 @@ fn format_type_counts(counts: &BTreeMap<u32, usize>) -> String {
 }
 
 fn uri_basename(uri: &str) -> Option<NonBlankString> {
-    let base = uri.rsplit(['/', '\\']).next().unwrap_or(uri).trim();
+    let base = file_name(uri).trim();
     NonBlankString::new(base.to_owned())
 }
 

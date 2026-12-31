@@ -9,6 +9,7 @@
 //! `AP242-E2`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metadata_field::parse_fields;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -56,56 +57,6 @@ fn decode_str(exchange: &Exchange, value: &Value) -> Option<String> {
         Value::String(bytes) => exchange.decode_string(bytes).ok(),
         _ => None,
     }
-}
-
-fn unescape_field(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0_usize;
-    while i < bytes.len() {
-        if bytes.get(i) == Some(&b'%') {
-            if let (Some(&hi), Some(&lo)) = (
-                i.checked_add(1).and_then(|idx| bytes.get(idx)),
-                i.checked_add(2).and_then(|idx| bytes.get(idx)),
-            ) {
-                if let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo)) {
-                    out.push((h << 4) | l);
-                    i = i.checked_add(3).unwrap_or(bytes.len());
-                    continue;
-                }
-            }
-        }
-        if let Some(&b) = bytes.get(i) {
-            out.push(b);
-        }
-        i = i.checked_add(1).unwrap_or(bytes.len());
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'A'..=b'F' => match byte.checked_sub(b'A') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        b'a'..=b'f' => match byte.checked_sub(b'a') {
-            Some(v) => v.checked_add(10),
-            None => None,
-        },
-        _ => None,
-    }
-}
-
-fn parse_kv(raw: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for pair in raw.split(';') {
-        if let Some((k, v)) = pair.split_once('=') {
-            map.insert(k.trim().to_owned(), unescape_field(v));
-        }
-    }
-    map
 }
 
 fn opt_non_empty(map: &BTreeMap<String, String>, key: &str) -> Option<String> {
@@ -305,7 +256,7 @@ pub(super) fn decode(
         let Some((kind, payload)) = rest.split_once(':') else {
             continue;
         };
-        let kv = parse_kv(payload);
+        let kv = parse_fields(payload);
         match kind {
             "scope" => {
                 if let Some(s) = opt_non_empty(&kv, "scope") {

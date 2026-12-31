@@ -17,6 +17,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::text::hex_number;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -779,10 +780,10 @@ fn toc_sections<'a>(
                 };
                 (name.to_owned(), offset, length, expanded)
             };
-            let (Ok(relative_offset), Ok(length), Ok(expanded_length)) = (
-                usize::from_str_radix(offset_field, 16),
-                usize::from_str_radix(length_field, 16),
-                usize::from_str_radix(expanded_field, 16),
+            let (Some(relative_offset), Some(length), Some(expanded_length)) = (
+                hex_usize(offset_field.as_bytes()),
+                hex_usize(length_field.as_bytes()),
+                hex_usize(expanded_field.as_bytes()),
             ) else {
                 continue;
             };
@@ -798,6 +799,10 @@ fn toc_sections<'a>(
         }
     }
     sorted_by_offset(sections)
+}
+
+fn hex_usize(digits: &[u8]) -> Option<usize> {
+    hex_number(digits).and_then(|number| usize::try_from(number).ok())
 }
 
 fn directory_row_section<'a>(
@@ -949,9 +954,9 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
         if !is_section_name(raw_name.as_bytes()) {
             continue;
         }
-        let (Ok(relative_offset), Ok(length)) = (
-            usize::from_str_radix(offset_field, 16),
-            usize::from_str_radix(length_field, 16),
+        let (Some(relative_offset), Some(length)) = (
+            hex_usize(offset_field.as_bytes()),
+            hex_usize(length_field.as_bytes()),
         ) else {
             continue;
         };
@@ -1433,7 +1438,7 @@ fn cmnm_model_name(data: &[u8]) -> Option<(String, usize)> {
     find(data, PREFIX, start).is_none().then_some(())?;
     let name_start = marker.checked_add(cmnm::LEN)?;
     let length_bytes = data.get(start..name_start)?;
-    let length = usize::from_str_radix(std::str::from_utf8(length_bytes).ok()?, 16).ok()?;
+    let length = hex_usize(length_bytes)?;
     let name = data.get(name_start..name_start.checked_add(length)?)?;
     (!name.is_empty() && !name.iter().any(|byte| matches!(byte, 0 | b'\n' | b'\r')))
         .then_some(())?;

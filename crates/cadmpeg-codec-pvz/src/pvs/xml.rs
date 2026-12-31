@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::required_attribute;
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -165,8 +166,8 @@ fn properties(
                 target,
                 Property {
                     stream: Rc::clone(&general),
-                    name: required(property, "name")?.into(),
-                    value: required(property, "value")?.into(),
+                    name: required_attribute(property, "name")?.into(),
+                    value: required_attribute(property, "value")?.into(),
                 },
             ));
         }
@@ -190,7 +191,7 @@ fn component_definition(
     for child in component.children().filter(Node::is_element) {
         match child.tag_name().name() {
             SHAPE_SOURCE => {
-                let member: Rc<str> = required(child, "file_name")?.into();
+                let member: Rc<str> = required_attribute(child, "file_name")?.into();
                 if child.attribute("bbox").is_some() {
                     residue
                         .tally
@@ -213,7 +214,7 @@ fn component_definition(
                     .map(|text| reals::<9>(text, "orientation"))
                     .transpose()?;
                 definition.occurrences.push(ChildOccurrence {
-                    definition: index(required(child, "index")?, "index")?,
+                    definition: index(required_attribute(child, "index")?, "index")?,
                     placement: Placement { translation, basis },
                     feature_id: child.attribute("id").unwrap_or_default().into(),
                 });
@@ -222,15 +223,6 @@ fn component_definition(
         }
     }
     Ok(definition)
-}
-
-fn required<'a>(node: Node<'a, '_>, attribute: &str) -> Result<&'a str, CodecError> {
-    node.attribute(attribute).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "XML <{}> has no {attribute} attribute",
-            node.tag_name().name()
-        ))
-    })
 }
 
 fn index(text: &str, attribute: &str) -> Result<usize, CodecError> {

@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::parse_xml_bool;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
@@ -714,11 +715,10 @@ fn parse(
         let valid = path
             .and_then(|path| path.attribute("valid"))
             .or_else(|| node.attribute("valid"));
-        let computed_path_valid = match valid {
-            Some("true" | "1") => Some(true),
-            Some("false" | "0") => Some(false),
+        let computed_path_valid = match valid.map(parse_xml_bool) {
+            Some(Some(valid)) => Some(valid),
             None => None,
-            Some(_) => {
+            Some(None) => {
                 losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                     "{}: the operation has an unreadable computed-path validity flag",
                     index.place(node)

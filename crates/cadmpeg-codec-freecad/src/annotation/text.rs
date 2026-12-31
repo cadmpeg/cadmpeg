@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The characters an annotation's stored text shows.
 
+use cadmpeg_core::text::hex_number;
 pub(super) fn line(stored: &str) -> String {
     if !stored.contains("\\x") {
         return stored.to_owned();
@@ -26,7 +27,9 @@ pub(super) fn line(stored: &str) -> String {
         let coded = (digits > 0)
             .then(|| escape.get(1..=digits))
             .flatten()
-            .and_then(|code| u32::from_str_radix(code, 16).ok())
+            .and_then(|code| {
+                hex_number(code.as_bytes()).and_then(|number| u32::try_from(number).ok())
+            })
             .and_then(char::from_u32);
         let length = if let Some(character) = coded {
             shown.push(character);
@@ -210,10 +213,12 @@ fn entity(name: &str) -> Option<char> {
     let code = name.strip_prefix('#');
     if let Some(code) = code {
         let code = match code.strip_prefix(['x', 'X']) {
-            Some(hexadecimal) => u32::from_str_radix(hexadecimal, 16),
-            None => code.parse(),
+            Some(hexadecimal) => {
+                hex_number(hexadecimal.as_bytes()).and_then(|number| u32::try_from(number).ok())
+            }
+            None => code.parse().ok(),
         };
-        return code.ok().and_then(char::from_u32);
+        return code.and_then(char::from_u32);
     }
     Some(match name {
         "lt" => '<',

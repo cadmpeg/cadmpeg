@@ -28,6 +28,7 @@ use crate::retired_states;
 use crate::writer::sort_arenas;
 use crate::writer::RetainedSource;
 use cadmpeg_core::decode::DecodeArena;
+use cadmpeg_core::text::hex_number;
 use cadmpeg_ir::codec::write::kept_source::ReadOnce;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
@@ -2610,7 +2611,8 @@ fn retain_unresolved_appearance(
     let Some(hex) = unresolved.packed_hex.as_deref() else {
         return;
     };
-    let Ok(packed) = u32::from_str_radix(hex, 16) else {
+    let Some(packed) = hex_number(hex.as_bytes()).and_then(|number| u32::try_from(number).ok())
+    else {
         return;
     };
     let [red, green, blue, _] = packed.to_le_bytes();

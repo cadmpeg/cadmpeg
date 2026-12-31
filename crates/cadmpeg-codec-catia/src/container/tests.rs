@@ -54,6 +54,7 @@ fn logical_stream_bytes_refuse_retained_limit() {
         inner: 0,
         header_offset: 0,
         descriptors: vec![test_descriptor("MainDataStream", 1, 3)],
+        out_of_file: Vec::new(),
     };
     let limited = crate::test_support::with_retained_limit(2, |ctx| {
         super::main_data_stream(ctx, b"01234", &directory)
@@ -214,6 +215,7 @@ fn fbb_only_grammar_wins_when_its_delimiter_is_shared_with_standard() {
         inner: 0,
         header_offset: 0,
         descriptors: Vec::new(),
+        out_of_file: Vec::new(),
     };
     let brep = fbb_only_tables_with_shared_delimiter();
     let census = Census {
@@ -254,6 +256,7 @@ fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
         inner: 0,
         header_offset: 0,
         descriptors: Vec::new(),
+        out_of_file: Vec::new(),
     };
     for (kind, with_e5) in [(1, Variant::StandardNested), (2, Variant::E5Stream)] {
         let mut brep = vec![0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2];
@@ -299,6 +302,7 @@ fn multi_population_classifier_admits_standard_form_layout_in_non_largest_run() 
         inner: 0,
         header_offset: 0,
         descriptors: Vec::new(),
+        out_of_file: Vec::new(),
     };
     let census = Census {
         fbb_runs: fbb_ranges.len(),
@@ -498,6 +502,7 @@ fn brep_stream_requires_unique_canonical_descriptors() {
             test_descriptor("MainDataStream", 4, 4),
             test_descriptor("SurfacicReps", 8, 2),
         ],
+        out_of_file: Vec::new(),
     };
     assert!(brep_service(&data, &tied).is_none());
 
@@ -508,6 +513,7 @@ fn brep_stream_requires_unique_canonical_descriptors() {
             test_descriptor("MainDataStream", 0, 4),
             test_descriptor("SurfacicRepsAlias", 4, 4),
         ],
+        out_of_file: Vec::new(),
     };
     assert!(brep_service(&data, &noncanonical).is_none());
 
@@ -519,6 +525,7 @@ fn brep_stream_requires_unique_canonical_descriptors() {
             test_descriptor("MainDataStream", 4, 5),
             test_descriptor("SurfacicReps", 9, 2),
         ],
+        out_of_file: Vec::new(),
     };
     assert_eq!(
         brep_service(&data, &unique),
@@ -682,6 +689,7 @@ fn truncated_uuid_without_metadata_does_not_assign_graph_ownership() {
                 }],
             },
         ],
+        out_of_file: Vec::new(),
     };
     data.push(0);
 
@@ -738,6 +746,7 @@ fn outer_data_declaration_uses_the_terminal_marker_after_long_class_names() {
                 }],
             },
         ],
+        out_of_file: Vec::new(),
     };
     data.push(0);
 
@@ -1003,6 +1012,7 @@ fn outer_directory_duplicate_stream_reports_loss_only_when_content_differs() {
             test_descriptor("CATPreview", 10, 4),
             test_descriptor("CATPreview", 20, 4),
         ],
+        out_of_file: Vec::new(),
     };
     let count = crate::test_support::with_service_context(|ctx| {
         super::outer_stream_ambiguities(ctx, &[], Some(&unreadable))
@@ -1142,6 +1152,7 @@ fn brep_surface_extents_append_directly_to_the_retained_destination() {
             test_descriptor("MainDataStream", 0, 4),
             test_descriptor("SurfacicReps", 4, 2),
         ],
+        out_of_file: Vec::new(),
     };
     crate::test_support::with_retained_limit(8, |ctx| {
         assert_eq!(

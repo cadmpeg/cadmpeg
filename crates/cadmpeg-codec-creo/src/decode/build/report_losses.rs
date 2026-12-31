@@ -6,6 +6,7 @@ use crate::container::ContainerScan;
 use crate::decode::surfaces::brep::{BrepTransferDiagnostics, FaceAdmissionRejection};
 use crate::loss::CreoLossCode;
 use crate::surface::PrototypeFieldRefusalCause;
+use cadmpeg_core::text::write_separated;
 
 use super::coverage::torus_parameter_coverage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -90,54 +91,41 @@ struct BrepRejectionDetails<'a>(&'a BrepTransferDiagnostics);
 
 impl std::fmt::Display for BrepRejectionDetails<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut first_reason = true;
-        for reason in FaceAdmissionRejection::ALL {
-            let (count, samples) = self.0.evidence(reason);
-            if count == 0 {
-                continue;
-            }
-            if !first_reason {
-                f.write_str(", ")?;
-            }
+        let mut reasons = FaceAdmissionRejection::ALL
+            .into_iter()
+            .map(|reason| (reason, self.0.evidence(reason)))
+            .filter(|(_, (count, _))| *count != 0)
+            .peekable();
+        if reasons.peek().is_none() {
+            return f.write_str("none");
+        }
+        write_separated(f, reasons, ", ", |f, (reason, (count, samples))| {
             write!(f, "{}={} (sample faces: ", reason.names().label, count)?;
-            for (index, detail) in samples.enumerate() {
-                if index != 0 {
-                    f.write_str(",")?;
-                }
+            write_separated(f, samples, ",", |f, detail| {
                 write!(f, "{}", detail.face_id)?;
-                if !detail.boundary_half_edges.is_empty() || !detail.vertex_ids.is_empty() {
-                    f.write_str("[")?;
-                    if !detail.boundary_half_edges.is_empty() {
-                        f.write_str("edges:")?;
-                        for (index, half_edge) in detail.boundary_half_edges.iter().enumerate() {
-                            if index != 0 {
-                                f.write_str("|")?;
-                            }
-                            write!(f, "{}:{}", half_edge.curve_id, half_edge.side)?;
-                        }
-                    }
-                    if !detail.vertex_ids.is_empty() {
-                        if !detail.boundary_half_edges.is_empty() {
-                            f.write_str(";")?;
-                        }
-                        f.write_str("vertices:")?;
-                        for (index, vertex) in detail.vertex_ids.iter().enumerate() {
-                            if index != 0 {
-                                f.write_str("|")?;
-                            }
-                            write!(f, "{vertex}")?;
-                        }
-                    }
-                    f.write_str("]")?;
+                if detail.boundary_half_edges.is_empty() && detail.vertex_ids.is_empty() {
+                    return Ok(());
                 }
-            }
-            f.write_str(")")?;
-            first_reason = false;
-        }
-        if first_reason {
-            f.write_str("none")?;
-        }
-        Ok(())
+                f.write_str("[")?;
+                if !detail.boundary_half_edges.is_empty() {
+                    f.write_str("edges:")?;
+                    write_separated(f, &detail.boundary_half_edges, "|", |f, half_edge| {
+                        write!(f, "{}:{}", half_edge.curve_id, half_edge.side)
+                    })?;
+                }
+                if !detail.vertex_ids.is_empty() {
+                    if !detail.boundary_half_edges.is_empty() {
+                        f.write_str(";")?;
+                    }
+                    f.write_str("vertices:")?;
+                    write_separated(f, &detail.vertex_ids, "|", |f, vertex| {
+                        write!(f, "{vertex}")
+                    })?;
+                }
+                f.write_str("]")
+            })?;
+            f.write_str(")")
+        })
     }
 }
 
@@ -155,33 +143,23 @@ impl std::fmt::Display for ComponentGate<'_> {
             None => f.write_str("unresolved")?,
         }
         f.write_str("; ")?;
-        let mut has_reason = false;
-        if self.0.body_count_mismatch {
-            f.write_str("selected body count mismatch")?;
-            has_reason = true;
+        let empty = self.0.empty_component_count;
+        let mut reasons = [
+            self.0
+                .body_count_mismatch
+                .then(|| "selected body count mismatch".to_owned()),
+            self.0
+                .legacy_body_ownership_ambiguous
+                .then(|| "legacy body ownership ambiguous".to_owned()),
+            (empty != 0).then(|| format!("{empty} empty admitted component(s)")),
+        ]
+        .into_iter()
+        .flatten()
+        .peekable();
+        if reasons.peek().is_none() {
+            return f.write_str("passed");
         }
-        if self.0.legacy_body_ownership_ambiguous {
-            if has_reason {
-                f.write_str(", ")?;
-            }
-            f.write_str("legacy body ownership ambiguous")?;
-            has_reason = true;
-        }
-        if self.0.empty_component_count != 0 {
-            if has_reason {
-                f.write_str(", ")?;
-            }
-            write!(
-                f,
-                "{} empty admitted component(s)",
-                self.0.empty_component_count
-            )?;
-            has_reason = true;
-        }
-        if !has_reason {
-            f.write_str("passed")?;
-        }
-        Ok(())
+        write_separated(f, reasons, ", ", |f, reason| f.write_str(&reason))
     }
 }
 
@@ -194,10 +172,7 @@ impl std::fmt::Display for PcurveMismatchEvidence<'_> {
             return Ok(());
         }
         f.write_str(" Pcurve mismatch samples: ")?;
-        for (index, detail) in samples.iter().enumerate() {
-            if index != 0 {
-                f.write_str(",")?;
-            }
+        write_separated(f, samples, ",", |f, detail| {
             write!(
                 f,
                 "{}[faces:{}|{};same:{:.3e};reverse:{:.3e}]",
@@ -206,8 +181,8 @@ impl std::fmt::Display for PcurveMismatchEvidence<'_> {
                 detail.faces[1],
                 detail.same_order_error,
                 detail.reverse_order_error,
-            )?;
-        }
+            )
+        })?;
         f.write_str(".")
     }
 }
@@ -315,30 +290,19 @@ impl std::fmt::Display for CarrierRejectionEvidence<'_> {
             solve.carrier_no_geometric_candidate_vertices,
             solve.carrier_no_valid_candidate_vertices,
         )?;
-        for (index, sample) in solve.carrier_rejection_samples.iter().enumerate() {
-            if index != 0 {
-                f.write_str(",")?;
-            }
+        write_separated(f, &solve.carrier_rejection_samples, ",", |f, sample| {
             write!(f, "{}[faces:", sample.vertex_id)?;
-            for (index, face_id) in sample.incident_face_ids.iter().enumerate() {
-                if index != 0 {
-                    f.write_str("|")?;
-                }
-                write!(f, "{face_id}")?;
-            }
+            write_separated(f, &sample.incident_face_ids, "|", |f, face_id| {
+                write!(f, "{face_id}")
+            })?;
             f.write_str(";carriers:")?;
-            for (index, kind) in sample.carrier_kinds.iter().enumerate() {
-                if index != 0 {
-                    f.write_str("|")?;
-                }
-                f.write_str(kind)?;
-            }
+            write_separated(f, &sample.carrier_kinds, "|", |f, kind| f.write_str(kind))?;
             write!(
                 f,
                 ";pair:{};triple:{};valid:{};unique:0]",
                 sample.pair_intersections, sample.triple_intersections, sample.valid_candidates,
-            )?;
-        }
+            )
+        })?;
         f.write_str(".")
     }
 }
@@ -1202,10 +1166,25 @@ pub(super) fn push_structural_layer_notes(
         })
         .count();
 
-    let has_feature_gaps = !scan.features.ids.is_empty()
+    let has_feature_records = !scan.features.ids.is_empty()
         || !scan.features.operations.is_empty()
         || !scan.features.rows.is_empty()
-        || !scan.features.definitions.is_empty()
+        || !scan.features.definitions.is_empty();
+    // A feature transfers short of its operation as native, incomplete or
+    // unresolved, and the counts of those name it.
+    let has_partial_feature = coverage.iter().any(|(name, count)| {
+        *count != 0
+            && name.starts_with("transferred_")
+            && ["native_", "incomplete_", "unresolved_"]
+                .iter()
+                .any(|shortfall| name.contains(shortfall))
+    });
+    let has_feature_gaps = has_partial_feature
+        || has_feature_records
+            && coverage_count(
+                coverage,
+                crate::coverage::TRANSFERRED_FEATURE_COUNT.as_str(),
+            ) == 0
         || unevaluated_curve_expression_record_count != 0
         || matches!(
             scan.framing.family_table.map(|record| record.pointer),

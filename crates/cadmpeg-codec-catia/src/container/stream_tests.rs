@@ -44,6 +44,7 @@ fn fragmented_e5_stream_follows_the_logical_extent_order() {
             desc_offset: 0,
             extents: vec![extent(head_at, cut), extent(tail_at, records.len() - cut)],
         }],
+        out_of_file: Vec::new(),
     };
     let body = super::outer_body_range(&data).expect("bounded outer body");
     let select = |outer: Option<&InnerDir>| {

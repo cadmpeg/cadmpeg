@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IR → STEP Part 21 builder.
 
+use cadmpeg_core::text::split_path;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Write;
@@ -3943,11 +3944,7 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let (folder, name) = file_path.split_at(
-            file_path
-                .rfind(['/', '\\'])
-                .map_or(0, |separator| separator + 1),
-        );
+        let (folder, name) = split_path(file_path);
         let kind = self
             .emitter
             .emit_interned("DOCUMENT_TYPE", &string("geometry"));

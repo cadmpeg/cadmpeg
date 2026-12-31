@@ -1595,8 +1595,8 @@ impl CompoundPrefixProbe {
                 if input.sector(ctx, sector_size, id)?.is_none() {
                     return Ok(None);
                 }
-                match fat.get(index_from_u32(id)) {
-                    Some(&next) => Ok(Some(next)),
+                match next_link(&fat, id) {
+                    Some(next) => Ok(Some(next)),
                     None if fat_is_complete => {
                         malformed("CFB FAT does not address the directory sector")
                     }
@@ -1994,12 +1994,36 @@ fn check_unowned(table: &[u32], used: &BTreeSet<u32>, kind: &str) -> Result<(), 
     Ok(())
 }
 
+/// Where a link of a FAT chain leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    End,
+    /// A mark of a free, FAT or DIFAT sector, which no chain enters.
+    Reserved,
+    Sector(u32),
+}
+
+impl Link {
+    fn of(value: u32) -> Self {
+        match value {
+            END_OF_CHAIN => Self::End,
+            FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR => Self::Reserved,
+            sector => Self::Sector(sector),
+        }
+    }
+}
+
+/// The link that follows `sector`, or `None` where `fat` does not reach it.
+fn next_link(fat: &[u32], sector: u32) -> Option<Link> {
+    fat.get(index_from_u32(sector)).copied().map(Link::of)
+}
+
 fn follow_chain(
     start: u32,
     length: ChainLength,
     max_sectors: Option<usize>,
     role: ChainRole,
-    mut step: impl FnMut(u32) -> Result<Option<u32>, CodecError>,
+    mut step: impl FnMut(u32) -> Result<Option<Link>, CodecError>,
 ) -> Result<Option<SectorChain>, CodecError> {
     let role = role.name();
     let expected = match length {
@@ -2021,11 +2045,11 @@ fn follow_chain(
         rest: Vec::new(),
     };
     let mut seen = BTreeSet::new();
-    let mut current = start;
-    while current != END_OF_CHAIN {
-        if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
+    let mut link = Link::of(start);
+    while link != Link::End {
+        let Link::Sector(current) = link else {
             return malformed(format!("CFB {role} chain enters a reserved sector role"));
-        }
+        };
         if max_sectors.is_some_and(|count| index_from_u32(current) >= count)
             || limit.is_some_and(|limit| seen.len() == limit)
             || !seen.insert(current)
@@ -2040,7 +2064,7 @@ fn follow_chain(
         let Some(next) = step(current)? else {
             return Ok(None);
         };
-        current = next;
+        link = next;
     }
     if expected.is_some_and(|count| output.len() != Some(count.get())) {
         return malformed(format!(
@@ -2069,8 +2093,7 @@ fn chain(
     };
     let name = role.name();
     follow_chain(start, length, Some(sector_count), role, |id| {
-        fat.get(index_from_u32(id))
-            .copied()
+        next_link(fat, id)
             .map(Some)
             .ok_or_else(|| CodecError::malformed(format_args!("CFB {name} FAT link is absent")))
     })
@@ -2087,7 +2110,7 @@ fn stream_chain(
 ) -> ChainWalk {
     let role = role.name();
     let mut located = Vec::new();
-    let mut current = start;
+    let mut link = Link::of(start);
     let stop = loop {
         if located.len() == expected.get() {
             let mut sectors = located.into_iter();
@@ -2097,17 +2120,20 @@ fn stream_chain(
                     first,
                     rest: sectors.collect(),
                 },
-                unterminated: current != END_OF_CHAIN,
+                unterminated: link != Link::End,
             };
         }
-        if current == END_OF_CHAIN {
-            break ChainStop::Broken(format!(
-                "CFB {role} chain ends before the sectors its stream size requires"
-            ));
-        }
-        if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
-            break ChainStop::Broken(format!("CFB {role} chain enters a reserved sector role"));
-        }
+        let current = match link {
+            Link::Sector(sector) => sector,
+            Link::End => {
+                break ChainStop::Broken(format!(
+                    "CFB {role} chain ends before the sectors its stream size requires"
+                ))
+            }
+            Link::Reserved => {
+                break ChainStop::Broken(format!("CFB {role} chain enters a reserved sector role"))
+            }
+        };
         if index_from_u32(current) >= sector_count {
             break ChainStop::Broken(format!("CFB {role} chain leaves its allocation table"));
         }
@@ -2128,10 +2154,10 @@ fn stream_chain(
             }
         }
         located.push(current);
-        let Some(&next) = fat.get(index_from_u32(current)) else {
+        let Some(next) = next_link(fat, current) else {
             break ChainStop::Broken(format!("CFB {role} FAT link is absent"));
         };
-        current = next;
+        link = next;
     };
     ChainWalk::Stopped { located, stop }
 }

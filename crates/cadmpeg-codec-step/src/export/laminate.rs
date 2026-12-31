@@ -4,6 +4,7 @@
 //! point/line/area composite instructions (`#5564`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metadata_field::escape_field;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
@@ -14,22 +15,6 @@ use crate::loss::StepLossCode;
 use crate::writer::{push_ref, push_refs, string, Ref, StepEmit};
 
 const META_PREFIX: &str = "cadmpeg.laminate.v1:";
-
-fn escape_field(raw: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'%' | b';' | b'=' | b'\'' | b'\n' | b'\r' | b',' | b'|' | b':' => {
-                out.push('%');
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-            }
-            _ => out.push(char::from(byte)),
-        }
-    }
-    out
-}
 
 fn fmt_vec3(v: &[f64; 3]) -> String {
     format!("{}:{}:{}", v[0], v[1], v[2])
@@ -45,7 +30,7 @@ fn fmt_mat4(m: &[f64; 16]) -> String {
 fn fmt_list(items: &[String]) -> String {
     items
         .iter()
-        .map(|s| escape_field(s))
+        .map(|s| escape_field(s, ",|:"))
         .collect::<Vec<_>>()
         .join("|")
 }
@@ -60,7 +45,7 @@ fn emit_meta(emitter: &mut impl StepEmit, kind: &str, fields: &[(&str, String)])
         }
         text.push_str(k);
         text.push('=');
-        text.push_str(&escape_field(v));
+        text.push_str(&escape_field(v, ",|:"));
     }
     emitter.emit_entity("DESCRIPTIVE_REPRESENTATION_ITEM", |out| {
         out.push_str("'cadmpeg_laminate',");
@@ -433,7 +418,7 @@ pub(crate) fn emit_records(
                 let packed = inst
                     .parameters
                     .iter()
-                    .map(|(k, v)| format!("{}:{}", escape_field(k), escape_field(v)))
+                    .map(|(k, v)| format!("{}:{}", escape_field(k, ",|:"), escape_field(v, ",|:")))
                     .collect::<Vec<_>>()
                     .join("|");
                 fields.push(("params", packed));

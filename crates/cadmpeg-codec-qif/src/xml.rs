@@ -2,6 +2,7 @@
 //! Bounded XML detection and parsing for ISO 23952 QIF documents.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::parse_xml_bool;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +21,7 @@ use crate::model::QifExchangeDocument;
 use crate::xml_exchange;
 use crate::xml_util::{
     collect_id_list, infer_linear_symbol_from_meters, parse_f64_list, parse_finite_f64,
-    parse_id_ref_child, parse_u64_attr, parse_unit_fields, parse_vec3, parse_xml_bool,
+    parse_id_ref_child, parse_u64_attr, parse_unit_fields, parse_vec3,
     resolve_angular_rad_per_unit, resolve_angular_symbol, resolve_linear_mm_per_unit,
     resolve_linear_symbol, trimmed_text, MAX_PRODUCT_NODES,
 };

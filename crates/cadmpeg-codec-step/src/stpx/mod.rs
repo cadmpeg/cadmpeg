@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -1074,7 +1075,7 @@ impl<'a> XmlIndex<'a> {
         let path = ext_path.or_else(|| file_id.clone());
         let document_id = ext_id.or_else(|| {
             let path_str = path.as_deref()?;
-            let basename = path_str.rsplit(['/', '\\']).next().unwrap_or(path_str);
+            let basename = file_name(path_str);
             file_id
                 .as_deref()
                 .filter(|id| *id != path_str && *id != basename)

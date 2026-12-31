@@ -3,6 +3,7 @@
 //! lowering.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::xml::parse_xml_bool;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
@@ -13,9 +14,7 @@ use cadmpeg_ir::CadIr;
 use roxmltree::Node;
 
 use crate::ids;
-use crate::xml_util::{
-    parse_finite_f64, parse_vec3, parse_xml_bool, resolve_angular_rad_per_unit, trimmed_text,
-};
+use crate::xml_util::{parse_finite_f64, parse_vec3, resolve_angular_rad_per_unit, trimmed_text};
 
 // resource-cap: MAX_SAVED_VIEWS = 4
 const MAX_SAVED_VIEWS: usize = 4_096;

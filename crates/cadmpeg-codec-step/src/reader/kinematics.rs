@@ -3,6 +3,7 @@
 //! joint frames, limits, named/sampled poses, time-indexed motion trajectories,
 //! and Domain Model XML actuation metadata (`#5568`).
 
+use crate::metadata_field::parse_fields;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -319,47 +320,6 @@ fn parse_vec3_csv(raw: &str) -> Option<[f64; 3]> {
     Some([vals[0], vals[1], vals[2]])
 }
 
-fn parse_kv(rest: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for entry in rest.split(';') {
-        if let Some((k, v)) = entry.split_once('=') {
-            map.insert(k.trim().to_owned(), unescape_field(v.trim()));
-        }
-    }
-    map
-}
-
-fn unescape_field(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '%' {
-            let Some(h1) = chars.next() else {
-                out.push('%');
-                break;
-            };
-            let Some(h2) = chars.next() else {
-                out.push('%');
-                out.push(h1);
-                break;
-            };
-            let mut hex = String::with_capacity(2);
-            hex.push(h1);
-            hex.push(h2);
-            if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                out.push(char::from(byte));
-            } else {
-                out.push('%');
-                out.push(h1);
-                out.push(h2);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn opt_non_empty(s: Option<&String>) -> Option<String> {
     s.map(|v| v.trim())
         .filter(|v| !v.is_empty() && *v != "-")
@@ -389,7 +349,7 @@ fn apply_meta_item(text: &str, record: &mut StepKinematicsRecord) -> bool {
     let Some((kind, rest)) = body.split_once(':') else {
         return false;
     };
-    let kv = parse_kv(rest);
+    let kv = parse_fields(rest);
     match kind {
         "scope" => {
             if let Some(s) = opt_non_empty(kv.get("scope")) {
@@ -1121,12 +1081,4 @@ pub(super) fn store_native(
         .own_mut(token)
         .set_arena(ctx, crate::native::KINEMATICS_ARENA, records)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_field_escape_takes_digits_and_no_sign() {
-        assert_eq!(super::unescape_field("%+5"), "%+5");
-    }
 }

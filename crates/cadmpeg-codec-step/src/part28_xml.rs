@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -1003,39 +1004,11 @@ fn decode_hex(hex: &str, entity_id: &str, field: &str) -> Result<Vec<u8>, Part28
             detail: "odd hex length".to_owned(),
         });
     }
-    let bytes = hex.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    let mut idx = 0_usize;
-    while idx < bytes.len() {
-        let pair = std::str::from_utf8(
-            &bytes[idx..idx
-                .checked_add(2)
-                .ok_or_else(|| Part28XmlError::InvalidValue {
-                    entity_id: entity_id.to_owned(),
-                    field: field.to_owned(),
-                    detail: "hex index overflow".to_owned(),
-                })?],
-        )
-        .map_err(|e| Part28XmlError::InvalidValue {
-            entity_id: entity_id.to_owned(),
-            field: field.to_owned(),
-            detail: e.to_string(),
-        })?;
-        let val = u8::from_str_radix(pair, 16).map_err(|e| Part28XmlError::InvalidValue {
-            entity_id: entity_id.to_owned(),
-            field: field.to_owned(),
-            detail: e.to_string(),
-        })?;
-        out.push(val);
-        idx = idx
-            .checked_add(2)
-            .ok_or_else(|| Part28XmlError::InvalidValue {
-                entity_id: entity_id.to_owned(),
-                field: field.to_owned(),
-                detail: "hex index overflow".to_owned(),
-            })?;
-    }
-    Ok(out)
+    hex_bytes(hex.as_bytes()).ok_or_else(|| Part28XmlError::InvalidValue {
+        entity_id: entity_id.to_owned(),
+        field: field.to_owned(),
+        detail: "not a hexadecimal digit".to_owned(),
+    })
 }
 
 fn check_nesting_depth(root: Node<'_, '_>, max_depth: usize) -> Result<(), Part28XmlError> {

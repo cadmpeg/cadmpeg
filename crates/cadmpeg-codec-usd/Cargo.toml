@@ -24,7 +24,6 @@ crc32fast.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 unicode-ident.workspace = true
-zmij = "1"
 
 [dev-dependencies]
 cadmpeg-check.workspace = true

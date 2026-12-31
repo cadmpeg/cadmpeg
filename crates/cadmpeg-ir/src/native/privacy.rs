@@ -2,6 +2,7 @@
 //! Native string classification through registered record readers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+use cadmpeg_core::text::file_name;
 use cadmpeg_core::text::hex_value;
 use cadmpeg_core::{bytes, CodecError};
 use serde::de::DeserializeOwned;
@@ -39,7 +40,7 @@ const PROBE_SHAPES: &[ProbeShape] = &[
     ProbeShape {
         matches: has_path_shape,
         probe: |text| {
-            let ext = text.rsplit(['/', '\\']).next().and_then(extension_of);
+            let ext = extension_of(file_name(text));
             let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
             let sep = if text.contains('\\') {
                 '\\'

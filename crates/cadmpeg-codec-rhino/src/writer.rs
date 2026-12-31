@@ -25,6 +25,7 @@ use model::{
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::text::digest_guid;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{record_invalid, ListedExportLoss};
 use cadmpeg_ir::disjoint_set;
@@ -42,7 +43,6 @@ use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{Loop, PcurveUse};
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan};
-use sha2::{Digest, Sha256};
 
 use crate::chunks::{MAGIC, TCODE_ENDOFFILE, TCODE_SHORT};
 use crate::loss::RhinoLossCode;
@@ -1625,7 +1625,7 @@ fn prepare_write(
             let written = written_name(raw_name);
             product_plan.record_body_object(
                 body.id.as_str(),
-                object_uuid(&piece.identity),
+                digest_guid(&[piece.identity.as_bytes()]),
                 bbox,
                 written,
             );
@@ -1691,7 +1691,7 @@ fn prepare_write(
         };
         product_plan.record_body_object(
             body.id.as_str(),
-            object_uuid(body.id.as_str()),
+            digest_guid(&[body.id.as_str().as_bytes()]),
             bbox,
             name,
         );
@@ -1871,7 +1871,11 @@ fn prepare_write(
         };
         mesh_vertex_quantized |= vertex_q;
         mesh_normal_quantized |= normal_q;
-        product_plan.record_mesh_object(mesh.id.as_str(), object_uuid(mesh.id.as_str()), bbox);
+        product_plan.record_mesh_object(
+            mesh.id.as_str(),
+            digest_guid(&[mesh.id.as_str().as_bytes()]),
+            bbox,
+        );
         if own_name != written_mesh_name {
             cut_names.push(mesh.id.as_str().to_owned());
         }
@@ -1926,7 +1930,7 @@ fn prepare_write(
         if let Some(owner) = owner {
             product_plan.record_body_object(
                 owner.body.id.as_str(),
-                object_uuid(identity),
+                digest_guid(&[identity.as_bytes()]),
                 written.bbox,
                 name,
             );
@@ -2907,7 +2911,7 @@ fn face_array(
     body.extend(checked_i32_len(records.len())?.to_le_bytes());
     body.extend(records.concat());
     for face in faces {
-        body.extend(&Sha256::digest(face.id.as_str().as_bytes())[..16]);
+        body.extend(digest_guid(&[face.id.as_str().as_bytes()]));
     }
     if version_two {
         if let Some(colors) = materials::encode_face_colors(faces, face_styles) {
@@ -3794,20 +3798,13 @@ fn framed_object_record(
     zero_crc_chunk(TCODE_OBJECT_RECORD, &body)
 }
 
-fn object_uuid(identity: &str) -> [u8; 16] {
-    let digest = Sha256::digest(identity.as_bytes());
-    let mut id = [0_u8; 16];
-    id.copy_from_slice(&digest[..16]);
-    id
-}
-
 fn object_attributes_payload_styled(
     identity: &str,
     name: Option<&str>,
     style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     let mut payload = vec![0x20];
-    payload.extend(object_uuid(identity));
+    payload.extend(digest_guid(&[identity.as_bytes()]));
     payload.extend(0_i32.to_le_bytes());
     if let Some(name) = name {
         payload.push(1);
@@ -3855,7 +3852,7 @@ fn default_layer_payload() -> Result<Vec<u8>, CodecError> {
     payload.extend([0_u8, 0, 0, 0]);
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(0);
-    payload.extend(&Sha256::digest(b"cadmpeg:default-layer")[..16]);
+    payload.extend(digest_guid(&[b"cadmpeg:default-layer"]));
     Ok(payload)
 }
 

@@ -2,6 +2,7 @@
 //! Geometry-report losses for NX decode.
 
 use crate::loss::NxLossCode;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -24,15 +25,12 @@ struct JoinedLabels<'a> {
 
 impl Display for JoinedLabels<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        for label in self.labels {
-            if !first {
-                formatter.write_str(self.separator)?;
-            }
-            formatter.write_str(label)?;
-            first = false;
-        }
-        Ok(())
+        write_separated(
+            formatter,
+            self.labels,
+            self.separator,
+            |formatter, label| formatter.write_str(label),
+        )
     }
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral sheet and persisted view geometry transfer.
 
+use cadmpeg_core::xml::child_element;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -14,7 +15,6 @@ use cadmpeg_ir::drawings::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteVector, PositiveLength};
 
-use crate::drawing_formats::child;
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_finite, PropertyRecord};
 
@@ -151,12 +151,12 @@ pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
 }
 
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
-    parse_finite(child(node, name)?.attribute("value")?)
+    parse_finite(child_element(node, name)?.attribute("value")?)
 }
 
 /// An integer code. `1.0` and `1e0` are not codes.
 fn integer(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
-    crate::drawing_formats::parse_i64(child(node, name)?)
+    crate::drawing_formats::parse_i64(child_element(node, name)?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
@@ -165,7 +165,7 @@ fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    crate::drawing_formats::techdraw_bool(child(node, name)?.attribute("value")?)
+    crate::drawing_formats::techdraw_bool(child_element(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
@@ -200,18 +200,18 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     };
     let geometry = match shape {
         GeometryShape::Circle => DrawingCurveGeometry::Circle {
-            center: point_y_down(child(node, "Center")?)?,
+            center: point_y_down(child_element(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
         },
         GeometryShape::ArcOfCircle => DrawingCurveGeometry::Arc {
-            center: point(child(node, "Center")?)?,
+            center: point(child_element(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
-            start: point(child(node, "Start")?)?,
-            middle: point(child(node, "Middle")?)?,
-            end: point(child(node, "End")?)?,
+            start: point(child_element(node, "Start")?)?,
+            middle: point(child_element(node, "Middle")?)?,
+            end: point(child_element(node, "End")?)?,
         },
         GeometryShape::Generic => {
-            let points: Vec<_> = child(node, "Points")?
+            let points: Vec<_> = child_element(node, "Points")?
                 .children()
                 .filter(|n| n.has_tag_name("Point"))
                 .collect();
@@ -243,7 +243,9 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     let DrawingCurveGeometry::Line { start, end } = &mut curve.geometry else {
         return None;
     };
-    if point(child(node, "Start")?)? != *start || point(child(node, "End")?)? != *end {
+    if point(child_element(node, "Start")?)? != *start
+        || point(child_element(node, "End")?)? != *end
+    {
         return None;
     }
     let shift = [scalar(node, "HShift")?, scalar(node, "VShift")?];

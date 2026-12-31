@@ -13,6 +13,7 @@ mod source;
 mod stock;
 mod tool;
 
+use cadmpeg_core::text::split_path;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 
@@ -611,14 +612,11 @@ fn native_name(value: &str) -> Result<NativeName, CodecError> {
 }
 
 fn split_output(path: &str) -> ProgramOutput {
-    let split = path.rsplit_once(['/', '\\']);
-    let (folder, file) = match split {
-        Some((folder, file)) => (
-            Some(folder.to_owned()).filter(|folder| !folder.is_empty()),
-            file,
-        ),
-        None => (None, path),
-    };
+    let (folder, file) = split_path(path);
+    let folder = folder
+        .strip_suffix(['/', '\\'])
+        .filter(|folder| !folder.is_empty())
+        .map(str::to_owned);
     let (filename, extension) = match file.rsplit_once('.') {
         Some((name, extension)) if !name.is_empty() && !extension.is_empty() => {
             (name, Some(extension))

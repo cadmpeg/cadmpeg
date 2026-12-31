@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_number;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -1048,7 +1049,7 @@ fn next_parsed<T>(
 }
 
 fn parse_hex_u32(val: &str, noncanonical_count: &mut usize) -> Result<Option<u32>, CodecError> {
-    let parsed = u32::from_str_radix(val.trim(), 16).ok();
+    let parsed = hex_number(val.trim().as_bytes()).and_then(|number| u32::try_from(number).ok());
     if parsed.is_none() {
         bump_usize(noncanonical_count, "SLVS noncanonical counter")?;
     }
@@ -1119,7 +1120,7 @@ fn parse_surface_ctrl(rest: &str) -> Option<SurfaceCtrlPoint> {
 
 fn parse_surface_trim(rest: &str) -> Option<SurfaceTrim> {
     let mut parts = rest.split_whitespace();
-    let curve_handle = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let curve_handle = u32::try_from(hex_number(parts.next()?.as_bytes())?).ok()?;
     let backwards = match parts.next()? {
         "0" => false,
         "1" => true,

@@ -50,6 +50,8 @@ pub(crate) enum CatiaLossCode {
     DesignProducersBounded,
     /// The nested-store scan skipped a candidate stream at its read allowance.
     SourceNestedStoreBounded,
+    /// A stream descriptor states bytes past the end of the file.
+    SourceStreamOutOfFile,
     SourceNonPartDocumentKind,
     SourceRouteFellThrough,
     SourceAnnotationCollision,
@@ -493,6 +495,7 @@ impl CatiaLossCode {
             Self::TopologyShellSideUnresolved => "topology.shell-side-unresolved",
             Self::DesignProducersBounded => "design.producers-bounded",
             Self::SourceNestedStoreBounded => "source.nested-store-bounded",
+            Self::SourceStreamOutOfFile => "source.stream-out-of-file",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
@@ -830,6 +833,7 @@ impl CatiaLossCode {
             | Self::SourceSceneTreeUnread
             | Self::DesignProducersBounded
             | Self::SourceNestedStoreBounded
+            | Self::SourceStreamOutOfFile
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -1112,6 +1116,7 @@ mod tests {
                 "topology.shell-side-unresolved",
                 "design.producers-bounded",
                 "source.nested-store-bounded",
+                "source.stream-out-of-file",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",

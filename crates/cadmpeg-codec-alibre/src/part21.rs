@@ -11,6 +11,7 @@
 //! [`Part21::unread`]. A text whose statements have no known end is refused.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::write_separated;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -135,12 +136,7 @@ impl Instance {
 
 fn write_list(f: &mut fmt::Formatter<'_>, items: &[Value]) -> fmt::Result {
     f.write_str("(")?;
-    for (at, item) in items.iter().enumerate() {
-        if at > 0 {
-            f.write_str(",")?;
-        }
-        write!(f, "{item}")?;
-    }
+    write_separated(f, items, ",", |f, item| write!(f, "{item}"))?;
     f.write_str(")")
 }
 

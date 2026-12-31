@@ -2,6 +2,7 @@
 //! Persistent string-table and element-map recovery.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_number;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::tree::XmlDocument;
@@ -1055,13 +1056,8 @@ fn parse_hex(value: &str, field: &str) -> Result<i64, CodecError> {
     if digits.is_empty() {
         return Err(CodecError::malformed(format_args!("empty {field}")));
     }
-    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(CodecError::malformed(format_args!(
-            "invalid {field} {value:?}"
-        )));
-    }
-    let magnitude = u64::from_str_radix(digits, 16)
-        .map_err(|_| CodecError::malformed(format_args!("invalid {field} {value:?}")))?;
+    let magnitude = hex_number(digits.as_bytes())
+        .ok_or_else(|| CodecError::malformed(format_args!("invalid {field} {value:?}")))?;
     if negative {
         if magnitude == 1_u64 << 63 {
             Ok(i64::MIN)
@@ -1120,12 +1116,7 @@ fn parse_string_table(
             if digits.is_empty() {
                 return Err(CodecError::Malformed("empty string id".into()));
             }
-            if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid string id {encoded_id_field:?}"
-                )));
-            }
-            let magnitude = u64::from_str_radix(digits, 16).map_err(|_| {
+            let magnitude = hex_number(digits.as_bytes()).ok_or_else(|| {
                 CodecError::malformed(format_args!("invalid string id {encoded_id_field:?}"))
             })?;
             let string_id = i128::from(previous_id)
@@ -1136,8 +1127,8 @@ fn parse_string_table(
         } else {
             (false, parse_hex(encoded_id_field, "string id")?)
         };
-        let flags = u64::from_str_radix(flags_field, 16)
-            .map_err(|_| CodecError::Malformed("invalid string-table flags".into()))?;
+        let flags = hex_number(flags_field.as_bytes())
+            .ok_or_else(|| CodecError::Malformed("invalid string-table flags".into()))?;
         let mut components = Vec::new();
         for (position, field) in fields.enumerate() {
             let encoded = parse_hex(field, "string component")?;

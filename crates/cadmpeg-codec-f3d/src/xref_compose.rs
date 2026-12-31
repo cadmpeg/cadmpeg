@@ -15,12 +15,12 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::ExternalDocument;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::{
     contained_pose_is_nested, design_for, document_definition_id, document_identity, pose_rows,
     XrefTable,
 };
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefReference};
 
 pub(crate) mod insertion_frame;
@@ -120,7 +120,7 @@ pub(crate) fn project_occurrences(
         }
     }
     let mut current_poses = BTreeSet::new();
-    let mut native_poses = NamedRecords::default();
+    let mut native_poses = NamedCount::default();
     let place_at = |mut occurrence: Occurrence,
                     pose: Option<[[f64; 4]; 4]>,
                     current_poses: &mut BTreeSet<_>|
@@ -404,7 +404,7 @@ pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
     use super::{
         contained_pose_is_nested, neutral_transform, pose_rows, BTreeMap, BTreeSet, CodecError,
-        DecodeContext, F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform,
+        DecodeContext, F3dLossCode, LossNote, NamedCount, NativeToken, Occurrence, Transform,
         XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
@@ -1260,7 +1260,7 @@ pub(crate) mod operation_pose {
                 .iter()
                 .filter(|(_, assumed)| *assumed == assumption)
                 .map(|(definition, _)| definition.as_str())
-                .collect::<NamedRecords>();
+                .collect::<NamedCount>();
             losses.extend(F3dLossCode::OperationPoseFrameAssumed.note_records_if_any(
                     &assumed,
                     &format!("nested occurrence definition(s) {reason} (DR-1253)."),
@@ -1634,7 +1634,7 @@ pub(crate) mod operation_pose {
                 })
             })
             .map(String::as_str)
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         losses.extend(F3dLossCode::OperationPoseVersionAssumed.note_records_if_any(
                 &assumed_versions,
                 "occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253).",

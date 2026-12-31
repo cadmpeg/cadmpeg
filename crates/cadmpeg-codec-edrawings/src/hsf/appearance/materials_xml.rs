@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
+use cadmpeg_core::xml::parse_xml_bool;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
@@ -241,7 +243,7 @@ fn basename_nonempty(raw: Option<&str>) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    let leaf = text.rsplit(['/', '\\']).next().unwrap_or(text).trim();
+    let leaf = file_name(text).trim();
     (!leaf.is_empty()).then(|| leaf.to_owned())
 }
 
@@ -258,11 +260,7 @@ fn attr_u32(node: Node<'_, '_>, name: &str) -> Option<u32> {
 }
 
 fn attr_bool(node: Node<'_, '_>, name: &str) -> Option<bool> {
-    match node.attribute(name)?.trim() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
+    node.attribute(name).and_then(parse_xml_bool)
 }
 
 fn attr_xyz(node: Node<'_, '_>) -> Option<[f64; 3]> {

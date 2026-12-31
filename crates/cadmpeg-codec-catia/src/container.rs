@@ -16,7 +16,9 @@ pub(crate) mod body_selection;
 pub(crate) mod scene_tree;
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::container::is_standalone_cgr;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::image::jpeg_extent;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -427,58 +429,6 @@ fn is_catia_document_name(value: &str) -> bool {
     })
 }
 
-/// Validate a single JPEG stream starting at offset 0 and return its exact
-/// length through `FF D9` EOI together with its start-of-frame header.
-pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
-    if data.get(..2) != Some(&[0xff, 0xd8]) {
-        return None;
-    }
-    let mut at = 2_usize;
-    let mut frame = None;
-    let mut in_entropy = false;
-    while let Some(next_at) = at.checked_add(1) {
-        if next_at >= data.len() {
-            break;
-        }
-        if data[at] != 0xff {
-            if in_entropy {
-                at = next_at;
-                continue;
-            }
-            return None;
-        }
-        at = next_at;
-        while data.get(at) == Some(&0xff) {
-            at = at.checked_add(1)?;
-        }
-        let marker = *data.get(at)?;
-        at = at.checked_add(1)?;
-        if in_entropy && marker == 0x00 {
-            continue;
-        }
-        if marker == 0xd9 {
-            return Some((at, frame?));
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd8) {
-            continue;
-        }
-        let length = usize::from(View::u16_be_at(data, at)?);
-        if length < 2 {
-            return None;
-        }
-        // The length counts its own two bytes.
-        let segment = take_at(data, &mut at, length)?.get(2..)?;
-        if JpegFrame::is_marker(marker) {
-            let read = JpegFrame::from_segment(segment)?;
-            if frame.replace(read).is_some() {
-                return None;
-            }
-        }
-        in_entropy = marker == 0xda;
-    }
-    None
-}
-
 #[cfg(test)]
 pub(crate) fn e5_record_stream(data: &[u8]) -> Option<Range<usize>> {
     let body = outer_body_range(data)?;
@@ -841,6 +791,12 @@ pub(crate) struct Descriptor {
 }
 
 impl Descriptor {
+    fn is_within(&self, base: usize, file_len: usize) -> bool {
+        self.extents
+            .iter()
+            .all(|extent| extent.range(base).is_some_and(|held| held.end <= file_len))
+    }
+
     pub(crate) fn logical_length(&self) -> u64 {
         self.extents
             .iter()
@@ -855,6 +811,8 @@ pub(crate) struct InnerDir {
     /// File offset of the `V5_CFV2` magic of this store.
     pub(crate) header_offset: usize,
     pub(crate) descriptors: Vec<Descriptor>,
+    /// Names of the streams that state bytes past the end of the file.
+    pub(crate) out_of_file: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -872,13 +830,14 @@ pub(crate) struct Census {
     pub(crate) e5_markers: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScanNote {
     PreviewUnreadable,
     SummaryAmbiguous,
     DocumentNameAmbiguous,
     NestedStoreBounded,
     OuterStreamAmbiguous(usize),
+    StreamOutOfFile(String),
 }
 
 pub(crate) struct ContainerScan<'a> {
@@ -1411,7 +1370,7 @@ fn classify_v5_with_outer<S: AsRef<str>>(
 
     if let Some(dir) = outer {
         let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
-        if has_stream("SceneGraph") && !has_stream("Data") && !has_stream(STREAM_MAIN_DATA) {
+        if is_standalone_cgr(has_stream) {
             return Ok(V5DocumentKind::Cgr);
         }
         let owned_data;
@@ -1477,8 +1436,7 @@ pub(crate) fn is_standalone_cgr_prefix(prefix: &[u8]) -> bool {
     let Some(dir) = parse_outer_stream_directory(prefix) else {
         return false;
     };
-    let has = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
-    has("SceneGraph") && !has("Data") && !has(STREAM_MAIN_DATA)
+    is_standalone_cgr(|name| dir.descriptors.iter().any(|desc| desc.name == name))
 }
 
 pub(crate) fn fbb_run_ranges(body: &[u8]) -> Vec<Range<usize>> {
@@ -1630,9 +1588,9 @@ fn outer_directory_extent(data: &[u8]) -> Option<Range<usize>> {
 
 pub(crate) fn outer_stream_directory_range(data: &[u8]) -> Option<Range<usize>> {
     let range = outer_directory_extent(data)?;
-    directory_descriptors(data.get(range.clone())?, 0, data.len())?
-        .next()
-        .map(|_| range)
+    directory_descriptors(data.get(range.clone())?, 0)?
+        .any(|descriptor| descriptor.is_within(0, data.len()))
+        .then_some(range)
 }
 
 pub(crate) fn parse_outer_stream_directory_with_range(
@@ -1654,17 +1612,23 @@ fn parse_directory_region(
 }
 
 fn parse_directory(directory: &[u8], physical_base: usize, storage_len: usize) -> Option<InnerDir> {
-    let descriptors: Vec<Descriptor> =
-        directory_descriptors(directory, physical_base, storage_len)?.collect();
+    let (descriptors, out_of_file): (Vec<_>, Vec<_>) =
+        directory_descriptors(directory, physical_base)?
+            .partition(|descriptor| descriptor.is_within(physical_base, storage_len));
     (!descriptors.is_empty()).then_some(InnerDir {
         inner: physical_base,
         header_offset: physical_base,
         descriptors,
+        out_of_file: out_of_file
+            .into_iter()
+            .map(|descriptor| descriptor.name)
+            .filter(|name| !name.is_empty())
+            .collect(),
     })
 }
 
 /// The stream descriptors of one directory, or `None` when it does not start
-/// with the directory magic. `storage_len` bounds the extents.
+/// with the directory magic. The extents can pass the end of the file.
 ///
 /// Every byte offset of the directory is a candidate extent-count field. A
 /// candidate is a descriptor when its extents tile exactly the logical length
@@ -1672,12 +1636,11 @@ fn parse_directory(directory: &[u8], physical_base: usize, storage_len: usize) -
 fn directory_descriptors(
     directory: &[u8],
     physical_base: usize,
-    storage_len: usize,
 ) -> Option<impl Iterator<Item = Descriptor> + '_> {
     directory.starts_with(DIR_MAGIC).then(|| {
         (stream_desc::EXTENT_COUNT..directory.len()).filter_map(move |count_at| {
             let desc_offset = count_at.checked_sub(stream_desc::EXTENT_COUNT)?;
-            let extents = parse_extents(directory, desc_offset, physical_base, storage_len)?;
+            let extents = parse_extents(directory, desc_offset, physical_base, usize::MAX)?;
             Some(Descriptor {
                 name: descriptor_name(directory, desc_offset),
                 desc_offset,
@@ -2337,6 +2300,14 @@ pub(crate) fn scan_bytes<'a>(
     if outer_stream_ambiguities > 0 {
         scan_notes.push(ScanNote::OuterStreamAmbiguous(outer_stream_ambiguities));
     }
+
+    scan_notes.extend(
+        [outer.as_ref(), inner.as_ref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|directory| directory.out_of_file.iter().cloned())
+            .map(ScanNote::StreamOutOfFile),
+    );
 
     Ok(ContainerScan {
         data,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A feature of the model, as the decoder reads it from the rows.
 
+use cadmpeg_core::text::write_separated;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -34,13 +35,9 @@ impl std::fmt::Display for RowValue {
             formatter: &mut std::fmt::Formatter<'_>,
             values: &[T],
         ) -> std::fmt::Result {
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    formatter.write_str(",")?;
-                }
-                write!(formatter, "{value}")?;
-            }
-            Ok(())
+            write_separated(formatter, values, ",", |formatter, value| {
+                write!(formatter, "{value}")
+            })
         }
         match self {
             Self::Blank => formatter.write_str("empty"),

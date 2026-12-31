@@ -6,6 +6,7 @@
 //! A texture reference's slot is the preview-surface input it drives; a
 //! scalar input also names the image channel it reads, as `<input>.<c>`.
 
+use cadmpeg_core::text::file_name;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::CompanionError;
@@ -229,9 +230,8 @@ impl<'ir> Writer<'ir> {
         {
             return Some(known.clone());
         }
-        let base = name
-            .rsplit(['/', '\\'])
-            .find(|part| !part.is_empty())
+        let base = Some(file_name(name.trim_end_matches(['/', '\\'])))
+            .filter(|part| !part.is_empty())
             .unwrap_or("texture");
         let mut name = format!("{TEXTURE_DIRECTORY}/{base}");
         let ordinal = self.member_ordinals.entry(base.to_owned()).or_insert(1);

@@ -4,6 +4,7 @@
 use super::allocation::AllocationJournal;
 use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::ConsolidatedFamily;
+use cadmpeg_core::text::hex_number;
 
 pub(crate) fn source_tag(
     source: Option<&cadmpeg_ir::SourceObjectAssociation>,
@@ -11,7 +12,7 @@ pub(crate) fn source_tag(
 ) -> Option<u64> {
     let source = source?;
     let prefix = format!("cgm-{kind}:");
-    u64::from_str_radix(source.object_id.as_str().strip_prefix(&prefix)?, 16).ok()
+    hex_number(source.object_id.as_str().strip_prefix(&prefix)?.as_bytes())
 }
 
 pub(crate) fn endpoint_address(

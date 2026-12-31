@@ -3,6 +3,7 @@
 //! AP242 electrical wire harness definitions, connector occurrences, contacts,
 //! physical route segments, wires, supplied cut lengths, and groupings (`#5573`).
 
+use crate::metadata_field::escape_field;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
@@ -13,22 +14,6 @@ use crate::loss::StepLossCode;
 use crate::writer::{push_ref, push_refs, string, Ref, StepEmit};
 
 const META_PREFIX: &str = "cadmpeg.harness.v1:";
-
-fn escape_field(raw: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'%' | b';' | b'=' | b'\'' | b'\n' | b'\r' => {
-                out.push('%');
-                out.push(char::from(HEX[usize::from(byte >> 4)]));
-                out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-            }
-            _ => out.push(char::from(byte)),
-        }
-    }
-    out
-}
 
 fn fmt_real(value: f64) -> String {
     let text = value.to_string();
@@ -99,7 +84,7 @@ fn emit_meta(emitter: &mut impl StepEmit, kind: &str, fields: &[(&str, String)])
         }
         text.push_str(k);
         text.push('=');
-        text.push_str(&escape_field(v));
+        text.push_str(&escape_field(v, ""));
     }
     emitter.emit_entity("DESCRIPTIVE_REPRESENTATION_ITEM", |out| {
         out.push_str("'cadmpeg_harness',");
@@ -409,13 +394,5 @@ pub(crate) fn emit_records(
             out.push(',');
             push_ref(out, harness_ctx);
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_field_keeps_a_character_outside_ascii() {
-        assert_eq!(super::escape_field("é;é"), "é%3Bé");
     }
 }

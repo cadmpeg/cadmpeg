@@ -2,6 +2,7 @@
 //! The component states of the configuration manager `Contents/CMgr`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::bytes::find;
@@ -225,7 +226,7 @@ impl Holder {
     /// Whether the last part of `string` is the name of the assembly, with or
     /// without the file extension.
     fn is_name(&self, string: &str) -> bool {
-        let file = folded(string.rsplit(['\\', '/']).next().unwrap_or(string));
+        let file = folded(file_name(string));
         file == self.name
             || file
                 .strip_suffix(ASSEMBLY_EXTENSION)

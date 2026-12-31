@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{parallelism, Schedule};
-use cadmpeg_core::text::hex_value;
+use cadmpeg_core::text::hex_bytes;
 use cadmpeg_ir::{NativeConvertError, NativeNamespace};
 
 use super::arenas::{collect_rows, read_rows};
@@ -249,14 +249,7 @@ pub(super) fn try_parse_canonical_asm_history_record(json: &str) -> Option<AsmHi
     let (parent, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"raw_bytes\":\"")?;
     let (hex_str, mut rest) = take_unescaped_json_str(rest)?;
-    let hex_bytes = hex_str.as_bytes();
-    if !hex_bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut raw_bytes = Vec::new();
-    for pair in hex_bytes.chunks_exact(2) {
-        raw_bytes.push((hex_value(pair[0])? << 4) | hex_value(pair[1])?);
-    }
+    let raw_bytes = hex_bytes(hex_str.as_bytes())?;
     let revision_id = if let Some(after) = rest.strip_prefix(",\"revision_id\":") {
         let (rev, after) = take_json_integer::<i64>(after)?;
         rest = after;

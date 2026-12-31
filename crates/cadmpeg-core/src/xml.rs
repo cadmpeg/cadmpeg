@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Text written into an XML 1.0 document, and the root of one that is read.
+//! Text written into an XML 1.0 document, and the root, elements and values of
+//! one that is read.
+
+use crate::CodecError;
 
 /// The name of the root element of an XML document and its attributes, as the
 /// text states them. `None` where `bytes` do not hold its whole start tag.
@@ -99,6 +102,51 @@ pub fn push_xml(output: &mut String, value: &str, place: XmlPlace) -> bool {
     }
     output.push_str(&value[written..]);
     dropped
+}
+
+/// The value of an `xs:boolean` text, with the white space that the type
+/// collapses around it.
+#[must_use]
+pub fn parse_xml_bool(text: &str) -> Option<bool> {
+    match text.trim_matches([' ', '\t', '\r', '\n']) {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// The value of the attribute `name` of `node`, which the element must have.
+pub fn required_attribute<'a>(
+    node: roxmltree::Node<'a, '_>,
+    name: &str,
+) -> Result<&'a str, CodecError> {
+    node.attribute(name).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "XML <{}> has no {name} attribute",
+            node.tag_name().name()
+        ))
+    })
+}
+
+/// The first child element of `parent` that has the tag name `name`.
+#[must_use]
+pub fn child_element<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    parent.children().find(|node| node.has_tag_name(name))
+}
+
+/// The first child element of `parent` whose local name is `name` in either
+/// ASCII case.
+#[must_use]
+pub fn child_element_ignore_ascii_case<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    parent
+        .children()
+        .find(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]

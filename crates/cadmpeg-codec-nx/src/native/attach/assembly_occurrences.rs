@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -129,10 +130,6 @@ fn reference_children<'a>(
         .into_iter()
         .zip(children.names.iter().map(String::as_str))
         .collect()
-}
-
-fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 fn order_contradicts_roster<'a>(

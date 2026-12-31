@@ -2,6 +2,7 @@
 //! Byte-oriented ISO 10303-21 lexical analysis.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_value;
 use std::ops::Range;
 
 use crate::scalar::FiniteReal;
@@ -1228,19 +1229,7 @@ struct HexDigit(u8);
 
 impl HexDigit {
     const fn new(byte: u8) -> Option<Self> {
-        let nibble = match byte {
-            b'0'..=b'9' => byte.checked_sub(b'0'),
-            b'a'..=b'f' => match byte.checked_sub(b'a') {
-                Some(delta) => delta.checked_add(10_u8),
-                None => None,
-            },
-            b'A'..=b'F' => match byte.checked_sub(b'A') {
-                Some(delta) => delta.checked_add(10_u8),
-                None => None,
-            },
-            _ => None,
-        };
-        match nibble {
+        match hex_value(byte) {
             Some(value) => Some(Self(value)),
             None => None,
         }

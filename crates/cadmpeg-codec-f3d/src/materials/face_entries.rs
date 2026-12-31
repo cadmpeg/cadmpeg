@@ -241,21 +241,9 @@ fn has_lp_lowercase_guid(bytes: &[u8], start: usize) -> bool {
     }) else {
         return false;
     };
-    for (i, pair) in payload.chunks_exact(2).enumerate() {
-        if pair[1] != 0 {
-            return false;
-        }
-        let b = pair[0];
-        let ok = if matches!(i, 8 | 13 | 18 | 23) {
-            b == b'-'
-        } else {
-            b.is_ascii_digit() || matches!(b, b'a'..=b'f')
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
+    let (units, _) = payload.as_chunks();
+    let units = units.iter().map(|&unit| u16::from_le_bytes(unit));
+    cadmpeg_core::text::is_guid_units(units) && !payload.iter().any(u8::is_ascii_uppercase)
 }
 
 pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {

@@ -334,10 +334,8 @@ pub(crate) fn parse_handle_from_id(id: &str) -> Option<u64> {
     let (_, key) = id.split_once('#')?;
     for part in key.split('-').rev() {
         if let Some(hex) = part.strip_prefix('h') {
-            if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                if let Ok(v) = u64::from_str_radix(hex, 16) {
-                    return Some(v);
-                }
+            if let Some(v) = hex_number(hex.as_bytes()) {
+                return Some(v);
             }
         }
     }

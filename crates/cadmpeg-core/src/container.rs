@@ -10,6 +10,12 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Whether a CATIA V5 stream directory, asked for a stream by name, is that of
+/// a standalone `.cgr` file.
+pub fn is_standalone_cgr(holds: impl Fn(&str) -> bool) -> bool {
+    holds("SceneGraph") && !holds("Data") && !holds("MainDataStream")
+}
+
 macro_rules! label_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $label:literal,)* }) => {
         $(#[$meta])*

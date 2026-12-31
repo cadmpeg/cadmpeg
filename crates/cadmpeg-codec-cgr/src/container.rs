@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::container::is_standalone_cgr;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -105,6 +106,8 @@ pub(crate) struct StreamDescriptor {
 pub(crate) struct StreamDirectory {
     pub(crate) base: usize,
     pub(crate) descriptors: Vec<StreamDescriptor>,
+    /// Names of the streams that state bytes past the end of the file.
+    pub(crate) out_of_file: Vec<String>,
     pub(crate) has_end_sentinel: bool,
     pub(crate) capped: bool,
 }
@@ -179,8 +182,7 @@ pub(crate) fn detect(bytes: &[u8]) -> Confidence {
 }
 
 pub(crate) fn is_standalone_cgr_directory(dir: &StreamDirectory) -> bool {
-    let has = |name: &str| dir.descriptors.iter().any(|d| d.name == name);
-    has("SceneGraph") && !has("Data") && !has("MainDataStream")
+    is_standalone_cgr(|name| dir.descriptors.iter().any(|d| d.name == name))
 }
 
 /// Opens and inspects a `.cgr` container from `root`.
@@ -249,6 +251,11 @@ pub(crate) fn open(
         });
     };
 
+    for name in &dir.out_of_file {
+        losses.push(CgrLossCode::StreamOutOfFile.note(format!(
+            "outer stream {name} states bytes past the end of the file and is not read"
+        )));
+    }
     if dir.capped {
         losses.push(
             CgrLossCode::BodyScanCapped
@@ -298,7 +305,7 @@ pub(crate) fn open(
     }
 
     let summary_info = extract_summary_information(ctx, data, dir, &mut losses)?;
-    let preview = extract_preview(ctx, data, dir)?;
+    let preview = extract_preview(ctx, data, dir, &mut losses)?;
 
     Ok(ParsedCgr {
         dir_offset,
@@ -381,13 +388,14 @@ pub(crate) fn parse_outer_directory(
     let scan_len = dir_bytes.len().min(MAX_DIRECTORY_SCAN_BYTES);
     let mut capped = scan_len < dir_bytes.len();
     let mut descriptors = Vec::new();
+    let mut out_of_file = Vec::new();
     let mut count_at = DESC_EXTENT_COUNT;
     while count_at < scan_len {
         let Some(desc_offset) = count_at.checked_sub(DESC_EXTENT_COUNT) else {
             break;
         };
-        if let Some(extents) = parse_extents(dir_bytes, desc_offset, base, data.len()) {
-            if descriptors.len() >= MAX_DESCRIPTORS {
+        if let Some(extents) = parse_extents(dir_bytes, desc_offset, base) {
+            if descriptors.len().checked_add(out_of_file.len()) == Some(MAX_DESCRIPTORS) {
                 capped = true;
                 break;
             }
@@ -396,11 +404,20 @@ pub(crate) fn parse_outer_directory(
                 .and_then(|off| View::u32_be_at(dir_bytes, off))
                 .unwrap_or(0);
             let name = descriptor_name(dir_bytes, desc_offset);
-            descriptors.push(StreamDescriptor {
-                name,
-                logical_len,
-                extents,
+            let within = extents.iter().all(|extent| {
+                extent
+                    .range(base)
+                    .is_some_and(|held| held.end <= data.len())
             });
+            if within {
+                descriptors.push(StreamDescriptor {
+                    name,
+                    logical_len,
+                    extents,
+                });
+            } else if !name.is_empty() {
+                out_of_file.push(name);
+            }
         }
         let Some(next_count_at) = count_at.checked_add(1) else {
             break;
@@ -415,6 +432,7 @@ pub(crate) fn parse_outer_directory(
     Some(StreamDirectory {
         base,
         descriptors,
+        out_of_file,
         has_end_sentinel,
         capped,
     })
@@ -424,7 +442,6 @@ fn parse_extents(
     dir_bytes: &[u8],
     desc_offset: usize,
     physical_base: usize,
-    file_len: usize,
 ) -> Option<Vec<Extent>> {
     let count_at = desc_offset.checked_add(DESC_EXTENT_COUNT)?;
     let count = index_from_u32(View::u32_be_at(dir_bytes, count_at)?);
@@ -455,13 +472,12 @@ fn parse_extents(
 
         let phys_len_usize = index_from_u32(phys_len);
         let log_off_usize = index_from_u32(log_off);
-        let phys_end = physical_base
+        physical_base
             .checked_add(index_from_u32(phys_off))
             .and_then(|start| start.checked_add(phys_len_usize))?;
         sum_len = sum_len.checked_add(phys_len_usize)?;
         if phys_len == 0
             || log_len != phys_len
-            || phys_end > file_len
             || sum_len > logical_len
             || log_off_usize.checked_add(phys_len_usize)? > logical_len
         {
@@ -913,12 +929,20 @@ fn extract_preview(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     dir: &StreamDirectory,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<PreviewInfo>, CodecError> {
     let Some(desc) = unique_largest_descriptor(dir, "CATPreview") else {
         return Ok(None);
     };
     let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
-    Ok(metadata::parse_preview(&bytes))
+    let preview = metadata::parse_preview(&bytes);
+    // A stream of the reserved prefix alone states that there is no image.
+    if preview.is_none() && *bytes != metadata::PREVIEW_PREFIX {
+        losses.push(
+            CgrLossCode::MetadataUnreadable.note("outer CATPreview stream holds no readable JPEG"),
+        );
+    }
+    Ok(preview)
 }
 
 #[cfg(test)]

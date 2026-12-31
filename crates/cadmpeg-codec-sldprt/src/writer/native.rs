@@ -155,13 +155,7 @@ impl Body {
 }
 
 fn guid(part: &str, id: u32) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(part.as_bytes());
-    hasher.update(id.to_le_bytes());
-    let digest = hasher.finalize();
-    let mut bytes = [0; 16];
-    bytes.copy_from_slice(&digest[..16]);
+    let bytes = cadmpeg_core::text::digest_guid(&[part.as_bytes(), &id.to_le_bytes()]);
     cadmpeg_core::text::guid_text(bytes).to_ascii_uppercase()
 }
 

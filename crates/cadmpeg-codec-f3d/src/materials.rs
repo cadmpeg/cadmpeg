@@ -50,8 +50,8 @@ use cadmpeg_protein::{
 };
 
 use crate::container::ContainerScan;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{
     is_guid_prefix, local_reference_target, lp_utf16_bounded, push_lp_text, skip_lp_u32_bytes,
     take_lp_utf8, zero_fill_to,
@@ -730,7 +730,7 @@ pub(crate) struct DecodedMaterials {
     pub(crate) unread_faces: BTreeSet<String>,
     pub(crate) has_topology_assignments: bool,
     pub(crate) untyped_distance_properties: usize,
-    pub(crate) untyped_distance_textures: NamedRecords,
+    pub(crate) untyped_distance_textures: NamedCount,
     pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) physical_materials: Vec<PhysicalMaterial>,
     pub(crate) mass_properties: Vec<MassProperties>,
@@ -765,7 +765,7 @@ pub(crate) struct DecodedMaterialAssets {
     pub(crate) appearances: Vec<Appearance>,
     phys_defs: BTreeMap<String, DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
-    untyped_distance_textures: NamedRecords,
+    untyped_distance_textures: NamedCount,
     given_up: Vec<GivenUpPart>,
     losses: Vec<LossNote>,
     face_appearances: FaceAppearances,
@@ -1022,7 +1022,7 @@ pub(crate) fn decode_assets<'a>(
         losses.append(&mut stream.body_appearances.losses);
     }
     let mut untyped_distance_properties = 0usize;
-    let mut untyped_distance_textures = NamedRecords::default();
+    let mut untyped_distance_textures = NamedCount::default();
     for mut entry in decoded_entries {
         untyped_distance_properties = untyped_distance_properties
             .checked_add(entry.untyped_distance_properties)
@@ -1098,10 +1098,10 @@ pub(crate) fn bind_with_body_bindings(
     let assumed_face_entries = assumed_faces
         .iter()
         .map(|face| face.face_guid.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     face_assignments.extend(assumed_faces);
     let mut index = AppearanceIndex::new(&appearances);
-    let mut shared_presets = NamedRecords::default();
+    let mut shared_presets = NamedCount::default();
     let mut undecoded = BTreeSet::new();
     let mut placeholders = BTreeSet::new();
     for assignment in assignments {
@@ -1201,7 +1201,7 @@ pub(crate) fn bind_with_body_bindings(
         .filter(|binding| binding.of_snapshot_map())
         .filter_map(|binding| binding.body.as_ref())
         .collect::<BTreeSet<_>>();
-    let mut snapshot_owners = NamedRecords::default();
+    let mut snapshot_owners = NamedCount::default();
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for &entity in &stream.body_appearances.records {
             if appearance_body(stream, body_map, &body_index, entity)?
@@ -1270,7 +1270,7 @@ pub(crate) fn bind_with_body_bindings(
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
     let mut version_assumed = BTreeSet::new();
     let mut owner_assumed = BTreeSet::new();
-    let mut doubled = NamedRecords::default();
+    let mut doubled = NamedCount::default();
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, visual_guid) in &stream.body_appearances.material {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
@@ -1397,10 +1397,10 @@ pub(crate) fn bind_with_body_bindings(
         overrides,
         &placeholders,
     );
-    let mut versions = NamedRecords::default();
-    let mut owners = NamedRecords::default();
-    let mut assumed_tokens = NamedRecords::default();
-    let mut unread_assignments = NamedRecords::default();
+    let mut versions = NamedCount::default();
+    let mut owners = NamedCount::default();
+    let mut assumed_tokens = NamedCount::default();
+    let mut unread_assignments = NamedCount::default();
     let mut shown_bodies = BTreeSet::new();
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
@@ -1730,7 +1730,7 @@ pub(crate) enum EntryOwner {
 struct FaceAppearances {
     settled: Vec<FaceAppearanceAssignment>,
     assumed: Vec<FaceAppearanceAssignment>,
-    assumed_default_colors: NamedRecords,
+    assumed_default_colors: NamedCount,
     unread: BTreeSet<String>,
 }
 

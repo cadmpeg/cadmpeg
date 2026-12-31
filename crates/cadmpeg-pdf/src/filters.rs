@@ -6,10 +6,11 @@ use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-use crate::lex::{hex_nibble, is_ws};
+use crate::lex::is_ws;
 use crate::lzw::decode_lzw;
 use crate::object::{PdfDict, PdfObj};
 use crate::predictor::{apply_predictor, PredictorParams};
+use cadmpeg_core::text::hex_value;
 
 /// One filter stage resolved from `/Filter` and `/DecodeParms`.
 #[derive(Debug, Clone, PartialEq)]
@@ -154,7 +155,7 @@ pub(crate) fn decode_ascii_hex<'a>(
         if byte == b'>' {
             break;
         }
-        let nibble = hex_nibble(byte)
+        let nibble = hex_value(byte)
             .ok_or_else(|| CodecError::Malformed("invalid hex digit in ASCIIHexDecode".into()))?;
         match high {
             None => high = Some(nibble),

@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
@@ -332,10 +333,6 @@ fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
     out
 }
 
-fn path_basename(path: &str) -> &str {
-    path.rsplit(['\\', '/']).next().unwrap_or(path)
-}
-
 fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a [u8]> {
     let mut images = BTreeMap::new();
     for section in scan.sections() {
@@ -516,7 +513,7 @@ pub(crate) fn decode(
                 ..Template::new()
             }),
         );
-        drawing.name = Some(path_basename(&template_rec.label).to_owned());
+        drawing.name = Some(file_name(&template_rec.label).to_owned());
         let sized = matches!(
             &drawing.definition,
             DrawingDefinition::Template(template) if template.size.is_some()
@@ -612,7 +609,7 @@ pub(crate) fn decode(
             model_definition_id(idx),
             Storage::External(ExternalDocument::path(path)),
         );
-        definition.source_name = Some(path_basename(path).to_owned());
+        definition.source_name = Some(file_name(path).to_owned());
         definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         ir.model.product_definitions.push(definition);
     }

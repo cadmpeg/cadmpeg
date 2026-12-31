@@ -692,6 +692,19 @@ pub(super) fn source_meta(
             .map(|variables| variables.rows.len())
             .sum::<usize>(),
     );
+    for definition in &scan.features.definitions {
+        let Some(segments) = definition.segments.as_ref() else {
+            continue;
+        };
+        let declared = cadmpeg_core::decode::index_from_u32(segments.declared_count);
+        if segments.rows.len() > declared {
+            losses.push(CreoLossCode::SectionSegmentCountExceeded.note(format!(
+                "feature definition {} declares {declared} segment rows but contains {}",
+                definition.identity.id(),
+                segments.rows.len()
+            )));
+        }
+    }
     let mut missing_feature_solver_variable_count = 0_usize;
     for definition in &scan.features.definitions {
         let Some(variables) = definition.variables.as_ref() else {

@@ -18,9 +18,9 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::ExpandError;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
 };
@@ -410,9 +410,9 @@ pub(crate) fn bind(
             cadmpeg_core::decode::insert_unique_with(&mut paths, path, || Some(target.clone()));
         }
     }
-    let mut unbound = NamedRecords::default();
-    let mut unread = NamedRecords::default();
-    let mut ambiguous = NamedRecords::default();
+    let mut unbound = NamedCount::default();
+    let mut unread = NamedCount::default();
+    let mut ambiguous = NamedCount::default();
     for record in &mut rows {
         if record.tagged_from.is_some_and(|first| first != 0) {
             unbound.push(&record.id);

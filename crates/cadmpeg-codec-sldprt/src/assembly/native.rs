@@ -5,6 +5,7 @@
 //! order. [`NativeAssembly::into_projection`] is the single mapping to
 //! [`AssemblyProjection`].
 
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -554,7 +555,7 @@ fn occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
 }
 
 pub(super) fn document_stem(name: &str) -> Option<String> {
-    let file = name.rsplit(['\\', '/']).next().unwrap_or(name);
+    let file = file_name(name);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
     (!stem.trim().is_empty()).then(|| stem.to_string())
 }

@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::split_path;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
@@ -187,7 +188,8 @@ pub(crate) fn is_absolute(path: &str) -> bool {
 }
 
 fn joined(base: Option<&str>, path: &str) -> String {
-    match base.and_then(|base| base.rfind(['/', '\\']).and_then(|end| base.get(..=end))) {
+    let folder = base.map(|base| split_path(base).0);
+    match folder.filter(|folder| !folder.is_empty()) {
         Some(directory) if !is_absolute(path) => {
             format!("{directory}{}", path.strip_prefix("./").unwrap_or(path))
         }

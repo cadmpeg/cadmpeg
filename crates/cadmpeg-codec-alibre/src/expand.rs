@@ -10,6 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::error::readable;
+use cadmpeg_core::text::file_name;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,7 +105,7 @@ struct Build {
     losses: Vec<LossNote>,
     geometry_transferred: bool,
     tolerances: Vec<(String, Tolerances)>,
-    /// The definitions of the components, by lower-case file stem and upper-case
+    /// The definitions of the components, by lower-case file file_name and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
     scopes: u32,
@@ -133,12 +134,8 @@ fn next(counter: &mut u32) -> Result<u32, CodecError> {
     Ok(current)
 }
 
-fn stem(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
 fn bare_stem(path: &str) -> Result<&str, &'static str> {
-    let name = stem(path);
+    let name = file_name(path);
     if name.is_empty() || name == "." || name == ".." {
         return Err("names no file");
     }
@@ -694,7 +691,7 @@ fn state_tolerances(build: &mut Build) {
     }
 }
 
-/// The key of a component in the build: its file stem and document GUID.
+/// The key of a component in the build: its file file_name and document GUID.
 fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     (
         file.to_ascii_lowercase(),
@@ -714,7 +711,7 @@ fn component(
     build: &mut Build,
     expansion: &mut Expansion,
 ) -> Result<ProductDefinitionId, CodecError> {
-    let file = stem(&inclusion.path);
+    let file = file_name(&inclusion.path);
     let key = definition_key(file, inclusion);
     if let Some(definition) = build.definitions.get(&key) {
         return Ok(definition.clone());
@@ -829,7 +826,7 @@ fn load<'a>(
     wants_datums: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<Loaded<'a>, CodecError> {
-    let file = stem(&inclusion.path);
+    let file = file_name(&inclusion.path);
     if expansion.stack.len() >= MAX_NESTING {
         losses.push(AlibreLossCode::AssemblyExpansionTruncated.note(format!(
             "component {file} lies past the nesting limit of {MAX_NESTING} files and stays external"
@@ -1008,7 +1005,7 @@ fn place(
     let own = inclusion.members.iter().filter(|member| !member.nested());
     let evidence = own.clone().next().is_some();
     let hidden = own.into_iter().any(|member| hides(configuration, member));
-    let file = stem(&inclusion.path);
+    let file = file_name(&inclusion.path);
     if let Some(name) = &inclusion.configuration {
         match configurations::used(build.configurations.get(&prototype), file, name) {
             Ok(Some(used)) => {
@@ -1155,7 +1152,7 @@ fn own(
             .as_ref()
             .and_then(|placement| transform(placement).ok()),
         component: prototype.clone(),
-        file: stem(&inclusion.path).to_owned(),
+        file: file_name(&inclusion.path).to_owned(),
         hidden: inclusion
             .members
             .iter()
@@ -1224,7 +1221,7 @@ fn operand(
     let Some((occurrence, prototype)) = placed.get(index) else {
         return Err(format!(
             "the inclusion of {} lies past the occurrence limit",
-            stem(&inclusion.path)
+            file_name(&inclusion.path)
         ));
     };
     let mut component = own(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detailed QIF 3.0 XML extraction into [`crate::model::QifExchangeDocument`].
 
+use cadmpeg_core::xml::parse_xml_bool;
 use std::collections::BTreeMap;
 
 use roxmltree::Node;
@@ -340,7 +341,7 @@ fn parse_product_meta(node: Node<'_, '_>, doc: &mut QifExchangeDocument) {
                         target_part_id: child_node(c, "Part").and_then(parse_id_ref),
                         target_assembly_id: child_node(c, "Assembly").and_then(parse_id_ref),
                         transform_id: child_node(c, "Transform").and_then(parse_id_ref),
-                        hidden: child_text(c, "Hidden").and_then(|t| parse_bool(&t)),
+                        hidden: child_text(c, "Hidden").and_then(|t| parse_xml_bool(&t)),
                     });
                 }
             }
@@ -619,7 +620,7 @@ fn parse_characteristics(node: Node<'_, '_>, doc: &mut QifExchangeDocument) {
                         revision: child_text(item, "Revision")
                             .or_else(|| attr_trimmed(item, "revision")),
                         key_characteristic: child_text(item, "KeyCharacteristic")
-                            .and_then(|t| parse_bool(&t)),
+                            .and_then(|t| parse_xml_bool(&t)),
                         external_item_ref: child_node(item, "ExternalItem")
                             .and_then(parse_external_item),
                     });
@@ -646,7 +647,7 @@ fn parse_resources(node: Node<'_, '_>, doc: &mut QifExchangeDocument) {
                                 valid_until: child_text(cal, "ValidUntil"),
                                 is_current: child_text(cal, "IsCurrent")
                                     .or_else(|| attr_trimmed(cal, "isCurrent"))
-                                    .and_then(|t| parse_bool(&t))
+                                    .and_then(|t| parse_xml_bool(&t))
                                     .unwrap_or(false),
                                 certificate_number: child_text(cal, "CertificateNumber"),
                                 uncertainty: child_text(cal, "Uncertainty")
@@ -784,11 +785,11 @@ fn parse_plan_section(node: Node<'_, '_>, doc: &mut QifExchangeDocument) {
                 for m in child.children().filter(Node::is_element) {
                     let is_preferred = child_text(m, "Preferred")
                         .or_else(|| attr_trimmed(m, "preferred"))
-                        .and_then(|t| parse_bool(&t))
+                        .and_then(|t| parse_xml_bool(&t))
                         .unwrap_or(false);
                     let selected = child_text(m, "Selected")
                         .or_else(|| attr_trimmed(m, "selected"))
-                        .and_then(|t| parse_bool(&t))
+                        .and_then(|t| parse_xml_bool(&t))
                         .unwrap_or(is_preferred);
                     plan.action_methods.push(QifActionMethod {
                         id: parse_u64_attr(m, "id").unwrap_or(0),
@@ -833,7 +834,7 @@ fn collect_plan_elements(node: Node<'_, '_>, out: &mut Vec<QifPlanElement>, defa
         "UnorderedPlanElement" => false,
         "OrderedPlanElement" => true,
         _ => attr_trimmed(node, "ordered")
-            .and_then(|t| parse_bool(&t))
+            .and_then(|t| parse_xml_bool(&t))
             .unwrap_or(default_ordered),
     };
     let action_kind = match name {
@@ -848,7 +849,7 @@ fn collect_plan_elements(node: Node<'_, '_>, out: &mut Vec<QifPlanElement>, defa
     let is_reevaluation = action_kind == QifPlanActionKind::ReEvaluateCharacteristic
         || child_text(node, "ReEvaluation")
             .or_else(|| attr_trimmed(node, "reEvaluation"))
-            .and_then(|t| parse_bool(&t))
+            .and_then(|t| parse_xml_bool(&t))
             .unwrap_or(false);
 
     let characteristic_item_ids = child_node(node, "CharacteristicItemIds")
@@ -940,7 +941,7 @@ fn parse_measurement_results(node: Node<'_, '_>) -> QifMeasurementResults {
         plan_ref: parse_plan_ref(node),
         is_reevaluation: child_text(node, "ReEvaluation")
             .or_else(|| attr_trimmed(node, "reEvaluation"))
-            .and_then(|t| parse_bool(&t))
+            .and_then(|t| parse_xml_bool(&t))
             .unwrap_or(false),
         inspection_status: child_node(node, "InspectionStatus")
             .and_then(|s| child_text(s, "InspectionStatusEnum").or_else(|| child_trimmed_self(s))),
@@ -1033,7 +1034,7 @@ fn parse_characteristic_measurement(node: Node<'_, '_>) -> QifCharacteristicMeas
         reported_decision,
         is_reevaluation: child_text(node, "ReEvaluation")
             .or_else(|| attr_trimmed(node, "reEvaluation"))
-            .and_then(|t| parse_bool(&t))
+            .and_then(|t| parse_xml_bool(&t))
             .unwrap_or(false),
         acquisition_id: child_node(node, "AcquisitionId").and_then(parse_id_ref),
         measured_time: child_text(node, "MeasuredTime"),
@@ -1097,11 +1098,11 @@ fn parse_statistical_study(node: Node<'_, '_>) -> QifStatisticalStudy {
                 for ev in child.children().filter(Node::is_element) {
                     let device_id = child_node(ev, "DeviceId").and_then(parse_id_ref);
                     let is_actual = child_text(ev, "IsActual")
-                        .and_then(|t| parse_bool(&t))
+                        .and_then(|t| parse_xml_bool(&t))
                         .unwrap_or(true);
                     let is_unknown = device_id.is_none()
                         || child_text(ev, "IsUnknown")
-                            .and_then(|t| parse_bool(&t))
+                            .and_then(|t| parse_xml_bool(&t))
                             .unwrap_or(false);
                     study.device_evidence.push(QifDeviceEvidence {
                         role: child_text(ev, "Role").unwrap_or_else(|| "gauge".to_owned()),
@@ -1387,12 +1388,4 @@ fn collect_ids(node: Node<'_, '_>) -> Vec<u64> {
 
 fn parse_clean_f64(raw: &str) -> Option<f64> {
     raw.trim().parse::<f64>().ok().and_then(clean_finite)
-}
-
-fn parse_bool(raw: &str) -> Option<bool> {
-    match raw.trim() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
 }

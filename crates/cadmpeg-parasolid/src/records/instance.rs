@@ -4,6 +4,7 @@
 use super::{positive, DataType, SchemaPlan};
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::hex_number;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -30,13 +31,10 @@ impl<'de> Deserialize<'de> for RealBits {
         cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
             deserializer,
             |value| {
-                (value.len() == 16
-                    && value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-                .then(|| u64::from_str_radix(&value, 16).ok())
-                .flatten()
-                .map(Self)
+                (value.len() == 16 && !value.bytes().any(|byte| byte.is_ascii_uppercase()))
+                    .then(|| hex_number(value.as_bytes()))
+                    .flatten()
+                    .map(Self)
             },
             "real bits require 16 lowercase hexadecimal digits",
         )

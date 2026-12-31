@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::write_separated;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
@@ -21,13 +22,9 @@ pub(crate) fn summarize(
     struct ExtentWords<'a>(&'a [Extent]);
     impl std::fmt::Display for ExtentWords<'_> {
         fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            for (index, extent) in self.0.iter().enumerate() {
-                if index != 0 {
-                    out.write_str(",")?;
-                }
-                write!(out, "0x{:08x}", extent.trailing_word)?;
-            }
-            Ok(())
+            write_separated(out, self.0, ",", |out, extent| {
+                write!(out, "0x{:08x}", extent.trailing_word)
+            })
         }
     }
     let mut entries = Vec::new();

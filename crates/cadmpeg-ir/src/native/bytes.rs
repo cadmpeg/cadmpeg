@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_bytes;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
@@ -217,34 +218,12 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
             }
 
             fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
-                fn digit<E: serde::de::Error>(byte: u8) -> Result<u8, E> {
-                    let invalid =
-                        || E::custom("native bytes must be an even-length hexadecimal string");
-                    match byte {
-                        b'0'..=b'9' => byte.checked_sub(b'0').ok_or_else(invalid),
-                        b'a'..=b'f' => byte
-                            .checked_sub(b'a')
-                            .and_then(|v| v.checked_add(10))
-                            .ok_or_else(invalid),
-                        _ => byte
-                            .checked_sub(b'A')
-                            .and_then(|v| v.checked_add(10))
-                            .ok_or_else(invalid),
-                    }
-                }
-                if !text.len().is_multiple_of(2)
-                    || !text.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
+                let Some(bytes) = hex_bytes(text.as_bytes()) else {
                     super::privacy::refused_payload(text);
                     return Err(E::custom(
                         "native bytes must be an even-length hexadecimal string",
                     ));
-                }
-                let bytes = text
-                    .as_bytes()
-                    .chunks_exact(2)
-                    .map(|pair| Ok((digit(pair[0])? << 4) | digit(pair[1])?))
-                    .collect::<Result<Vec<_>, E>>()?;
+                };
                 T::try_from(bytes)
                     .map(NativeBytes::from)
                     .map_err(|_| E::custom("native byte string has the wrong payload length"))

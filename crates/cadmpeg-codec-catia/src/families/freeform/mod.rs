@@ -1978,7 +1978,9 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
             .object_id
             .as_str()
             .strip_prefix("cgm-carrier:")
-            .and_then(|value| u32::from_str_radix(value, 16).ok())
+            .and_then(|value| {
+                hex_number(value.as_bytes()).and_then(|number| u32::try_from(number).ok())
+            })
         else {
             continue;
         };

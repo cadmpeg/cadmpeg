@@ -2,6 +2,7 @@
 //! Direct standard-face carrier decoding through the consolidated allocation journal.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::hex_number;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
@@ -3678,7 +3679,13 @@ pub(in crate::families) fn unique_5f_carriers<'a>(
 
 fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u64> {
     let source = source?;
-    u64::from_str_radix(source.object_id.as_str().strip_prefix("cgm-carrier:")?, 16).ok()
+    hex_number(
+        source
+            .object_id
+            .as_str()
+            .strip_prefix("cgm-carrier:")?
+            .as_bytes(),
+    )
 }
 
 #[cfg(test)]

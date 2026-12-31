@@ -7,7 +7,7 @@ use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
-use super::source_entities::{first_entities, impl_from_source_entity, SourceEntity};
+use super::source_entities::{first_entities, impl_from_source_entity, Carriers, SourceEntity};
 use super::{named_parameter, RecordExt, ValueExt};
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
@@ -118,24 +118,6 @@ pub(super) fn decode(
             .iter()
             .map(|item| item.id.as_str())
             .collect::<std::collections::BTreeSet<_>>(),
-        points: ir
-            .geometry
-            .points
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
-        curves: ir
-            .geometry
-            .curves
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
-        surfaces: ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
         products: product_definition_ids_by_source,
         occurrences: ir
             .model
@@ -149,12 +131,7 @@ pub(super) fn decode(
             .iter()
             .map(|item| item.id.as_str())
             .collect::<std::collections::BTreeSet<_>>(),
-        tessellations: ir
-            .model
-            .tessellations
-            .iter()
-            .map(|item| item.id.as_str().to_owned())
-            .collect::<std::collections::BTreeSet<_>>(),
+        carriers: Carriers::of(ir),
         callouts,
     };
     let mesh_indices = ir
@@ -1543,6 +1520,11 @@ fn binding_identity_key(
     }
 }
 
+/// Whether `entity` is a record that states a colour.
+fn is_colour(entity: &str) -> bool {
+    matches!(entity, "COLOUR_RGB" | "DRAUGHTING_PRE_DEFINED_COLOUR")
+}
+
 fn resolve_style_color(
     style_references: &[u64],
     domain: StyleDomain,
@@ -1585,10 +1567,18 @@ fn resolve_style_color(
     } else {
         color
     };
+    // A colour record that states no colour is not read.
+    let unread = |id: &u64, color: &CachedColor| {
+        color.is_none()
+            && exchange
+                .records()
+                .get(*id)
+                .is_some_and(|record| record.partials.iter().any(|part| is_colour(&part.name)))
+    };
     let claims = color_cache
-        .keys()
-        .map(|&(id, _)| id)
-        .filter(|id| !invalid_surface_sides.contains(id))
+        .iter()
+        .filter(|((id, _), color)| !invalid_surface_sides.contains(id) && !unread(id, color))
+        .map(|(&(id, _), _)| id)
         .collect();
     Ok((color, claims))
 }
@@ -1810,6 +1800,7 @@ fn appearance_targets(
     let found = first_entities(
         id,
         topology,
+        &entity_ids.carriers,
         |entity| entity_ids.contains(entity),
         |entity| targets.push(entity.into()),
     );
@@ -1845,6 +1836,7 @@ fn append_presentation_items(
     if first_entities(
         id,
         topology,
+        &entity_ids.carriers,
         |entity| entity_ids.contains(entity),
         |entity| items.push(entity.into()),
     ) {
@@ -1897,14 +1889,11 @@ struct EntityIds<'a> {
     faces: &'a BTreeMap<String, usize>,
     edges: BTreeSet<&'a str>,
     vertices: BTreeSet<&'a str>,
-    points: BTreeSet<&'a str>,
-    curves: BTreeSet<&'a str>,
-    surfaces: BTreeSet<&'a str>,
     products: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
     callouts: &'a BTreeMap<u64, u64>,
-    tessellations: BTreeSet<String>,
+    carriers: Carriers,
 }
 
 impl EntityIds<'_> {
@@ -1914,10 +1903,10 @@ impl EntityIds<'_> {
             SourceEntity::Face(face) => self.faces.contains_key(face.as_str()),
             SourceEntity::Edge(edge) => self.edges.contains(edge.as_str()),
             SourceEntity::Vertex(vertex) => self.vertices.contains(vertex.as_str()),
-            SourceEntity::Point(point) => self.points.contains(point.as_str()),
-            SourceEntity::Curve(curve) => self.curves.contains(curve.as_str()),
-            SourceEntity::Surface(surface) => self.surfaces.contains(surface.as_str()),
-            SourceEntity::Mesh(mesh) => self.tessellations.contains(mesh.as_str()),
+            SourceEntity::Point(_)
+            | SourceEntity::Curve(_)
+            | SourceEntity::Surface(_)
+            | SourceEntity::Mesh(_) => false,
         }
     }
 }
@@ -2111,10 +2100,7 @@ struct ContextStyleDetails<'a> {
 
 impl std::fmt::Display for ContextStyleDetails<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, context_style_id) in self.ids.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(", ")?;
-            }
+        write_separated(formatter, self.ids, ", ", |formatter, context_style_id| {
             let context = self
                 .exchange
                 .records()
@@ -2122,11 +2108,10 @@ impl std::fmt::Display for ContextStyleDetails<'_> {
                 .and_then(presentation_style_context)
                 .and_then(ValueExt::reference);
             match context {
-                Some(context) => write!(formatter, "#{context_style_id} in #{context}")?,
-                None => write!(formatter, "#{context_style_id} in unresolved")?,
+                Some(context) => write!(formatter, "#{context_style_id} in #{context}"),
+                None => write!(formatter, "#{context_style_id} in unresolved"),
             }
-        }
-        Ok(())
+        })
     }
 }
 
@@ -2372,9 +2357,10 @@ fn find_color(
         return Ok(None);
     }
     let record_domain = record.partials.iter().find_map(|partial| {
-        if partial.name.starts_with("SURFACE_STYLE") {
+        let names = |prefix| partial.name.starts_with(prefix);
+        if names("SURFACE_STYLE") || names("SURFACE_SIDE_STYLE") || names("FILL_AREA_STYLE") {
             Some(StyleDomain::Surface)
-        } else if partial.name == "CURVE_STYLE" {
+        } else if names("CURVE_STYLE") {
             Some(StyleDomain::Curve)
         } else if partial.name == "POINT_STYLE" {
             Some(StyleDomain::Point)
@@ -2402,13 +2388,11 @@ fn find_color(
             SurfaceSideRank::NoUsage
         };
         let name = record.simple_name().or_else(|| {
-            record.partials.iter().find_map(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "COLOUR_RGB" | "DRAUGHTING_PRE_DEFINED_COLOUR"
-                )
-                .then_some(partial.name.as_str())
-            })
+            record
+                .partials
+                .iter()
+                .map(|partial| partial.name.as_str())
+                .find(|name| is_colour(name))
         });
         match name {
             Some("COLOUR_RGB") => {

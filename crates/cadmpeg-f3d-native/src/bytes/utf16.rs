@@ -103,7 +103,7 @@ impl<'a> Utf16View<'a> {
         self.utf8_len == 0
     }
     pub fn is_guid_hyphenated(self) -> bool {
-        self.len() == 36 && self.guid_prefix()
+        cadmpeg_core::text::is_guid_units(utf16le_units(self.raw))
     }
     pub fn len(self) -> usize {
         self.utf8_len
@@ -125,14 +125,7 @@ impl<'a> Utf16View<'a> {
             })
     }
     fn guid_prefix(self) -> bool {
-        self.len() >= 36
-            && self.chars().take(36).enumerate().all(|(index, character)| {
-                if matches!(index, 8 | 13 | 18 | 23) {
-                    character == '-'
-                } else {
-                    character.is_ascii_hexdigit()
-                }
-            })
+        cadmpeg_core::text::is_guid_units(utf16le_units(self.raw).take(36))
     }
     pub fn is_guid_urn_role(self) -> bool {
         self.guid_prefix() && self.chars().skip(36).take(5).eq("_urn:".chars())

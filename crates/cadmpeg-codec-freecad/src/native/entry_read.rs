@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::hex_byte;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
@@ -285,25 +286,14 @@ fn decode_lower_hex(ctx: &DecodeContext<'_>, hex: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn decode_chunk(hex: &[u8], bytes: &mut [u8]) -> bool {
-    let mut valid = true;
-    for (pair, byte) in hex.chunks_exact(2).zip(bytes) {
-        let high = digit(pair[0]);
-        let low = digit(pair[1]);
-        valid &= high < 16 && low < 16;
-        *byte = (high << 4) | (low & 15);
+    let mut valid = !hex.iter().any(u8::is_ascii_uppercase);
+    for (&pair, byte) in hex.as_chunks().0.iter().zip(bytes) {
+        match hex_byte(pair) {
+            Some(decoded) => *byte = decoded,
+            None => valid = false,
+        }
     }
     valid
-}
-
-fn digit(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0').unwrap_or(16),
-        b'a'..=b'f' => byte
-            .checked_sub(b'a')
-            .and_then(|offset| offset.checked_add(10))
-            .unwrap_or(16),
-        _ => 16,
-    }
 }
 
 #[cfg(test)]

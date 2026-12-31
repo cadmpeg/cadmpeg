@@ -53,6 +53,18 @@ pub fn windows_1252_defined(byte: u8) -> Option<char> {
         .unwrap_or_else(|| Some(char::from(byte)))
 }
 
+/// The folder and the name of a stored file path. The name is what follows the
+/// last slash or backslash, on each system, and the folder ends with it.
+pub fn split_path(path: &str) -> (&str, &str) {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    path.split_at(path.len().abs_diff(name.len()))
+}
+
+/// The name of a stored file path, as [`split_path`] gives it.
+pub fn file_name(path: &str) -> &str {
+    split_path(path).1
+}
+
 /// Writes each item with `write_item`, with `separator` between items.
 pub fn write_separated<I: IntoIterator>(
     formatter: &mut std::fmt::Formatter<'_>,
@@ -167,14 +179,22 @@ impl std::fmt::Display for NamedCount {
 
 /// Whether `value` is 32 hexadecimal digits in the 8-4-4-4-12 GUID form.
 pub fn is_guid_hyphenated(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
+    is_guid_units(value.bytes().map(u16::from))
+}
+
+/// Whether `units`, the characters of a text as bytes or UTF-16 code units,
+/// are a GUID in the form of [`is_guid_hyphenated`].
+pub fn is_guid_units(units: impl IntoIterator<Item = u16>) -> bool {
+    let mut units = units.into_iter();
+    (0..36).all(|index| {
+        units.next().is_some_and(|unit| {
             if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
+                unit == u16::from(b'-')
             } else {
-                byte.is_ascii_hexdigit()
+                u8::try_from(unit).is_ok_and(|byte| byte.is_ascii_hexdigit())
             }
         })
+    }) && units.next().is_none()
 }
 
 /// The 16 bytes that `text` writes in the 8-4-4-4-12 GUID form with digits of
@@ -183,10 +203,10 @@ pub fn guid_bytes(text: &str) -> Option<[u8; 16]> {
     if !is_guid_hyphenated(text) {
         return None;
     }
-    let mut digits = text.bytes().filter_map(hex_value);
+    let mut digits = text.bytes().filter(|&byte| byte != b'-');
     let mut bytes = [0; 16];
     for byte in &mut bytes {
-        *byte = (digits.next()? << 4) | digits.next()?;
+        *byte = hex_byte([digits.next()?, digits.next()?])?;
     }
     Some(bytes)
 }
@@ -257,7 +277,7 @@ fn percent_decoded_bytes(text: &str) -> impl Iterator<Item = Option<u8>> + '_ {
         }
         Some(tail.split_first_chunk().and_then(|(&[high, low], after)| {
             rest = after;
-            Some((hex_value(high)? << 4) | hex_value(low)?)
+            hex_byte([high, low])
         }))
     })
 }
@@ -294,6 +314,22 @@ pub fn guid_text(bytes: [u8; 16]) -> String {
     text
 }
 
+/// The 16 bytes of an identifier that is made from a name: the first half of
+/// the SHA-256 of `parts`, one after the other.
+pub fn digest_guid(parts: &[&[u8]]) -> [u8; 16] {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    for part in parts {
+        hasher.update(part);
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0; 16];
+    for (byte, stated) in bytes.iter_mut().zip(digest.iter()) {
+        *byte = *stated;
+    }
+    bytes
+}
+
 /// `bytes` with each of the first three fields of a GUID reversed: from the
 /// order of the text to the order in which Windows stores a GUID, with these
 /// fields little-endian, or back.
@@ -312,13 +348,70 @@ pub fn stored_guid_text(bytes: [u8; 16]) -> String {
 }
 
 /// The value of one hexadecimal digit of either case.
-pub fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => byte.checked_sub(b'0'),
-        b'a'..=b'f' => byte.checked_sub(b'a')?.checked_add(10),
-        b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10),
+pub const fn hex_value(byte: u8) -> Option<u8> {
+    let (first, value) = match byte {
+        b'0'..=b'9' => (b'0', 0),
+        b'a'..=b'f' => (b'a', 10),
+        b'A'..=b'F' => (b'A', 10),
+        _ => return None,
+    };
+    match byte.checked_sub(first) {
+        Some(digit) => digit.checked_add(value),
+        None => None,
+    }
+}
+
+/// The byte that two hexadecimal digits of either case write, most
+/// significant first.
+pub const fn hex_byte([high, low]: [u8; 2]) -> Option<u8> {
+    match (hex_value(high), hex_value(low)) {
+        (Some(high), Some(low)) => Some((high << 4) | low),
         _ => None,
     }
+}
+
+/// The bytes that `digits` writes with two hexadecimal digits of either case
+/// for each byte, or `None` when a digit is left over or is no digit.
+pub fn hex_bytes(digits: &[u8]) -> Option<Vec<u8>> {
+    let (pairs, rest) = digits.as_chunks();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs.iter().map(|&pair| hex_byte(pair)).collect()
+}
+
+/// The `N` bytes that exactly `2 * N` hexadecimal digits write.
+pub const fn hex_array<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
+    let (pairs, rest) = digits.as_chunks::<2>();
+    if pairs.len() != N || !rest.is_empty() {
+        return None;
+    }
+    let mut bytes = [0; N];
+    let mut at = 0;
+    while at < N {
+        let Some(byte) = hex_byte(pairs[at]) else {
+            return None;
+        };
+        bytes[at] = byte;
+        let Some(next) = at.checked_add(1) else {
+            return None;
+        };
+        at = next;
+    }
+    Some(bytes)
+}
+
+/// The number that `digits` writes in hexadecimal digits of either case and
+/// nothing else, so with no sign, or `None` where it does not fit 64 bits.
+pub fn hex_number(digits: &[u8]) -> Option<u64> {
+    if digits.is_empty() {
+        return None;
+    }
+    digits.iter().try_fold(0_u64, |number, &byte| {
+        number
+            .checked_mul(16)?
+            .checked_add(u64::from(hex_value(byte)?))
+    })
 }
 
 /// A character that is not whitespace.
@@ -827,14 +920,36 @@ macro_rules! codec_id {
     }};
 }
 
-/// Strips a trailing `".0"` from a finite `zmij` fixed-decimal string when
-/// `value` cannot hit a decimal halfway tie where round-half-to-even and
-/// `std::fmt::Display` disagree.
-#[inline]
-#[must_use]
-pub fn plain_if_exact(value: f64, text: &str) -> Option<&str> {
-    let plain = text.strip_suffix(".0").unwrap_or(text);
-    (!maybe_halfway_tie_f64(value, plain)).then_some(plain)
+/// A float width that [`push_shortest`] writes.
+pub trait Shortest: Copy + std::fmt::Display + zmij::Float + Into<f64> {
+    /// The magnitude below which `zmij` writes plain decimals and no integer
+    /// halfway tie occurs.
+    const PLAIN_BELOW: f64;
+}
+
+impl Shortest for f64 {
+    const PLAIN_BELOW: f64 = 1e15;
+}
+
+impl Shortest for f32 {
+    const PLAIN_BELOW: f64 = 8_388_608.0;
+}
+
+/// Appends the shortest plain decimal that reads back to `value`, as `Display`
+/// writes it: no exponent and no `".0"`.
+pub fn push_shortest<F: Shortest>(out: &mut String, value: F) {
+    let magnitude = value.into().abs();
+    if (1e-5..F::PLAIN_BELOW).contains(&magnitude) {
+        let mut buffer = zmij::Buffer::new();
+        let text = buffer.format_finite(value);
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        // `zmij` rounds a halfway tie to even and `Display` does not.
+        if !maybe_halfway_tie(value.into(), plain) {
+            out.push_str(plain);
+            return;
+        }
+    }
+    std::fmt::Write::write_fmt(out, format_args!("{value}")).unwrap_or(());
 }
 
 /// Whether `value` can be an exact decimal halfway value at the last digit of
@@ -842,7 +957,7 @@ pub fn plain_if_exact(value: f64, text: &str) -> Option<&str> {
 /// away from zero disagree. Widening a finite `f32` via `f64::from` preserves
 /// its exact lowest bit (and fixes subnormal `f32` exponents).
 #[inline]
-pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
+fn maybe_halfway_tie(value: f64, text: &str) -> bool {
     let bits = value.to_bits();
     let Some(exp) = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)).checked_sub(1023)
     else {

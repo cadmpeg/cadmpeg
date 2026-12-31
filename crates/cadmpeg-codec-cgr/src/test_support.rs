@@ -162,11 +162,17 @@ pub(crate) fn build_property_sets(big_endian: bool, sets: &[PropertySetSpec<'_>]
 
 pub(crate) fn minimal_jpeg_stream(width: u16, height: u16, components: u8) -> Vec<u8> {
     let mut out = vec![0x00, 0x00, 0x00, 0x00, 0xff, 0xd8];
-    out.extend_from_slice(&[0xff, 0xc0, 0x00, 0x0b, 0x08]);
+    // Lf = 8 + 3 * Nf (ITU-T T.81, B.2.2).
+    let length = 8_u16 + 3 * u16::from(components);
+    out.extend_from_slice(&[0xff, 0xc0]);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.push(0x08);
     out.extend_from_slice(&height.to_be_bytes());
     out.extend_from_slice(&width.to_be_bytes());
     out.push(components);
-    out.extend_from_slice(&[0x01, 0x11, 0x00]);
+    for component in 1..=components {
+        out.extend_from_slice(&[component, 0x11, 0x00]);
+    }
     out.extend_from_slice(&[0xff, 0xda, 0x00, 0x02, 0xab, 0xcd]);
     out.extend_from_slice(&[0xff, 0xd9]);
     out

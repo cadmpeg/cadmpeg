@@ -11,7 +11,7 @@ use std::hash::BuildHasher;
 use std::ops::Range;
 use std::rc::Rc;
 
-use cadmpeg_core::text::plain_if_exact;
+use cadmpeg_core::text::push_shortest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use hashbrown::HashTable;
 
@@ -1548,39 +1548,11 @@ pub(super) fn push_intern_key(key: &mut String, type_: &str, params: &str) {
 /// The literal is the shortest round-tripping decimal, which `Display` never
 /// writes in scientific notation, with a decimal point always present.
 pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
-    use std::fmt::Write as _;
     if !v.is_finite() {
         return false;
     }
-    if v == 0.0 {
-        out.push_str(if v.is_sign_negative() { "-0." } else { "0." });
-        return true;
-    }
-    if v.abs() < 1.0e15 && v.trunc() == v {
-        if let Some(integer) = cadmpeg_core::convert::truncate_f64_to_i64(v) {
-            out.push_str(itoa::Buffer::new().format(integer));
-            out.push('.');
-            return true;
-        }
-    }
-    if (1.0e-5..1.0e15).contains(&v.abs()) {
-        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
-        // matching Rust `Display` except for a trailing `0` after `.` on integers
-        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
-        let mut buf = zmij::Buffer::new();
-        if let Some(plain) = plain_if_exact(v, buf.format_finite(v)) {
-            out.push_str(plain);
-            if !plain.contains('.') {
-                out.push('.');
-            }
-            return true;
-        }
-    }
     let start = out.len();
-    if write!(out, "{v}").is_err() {
-        out.truncate(start);
-        return false;
-    }
+    push_shortest(out, v);
     if !out[start..].contains('.') {
         out.push('.');
     }

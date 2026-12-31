@@ -4,6 +4,7 @@
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::hex_number;
 use cadmpeg_core::CodecError;
 
 use base64::Engine;
@@ -160,7 +161,7 @@ fn compressed(source: &str) -> Reading<Compressed> {
         return Ok(Compressed::Literal(literal));
     };
     let (size, data) = member.split_once('$').ok_or_else(refused)?;
-    let size = u64::from_str_radix(size, 16).map_err(|_| refused())?;
+    let size = hex_number(size.as_bytes()).ok_or_else(refused)?;
     if size > u64_from_index(BYTES) {
         return Err("the compressed query exceeds the size limit".into());
     }

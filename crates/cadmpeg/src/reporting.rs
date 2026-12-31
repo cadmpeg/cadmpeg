@@ -12,6 +12,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use cadmpeg_core::decode::{ArenaClass, ContentScope, Omissions, Omitted};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{check::ValidationReport, decode::DecodeReport, export::ExportReport};
 use cadmpeg_ir::SourceFidelity;
 use serde::ser::SerializeStruct;
@@ -674,21 +675,8 @@ fn write_report_text<P: ReportBody>(
 }
 
 pub(super) fn print_id_delta(label: &str, ids: &[String]) {
-    const MAX: usize = 8;
-    if ids.is_empty() {
-        return;
-    }
-    let more = ids.len().checked_sub(MAX);
-    let shown = ids
-        .iter()
-        .take(MAX)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if let Some(more) = more.filter(|more| *more > 0) {
-        println!("      {label}: {shown} (+{more} more)");
-    } else {
-        println!("      {label}: {shown}");
+    if !ids.is_empty() {
+        println!("      {label}: {}", NamedCount::of(ids));
     }
 }
 

@@ -12,6 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::collections::insert_agreeing;
+use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
@@ -441,9 +442,7 @@ fn push_asset(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
         IdentityKey::encode_segment(&format!("{prefix}-{}", *next_asset)),
     );
-    let display = name
-        .rsplit(['/', '\\'])
-        .next()
+    let display = Some(file_name(name))
         .filter(|part| !part.is_empty())
         .unwrap_or(name);
     if display.trim().is_empty() && !raw.is_empty() {
