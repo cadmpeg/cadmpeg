@@ -115,10 +115,7 @@ impl CreatingItems {
         frames: &HashMap<u64, PrimaryRecordFrame>,
     ) -> Self {
         let pcb = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, PCB, &[1, 2]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, PCB, &[1, 2]))
             .collect::<HashSet<_>>();
         if pcb.is_empty() {
             return Self::default();
@@ -171,10 +168,7 @@ pub(crate) fn mark_component_items(
             continue;
         };
         let items = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, PCB, &[1, 2]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, PCB, &[1, 2]))
             .collect::<HashSet<_>>();
         if items.is_empty() {
             continue;

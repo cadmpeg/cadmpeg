@@ -35,13 +35,11 @@ impl FsetIndexLane {
     ) -> Result<Self, &'static str> {
         let parameter_class_index = NonZeroU8::new(parameter_class_index)
             .ok_or("parameter_class_index: requires a nonzero one-based index")?;
-        let mut at = source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(INDEX_START))
+        let mut at = crate::om::checked_relocate(source_offset, INDEX_START)
             .ok_or("source_offset: FSET prefix overflows")?;
         match &values {
             FsetIndexValues::Empty => {
-                source_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(EMPTY_LANE_LEN))
+                crate::om::checked_relocate(source_offset, EMPTY_LANE_LEN)
                     .ok_or("source_offset: empty FSET lane overflows")?;
             }
             FsetIndexValues::Counted(members) => {
@@ -96,9 +94,8 @@ impl FsetIndexLane {
         {
             return Ok(None);
         }
-        let Some(source_offset) = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
-            record.payload_offset(),
-        )) else {
+        let Some(source_offset) = super::checked_relocate(entry_offset, record.payload_offset())
+        else {
             return Ok(None);
         };
         if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
@@ -125,8 +122,7 @@ impl FsetIndexLane {
             let Some(atom) = r.compact() else {
                 return Ok(None);
             };
-            let Some(offset) = source_offset.checked_add(cadmpeg_core::decode::u64_from_index(at))
-            else {
+            let Some(offset) = super::checked_relocate(source_offset, at) else {
                 return Ok(None);
             };
             members.push(LocatedCompactIndex { atom, offset });

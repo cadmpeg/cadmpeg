@@ -44,6 +44,7 @@ pub(crate) enum DwgLossCode {
     WipeoutMaskNotTransferred,
     MeshSubdFallbackToTessellation,
     MeshSubentOverridesNotTransferred,
+    ColorBookUnresolved,
     HatchFillNotTransferred,
     XrefUnresolved,
     BlockCycle,
@@ -159,6 +160,7 @@ impl DwgLossCode {
                 "mesh.subent-overrides-not-transferred",
                 LossTaxonomy::AttributesNotTransferred,
             ),
+            Self::ColorBookUnresolved => ("color-book.unresolved", LossTaxonomy::AppearanceReduced),
             Self::HatchFillNotTransferred => (
                 "hatch.fill-not-transferred",
                 LossTaxonomy::MaterialNotTransferred,
@@ -287,6 +289,7 @@ mod tests {
                 DwgLossCode::MeshSubentOverridesNotTransferred,
                 "mesh.subent-overrides-not-transferred",
             ),
+            (DwgLossCode::ColorBookUnresolved, "color-book.unresolved"),
             (
                 DwgLossCode::HatchFillNotTransferred,
                 "hatch.fill-not-transferred",
