@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{Occurrence, ProductDefinition};
+use super::{first_listing, Occurrence, ProductDefinition};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 
 /// The owner of each occurrence and the placements of each definition.
@@ -21,12 +21,7 @@ impl<'ir> Placements<'ir> {
         definitions: &'ir [ProductDefinition],
         occurrences: impl IntoIterator<Item = &'ir Occurrence>,
     ) -> Self {
-        let mut owners = HashMap::new();
-        for definition in definitions {
-            for occurrence in &definition.occurrences {
-                owners.entry(occurrence).or_insert(definition);
-            }
-        }
+        let owners = first_listing(definitions, |definition| &definition.occurrences);
         let mut placed = HashMap::<_, Vec<_>>::new();
         for occurrence in occurrences {
             placed
