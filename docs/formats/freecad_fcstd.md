@@ -3823,6 +3823,10 @@ The `SourceFidelity.codec_digests` of a `Full` FCStd decode (CADIR §3.1, Rule B
 | --- | --- |
 | `fcstd_uncarried_local_sha256` | Every neutral record, the source metadata, and every native record outside the `entries`, `extensions`, `objects`, and `properties` arenas, without `scope`. |
 
+The digest shows no edit of a record in those four arenas, so a document that agrees with it can be edited. Only an unedited document (CADIR §3.1, Rule B) is written as its source file.
+
+A design decode that keeps the native records also retains the framing of the archive as `fcstd:file:archive-framing#0`: the ZIP records, the bytes between them, and each member that no `entries` record holds as the archive stores it, in file order. The writer puts the source file together from the framing and the `entries` records along the `physical_ledger` spans. It writes that file only where its SHA-256 is `decode_digest`, and patches otherwise.
+
 ## 14. Given-up parts and strict floors
 
 The decoder gives up a part (CADIR §3.3) in these cases:

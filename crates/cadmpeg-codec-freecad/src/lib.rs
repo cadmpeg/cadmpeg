@@ -3,7 +3,8 @@
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
 //! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
-//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. A document that nobody
+//! edited is written as its source file. Other retained writes patch
 //! `Document.xml` and repack side entries deterministically while keeping
 //! unedited XML records and named side entries intact.
 //!
@@ -27,6 +28,7 @@ mod drawing_roles;
 mod element_map;
 mod enumeration;
 mod facts;
+mod framing;
 mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
@@ -1495,6 +1497,15 @@ impl CodecBackend for FcstdCodec {
                     }
                 }
                 native.set_arena_forked(ctx, Schedule::default(), "entries", &archived, 1)?;
+                let members = archived
+                    .iter()
+                    .map(|entry| (entry.name(), entry.stored()))
+                    .collect();
+                if let Some((id, framing)) = framing::record(&scan.ledger, root.window(), &members)
+                {
+                    ctx.retain_bytes(framing.byte_len(), "retain FCStd archive framing")?;
+                    source_fidelity.insert_retained_record(id, framing)?;
+                }
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;

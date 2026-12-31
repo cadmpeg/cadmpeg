@@ -1140,7 +1140,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "86ecddcee6d677370343c2f5a9682e57ca58db5808775b0e8812bdbe844dbe1e",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAAAAIQBKuhzI2AUAAPAcAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAAAAIQCJS44iewIAAFMJAAAXAAAAQmluYXJ5Q2Fycmllci5TaGFwZS5iaW5QSwECFAMUAAAACAAAACEASrocyNgFAADwHAAADAAAAAAAAAAAAAAApIEAAAAARG9jdW1lbnQueG1sUEsBAhQDFAAAAAgAAAAhAIlLjiJ7AgAAUwkAABcAAAAAAAAAAAAAAKSBAgYAAEJpbmFyeUNhcnJpZXIuU2hhcGUuYmluUEsFBgAAAAACAAIAfwAAALIIAAAZAGNhZG1wZWcgQ0MwIEZDU3RkIGZpeHR1cmU=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "fcstd",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

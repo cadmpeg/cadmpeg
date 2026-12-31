@@ -2142,7 +2142,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "2f0e5e20da3e8f6d2073a7c8dd654b0c5035ed142c2e0392a14de832cd82eb5d",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAKR4XF1G9c6DtQgAAE1PAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAKR4XF0y2YZjwwIAAIUXAAANAAAAUGFydFNoYXBlLmJycFBLAwQUAAAACACkeFxdV2v7DXEDAAANIgAADgAAAFBhcnRTaGFwZTEuYnJwUEsDBBQAAAAIAKR4XF2u+HcfhQMAAOoiAAAOAAAAUGFydFNoYXBlMi5icnBQSwECFAMUAAAACACkeFxdRvXOg7UIAABNTwAADAAAAAAAAAAAAAAAtIEAAAAARG9jdW1lbnQueG1sUEsBAhQDFAAAAAgApHhcXTLZhmPDAgAAhRcAAA0AAAAAAAAAAAAAALSB3wgAAFBhcnRTaGFwZS5icnBQSwECFAMUAAAACACkeFxdV2v7DXEDAAANIgAADgAAAAAAAAAAAAAAtIHNCwAAUGFydFNoYXBlMS5icnBQSwECFAMUAAAACACkeFxdrvh3H4UDAADqIgAADgAAAAAAAAAAAAAAtIFqDwAAUGFydFNoYXBlMi5icnBQSwUGAAAAAAQABADtAAAAGxMAABAARnJlZUNBRCBEb2N1bWVudA==",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "fcstd",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }
