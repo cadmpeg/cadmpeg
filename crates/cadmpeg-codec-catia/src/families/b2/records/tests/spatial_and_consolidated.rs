@@ -9,9 +9,12 @@ use crate::test_support::test_b2::b2_edge_node_stream;
 #[test]
 fn b2_spatial_circle_admits_a_direction_by_its_length() {
     let mut stream = b2_spatial_circle_stream();
-    let offset = 5 + 3 * 8;
     // The length is within 1e-12 of one and the squared length is not.
-    stream[offset..offset + 8].copy_from_slice(&(1.0_f64 + 8.0e-13).to_le_bytes());
+    for scalar in [3usize, 4] {
+        let at = 5 + scalar * 8;
+        let value = f64::from_le_bytes(stream[at..at + 8].try_into().expect("a scalar"));
+        stream[at..at + 8].copy_from_slice(&(value * (1.0 + 8.0e-13)).to_le_bytes());
+    }
 
     assert_eq!(
         crate::families::b2::records::b2_spatial_circles(&stream).len(),
