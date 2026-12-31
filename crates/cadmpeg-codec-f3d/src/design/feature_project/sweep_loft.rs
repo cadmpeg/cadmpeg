@@ -28,6 +28,21 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
+/// The PROFILE groups that hold the section of a Sweep. With a guide surface,
+/// the group that holds only the stored carrier record is not one of them.
+pub(crate) fn sweep_section_groups<'s, 'a: 's>(
+    groups: &'s [&'a DesignConstructionOperandGroup],
+    carrier: Option<u32>,
+) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> + 's {
+    let guided = groups
+        .iter()
+        .any(|group| group.role() == DesignOperandRole::FACES);
+    groups.iter().copied().filter(move |group| {
+        group.role() == DesignOperandRole::PROFILE
+            && !(guided && carrier.is_some_and(|carrier| group.holds_only(carrier)))
+    })
+}
+
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,

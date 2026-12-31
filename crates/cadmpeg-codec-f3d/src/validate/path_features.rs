@@ -171,50 +171,38 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let path_count = role_count(DesignOperandRole::ROLE_0X5);
                 let profile_count = role_count(DesignOperandRole::PROFILE);
                 let guide_surface_count = role_count(DesignOperandRole::FACES);
-                let guide_profile_frame = scope.sweep_profile().is_some_and(|profile| {
-                    let profile_groups = || {
-                        groups
-                            .iter()
-                            .filter(|group| group.role() == DesignOperandRole::PROFILE)
-                    };
-                    profile_groups()
-                        .filter(|group| {
-                            group
-                                .members()
-                                .iter()
-                                .map(|member| member.value)
-                                .eq([profile.record_index])
+                let carrier = scope.sweep_profile().map(|profile| profile.record_index);
+                let guide_profile_frame = carrier.is_some() && {
+                    let mut sections =
+                        crate::design::feature_project::sweep_loft::sweep_section_groups(
+                            &groups, carrier,
+                        );
+                    sections
+                        .next()
+                        .filter(|_| sections.next().is_none())
+                        .is_some_and(|group| {
+                            !group.members().is_empty()
+                                && group.members().iter().all(|member| {
+                                    native
+                                        .design_entity_selection_operands
+                                        .iter()
+                                        .any(|operand| {
+                                            design_stream(&operand.id) == native_stream
+                                                && operand.scope_record_index == scope.record_index
+                                                && operand.group_record_index == group.record_index
+                                                && operand.record_index() == member.value
+                                        })
+                                })
                         })
-                        .count()
-                        == 1
-                        && profile_groups()
-                            .filter(|group| {
-                                !group
-                                    .members()
-                                    .iter()
-                                    .map(|member| member.value)
-                                    .eq([profile.record_index])
-                            })
-                            .filter(|group| {
-                                !group.members().is_empty()
-                                    && group.members().iter().map(|member| &member.value).all(
-                                        |member| {
-                                            native.design_entity_selection_operands.iter().any(
-                                                |operand| {
-                                                    design_stream(&operand.id) == native_stream
-                                                        && operand.scope_record_index
-                                                            == scope.record_index
-                                                        && operand.group_record_index
-                                                            == group.record_index
-                                                        && operand.record_index() == *member
-                                                },
-                                            )
-                                        },
-                                    )
-                            })
-                            .count()
-                            == 1
-                });
+                };
+                // An absent PROFILE group is an unread one, which the role
+                // counts admit.
+                let carrier_held = profile_count == 0
+                    || carrier.is_none_or(|carrier| {
+                        groups.iter().any(|group| {
+                            group.role() == DesignOperandRole::PROFILE && group.holds_only(carrier)
+                        })
+                    });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     .checked_add(role_count(DesignOperandRole::BODIES_B));
                 let expected_body_count = usize::from(
@@ -244,7 +232,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             })
                     })
                 });
-                (guide_surface_groups || guideless_groups)
+                (guide_surface_groups || guideless_groups && carrier_held)
                     && sweep_flag_holds(scope, *operation_offset, *solid_flag)
                     && chain_selection.is_none_or(|flag| {
                         flag.set().is_some()

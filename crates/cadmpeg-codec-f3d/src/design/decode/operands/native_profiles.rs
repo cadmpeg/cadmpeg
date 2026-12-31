@@ -8,6 +8,7 @@ use super::sketch_profiles::{
 };
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
+use crate::design::feature_project::sweep_loft::sweep_section_groups;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
@@ -169,9 +170,11 @@ pub(crate) fn unstated_sweep_profile_losses(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let groups = records.groups_of(scope, stream, |group| {
-            group.role() == DesignOperandRole::PROFILE
-        });
+        let groups = sweep_section_groups(
+            &records.groups_of(scope, stream, |_| true),
+            sweep_profile.as_ref().map(|profile| profile.record_index),
+        )
+        .collect::<Vec<_>>();
         let [group] = groups.as_slice() else {
             continue;
         };

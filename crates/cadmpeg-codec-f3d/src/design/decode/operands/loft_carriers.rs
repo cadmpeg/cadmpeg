@@ -13,10 +13,8 @@ use crate::layout::{
     legacy_loft_body_carrier_three_flag as legacy_loft_three,
 };
 use crate::metastream::indexed_record_header_at;
-use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignLoftLegacyBodyCarrier;

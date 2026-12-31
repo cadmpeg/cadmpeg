@@ -16,6 +16,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
 use crate::design::extrude_travel::profile_and_bodies_read;
+use crate::design::feature_project::sweep_loft::sweep_section_groups;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -102,22 +103,10 @@ pub(super) fn sweep(
     };
     let guide = source.group(DesignOperandRole::FACES);
     let carrier = stored.sweep_profile.as_ref();
-    let mut profiles = source
-        .read
-        .groups(source.scope)
-        .iter()
-        .copied()
-        .filter(|group| {
-            group.role() == DesignOperandRole::PROFILE
-                && (guide.is_none()
-                    || carrier.is_none_or(|carrier| {
-                        !group
-                            .members()
-                            .iter()
-                            .map(|member| member.value)
-                            .eq([carrier.record_index])
-                    }))
-        });
+    let mut profiles = sweep_section_groups(
+        source.read.groups(source.scope),
+        carrier.map(|carrier| carrier.record_index),
+    );
     let profile = profiles
         .next()
         .filter(|_| profiles.next().is_none())

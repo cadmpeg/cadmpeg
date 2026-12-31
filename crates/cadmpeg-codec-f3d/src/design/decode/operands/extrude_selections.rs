@@ -12,7 +12,6 @@ use crate::layout::{
     extrude_selection_member_fixed_frame as extrude_member,
     typed_reference_extrude_selection_group_prefix as typed_group,
 };
-use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_len;
