@@ -180,18 +180,22 @@ fn a_suppressed_item_suppresses_the_feature_of_the_scope_it_owns() {
 }
 
 #[test]
-fn only_a_feature_of_the_root_document_names_its_owner_as_component() {
-    let own =
-        ProductDefinitionId::mint("f3d:0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d@model:component#c")
-            .unwrap();
+fn a_feature_of_either_root_or_member_document_can_name_its_owner_as_component() {
+    let own = ProductDefinitionId::mint("f3d:member.f3d@model:component#c").unwrap();
     let root = ProductDefinitionId::mint("f3d:model:component#a").unwrap();
     let item = |stream| {
         let extrude = scope(stream, DesignFeatureKind::Extrude, 10);
         items_of(stream, &[extrude], &[10]).remove(0)
     };
-    let member = item(MEMBER);
-    assert_eq!(crate::design_v11::member_component(&member, &own), None);
-    assert_eq!(crate::design_v11::member_component(&member, &root), None);
+    let member = item("f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat");
+    assert_eq!(
+        crate::design_v11::member_component(&member, &own),
+        Some(own)
+    );
+    assert_eq!(
+        crate::design_v11::member_component(&member, &root),
+        Some(root.clone())
+    );
     assert_eq!(
         crate::design_v11::member_component(&item(STREAM), &root),
         Some(root.clone())

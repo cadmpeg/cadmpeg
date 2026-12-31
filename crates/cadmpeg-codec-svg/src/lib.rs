@@ -10,21 +10,29 @@
 //! with cycle detection, basic shapes (`<line>`, `<rect>` with `rx`/`ry`,
 //! `<circle>`, `<ellipse>`, `<polyline>`, `<polygon>`), and full W3C `<path>`
 //! geometry (`M/m`, `L/l`, `H/h`, `V/v`, `C/c`, `S/s`, `Q/q`, `T/t`, `A/a`,
-//! `Z/z`), lowering 2D curves, closed loops, and groups into CADIR v11 with
-//! explicit typed losses for non-geometric styling, paint servers, filters,
-//! text, raster images, and scripts.
+//! `Z/z`), bounded CSS `<style>` cascade and numeric/core color resolution
+//! into `Appearance`, `AppearanceBinding`, and `PresentationLayer` records,
+//! `<text>`/`<tspan>` lowering into `EntityForm::Text`, and `fill-rule`
+//! (`nonzero` / `evenodd`) outer/hole loop classification, with explicit typed
+//! losses for unprojected styling, paint servers, filters, `<textPath>`,
+//! raster images, and scripts.
 //!
 //! <!-- generated: capability svg -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#scalable-vector-graphics-svg)).
 //! <!-- /generated: capability svg -->
 
+mod css;
 mod decode;
 mod dialect;
+mod loops;
 mod loss;
 mod parse;
 mod path;
+mod text;
+mod textpath;
 mod transform;
 mod units;
+mod xml_scan;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
@@ -79,3 +87,7 @@ impl CodecBackend for SvgCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave1_tests;
+#[cfg(test)]
+mod wave2_tests;

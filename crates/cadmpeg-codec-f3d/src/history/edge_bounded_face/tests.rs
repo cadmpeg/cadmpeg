@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
@@ -91,7 +92,6 @@ fn bound_start(
     };
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use std::collections::HashMap;
 
     let state = |state_id, mut topology: AsmHistoricalTopology, versions| {
         topology.faces.sort_unstable();
@@ -205,7 +205,7 @@ fn bound_start(
             &[group],
             &[],
             &[history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();

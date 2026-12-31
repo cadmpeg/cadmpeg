@@ -9,8 +9,9 @@
 use cadmpeg_check::validate::validate_neutral_with_source_fidelity_for_decode;
 use cadmpeg_codec_step::StepCodec;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::codec::write::{CheckedDocument, EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::CadIr;
 
@@ -20,6 +21,21 @@ pub(crate) struct StepConversion {
     pub(crate) ir: CadIr,
     pub(crate) decode: DecodeReport,
     pub(crate) step: Vec<u8>,
+}
+
+struct Checked<'a> {
+    input: EncodeInput<'a>,
+    report: ValidationReport,
+}
+
+impl CheckedDocument for Checked<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        self.input
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
+    }
 }
 
 pub(crate) fn convert_to_step(bytes: &[u8]) -> StepConversion {
@@ -50,10 +66,14 @@ pub(crate) fn convert_to_step(bytes: &[u8]) -> StepConversion {
     );
     ctx.finish_session().expect("the validation session closes");
 
+    let checked = Checked {
+        input: EncodeInput::new(&ir, Some(&fidelity)),
+        report: validation,
+    };
     let plan = StepCodec::default()
-        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .plan(EncodeInput::checked(&checked))
         .expect("plan the STEP export");
-    let carried = plan.carried_errors(&ir, &validation);
+    let carried = plan.carried_errors();
     assert!(carried.is_empty(), "the export carries errors: {carried:?}");
     let mut step = Vec::new();
     plan.write_to(&mut step).expect("write the STEP export");

@@ -125,13 +125,6 @@ fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usi
     Some(count.max(2))
 }
 
-fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
-    match geometry {
-        SolvedCurveGeometry::Transformed(placed) => basis(placed.basis()),
-        other => other,
-    }
-}
-
 pub(crate) fn samples<'t>(
     index: &'t ModelIndex<'_>,
     admission: EvaluationAdmission<'t, 't>,
@@ -368,6 +361,64 @@ impl Sampler<'_, '_> {
         Ok(distance(point, at) <= self.edge_reach(edge, vertex))
     }
 
+    pub(super) fn bisect<F>(
+        &self,
+        point: &F,
+        (t0, a): (f64, Point3),
+        (t1, b): (f64, Point3),
+        depth: u32,
+        out: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
+    ) -> Result<(), Refusal>
+    where
+        F: Fn(f64) -> Result<Point3, Refusal> + ?Sized,
+    {
+        let (params, points, exhausted) = out;
+        let base_len = params.len();
+        let (span_params, span_points) =
+            cadmpeg_ir::numeric::halve::halve_spans(&[t0, t1], &[a, b], |span, total| {
+                if base_len
+                    .checked_add(total)
+                    .and_then(|n| n.checked_sub(1))
+                    .is_none_or(|n| n > MAX_EDGE_SAMPLES)
+                {
+                    return Ok(cadmpeg_ir::numeric::halve::Step::Accept);
+                }
+                let middle = f64::midpoint(span.start, span.end);
+                let on = point(middle)?;
+                let chord_mid = mid3(span.from, span.to);
+                let sag = distance(on, chord_mid);
+                let (first, second) = (sub(on, span.from), sub(span.to, on));
+                let floor = TURN_LENGTH_RATIO * self.chord;
+                let (a2, b2) = (dot(first, first), dot(second, second));
+                let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
+                let turned =
+                    if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
+                        let cosine = half.portable_cos();
+                        let product = dot(first, second);
+                        if cosine >= 0.0 {
+                            product < 0.0 || product * product < cosine * cosine * a2 * b2
+                        } else {
+                            product < 0.0 && product * product > cosine * cosine * a2 * b2
+                        }
+                    } else {
+                        false
+                    };
+                let exceeds = exceeds_limit(sag, self.chord) || turned;
+                if depth.checked_add(span.depth).is_some_and(|d| d < MAX_DEPTH) && exceeds {
+                    Ok::<_, Refusal>(cadmpeg_ir::numeric::halve::Step::Split {
+                        middle_t: middle,
+                        middle: on,
+                    })
+                } else {
+                    *exhausted |= exceeds;
+                    Ok(cadmpeg_ir::numeric::halve::Step::Accept)
+                }
+            })?;
+        params.extend(span_params.into_iter().skip(1));
+        points.extend(span_points.into_iter().skip(1));
+        Ok(())
+    }
+
     fn sample(
         &self,
         edge: &Edge,
@@ -437,7 +488,7 @@ impl Sampler<'_, '_> {
                 refinement_exhausted: exhausted,
             });
         }
-        let seeds = match geometry.map(basis) {
+        let seeds = match geometry.map(SolvedCurveGeometry::unplaced) {
             Some(SolvedCurveGeometry::Line(_)) => 1,
             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
                 ceil_count(span.abs() / (TAU / 8.0)).ok_or_else(|| {
@@ -483,7 +534,12 @@ impl Sampler<'_, '_> {
                 )));
             }
         }
-        if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
+        if params.len() == 2
+            && !matches!(
+                geometry.map(SolvedCurveGeometry::unplaced),
+                Some(SolvedCurveGeometry::Line(_))
+            )
+        {
             let middle = low + span / 2.0;
             params.insert(1, middle);
             points.insert(1, point(middle)?);
@@ -494,57 +550,6 @@ impl Sampler<'_, '_> {
             degenerate: false,
             refinement_exhausted: exhausted,
         })
-    }
-
-    fn bisect(
-        &self,
-        point: &dyn Fn(f64) -> Result<Point3, Refusal>,
-        a: (f64, Point3),
-        b: (f64, Point3),
-        depth: u32,
-        output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
-    ) -> Result<(), Refusal> {
-        if output.0.len() > MAX_EDGE_SAMPLES {
-            return Ok(());
-        }
-        let middle = f64::midpoint(a.0, b.0);
-        let on = point(middle)?;
-        let chord_mid = mid3(a.1, b.1);
-        let sag = distance(on, chord_mid);
-        let (first, second) = (sub(on, a.1), sub(b.1, on));
-        let floor = TURN_LENGTH_RATIO * self.chord;
-        let (a2, b2) = (dot(first, first), dot(second, second));
-        let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
-        let turned = if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
-            let cosine = half.portable_cos();
-            let product = dot(first, second);
-            if cosine >= 0.0 {
-                product < 0.0 || product * product < cosine * cosine * a2 * b2
-            } else {
-                product < 0.0 && product * product > cosine * cosine * a2 * b2
-            }
-        } else {
-            false
-        };
-        let exceeds = exceeds_limit(sag, self.chord) || turned;
-        if depth < MAX_DEPTH && exceeds {
-            let next_depth = depth
-                .checked_add(1)
-                .ok_or_else(|| Refusal::new("edge bisection depth overflow"))?;
-            self.bisect(
-                point,
-                a,
-                (middle, on),
-                next_depth,
-                (&mut *output.0, &mut *output.1, &mut *output.2),
-            )?;
-            self.bisect(point, (middle, on), b, next_depth, output)?;
-        } else {
-            *output.2 |= exceeds;
-            output.0.push(b.0);
-            output.1.push(b.1);
-        }
-        Ok(())
     }
 }
 

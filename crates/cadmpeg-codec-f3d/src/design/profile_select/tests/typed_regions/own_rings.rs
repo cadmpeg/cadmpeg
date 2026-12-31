@@ -4,6 +4,7 @@ use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::Angle;
@@ -197,7 +198,7 @@ fn read_regions(
         value.identity_end_offset = value.lists_end().unwrap();
     }
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let own = crate::test_support::with_decode_context(|ctx| {

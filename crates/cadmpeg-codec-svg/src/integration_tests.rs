@@ -416,13 +416,15 @@ fn emits_explicit_typed_losses_for_non_geometric_svg_features() {
     let bytes = svg_doc(
         "version=\"1.1\" width=\"100mm\" height=\"100mm\" viewBox=\"0 0 100 100\" onload=\"init()\"",
         concat!(
-            "<style>.c { stroke: red; }</style>",
+            "<style>.c { stroke: red; stroke-dasharray: 4 2; }</style>",
             "<defs>",
             "  <linearGradient id=\"g1\"><stop offset=\"0%\" stop-color=\"red\"/></linearGradient>",
             "  <filter id=\"f1\"><feGaussianBlur stdDeviation=\"2\"/></filter>",
+            "  <path id=\"tp\" d=\"M10 30 L80 30\"/>",
             "</defs>",
             "<rect class=\"c\" x=\"5\" y=\"5\" width=\"20\" height=\"10\" fill=\"url(#g1)\" filter=\"url(#f1)\"/>",
-            "<text x=\"10\" y=\"30\">Dimension 20mm</text>",
+            "<text><textPath href=\"#tp\">Curved label</textPath></text>",
+            "<text><textPath href=\"#missing-tp\">Missing label</textPath></text>",
             "<image x=\"0\" y=\"0\" width=\"10\" height=\"10\" href=\"data:image/png;base64,\"/>",
             "<script>console.log(1);</script>",
             "<path d=\"M0 0 L10 10 BAD_TOKEN\"/>",

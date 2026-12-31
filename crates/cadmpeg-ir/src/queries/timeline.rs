@@ -89,16 +89,16 @@ struct Open<'a> {
 }
 
 impl<'a> Timelines<'a> {
-    /// The timelines of the scopes of `design`.
+    /// The timelines of the scopes of `design`. Where a container id is
+    /// repeated, the first container is kept.
     #[must_use]
     pub fn new(design: &'a Design) -> Self {
-        Self(
-            design
-                .containers
-                .iter()
-                .map(|container| (container.id(), container))
-                .collect(),
-        )
+        let mut by_id =
+            HashMap::with_capacity_and_hasher(design.containers.len(), FastBuildHasher::default());
+        for container in &design.containers {
+            by_id.entry(container.id()).or_insert(container);
+        }
+        Self(by_id)
     }
 
     /// The timeline of `scope`.

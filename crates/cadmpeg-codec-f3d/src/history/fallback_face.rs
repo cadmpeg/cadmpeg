@@ -181,11 +181,11 @@ impl Withdrawals {
             })
     }
 
-    pub(super) fn refuse(&mut self, owner: &str, candidate: &str, rule: &str) {
+    pub(super) fn refuse(&mut self, (kind, owner): (&str, &str), candidate: &str, rule: &str) {
         self.losses
             .push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
-                "{owner} refuses {candidate} from the {rule}: a face is withdrawn, or a withdrawn operand's face shares no boundary vertex with the faces of one of its recipe operands."
-            )));
+                "{kind} {owner} refuses {candidate} from the {rule}: a face is withdrawn, or a withdrawn operand's face shares no boundary vertex with the faces of one of its recipe operands."
+            )).about(owner));
     }
 
     pub(super) fn admits_pairs<'a>(
@@ -226,7 +226,7 @@ pub(super) fn check_fallback_faces<'a>(
         "Extrude face operand {} withdraws the faces {fallback:?} that its history fallback selects: they share no boundary vertex with the faces {:?} that its recipe operand {lane} names, taken as faces around the selected face's boundary.",
         operand.id,
         lanes.names(lane),
-    )));
+    )).about(&operand.id));
 }
 
 /// Withdraw the one fallback face of a bounded-face operand that no name of its
@@ -246,7 +246,7 @@ pub(super) fn withdraw_unnamed_face(
     withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Face operand {} withdraws face {face} that its history fallback selects: the first prefix operand of its recipe names other faces, and no prefix operand names face {face}.",
         operand.id,
-    )));
+    )).about(&operand.id));
 }
 
 /// Withdraw the fallback faces of a `Fillet` or `Chamfer` member that the first
@@ -271,7 +271,7 @@ pub(super) fn withdraw_neighbor_faces(
     withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Face operand {} withdraws the faces {faces:?} that its history fallback selects: the first prefix operand of its recipe names none of them and names other faces that the operation changes.",
         operand.id,
-    )));
+    )).about(&operand.id));
 }
 
 /// Withdraw the fallback faces of a bounded-face operand whose first prefix
@@ -289,7 +289,7 @@ pub(super) fn replace_contradicted_faces(
     withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Face operand {} withdraws the faces {faces:?} that its history fallback selects: the first prefix operand of its recipe names other faces, and its names give no single face.",
         operand.id,
-    )));
+    )).about(&operand.id));
 }
 
 /// Take the selected faces from `operand` and from its candidate lanes.

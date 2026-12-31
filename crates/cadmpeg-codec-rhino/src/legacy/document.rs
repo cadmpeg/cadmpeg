@@ -16,6 +16,8 @@ use serde::Serialize;
 
 use super::{malformed, v1_f64, v1_string, V1DirectPayload, V1DirectRecord, V1Plane, V1String};
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
+use crate::loss::RhinoLossCode;
+use cadmpeg_ir::report::loss::LossNote;
 
 const REVISION_HISTORY: u32 = 0x0200_0013;
 const NOTES: u32 = 0x0200_000f;
@@ -211,6 +213,7 @@ pub(super) fn decode(
     data: &[u8],
     chunk: &Chunk,
     layer_index: i64,
+    losses: &mut Vec<LossNote>,
 ) -> Result<V1DocumentPayload, CodecError> {
     if chunk.typecode == CURRENT_LAYER {
         return Ok(V1DocumentPayload::CurrentLayer(V1CurrentLayer {
@@ -226,17 +229,17 @@ pub(super) fn decode(
             text: v1_string(&mut reader, "notes")?,
         }),
         BITMAP_PREVIEW => V1DocumentPayload::PreviewImage(preview_image(&mut reader)?),
-        LAYER => V1DocumentPayload::Layer(layer(data, &mut reader, layer_index)?),
+        LAYER => V1DocumentPayload::Layer(layer(data, &mut reader, layer_index, losses)?),
         NAMED_CPLANE => {
-            let view = view(data, &mut reader)?;
+            let view = view(data, &mut reader, losses)?;
             V1DocumentPayload::NamedConstructionPlane(V1NamedConstructionPlane {
                 name: view.name,
                 construction_plane: view.construction_plane,
             })
         }
-        NAMED_VIEW => V1DocumentPayload::NamedView(view(data, &mut reader)?),
-        VIEWPORT => V1DocumentPayload::Viewport(view(data, &mut reader)?),
-        SPOTLIGHT => V1DocumentPayload::Spotlight(spotlight(data, &mut reader)?),
+        NAMED_VIEW => V1DocumentPayload::NamedView(view(data, &mut reader, losses)?),
+        VIEWPORT => V1DocumentPayload::Viewport(view(data, &mut reader, losses)?),
+        SPOTLIGHT => V1DocumentPayload::Spotlight(spotlight(data, &mut reader, losses)?),
         typecode => {
             return Err(CodecError::malformed(format_args!(
                 "typecode {typecode:#010x} is not a V1 document record"
@@ -247,7 +250,11 @@ pub(super) fn decode(
 }
 
 /// The index of the layer that the object record `chunk` names.
-pub(super) fn layer_reference(data: &[u8], chunk: &Chunk) -> Result<Option<i64>, CodecError> {
+pub(super) fn layer_reference(
+    data: &[u8],
+    chunk: &Chunk,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<i64>, CodecError> {
     let range = chunk.body();
     let prefix = if chunk.typecode == super::TCODE_RH_POINT {
         POINT_BYTES
@@ -263,9 +270,42 @@ pub(super) fn layer_reference(data: &[u8], chunk: &Chunk) -> Result<Option<i64>,
             "V1 point record is shorter than its coordinates",
         ));
     }
-    super::child_with_type(data, start..range.end, LAYER_REFERENCE)?
-        .map(|child| value(&child))
-        .transpose()
+    let mut offset = start;
+    let end = super::child_chunks_end(data, range.end)?;
+    let mut last = None;
+    let mut count = 0_usize;
+    while offset < range.end {
+        let child = match crate::chunks::chunk_at(
+            data,
+            offset,
+            end,
+            crate::chunks::ArchiveVersion::V1,
+            false,
+        ) {
+            Ok(child) => child,
+            Err(error) if last.is_some() => {
+                losses.push(RhinoLossCode::PresentationRecordDropped.note(format_args!(
+                    "V1 child after layer reference at offset {offset} ignored: {error}"
+                )));
+                break;
+            }
+            Err(error) => return Err(super::malformed(&error)),
+        };
+        if child.typecode == LAYER_REFERENCE {
+            last = Some(child.clone());
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("V1 child count overflow"))?;
+        }
+        offset = child.next_offset();
+    }
+    if count > 1 {
+        losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+            "V1 object at offset {} has {count} layer-reference children; last wins",
+            chunk.header_start
+        )));
+    }
+    last.map(|child| value(&child)).transpose()
 }
 
 /// One presentation layer for each layer of `records`, with the items that
@@ -428,6 +468,7 @@ fn layer(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     layer_index: i64,
+    losses: &mut Vec<LossNote>,
 ) -> Result<V1Layer, CodecError> {
     let mut layer = V1Layer {
         layer_index,
@@ -435,14 +476,19 @@ fn layer(
         color: None,
         state: None,
     };
+    let mut seen = std::collections::HashSet::new();
     children(data, reader, |child, body| {
-        match child.typecode {
-            LAYER_NAME => layer.name = Some(v1_string(body, "layer name")?),
-            RGB => layer.color = Some(color(child)?),
-            LAYER_STATE => layer.state = Some(value(child)?),
-            _ => {}
-        }
-        Ok(())
+        let mut known = true;
+        let parsed = (|| -> Result<(), CodecError> {
+            match child.typecode {
+                LAYER_NAME => layer.name = Some(v1_string(body, "layer name")?),
+                RGB => layer.color = Some(color(child)?),
+                LAYER_STATE => layer.state = Some(value(child)?),
+                _ => known = false,
+            }
+            Ok(())
+        })();
+        handle_child(losses, "layer", child.typecode, known, &mut seen, parsed)
     })?;
     Ok(layer)
 }
@@ -456,51 +502,89 @@ fn construction_plane(reader: &mut BoundedReader<'_>) -> Result<V1ConstructionPl
     })
 }
 
-fn view(data: &[u8], reader: &mut BoundedReader<'_>) -> Result<V1View, CodecError> {
+fn view(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<V1View, CodecError> {
     let mut view = V1View::default();
+    let mut seen = std::collections::HashSet::new();
     children(data, reader, |child, body| {
-        match child.typecode {
-            NAME => view.name = Some(v1_string(body, "view name")?),
-            CPLANE => view.construction_plane = Some(construction_plane(body)?),
-            VIEW => {
-                view.view = Some(V1Projection {
-                    projection: i32_field(body)?,
-                    valid: i32_field(body)?,
-                    target: f64_fields(body, "view target")?,
-                    angles: f64_fields(body, "view angle")?,
-                    view_size: v1_f64(body, "view size")?,
-                    camera_distance: v1_f64(body, "camera distance")?,
-                });
+        let mut known = true;
+        let parsed = (|| -> Result<(), CodecError> {
+            match child.typecode {
+                NAME => view.name = Some(v1_string(body, "view name")?),
+                CPLANE => view.construction_plane = Some(construction_plane(body)?),
+                VIEW => {
+                    view.view = Some(V1Projection {
+                        projection: i32_field(body)?,
+                        valid: i32_field(body)?,
+                        target: f64_fields(body, "view target")?,
+                        angles: f64_fields(body, "view angle")?,
+                        view_size: v1_f64(body, "view size")?,
+                        camera_distance: v1_f64(body, "camera distance")?,
+                    });
+                }
+                SHOW_GRID => view.show_grid = Some(value(child)?),
+                SHOW_GRID_AXES => view.show_grid_axes = Some(value(child)?),
+                SHOW_WORLD_AXES => view.show_world_axes = Some(value(child)?),
+                SNAP_SIZE => view.snap_size = Some(v1_f64(body, "snap size")?),
+                NEAR_CLIP_PLANE => {
+                    view.near_clip_distance = Some(v1_f64(body, "near clip distance")?);
+                }
+                VIEWPORT_POSITION => {
+                    view.position = Some(f64_fields(body, "viewport position")?);
+                }
+                TRACE_IMAGE => {
+                    view.trace_image = Some(V1TraceImage {
+                        plane: super::v1_plane(body)?,
+                        width: v1_f64(body, "trace image width")?,
+                        height: v1_f64(body, "trace image height")?,
+                        path: v1_string(body, "trace image path")?,
+                    });
+                }
+                WALLPAPER => view.wallpaper = Some(v1_string(body, "wallpaper path")?),
+                MAXIMIZED => view.maximized = Some(value(child)?),
+                DISPLAY_MODE => view.display_mode = Some(value(child)?),
+                _ => known = false,
             }
-            SHOW_GRID => view.show_grid = Some(value(child)?),
-            SHOW_GRID_AXES => view.show_grid_axes = Some(value(child)?),
-            SHOW_WORLD_AXES => view.show_world_axes = Some(value(child)?),
-            SNAP_SIZE => view.snap_size = Some(v1_f64(body, "snap size")?),
-            NEAR_CLIP_PLANE => {
-                view.near_clip_distance = Some(v1_f64(body, "near clip distance")?);
-            }
-            VIEWPORT_POSITION => {
-                view.position = Some(f64_fields(body, "viewport position")?);
-            }
-            TRACE_IMAGE => {
-                view.trace_image = Some(V1TraceImage {
-                    plane: super::v1_plane(body)?,
-                    width: v1_f64(body, "trace image width")?,
-                    height: v1_f64(body, "trace image height")?,
-                    path: v1_string(body, "trace image path")?,
-                });
-            }
-            WALLPAPER => view.wallpaper = Some(v1_string(body, "wallpaper path")?),
-            MAXIMIZED => view.maximized = Some(value(child)?),
-            DISPLAY_MODE => view.display_mode = Some(value(child)?),
-            _ => {}
-        }
-        Ok(())
+            Ok(())
+        })();
+        handle_child(losses, "view", child.typecode, known, &mut seen, parsed)
     })?;
     Ok(view)
 }
 
-fn spotlight(data: &[u8], reader: &mut BoundedReader<'_>) -> Result<V1Spotlight, CodecError> {
+fn handle_child(
+    losses: &mut Vec<LossNote>,
+    kind: &str,
+    typecode: u32,
+    known: bool,
+    seen: &mut std::collections::HashSet<u32>,
+    parsed: Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    match crate::loss::admit_non_resource(parsed)? {
+        Ok(()) => {
+            if known && !seen.insert(typecode) {
+                losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+                    "duplicate V1 {kind} child {typecode:#010x}; later record wins",
+                )));
+            }
+        }
+        Err(error) => {
+            losses.push(RhinoLossCode::PresentationRecordDropped.note(format_args!(
+                "V1 {kind} child {typecode:#010x} dropped: {error}",
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn spotlight(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<V1Spotlight, CodecError> {
     let mut light = V1Spotlight {
         plane: super::v1_plane(reader)?,
         radius: v1_f64(reader, "spotlight radius")?,
@@ -513,14 +597,26 @@ fn spotlight(data: &[u8], reader: &mut BoundedReader<'_>) -> Result<V1Spotlight,
     if reader.remaining() == 0 {
         return Ok(light);
     }
+    let mut seen = std::collections::HashSet::new();
     children(data, reader, |child, body| {
-        match child.typecode {
-            NAME => light.name = Some(v1_string(body, "spotlight name")?),
-            LAYER_REFERENCE => light.layer_index = Some(value(child)?),
-            RGB => light.color = Some(color(child)?),
-            _ => {}
-        }
-        Ok(())
+        let mut known = true;
+        let parsed = (|| -> Result<(), CodecError> {
+            match child.typecode {
+                NAME => light.name = Some(v1_string(body, "spotlight name")?),
+                LAYER_REFERENCE => light.layer_index = Some(value(child)?),
+                RGB => light.color = Some(color(child)?),
+                _ => known = false,
+            }
+            Ok(())
+        })();
+        handle_child(
+            losses,
+            "spotlight",
+            child.typecode,
+            known,
+            &mut seen,
+            parsed,
+        )
     })?;
     Ok(light)
 }

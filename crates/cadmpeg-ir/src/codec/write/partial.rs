@@ -377,6 +377,9 @@ impl NamedOutside {
             arrangements,
             publications
         );
+        for (_, _, definition) in design.overridden_feature_definitions() {
+            definition.walk(ctx, &mut picks)?;
+        }
         for entity in design.names.entries().keys() {
             picks.0(entity.id());
         }

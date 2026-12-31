@@ -37,37 +37,15 @@ pub(super) fn decode_payload(
 
     let mut at: usize = payload.start;
     while at < payload.end {
-        if input[at].is_ascii_control() || input[at] == b' ' {
-            at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
-                offset: payload.start,
-                message: "SIGNATURE cursor overflow".into(),
+        let (next, _) = cadmpeg_ir::part21::lex::skip_signature_trivia(input, at, payload.end)
+            .map_err(|(offset, message)| ParseError::Syntax {
+                offset,
+                message: message.into(),
             })?;
-            continue;
+        at = next;
+        if at >= payload.end {
+            break;
         }
-        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
-            if end <= payload.end {
-                at = end;
-                continue;
-            }
-        }
-        if let Some(body) = at.checked_add(2) {
-            if input.get(at..body) == Some(b"/*") {
-                if let Some(end) = input[body..payload.end]
-                    .windows(2)
-                    .position(|window| window == b"*/")
-                {
-                    at = body
-                        .checked_add(end)
-                        .and_then(|pos| pos.checked_add(2))
-                        .ok_or_else(|| ParseError::Syntax {
-                            offset: payload.start,
-                            message: "SIGNATURE cursor overflow".into(),
-                        })?;
-                    continue;
-                }
-            }
-        }
-
         compact.push(input[at]);
         at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
             offset: payload.start,
@@ -179,9 +157,11 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
             if octets == 0 || octets > std::mem::size_of::<usize>() {
                 return Err("unsupported BER length".into());
             }
-            let end = self.at.checked_add(octets).ok_or("BER length overflow")?;
-            let bytes = self.input.get(self.at..end).ok_or("truncated BER length")?;
-            self.at = end;
+            let bytes = cadmpeg_core::bytes::take_at_checked(self.input, &mut self.at, octets)
+                .map_err(|error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => "truncated BER length",
+                    _ => "BER length overflow",
+                })?;
             bytes.iter().try_fold(0usize, |value, byte| {
                 value
                     .checked_shl(8)
@@ -221,9 +201,11 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
         let (tag, len) = self.take_header()?;
         match len {
             BerLen::Definite(length) => {
-                let end = self.at.checked_add(length).ok_or("BER value overflow")?;
-                let slice = self.input.get(self.at..end).ok_or("truncated BER value")?;
-                self.at = end;
+                let slice = cadmpeg_core::bytes::take_at_checked(self.input, &mut self.at, length)
+                    .map_err(|error| match error {
+                        cadmpeg_core::bytes::RangeError::Truncated => "truncated BER value",
+                        _ => "BER value overflow",
+                    })?;
                 let mut child = Ber::new(slice, self.ctx);
                 let out = f(tag, &mut child)?;
                 child.finish()?;

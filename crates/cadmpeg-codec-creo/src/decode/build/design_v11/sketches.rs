@@ -55,7 +55,7 @@ use crate::decode::sketch_ids::{
     section_owner_feature_id, sketch_feature_id,
 };
 use crate::loss::CreoLossCode;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -708,6 +708,17 @@ impl SketchPlaces<Planar> for Points {
             "line" => Some(EntityClass::Line),
             "circle" | "arc" => Some(EntityClass::Circle),
             "spline" => Some(EntityClass::Curve),
+            _ => None,
+        }
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        if let Some(curve) = self.curves.get(entity).and_then(Option::as_ref) {
+            return Some(curve.is_bounded());
+        }
+        match self.unread.get(entity)?.as_str() {
+            "arc" => Some(true),
+            "circle" => Some(false),
             _ => None,
         }
     }

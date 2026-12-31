@@ -90,3 +90,17 @@ fn an_operand_of_an_archive_member_in_another_frame_is_charged_where_it_did_not_
         }
     }
 }
+
+#[test]
+fn a_member_that_states_its_component_keeps_the_charge_of_its_operands() {
+    for held in HELD {
+        for (own, charged) in [(1.0, true), (0.0, false)] {
+            let mut document = of_root_operand(held(), 10.0)
+                .in_archive()
+                .stating_component();
+            document.records.design_parameter_scopes[0].operand_places[0].own = place(&["1"], own);
+            let stated = document.stated();
+            assert_eq!(stated.lost(HOLDER), charged, "{own}: {:?}", stated.losses);
+        }
+    }
+}

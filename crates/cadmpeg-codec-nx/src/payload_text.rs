@@ -33,8 +33,11 @@ impl<S: cadmpeg_core::printable::ImmutableText> serde::Serialize for PayloadText
 
 impl<'de> serde::Deserialize<'de> for PayloadText<String> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| Self::new(value).ok(),
+            "value: must be nonempty text without control characters",
+        )
     }
 }
 

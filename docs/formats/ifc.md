@@ -144,23 +144,41 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   `IFCBSPLINECURVEWITHKNOTS`, and `IFCRATIONALBSPLINECURVEWITHKNOTS`. Shared
   vertices, points, edges, curves, and surfaces are deduplicated by Part 21
   entity `#id` with linked `radial_next` coedge cycles and parameter
-  intervals aligned to curve direction. Unsupported surface or curve types
-  emit `ifc/geometry.unsupported` and invalid shells emit
-  `ifc/geometry.invalid`.
+  intervals aligned to curve direction. Trimmed face coedges also emit
+  verified 2D `Pcurve` carriers from explicit `IFCPCURVE` (`IFCSURFACECURVE` /
+  `IFCSEAMCURVE`) geometry when present, exact analytic fast paths on
+  `IFCPLANE`, `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE`,
+  `IFCSPHERICALSURFACE`, and `IFCTOROIDALSURFACE`, and Gauss-Newton projected
+  interpolating B-spline pcurves on free-form NURBS and general curved faces
+  with periodic UV seam unwrapping. Unsupported surface or curve types emit
+  `ifc/geometry.unsupported` and invalid shells emit `ifc/geometry.invalid`.
+- **`IFCCSGSOLID` / `IFCCSGPRIMITIVE3D`:** lowers `IFCBLOCK` (6 planar faces),
+  `IFCRECTANGULARPYRAMID` (5 planar faces), `IFCRIGHTCIRCULARCYLINDER`
+  (cylindrical side + circular planar caps with unwrapped seam pcurves),
+  `IFCRIGHTCIRCULARCONE` (conical face + base planar cap with apex seam), and
+  `IFCSPHERE` (north/south hemispheres with equator edge and pole vertex
+  loops) into exact analytic CADIR B-rep `Body` (`BodyKind::Solid`) solids
+  with `Position` transforms, linear unit scaling, styles, and mapped items,
+  and evaluates `IFCBOOLEANRESULT` / `IFCBOOLEANCLIPPINGRESULT` trees wrapped
+  in `IFCCSGSOLID`.
 - **`IFCSHELLBASEDSURFACEMODEL` / `IFCFACEBASEDSURFACEMODEL`:** decodes
   `IFCCLOSEDSHELL`, `IFCOPENSHELL`, and `IFCCONNECTEDFACESET` boundaries through
   the same hole-bridging ear-clipping face pipeline.
-- **`IFCEXTRUDEDAREASOLID`:** tessellates `IFCRECTANGLEPROFILEDEF`,
-  `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
-  `IFCCIRCLEHOLLOWPROFILEDEF`, `IFCELLIPSEPROFILEDEF`, `IFCISHAPEPROFILEDEF`,
-  `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`, `IFCUSHAPEPROFILEDEF`,
-  `IFCCSHAPEPROFILEDEF`, and `IFCARBITRARYCLOSEDPROFILEDEF` /
-  `IFCARBITRARYPROFILEDEFWITHVOIDS` (with `IFCPOLYLINE`,
-  `IFCINDEXEDPOLYCURVE` line and `IFCARCINDEX` circular-arc segments,
-  `IFCCOMPOSITECURVE` / `IFCCOMPOSITECURVESEGMENT`, `IFCTRIMMEDCURVE` over
-  `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`, `IFCCIRCLE`, and `IFCELLIPSE`) along
-  `ExtrudedDirection` by positive `Depth` into closed triangle meshes, with
-  hole-bridged caps and inward-facing inner void walls.
+- **`IFCEXTRUDEDAREASOLID`:** emits exact analytic CADIR B-rep
+  `BodyKind::Solid` solids for straight-edged planar polygonal profiles
+  (`IFCRECTANGLEPROFILEDEF`, sharp-cornered `IFCRECTANGLEHOLLOWPROFILEDEF`,
+  `IFCISHAPEPROFILEDEF`, `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`,
+  `IFCUSHAPEPROFILEDEF`, `IFCCSHAPEPROFILEDEF`, and straight-segmented
+  `IFCARBITRARYCLOSEDPROFILEDEF` / `IFCARBITRARYPROFILEDEFWITHVOIDS`) and
+  perpendicular circular profiles (`IFCCIRCLEPROFILEDEF` and
+  `IFCCIRCLEHOLLOWPROFILEDEF`, with `CylinderSurface` outer/inner walls and
+  planar circular/annular `PlaneSurface` caps), including exact inner void
+  `Loop`s on both caps. Curved, filleted, oblique-circular, self-intersecting,
+  or overlapping-void extrusions fall back to closed triangle meshes with
+  hole-bridged caps and inward-facing inner void walls (supporting
+  `IFCELLIPSEPROFILEDEF`, filleted `IFCRECTANGLEHOLLOWPROFILEDEF`,
+  `IFCINDEXEDPOLYCURVE` `IFCARCINDEX` segments, `IFCCOMPOSITECURVE`,
+  `IFCTRIMMEDCURVE`, `IFCCIRCLE`, and `IFCELLIPSE`).
 - **`IFCREVOLVEDAREASOLID`:** revolves any supported 2D profile (including
   hollow and voided profiles) around `Axis` (`IFCAXIS1PLACEMENT`) by `Angle`
   normalized via plane-angle units. Full 2π revolutions wrap seamlessly without
@@ -181,14 +199,23 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE`, `IFCSPHERICALSURFACE`,
   `IFCTOROIDALSURFACE`, `IFCBSPLINESURFACEWITHKNOTS`,
   `IFCRATIONALBSPLINESURFACEWITHKNOTS`) and local Z along the tangent.
-- **`IFCBOOLEANCLIPPINGRESULT`:** supports `DIFFERENCE` (including nested
-  clipping chains) against planar `IFCHALFSPACESOLID` and
-  `IFCPOLYGONALBOUNDEDHALFSPACE` operands (partitioning meshes across simple
-  convex or concave extruded polygonal prism boundaries and reconstructing
-  watertight base-plane and prism side-wall caps) respecting ISO 16739-1
-  `AgreementFlag` polarity. Non-`DIFFERENCE` operators and non-planar base
-  surfaces emit `ifc/geometry.unsupported` without failing the rest of the
-  exchange. Degenerate or self-intersecting polygonal boundaries emit
+- **`IFCEXTRUDEDAREASOLIDTAPERED` / `IFCREVOLVEDAREASOLIDTAPERED` (IFC4):**
+  lowers matching start and end parameterized or arbitrary profiles (including
+  hollow and voided profiles with cyclic correspondence alignment) into
+  watertight triangulated meshes with unit scaling. Incompatible start/end
+  profile vertex or void topology emits `ifc/geometry.unsupported`.
+- **`IFCBOOLEANRESULT` / `IFCBOOLEANCLIPPINGRESULT`:** supports `DIFFERENCE`
+  and `INTERSECTION` (including nested boolean trees) against planar
+  `IFCHALFSPACESOLID` and `IFCPOLYGONALBOUNDEDHALFSPACE` operands (partitioning
+  meshes across simple convex or concave extruded polygonal prism boundaries
+  and reconstructing watertight base-plane and prism side-wall caps)
+  respecting ISO 16739-1 `AgreementFlag` polarity, exact `DIFFERENCE`,
+  `INTERSECTION`, and `UNION` over convex planar-bounded solids (`IFCBLOCK`,
+  `IFCRECTANGULARPYRAMID`, convex planar extrusions), and mesh-level `UNION`
+  of disjoint operands. Non-planar half-space base surfaces and unsupported
+  general non-convex curved boolean combinations emit
+  `ifc/geometry.unsupported` without failing the rest of the exchange.
+  Degenerate or self-intersecting polygonal boundaries emit
   `ifc/geometry.invalid`.
 - **`IFCMAPPEDITEM`:** creates one reusable `ProductDefinition` per
   `IFCREPRESENTATIONMAP` and places it via an `Occurrence` carrying
@@ -198,9 +225,18 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
 - Unsupported 3D items (such as non-clipping boolean operations and
   unsupported B-rep carriers) are summarized per type with
   `ifc/geometry.unsupported` without failing the rest of the exchange.
-- Non-3D representations (`Axis`, `FootPrint`, `Annotation`, `Box`,
-  `SurveyPoints`, `Clearance`, `Curve2D`, `BoundingBox`) are ignored without
-  spurious geometry-loss diagnostics.
+- **Wireframe, grid, and text annotations:** `IFCGEOMETRICCURVESET` and
+  `IFCGEOMETRICSET` elements (`IFCPOLYLINE`, `IFCLINE`, `IFCCIRCLE`,
+  `IFCELLIPSE`, `IFCTRIMMEDCURVE`, `IFCCOMPOSITECURVE`, `IFCINDEXEDPOLYCURVE`,
+  `IFCBSPLINECURVEWITHKNOTS`, `IFCRATIONALBSPLINECURVEWITHKNOTS`) lower into
+  CADIR `BodyKind::Wire` bodies, and `IFCCARTESIANPOINT` items lower into
+  `PointCloud` records. `IFCGRID` / `IFCGRIDAXIS` axes emit named
+  `BodyKind::Wire` bodies placed on an `"IFCGRID"` `PresentationLayer` with
+  `AxisTag` `PmiAnnotation` notes. `IFCANNOTATION` text literals
+  (`IFCTEXTLITERAL` / `IFCTEXTLITERALWITHEXTENT`) lower into `PmiAnnotation`
+  (`PmiDefinition::Note`) records.
+- Non-3D helper representations (`Box`, `SurveyPoints`, `Clearance`,
+  `BoundingBox`) are ignored without spurious geometry-loss diagnostics.
 
 ## 7. Property sets, quantities, materials, and surface styles
 
@@ -231,7 +267,20 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
 - **Void and fill relationships:** `IFCRELVOIDSELEMENT` and
   `IFCRELFILLSELEMENT` attach `ifc.voided_by`, `ifc.voids_element`,
   `ifc.filled_by`, and `ifc.fills_opening` `SourceAttribute` records without
-  altering the spatial tree.
+  altering the spatial tree. For host elements referencing
+  `IFCOPENINGELEMENT` voids via `IFCRELVOIDSELEMENT`, opening geometry is
+  transformed into the host local frame: axis-aligned planar through-openings
+  punch exact inner void `Loop`s into the host B-rep solid, while general
+  convex planar openings (such as floor-touching doors and recesses) subtract
+  via the exact planar convex CSG engine. Hosted `IFCOPENINGELEMENT` void
+  volumes do not emit standalone opaque solids, and unsupported non-planar or
+  non-convex openings report `ifc/geometry.unsupported`.
+- **Presentation layers:** `IFCPRESENTATIONLAYERASSIGNMENT` and
+  `IFCPRESENTATIONLAYERWITHSTYLE` lower into deduplicated CADIR
+  `PresentationLayer` records (preserving visibility from `LayerOn` and
+  `LayerFrozen` when styled) bound to the emitted bodies, tessellations,
+  occurrences, point clouds, and PMI annotations of assigned representations
+  or individual items.
 - **Surface styles:** `IFCSTYLEDITEM` (supporting both IFC 2x3
   `IFCPRESENTATIONSTYLEASSIGNMENT` and direct IFC 4/4x3 `IFCSURFACESTYLE`)
   extracts `IFCSURFACESTYLERENDERING` / `IFCSURFACESTYLESHADING`

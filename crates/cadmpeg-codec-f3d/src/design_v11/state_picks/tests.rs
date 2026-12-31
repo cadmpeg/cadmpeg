@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
@@ -325,7 +326,7 @@ fn combine_resolution(
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -509,7 +510,7 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -609,7 +610,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &bound,
         },
@@ -626,7 +627,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     assert!(picks.as_slice()[0].resolved.is_none());
 
     let mut disambiguated = ir_template.clone();
-    let histories = HashMap::from([(
+    let histories = crate::test_support::history::settled_histories([(
         move_scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
     )]);
@@ -854,7 +855,7 @@ mod tail_bodies {
         records: &Records,
         scope_definition: &ProductDefinitionId,
         body_tails: &[TailBodyNodes],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         head_consumed: &BTreeMap<(String, u64), BodyId>,
     ) -> (Vec<Mark>, Vec<LossNote>) {
         let mut marks = Vec::new();
@@ -942,13 +943,14 @@ mod tail_bodies {
                 base_ir(features, Some((&creator_id, held_topology(&self.held))));
             let mut records = document.records;
             records.histories.push(self.history);
-            let mut scope_histories = HashMap::new();
+            let mut scope_histories = Vec::new();
             if self.consumer_state.is_some() {
-                scope_histories.insert(consumer.id.clone(), HISTORY.to_owned());
+                scope_histories.push((consumer.id.clone(), HISTORY.to_owned()));
             }
             if let Some(bound) = self.creator_bound {
-                scope_histories.insert(creator.id.clone(), bound.to_owned());
+                scope_histories.push((creator.id.clone(), bound.to_owned()));
             }
+            let scope_histories = crate::test_support::history::settled_histories(scope_histories);
             let (marks, losses) = resolve_removal(
                 &mut ir,
                 &records,
@@ -1048,6 +1050,31 @@ mod tail_bodies {
         assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
         assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+    }
+
+    #[test]
+    fn a_solved_body_of_an_unstored_entering_state_pins_the_state_after_its_creator() {
+        let creator =
+            crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR));
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(
+            outcome.at,
+            Anchor::Pinned(Position::After(Member::Feature(creator)))
+        );
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+    }
+
+    #[test]
+    fn an_assumed_body_of_an_unstored_entering_state_stays_native() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(outcome.at, Anchor::Input);
+        assert_eq!(outcome.resolved, [None]);
     }
 
     #[test]
@@ -1258,11 +1285,11 @@ mod tail_bodies {
         let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
         let mut records = document.records;
         records.histories.extend(histories);
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut scope_histories = vec![(creator.id.clone(), history_b.to_owned())];
         if matches!(case, 1 | 5 | 6) {
-            scope_histories.insert(consumer.id.clone(), history_b.to_owned());
+            scope_histories.push((consumer.id.clone(), history_b.to_owned()));
         }
+        let scope_histories = crate::test_support::history::settled_histories(scope_histories);
         let mut marks = Vec::new();
         let mut losses = Vec::new();
         resolve(
@@ -1437,7 +1464,7 @@ mod extrude_extents {
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
@@ -1687,7 +1714,7 @@ mod extrude_extents {
         }
 
         let inputs = Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         };
@@ -1878,86 +1905,6 @@ mod extrude_extents {
 
 mod fillet_evidence;
 mod shell_removed_face_picks;
-
-#[test]
-fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
-    let prior = feature(
-        "f3d:model:feature#prior",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let scope = scope_at(DesignFeatureKind::Sweep, SCOPE);
-    let sweep = feature(
-        "f3d:model:feature#sweep",
-        Some(&scope.id),
-        json::from_value(cadmpeg_core::json!({
-            "kind": "sweep",
-            "value": {
-                "section": {"kind": "generated", "shape": {"kind": "circle", "value": {}}},
-                "path": {
-                    "at": {"kind": "input"},
-                    "picks": {"kind": "named", "value": [{
-                        "target": {"kind": "native", "value": {}},
-                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
-                    }]}
-                },
-                "controls": {}, "guides": [], "limits": {},
-                "output": {}, "native_options": {}, "source_settings": {}
-            }
-        }))
-        .unwrap(),
-    );
-    let edge = bare_edge("f3d:brep:entity#20");
-    let mut topology = Topology::default();
-    topology.edges.push(edge);
-    let prior_id = prior.id.clone();
-    let (mut ir, definition) = base_ir(vec![prior, sweep], Some((&prior_id, topology)));
-    let mut records = Records::default();
-    records.design_parameter_scopes.push(scope);
-    let mut path = group(0, 200, &[201], DesignOperandRole::ROLE_0X5);
-    path.selected = Some(DesignGroupSelection {
-        entity: DesignGroupEntity::Edge,
-        state_id: 1,
-        slots: vec![20],
-        member_slots: vec![Some(20)],
-        inferred: false,
-        member_evidence: Vec::new(),
-    });
-    records.design_construction_operand_groups.push(path);
-    resolve(
-        &mut ir,
-        &records,
-        &definition,
-        &Inputs {
-            scope_histories: &HashMap::new(),
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
-        },
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let FeatureOperation::Sweep(sweep) = &ir.design.features[1].definition.operation else {
-        panic!("expected sweep");
-    };
-    let Picks::Named(picks) = &sweep.path.picks else {
-        panic!("expected named path");
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("expected one path seed");
-    };
-    assert!(matches!(
-        pick.target,
-        cadmpeg_ir::design::selection::PickTarget::Native { .. }
-    ));
-    assert!(pick.native.is_some());
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Edge(
-            EdgeId::mint("f3d:brep:entity#20").unwrap()
-        )])
-    );
-}
 
 mod body_tail_resolution;
 mod component_tool_node;

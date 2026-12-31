@@ -7,6 +7,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::sweep_loft::spatial_sketch_entity_endpoints;
 use crate::design::profiles::PathCurves;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
@@ -260,6 +261,7 @@ mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
 mod sweep_curves;
+mod sweep_spatial;
 mod text_picks;
 mod transition_check;
 mod turned_profile;
@@ -271,7 +273,7 @@ pub(crate) struct ExtrudeProfileResolution<'a> {
     pub(crate) spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
     pub(crate) spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
     pub(crate) profile_work: &'a ProfileGeometryWork,
@@ -384,8 +386,8 @@ pub(crate) fn bind_extrude_profile_selections(
                     .iter()
                     .map(|extrusion| {
                         let h = scope_histories
-                            .get(&extrusion.scope.id)
-                            .and_then(|id| history_indices.get(id.as_str()).copied());
+                            .of(&extrusion.scope.id)
+                            .and_then(|id| history_indices.get(id).copied());
                         let r = match (h, extrusion.scope.history_state_id()) {
                             (Some(h_idx), Some(state_id)) => {
                                 history_ranks[h_idx].get(&state_id).copied()
@@ -585,7 +587,10 @@ fn own_ring_profile(
     curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
         ..*resolution
@@ -625,7 +630,10 @@ fn changed_material_profile(
     resolution: &ExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<ChangedMaterial>, CodecError> {
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let states = scope.history_state_id().zip(
         cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
             scope, histories,
@@ -1013,7 +1021,10 @@ fn placed_profile(
         selection.paths.curve_identities,
         selection.paths.sketch_entities,
     )?;
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let states = states_of_scope(scope, histories)?;
     let work = resolution.profile_work.with_isolated_flags();
     let scoped = ExtrudeProfileResolution {
@@ -1057,7 +1068,10 @@ fn section_profile(
     else {
         return Ok(None);
     };
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let named = region_members::exterior_curves(
         stream,
         operand,
@@ -1190,8 +1204,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 let unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
-                let scoped_histories =
-                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                let scoped_histories = histories_of_scope(
+                    resolution.scope_histories.of(&scope.id),
+                    resolution.histories,
+                );
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
                     cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
@@ -1245,7 +1261,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         losses.push(
                                 crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.note(format!(
                                     "Feature {feature_id} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves."
-)),
+)).about(&feature_id).with_fields([record_index.to_string()]),
                             );
                     }
                     let full_resolution = curve_resolution.paths;
@@ -2225,8 +2241,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 scope.history_state_id(),
                 cap_regions::after_state_cap_offsets(travel),
             ) {
-                let histories =
-                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                let histories = histories_of_scope(
+                    resolution.scope_histories.of(&scope.id),
+                    resolution.histories,
+                );
                 let required = scope
                     .extrude_profile()
                     .and_then(|operand| {
@@ -2420,8 +2438,10 @@ fn bind_one_extrude_profile_selection_indexed(
         }
 
         if stays_native(profile) {
-            let histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
             let (stale, assumptions) = resolution.profile_work.reading(|| {
                 absent_curves::from_rings(
                     scope,
@@ -2458,8 +2478,10 @@ fn bind_one_extrude_profile_selection_indexed(
         }
 
         if stays_native(profile) {
-            let histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
             let (current, assumptions) = resolution.profile_work.reading(|| {
                 absent_curves::construction_curves::profile(
                     scope,
@@ -2482,8 +2504,10 @@ fn bind_one_extrude_profile_selection_indexed(
         }
 
         if let ProfileRef::Planar(whole) = &*profile {
-            let histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
             let (selected, assumptions) = resolution.profile_work.reading(|| match planar_source {
                 Some(sketch) => {
                     crossing_loops::trimmed(whole, sketch, resolution.scoped(histories))
@@ -2631,8 +2655,10 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
         if to_distance_info.is_none() && is_to_termination {
-            let scoped_histories =
-                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let scoped_histories = histories_of_scope(
+                resolution.scope_histories.of(&scope.id),
+                resolution.histories,
+            );
             let previous =
                 cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
                     scope,
@@ -3062,7 +3088,7 @@ fn historical_face_profile_selection(
             *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
                 "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
                 group.id,
-            )));
+            )).about(&group.id));
             return None;
         }
         if !selected_faces.contains(&face) {
@@ -5824,7 +5850,7 @@ pub(in crate::design) fn selection_containing_points(
 pub(crate) struct SketchProfileResolution<'a> {
     pub(crate) entities: &'a [DesignEntityHeader],
     pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
     pub(crate) paths: EntitySelectionPathResolution<'a>,
@@ -7444,7 +7470,7 @@ pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
     /// The profile of each Loft section and of each Sweep with curve
-    /// selections, by stream, scope record and group record.
+    /// selections or a spatial Sketch, by stream, scope record and group record.
     pub(crate) loft_sections: HashMap<(String, u32, u32), crate::design::profiles::ProfileRef>,
 }
 
@@ -7809,11 +7835,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             match section {
                 Ok(resolved) => resolved,
                 Err(reason) => {
-                    losses.push(unresolved_spatial_section(
-                        &section_owner(scopes, stream, group),
-                        &id,
-                        &reason,
-                    ));
+                    losses.push(
+                        section_owner(scopes, stream, group)
+                            .unresolved(&format!("spatial Sketch {id}"), &reason),
+                    );
                     ProfileRef::spatial_sketch_selection(id, vec![group.id.clone()]).unwrap_or_else(
                         |_| ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
                     )
@@ -7887,8 +7912,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
                     }
                     None => {
-                        losses.push(unresolved_section(
-                            &section_owner(scopes, stream, group),
+                        losses.push(section_owner(scopes, stream, group).unresolved("its Sketch",
                             &format!(
                                 "its curve selections bound no unique region of the curve arrangement of Sketch {sketch_id}"
                             ),
@@ -7924,8 +7948,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     });
                 }
                 let Some(selected) = selected else {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &unresolved_region_reason(
                             stream,
                             profile,
@@ -7948,8 +7972,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             } else if let Some(record) = profile.text_record_index {
                 let text = picked_text(record, sketch_id.clone(), resolution.paths.sketch_entities);
                 if text.is_none() {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &format!("Sketch {sketch_id} does not hold its text {record}"),
                     ));
                 }
@@ -8372,32 +8396,36 @@ fn section_owner(
     scopes: &[DesignParameterScope],
     stream: &str,
     group: &DesignConstructionOperandGroup,
-) -> String {
+) -> SectionOwner {
     let feature = scope_of_record(scopes, stream, group.scope_record_index)
         .map(crate::record_ids::neutral_feature_id);
-    match feature {
+    let text = match &feature {
         Some(feature) => format!(
             "Feature {feature} keeps the profile of its section group {}",
             group.record_index
         ),
         None => format!("Loft section group {} keeps its profile", group.id),
+    };
+    SectionOwner { feature, text }
+}
+
+/// The owner of a loft section whose profile stays native.
+struct SectionOwner {
+    feature: Option<cadmpeg_ir::design::ids::FeatureId>,
+    text: String,
+}
+
+impl SectionOwner {
+    fn unresolved(&self, place: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
+        let note = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "{} as a native pick within {place}: {reason}.",
+            self.text
+        ));
+        match &self.feature {
+            Some(feature) => note.about(feature),
+            None => note,
+        }
     }
-}
-
-fn unresolved_spatial_section(
-    owner: &str,
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    reason: &str,
-) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within spatial Sketch {sketch}: {reason}."
-    ))
-}
-
-fn unresolved_section(owner: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within its Sketch: {reason}."
-    ))
 }
 
 fn planar_selection_regions(
@@ -8712,6 +8740,7 @@ pub(crate) fn bind_scope_sketch_profiles(
             ctx,
         };
         sweep_curves::bind(scopes, groups, resolution, scoped, &mut bound)?;
+        sweep_spatial::bind(ctx, scopes, groups, resolution, &mut bound)?;
     }
     Ok(bound)
 }
@@ -8875,7 +8904,7 @@ mod prh16b_tests {
         let resolution = SketchProfileResolution {
             entities: &entities,
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-6,
             paths: EntitySelectionPathResolution {
