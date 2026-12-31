@@ -522,8 +522,29 @@ pub(crate) struct SketchRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintOperand {
     Entity(SketchEntityId),
+    FrameOrigin,
     FrameXAxis,
     FrameYAxis,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchPatternLayoutRecord {
+    Linear {
+        angle: cadmpeg_ir::scalar::Angle,
+        pitch: PositiveLength,
+        count: u32,
+    },
+    Circular {
+        center: SketchConstraintOperand,
+        pitch: cadmpeg_ir::scalar::Angle,
+        count: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchPatternInstanceRecord {
+    pub(crate) index: i32,
+    pub(crate) entities: Vec<SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -537,6 +558,15 @@ pub(crate) enum SketchConstraintKind {
     Collinear(SketchEntityId, SketchEntityId),
     Tangent(SketchEntityId, SketchEntityId),
     Equal(SketchEntityId, SketchEntityId),
+    EqualDistance {
+        first: [SketchConstraintOperand; 2],
+        second: [SketchConstraintOperand; 2],
+    },
+    Symmetric {
+        a: SketchConstraintOperand,
+        b: SketchConstraintOperand,
+        about: SketchConstraintOperand,
+    },
     Fixed(SketchEntityId),
     Distance {
         a: SketchConstraintOperand,
@@ -553,6 +583,15 @@ pub(crate) enum SketchConstraintKind {
         a: SketchConstraintOperand,
         b: SketchConstraintOperand,
         value: cadmpeg_ir::scalar::Angle,
+    },
+    Offset {
+        pairs: Vec<[SketchEntityId; 2]>,
+        distance: cadmpeg_ir::scalar::Length,
+    },
+    Pattern {
+        seeds: Vec<SketchEntityId>,
+        layout: SketchPatternLayoutRecord,
+        instances: Vec<SketchPatternInstanceRecord>,
     },
 }
 
@@ -574,6 +613,7 @@ impl SketchConstraintOperand {
             ResolvedConstraintOperand::Vertex(oid) => {
                 by_vertex_oid.get(&oid).cloned().map(Self::Entity)
             }
+            ResolvedConstraintOperand::FrameOrigin => Some(Self::FrameOrigin),
             ResolvedConstraintOperand::FrameXAxis => Some(Self::FrameXAxis),
             ResolvedConstraintOperand::FrameYAxis => Some(Self::FrameYAxis),
         }
@@ -611,7 +651,27 @@ impl SketchConstraintKind {
             ResolvedConstraintKind::Equal(a, b) => {
                 Self::Equal(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
             }
-            ResolvedConstraintKind::Fixed(oid) => Self::Fixed(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::EqualDistance { first, second } => Self::EqualDistance {
+                first: [
+                    SketchConstraintOperand::resolve(first[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(first[1], by_oid, by_vertex_oid)?,
+                ],
+                second: [
+                    SketchConstraintOperand::resolve(second[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(second[1], by_oid, by_vertex_oid)?,
+                ],
+            },
+            ResolvedConstraintKind::Symmetric { a, b, about } => Self::Symmetric {
+                a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
+                b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
+                about: SketchConstraintOperand::resolve(*about, by_oid, by_vertex_oid)?,
+            },
+            ResolvedConstraintKind::Fixed(op) => {
+                match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {
+                    SketchConstraintOperand::Entity(id) => Self::Fixed(id),
+                    _ => return None,
+                }
+            }
             ResolvedConstraintKind::Distance { a, b, along, value } => Self::Distance {
                 a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
                 b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
@@ -632,6 +692,70 @@ impl SketchConstraintKind {
                 b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
                 value: *value,
             },
+            ResolvedConstraintKind::Offset { pairs, distance } => {
+                let mut resolved = Vec::with_capacity(pairs.len());
+                for [src, dst] in pairs {
+                    resolved.push([by_oid.get(src)?.clone(), by_oid.get(dst)?.clone()]);
+                }
+                Self::Offset {
+                    pairs: resolved,
+                    distance: *distance,
+                }
+            }
+            ResolvedConstraintKind::Pattern {
+                seeds,
+                layout,
+                instances,
+            } => {
+                let resolve_entity = |op: &ResolvedConstraintOperand| -> Option<SketchEntityId> {
+                    match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {
+                        SketchConstraintOperand::Entity(id) => Some(id),
+                        _ => None,
+                    }
+                };
+                let seeds = seeds
+                    .iter()
+                    .map(resolve_entity)
+                    .collect::<Option<Vec<_>>>()?;
+                let layout = match layout {
+                    crate::om::sketch_constraints::ResolvedPatternLayout::Linear {
+                        angle,
+                        pitch,
+                        count,
+                    } => SketchPatternLayoutRecord::Linear {
+                        angle: *angle,
+                        pitch: *pitch,
+                        count: *count,
+                    },
+                    crate::om::sketch_constraints::ResolvedPatternLayout::Circular {
+                        center,
+                        pitch,
+                        count,
+                    } => SketchPatternLayoutRecord::Circular {
+                        center: SketchConstraintOperand::resolve(*center, by_oid, by_vertex_oid)?,
+                        pitch: *pitch,
+                        count: *count,
+                    },
+                };
+                let instances = instances
+                    .iter()
+                    .map(|inst| {
+                        Some(SketchPatternInstanceRecord {
+                            index: inst.index,
+                            entities: inst
+                                .entities
+                                .iter()
+                                .map(resolve_entity)
+                                .collect::<Option<Vec<_>>>()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Self::Pattern {
+                    seeds,
+                    layout,
+                    instances,
+                }
+            }
         })
     }
 }

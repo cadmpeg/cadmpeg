@@ -212,15 +212,38 @@ impl Station {
         lane: &[u8],
         ordinal: impl Fn(&mut usize) -> Option<u32>,
     ) -> Option<Vec<Self>> {
-        let mut at = 0_usize;
-        let mut stations = Vec::new();
-        for _ in 0..count {
-            stations.push(Self::At(f64_le(lane, at)?.get()));
-            at = at.checked_add(8_usize)?;
-            ordinal(&mut at)?;
-        }
-        matches!(lane.len().checked_sub(at), Some(0 | 1)).then_some(stations)
+        incidence_lanes(count, lane, ordinal, true).map(|lanes| {
+            lanes
+                .into_iter()
+                .map(|(parameter, _)| Self::At(parameter.get()))
+                .collect()
+        })
     }
+}
+
+/// Reads `count` `(parameter, ordinal)` pairs from a class-`06` curve
+/// incidence lane after its count prefix.
+pub(in crate::families) fn incidence_lanes(
+    count: usize,
+    lane: &[u8],
+    ordinal: impl Fn(&mut usize) -> Option<u32>,
+    allow_trailing_byte: bool,
+) -> Option<Vec<(cadmpeg_ir::scalar::FiniteReal, u32)>> {
+    let mut at = 0_usize;
+    let mut lanes = Vec::new();
+    for _ in 0..count {
+        let parameter = f64_le(lane, at)?;
+        at = at.checked_add(8_usize)?;
+        let control = ordinal(&mut at)?;
+        lanes.push((parameter, control));
+    }
+    let remaining = lane.len().checked_sub(at)?;
+    let ok = if allow_trailing_byte {
+        matches!(remaining, 0 | 1)
+    } else {
+        remaining == 0
+    };
+    ok.then_some(lanes)
 }
 
 fn lift(plane: &PlaneSurface, [u, v]: [f64; 2]) -> Option<FinitePoint3> {

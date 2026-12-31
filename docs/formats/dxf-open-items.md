@@ -2,13 +2,13 @@
 
 # AutoCAD DXF open items
 
-### DX-5388. Remaining DXF entity types (`MULTILEADER`, `VIEWPORT`, `TOLERANCE`)
+### DX-5388. Remaining DXF entity types and edge cases (`TOLERANCE`, `MULTILEADER`, `VIEWPORT`, `MTEXT`)
 
-**Question.** Which version-dependent group codes govern `MULTILEADER`, `VIEWPORT`, `TOLERANCE`, and embedded `MTEXT` column/table formatting across `AC1009` through `AC1032`?
+**Question.** Which version-dependent group codes govern tolerance-content `MULTILEADER` objects, per-viewport frozen-layer overrides, and embedded `MTEXT` column/table formatting across `AC1009` through `AC1032`?
 
-**Known.** Core 2D/3D entities (`LINE`, `POINT`, `RAY`, `XLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `HATCH` boundary loops, `DIMENSION` semantic/presentation/`*D` block lowering, `LEADER`, `3DFACE`, `SOLID`, `TRACE`, `TEXT`, `MTEXT`), `LAYER`/`LTYPE` tables, ACI/true-color resolution, `$INSUNITS` scaling, Arbitrary Axis Algorithm OCS-to-WCS transforms, and `BLOCKS`/`INSERT` hierarchies (including grid arrays and cycle protection) are implemented.
+**Known.** Core 2D/3D entities (`LINE`, `POINT`, `RAY`, `XLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `HATCH` boundary loops, `DIMENSION` semantic/presentation/`*D` block lowering with `TABLES`/`DIMSTYLE` and `ACAD`/`DSTYLE` XDATA overrides, `TOLERANCE` single-row and composite `{\Fgdt;...}` + `%%v` frames, `LEADER`, `MULTILEADER` `CONTEXT_DATA{`/`LEADER{`/`LEADER_LINE{` strokes plus `MTEXT` and block-handle content, `VIEWPORT` model-view `SavedView` cameras with paper-space overall `id == 1` skipped cleanly, `3DFACE`, `SOLID`, `TRACE`, `TEXT`, `MTEXT` with stacked tolerances/fractions and `\U+XXXX` escapes), `LAYER`/`LTYPE`/`DIMSTYLE`/`BLOCK_RECORD` tables, ACI/true-color resolution, `$INSUNITS` scaling, Arbitrary Axis Algorithm OCS-to-WCS transforms, and `BLOCKS`/`INSERT` hierarchies (including grid arrays and cycle protection) are implemented.
 
-**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings containing `MULTILEADER` objects, `TOLERANCE` feature control frames, associative `DIMSTYLE` overrides, and paper-space `VIEWPORT` objects, then lower them into neutral geometry and PMI annotations.
+**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings exercising tolerance-content `MULTILEADER` objects, `MTEXT` multi-column/table layouts, rare GDT symbols, and per-viewport layer freeze visibility semantics.
 
 ### DX-5388A. Embedded ACIS/ASM payload binding edge cases (`AC1027`/`AC1032`)
 

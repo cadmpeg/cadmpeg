@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::scope_histories::ScopeHistories;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::*;
@@ -354,7 +355,7 @@ fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> 
         &selections,
         &Inputs {
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-9,
         },
@@ -868,13 +869,16 @@ fn a_profile_settles_the_loss_of_its_own_feature() {
     let absent = |feature: &str| {
         F3dLossCode::FeatureExtrudeProfileSketchAbsent
             .note(format!("Feature {feature}: the profile stays native."))
+            .about(feature)
     };
     assert!(read.settles(&absent(read.feature.as_str())));
     assert!(!read.settles(&absent(&format!("{}1", read.feature))));
     let native = |feature: &str| {
-        F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-            "Feature {feature} keeps its profile as a native pick: no Sketch."
-        ))
+        F3dLossCode::FeatureProfileRegionUnresolved
+            .note(format!(
+                "Feature {feature} keeps its profile as a native pick: no Sketch."
+            ))
+            .about(feature)
     };
     assert!(read.settles(&native(read.feature.as_str())));
     assert!(!read.settles(&native(&format!("{}1", read.feature))));

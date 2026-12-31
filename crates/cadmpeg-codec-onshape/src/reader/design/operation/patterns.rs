@@ -90,7 +90,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         let equal = source.required_flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         if source.flag("isCentered")? {
-            return Err(super::Refusal::form(
+            return Err(super::Refusal::new(
+                super::Cause::CenteredPattern,
                 "centered pattern count and extent are unresolved",
             ));
         }
@@ -176,7 +177,8 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         direction = direction.flipped(Dimension::Literal(true));
     }
     if source.flag(centered)? {
-        return Err(super::Refusal::form(
+        return Err(super::Refusal::new(
+            super::Cause::CenteredPattern,
             "centered pattern count and extent are unresolved",
         ));
     }

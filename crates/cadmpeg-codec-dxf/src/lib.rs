@@ -21,17 +21,23 @@ mod acis_scale;
 mod codepage;
 mod decode;
 mod dialect;
+mod dimstyle;
 mod entity_parse;
 mod hatch_parse;
 mod loss;
 mod lower;
 mod lower_extra;
+mod mleader;
 mod model;
+mod mtext;
 mod palette;
 mod sections;
 mod space;
 mod spline;
 mod stream;
+mod tolerance;
+mod viewport;
+mod wave3_lower;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -81,3 +87,5 @@ mod lower_tests;
 mod test_support;
 #[cfg(test)]
 mod wave2_tests;
+#[cfg(test)]
+mod wave3_tests;

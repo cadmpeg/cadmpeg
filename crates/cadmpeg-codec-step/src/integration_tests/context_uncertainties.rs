@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Exactness};
 
 use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
@@ -280,6 +280,7 @@ fn an_off_carrier_edge_keeps_the_larger_of_its_bound_and_its_context_uncertainty
     let (coarse_disc, _) = off_carrier_disc(next, 20.0, offset, coarse);
     let result = decode_inline(&format!("{fine_disc}{coarse_disc}"));
     let ir = result.ir();
+    let annotations = &result.source_fidelity().annotations;
 
     let document = Tolerances::default().linear.get();
     assert!((ir.tolerances.linear.get() - document).abs() < EPS_TOLERANCE_MM);
@@ -302,15 +303,24 @@ fn an_off_carrier_edge_keeps_the_larger_of_its_bound_and_its_context_uncertainty
             .z
     };
     for edge in &ir.geometry.edges {
-        let expected = if height(edge) > 10.0 {
-            coarse
+        let (expected, exactness) = if height(edge) > 10.0 {
+            (coarse, None)
         } else {
-            document + offset
+            (document + offset, Some(Exactness::Derived))
         };
         assert_tolerance(
             edge.id.as_str(),
             edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
             expected,
+        );
+        assert_eq!(
+            annotations
+                .exactness()
+                .get(edge.id.as_str())
+                .and_then(|note| note.fields().get("tolerance").copied()),
+            exactness,
+            "{}",
+            edge.id
         );
     }
     assert_no_ambiguity(&result.report().losses);

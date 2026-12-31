@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 
@@ -521,9 +521,6 @@ fn parse_e5_rolling_ball_jet(
         read_d8_counted(&mut view, station_count_u64, 8, &mut knots, |view| {
             FiniteReal::new(view.f64_le()?)
         })?;
-        if knots.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return None;
-        }
         read_d8_counted(
             &mut view,
             station_count_u64,
@@ -531,15 +528,12 @@ fn parse_e5_rolling_ball_jet(
             &mut multiplicities,
             read_d8_u32,
         )?;
-        let interior_station_count = station_count.checked_sub(2)?;
-        if multiplicities.first() != Some(&6)
-            || multiplicities.last() != Some(&6)
-            || multiplicities
-                .iter()
-                .skip(1)
-                .take(interior_station_count)
-                .any(|multiplicity| *multiplicity != 3)
-        {
+        if !crate::nurbs::is_quintic_jet(
+            knots.iter().map(|knot| knot.get()),
+            &multiplicities,
+            false,
+            &[3],
+        ) {
             return None;
         }
         read_d8_channel_rows(&mut view, station_count_u64, &mut positions)?;
@@ -884,18 +878,7 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
         relative_close(stored.get(), sphere.expected_origin, SPHERE_CHART_RELATIVE)
     });
     (right_handed && origin_agrees).then_some(())?;
-    let [reference, _, pole] = sphere.scaled_frame;
-    let frame = OrthonormalFrame3::from_units(
-        UnitVector3::normalized(pole.get())?,
-        UnitVector3::normalized(reference.get())?,
-    )?;
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::new(
-            sphere.center,
-            frame,
-            sphere.radius.into(),
-        ),
-    ));
+    let geometry = sphere.surface()?;
     let scale = FiniteReal::new(1.0 / sphere.construction_radius.get())?;
     Some((geometry, [scale, scale]))
 }
@@ -924,18 +907,19 @@ fn e5_cylinder(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [Finit
     use crate::layout::e5_cylinder_payload as chart;
     const LONG_LEN: usize = chart::LEN + 8;
     let payload = record.read(data)?.1;
-    let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
-    let origin = c.point3()?;
-    let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
-    let factor = if payload.len() == chart::LEN || payload.len() == LONG_LEN {
+    let (geometry, radius, factor) = if payload.len() == chart::LEN || payload.len() == LONG_LEN {
         let stored = CylinderPayload::read(e5_chart(data, record)?)?;
         let [frame_u, frame_v] = stored.frame.map(FiniteVector3::get);
         (perpendicular_units(frame_u, frame_v)
             && increases(stored.u_range)
             && increases(stored.v_range))
-        .then_some(stored.angular_factor)?
+        .then_some(())?;
+        (stored.surface()?, stored.radius, stored.angular_factor)
     } else {
-        PositiveReal::ONE
+        let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
+        let origin = c.point3()?;
+        let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
+        (geometry, radius, PositiveReal::ONE)
     };
     let scale = FiniteReal::new(factor.get() / radius.get())?;
     Some((geometry, [scale, FiniteReal::ONE]))
@@ -960,27 +944,31 @@ fn e5_cone(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteRea
     } else {
         1.0
     };
-    let mut c = crate::wire::cursor::Cursor::new_at(chart, 0)?;
-    let (geometry, _, half_angle) = crate::analytic::cone_ozra(&mut c)?;
+    let (geometry, _, half_angle) = cone.surface()?;
     let scale = [
         FiniteReal::new(sense / cone.angular_scale)?,
         FiniteReal::new(half_angle.get().cos() / cone.slant_scale.get())?,
     ];
-    Some((geometry, scale))
+    Some((SurfaceGeometry::Solved(geometry), scale))
 }
 
 /// A record that is shorter than a chart still states the torus, on a chart of
 /// its own radii.
 fn e5_torus(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     let payload = record.read(data)?.1.get(1..)?;
-    let mut c = crate::wire::cursor::Cursor::new_at(payload, 0)?;
-    let (geometry, major_radius, minor_radius) = crate::analytic::torus_ozrr(&mut c)?;
-    let chart = TorusPayload::read(payload);
-    let [major, minor] = chart.as_ref().map_or_else(
-        || [major_radius, minor_radius].map(PositiveLength::get),
-        |chart| chart.scales.map(PositiveReal::get),
-    );
-    let left_handed = chart.and_then(|chart| left_handed_frame(chart.frame)) == Some(true);
+    let (geometry, major, minor, left_handed) = if let Some(chart) = TorusPayload::read(payload) {
+        let [major, minor] = chart.scales.map(PositiveReal::get);
+        (
+            chart.surface()?,
+            major,
+            minor,
+            left_handed_frame(chart.frame) == Some(true),
+        )
+    } else {
+        let mut c = crate::wire::cursor::Cursor::new_at(payload, 0)?;
+        let (geometry, major_radius, minor_radius) = crate::analytic::torus_ozrr(&mut c)?;
+        (geometry, major_radius.get(), minor_radius.get(), false)
+    };
     let sense = if left_handed { -1.0 } else { 1.0 };
     let scale = [
         FiniteReal::new(sense / major)?,

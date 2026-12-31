@@ -82,8 +82,11 @@ impl<S: ImmutableText> serde::Serialize for PrintableString<S> {
 
 impl<'de> serde::Deserialize<'de> for PrintableString<String> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
+        crate::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| Self::new(value).ok(),
+            NOT_PRINTABLE,
+        )
     }
 }
 

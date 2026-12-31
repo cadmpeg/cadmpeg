@@ -1421,7 +1421,7 @@ fn path_array_with_sketch(
     base_brep: &str,
     array_brep: &str,
     sketch_props: &str,
-    sketch_placement: &Frame,
+    sketch_placement: Option<&Frame>,
     extra_array_props: &[String],
 ) -> cadmpeg_ir::codec::DecodeResult {
     let base = at([0.0, 0.0, 0.0]);
@@ -1438,10 +1438,9 @@ fn path_array_with_sketch(
             (
                 "PathSketch",
                 "Sketcher::SketchObject",
-                vec![
-                    sketch_props.to_owned(),
-                    sketch_placement.property("Placement"),
-                ],
+                std::iter::once(sketch_props.to_owned())
+                    .chain(sketch_placement.map(|frame| frame.property("Placement")))
+                    .collect(),
             ),
             ("PathArray", "Part::FeaturePython", path_props),
         ],
@@ -1499,7 +1498,8 @@ fn a_path_array_along_a_single_line_sketch_is_a_path_pattern() {
         r#"<Property name="EndOffset" type="App::PropertyLength"><Float value="3"/></Property>"#
             .to_owned(),
     ];
-    let result = path_array_with_sketch(&base_brep, &array_brep, sketch_geom, &rotated, &extra);
+    let result =
+        path_array_with_sketch(&base_brep, &array_brep, sketch_geom, Some(&rotated), &extra);
     assert_valid_document(result.ir());
     assert!(
         losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).is_empty(),
@@ -1534,6 +1534,44 @@ fn a_path_array_along_a_single_line_sketch_is_a_path_pattern() {
         panic!("expected literal span, got {span:?}");
     };
     assert!((span.get() - 6.0).abs() < 1e-9, "span={}", span.get());
+}
+
+fn path_array_on_unplaced_sketch(support: &str) -> cadmpeg_ir::codec::DecodeResult {
+    let base_brep = located_vertex(&at([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
+    let array_brep = line_path_copies_brep(10.0, 0.0, 0.0, false);
+    let sketch = format!(
+        r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" StartZ="0" EndX="10" EndY="0" EndZ="0"/><Construction value="0"/></Geometry></GeometryList></Property>{support}"#
+    );
+    path_array_with_sketch(
+        &base_brep,
+        &array_brep,
+        &sketch,
+        None,
+        &[flag("Align", false)],
+    )
+}
+
+#[test]
+fn an_empty_legacy_support_leaves_an_unplaced_path_sketch_at_the_identity() {
+    let result = path_array_on_unplaced_sketch(
+        r#"<Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#,
+    );
+    assert!(losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).is_empty());
+    assert!(matches!(
+        operation(result.ir(), "PathArray"),
+        FeatureOperation::ComponentPattern(_)
+    ));
+}
+
+#[test]
+fn a_linked_legacy_support_refuses_an_unplaced_path_sketch() {
+    let result = path_array_on_unplaced_sketch(
+        r#"<Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub=""/></LinkSubList></Property>"#,
+    );
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).len(),
+        1
+    );
 }
 
 #[test]
@@ -1576,7 +1614,7 @@ fn a_path_array_refuses_path_pattern_on_mismatch_align_subelements_or_non_line()
             &base_brep,
             &array_brep,
             geom,
-            &at([0.0, 0.0, 0.0]),
+            Some(&at([0.0, 0.0, 0.0])),
             &extra,
         );
         let losses = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);

@@ -80,7 +80,7 @@ fn run_in(
         source_scope(EXTRUDE_RECORD, 2),
         source_scope(SOURCE_RECORD, 3),
     ];
-    let scope_histories = HashMap::from([
+    let scope_histories = crate::test_support::history::settled_histories([
         (scopes[0].id.clone(), history_id("b")),
         (scopes[1].id.clone(), history_id("a")),
     ]);

@@ -25,8 +25,10 @@ use crate::container::{
     RepPayloadKind, MAX_AUX_XML_BYTES, MAX_REP_XML_BYTES, MAX_ROOT_XML_BYTES,
 };
 use crate::loss::ThreeDxmlLossCode;
+use crate::materials::{MaterialCatalog, MaterialStats};
 use crate::tessellation::{self, AppearanceCache, ParsedXmlRep, RepLowerSink};
-use crate::xml::{self, MaterialDomainRecord, MaterialRefRecord, ModelInventory, RepRefRecord};
+use crate::views;
+use crate::xml::{self, ModelInventory, RepRefRecord};
 
 // resource-cap: MAX_PROBED_REP_MEMBERS = 4
 const MAX_PROBED_REP_MEMBERS: usize = 256;
@@ -122,8 +124,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut losses,
             )?;
 
-            let catalog =
-                load_material_catalog(ctx, archive_ctx, inventory, &mut mat_stats, &mut losses)?;
+            let catalog = load_material_catalog(
+                ctx,
+                archive_ctx,
+                inventory,
+                &mut ir,
+                &mut mat_stats,
+                &mut losses,
+            )?;
             let mut view_sink = ViewApplySink {
                 graph: &graph,
                 catalog: &catalog,
@@ -133,6 +141,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 losses: &mut losses,
             };
             apply_default_view_properties(ctx, inventory, &mut view_sink)?;
+            let root_def_id = graph
+                .root_def_index
+                .and_then(|idx| ir.model.product_definitions.get(idx))
+                .map(|def| def.id.clone());
+            views::lower_viewpoints(ctx, &inventory.viewpoints, root_def_id.as_ref(), &mut ir)?;
+            // If all material domains in the catalog resolved cleanly and we had no failures,
+            // keep has_opaque_material_payload accurate.
+            if !catalog.opaque_domain_ids.is_empty() {
+                mat_stats.has_opaque_material_payload = true;
+            }
         }
         emit_losses(
             inventory.as_ref(),
@@ -193,12 +211,15 @@ impl ArchiveMemberCounts {
             increment_u64(&mut counts.total);
             let name = &entry.name;
             if container::has_extension(name, "3drep") {
-                increment_u64(&mut counts.representations);
+                let mut is_xml_techrep = false;
                 if probe_payloads && probed < MAX_PROBED_REP_MEMBERS {
                     probed = probed.checked_add(1).unwrap_or(probed);
                     match container::probe_rep_payload_kind(ctx, root, entry)? {
                         Some(RepPayloadKind::XmlTessellated) => {
                             increment_u64(&mut counts.xml_3drep);
+                        }
+                        Some(RepPayloadKind::XmlTechrep) => {
+                            is_xml_techrep = true;
                         }
                         Some(RepPayloadKind::BinaryCatiaV5V6) => {
                             increment_u64(&mut counts.binary_catia_3drep);
@@ -212,6 +233,9 @@ impl ArchiveMemberCounts {
                         }
                         None => {}
                     }
+                }
+                if !is_xml_techrep {
+                    increment_u64(&mut counts.representations);
                 }
             } else if container::has_extension(name, "cgr") {
                 increment_u64(&mut counts.representations);
@@ -277,21 +301,6 @@ struct TessellationStats {
     decoded_xml_rep_decls: u64,
     decoded_xml_rep_members: BTreeSet<String>,
     missing_or_failed_xml_reps: u64,
-}
-
-#[derive(Debug, Default)]
-struct MaterialStats {
-    has_opaque_material_payload: bool,
-}
-
-#[derive(Debug, Default)]
-struct MaterialCatalog {
-    refs_by_doc_and_id: BTreeMap<(String, String), MaterialRefRecord>,
-    refs_by_id: BTreeMap<String, MaterialRefRecord>,
-    domains_by_doc_and_id: BTreeMap<(String, String), MaterialDomainRecord>,
-    domains_by_id: BTreeMap<String, MaterialDomainRecord>,
-    domain_links: BTreeMap<(String, String), Vec<String>>,
-    domain_links_by_id: BTreeMap<String, Vec<String>>,
 }
 
 struct ViewApplySink<'a> {
@@ -1219,11 +1228,13 @@ fn load_material_catalog(
     ctx: &DecodeContext<'_>,
     archive_ctx: Option<(&ArchiveSnapshot<'_>, Option<&str>)>,
     inventory: &ModelInventory,
+    ir: &mut CadIr,
     mat_stats: &mut MaterialStats,
     losses: &mut Vec<LossNote>,
 ) -> Result<MaterialCatalog, CodecError> {
     let mut catalog = MaterialCatalog::default();
-    ingest_inventory_materials(&mut catalog, "", inventory, mat_stats);
+    let archive_snapshot = archive_ctx.map(|(snap, _)| snap);
+    catalog.ingest_inventory(ctx, archive_snapshot, "", inventory, mat_stats, losses)?;
 
     let Some((snapshot, root_member)) = archive_ctx else {
         return Ok(catalog);
@@ -1234,6 +1245,17 @@ fn load_material_catalog(
         if let Some(mat_ref) = &prop.material_ref {
             if let Some(doc) = &mat_ref.document {
                 if !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc)) {
+                    aux_targets.push(doc.clone());
+                }
+            }
+        }
+    }
+    for dom in &inventory.material_domains {
+        for link in &dom.texture_links {
+            if let Some(doc) = &link.target.document {
+                if container::has_extension(doc, "3dxml")
+                    && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
+                {
                     aux_targets.push(doc.clone());
                 }
             }
@@ -1250,7 +1272,13 @@ fn load_material_catalog(
     }
 
     let mut loaded: usize = 0;
-    for target in aux_targets {
+    let mut cursor: usize = 0;
+    while cursor < aux_targets.len() {
+        let target = aux_targets[cursor].clone();
+        let Some(next_cursor) = cursor.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
         if loaded >= MAX_AUX_XML_DOCS {
             break;
         }
@@ -1289,7 +1317,25 @@ fn load_material_catalog(
                 };
                 loaded = next;
                 let doc_key = entry_name.to_ascii_lowercase();
-                ingest_inventory_materials(&mut catalog, &doc_key, &aux_inv, mat_stats);
+                for dom in &aux_inv.material_domains {
+                    for link in &dom.texture_links {
+                        if let Some(doc) = &link.target.document {
+                            if container::has_extension(doc, "3dxml")
+                                && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
+                            {
+                                aux_targets.push(doc.clone());
+                            }
+                        }
+                    }
+                }
+                catalog.ingest_inventory(
+                    ctx,
+                    Some(snapshot),
+                    &doc_key,
+                    &aux_inv,
+                    mat_stats,
+                    losses,
+                )?;
             }
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => {
@@ -1301,65 +1347,8 @@ fn load_material_catalog(
         }
     }
 
+    catalog.extract_all_rep_images(ctx, Some(snapshot), ir, mat_stats, losses)?;
     Ok(catalog)
-}
-
-fn ingest_inventory_materials(
-    catalog: &mut MaterialCatalog,
-    doc_key: &str,
-    inventory: &ModelInventory,
-    mat_stats: &mut MaterialStats,
-) {
-    for mat in &inventory.material_refs {
-        if !doc_key.is_empty() {
-            catalog
-                .refs_by_doc_and_id
-                .insert((doc_key.to_owned(), mat.id.clone()), mat.clone());
-        }
-        catalog
-            .refs_by_id
-            .entry(mat.id.clone())
-            .or_insert_with(|| mat.clone());
-    }
-    for dom in &inventory.material_domains {
-        let is_opaque_format = dom
-            .format
-            .as_deref()
-            .is_some_and(|fmt| fmt.eq_ignore_ascii_case("TECHREP"));
-        if is_opaque_format || dom.has_textures || dom.color.is_none() {
-            mat_stats.has_opaque_material_payload = true;
-        }
-        if !doc_key.is_empty() {
-            catalog
-                .domains_by_doc_and_id
-                .insert((doc_key.to_owned(), dom.id.clone()), dom.clone());
-        }
-        catalog
-            .domains_by_id
-            .entry(dom.id.clone())
-            .or_insert_with(|| dom.clone());
-    }
-    for link in &inventory.material_domain_instances {
-        if let (Some(owner), Some(target)) =
-            (link.aggregated_by.as_deref(), link.instance_of.as_deref())
-        {
-            if !doc_key.is_empty() {
-                catalog
-                    .domain_links
-                    .entry((doc_key.to_owned(), owner.to_owned()))
-                    .or_default()
-                    .push(target.to_owned());
-            }
-            catalog
-                .domain_links_by_id
-                .entry(owner.to_owned())
-                .or_default()
-                .push(target.to_owned());
-        }
-    }
-    if inventory.rep_image_count > 0 {
-        mat_stats.has_opaque_material_payload = true;
-    }
 }
 
 fn apply_default_view_properties(
@@ -1398,81 +1387,33 @@ fn apply_default_view_properties(
             ir.model.occurrences[occ_idx].visible = Some(vis);
         }
 
-        // Resolve material reference (name + optional domain color).
-        let mut mat_name: Option<&str> = None;
-        let mut mat_color: Option<xml::RgbaColor> = None;
-        let mut mat_key: Option<String> = None;
-        if let Some(mat_ref) = &prop.material_ref {
+        let app_id = if let Some(mat_ref) = &prop.material_ref {
             let doc_key = mat_ref
                 .document
                 .as_deref()
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
-            let resolved_ref = if doc_key.is_empty() {
-                None
-            } else {
-                catalog
-                    .refs_by_doc_and_id
-                    .get(&(doc_key.clone(), mat_ref.fragment.clone()))
+            let (mat_name, mut spec) =
+                catalog.resolve_material(&doc_key, &mat_ref.fragment, mat_stats);
+            // GraphicProperties RGBA color overrides material domain color.
+            if let Some(override_color) = prop.color {
+                spec.color = Some(override_color);
             }
-            .or_else(|| catalog.refs_by_id.get(&mat_ref.fragment));
-
-            if let Some(mref) = resolved_ref {
-                mat_name = mref.name.as_deref();
-                mat_key = Some(if doc_key.is_empty() {
-                    mref.id.clone()
-                } else {
-                    format!("{doc_key}#{}", mref.id)
-                });
-                let linked_domains = if doc_key.is_empty() {
-                    None
-                } else {
-                    catalog
-                        .domain_links
-                        .get(&(doc_key.clone(), mref.id.clone()))
-                }
-                .or_else(|| catalog.domain_links_by_id.get(&mref.id));
-                if let Some(domains) = linked_domains {
-                    for dom_id in domains {
-                        let dom = if doc_key.is_empty() {
-                            None
-                        } else {
-                            catalog
-                                .domains_by_doc_and_id
-                                .get(&(doc_key.clone(), dom_id.clone()))
-                        }
-                        .or_else(|| catalog.domains_by_id.get(dom_id));
-                        if let Some(d) = dom {
-                            if let Some(c) = d.color {
-                                mat_color = Some(c);
-                                break;
-                            }
-                        }
-                    }
-                }
+            let mat_key = if doc_key.is_empty() {
+                mat_ref.fragment.clone()
             } else {
-                mat_key = Some(if doc_key.is_empty() {
-                    mat_ref.fragment.clone()
-                } else {
-                    format!("{doc_key}#{}", mat_ref.fragment)
-                });
-                mat_stats.has_opaque_material_payload = true;
-            }
-        }
-
-        // GraphicProperties RGBA color overrides material domain color.
-        let effective_color = prop.color.or(mat_color);
-        let app_id = if let Some(key) = mat_key.as_deref() {
+                format!("{doc_key}#{}", mat_ref.fragment)
+            };
             Some(appearances.ensure_material(
                 ir,
                 ctx,
                 "3DXMLMaterialRef",
-                key,
-                mat_name,
-                effective_color,
+                &mat_key,
+                mat_name.as_deref(),
+                &spec,
             )?)
-        } else if let Some(color) = effective_color {
-            appearances.ensure_color(ir, ctx, "3DXMLRGBAColorType", color, mat_name)?
+        } else if let Some(color) = prop.color {
+            appearances.ensure_color(ir, ctx, "3DXMLRGBAColorType", color, None)?
         } else {
             None
         };
@@ -1621,13 +1562,13 @@ fn emit_losses(
     }
 
     let mat_ref_count = inventory.map_or(0, |inv| inv.material_ref_count);
-    let rep_img_count = inventory.map_or(0, |inv| inv.rep_image_count);
     let catmaterial = archive_counts.map_or(0, |counts| counts.catmaterial);
     let image_members = archive_counts.map_or(0, |counts| counts.images);
+    let resolved_images = u64_from_index(mat_stats.resolved_image_members.len());
+    let unresolved_images = image_members > resolved_images;
     if mat_stats.has_opaque_material_payload
-        || rep_img_count > 0
         || catmaterial > 0
-        || image_members > 0
+        || unresolved_images
         || (mat_ref_count > 0 && inventory.is_some_and(|inv| inv.material_domains.is_empty()))
     {
         losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(

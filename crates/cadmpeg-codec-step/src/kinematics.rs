@@ -93,10 +93,11 @@ impl StepJointUnit {
 
     /// Converts a linear value to millimetres, returning `None` for angular or unknown units.
     pub(crate) fn to_mm(&self, value: f64) -> Option<f64> {
+        use cadmpeg_ir::design::units::UnitSymbol::{In, M};
         match self {
             Self::Millimetres => Some(value),
-            Self::Metres => Some(value * 1000.0),
-            Self::Inches => Some(value * 25.4),
+            Self::Metres => Some(value * M.canonical().0),
+            Self::Inches => Some(value * In.canonical().0),
             Self::Degrees | Self::Radians | Self::Unknown(_) => None,
         }
     }
@@ -104,6 +105,7 @@ impl StepJointUnit {
     /// Converts a value in this unit into `target` if both belong to the same quantity.
     #[cfg(test)]
     pub(crate) fn convert_to(&self, value: f64, target: &Self) -> Option<f64> {
+        use cadmpeg_ir::design::units::UnitSymbol::{In, M};
         if self == target && !self.is_unknown() {
             return Some(value);
         }
@@ -117,8 +119,8 @@ impl StepJointUnit {
         if let Some(mm) = self.to_mm(value) {
             return match target {
                 Self::Millimetres => Some(mm),
-                Self::Metres => Some(mm / 1000.0),
-                Self::Inches => Some(mm / 25.4),
+                Self::Metres => Some(mm / M.canonical().0),
+                Self::Inches => Some(mm / In.canonical().0),
                 _ => None,
             };
         }
@@ -855,34 +857,27 @@ pub(crate) fn mat4_inverse_rigid(m: &[f64; 16]) -> [f64; 16] {
 #[cfg(test)]
 const AXIS_NORM_EPS: f64 = 1e-12;
 
-/// Rotation matrix about an arbitrary unit axis (Rodrigues formula).
+/// Rotation matrix about an arbitrary unit axis.
 #[cfg(test)]
 pub(crate) fn mat4_rotation_about_axis(axis: [f64; 3], angle_rad: f64) -> [f64; 16] {
     let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    let (ux, uy, uz) = if norm > AXIS_NORM_EPS {
-        (axis[0] / norm, axis[1] / norm, axis[2] / norm)
+    let unit = if norm > AXIS_NORM_EPS {
+        cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+            axis[0] / norm,
+            axis[1] / norm,
+            axis[2] / norm,
+        ))
+        .unwrap_or(cadmpeg_ir::scalar::UnitVector3::Z_AXIS)
     } else {
-        (0.0, 0.0, 1.0)
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS
     };
-    let (s, c) = angle_rad.sin_cos();
-    let ic = 1.0 - c;
+    let rows = cadmpeg_ir::transform::Turn::new(unit, angle_rad)
+        .transform(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        .map_or(cadmpeg_ir::transform::Transform::identity(), Into::into)
+        .affine_rows();
     [
-        c + ux * ux * ic,
-        ux * uy * ic - uz * s,
-        ux * uz * ic + uy * s,
-        0.0,
-        uy * ux * ic + uz * s,
-        c + uy * uy * ic,
-        uy * uz * ic - ux * s,
-        0.0,
-        uz * ux * ic - uy * s,
-        uz * uy * ic + ux * s,
-        c + uz * uz * ic,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
+        rows[0][0], rows[0][1], rows[0][2], 0.0, rows[1][0], rows[1][1], rows[1][2], 0.0,
+        rows[2][0], rows[2][1], rows[2][2], 0.0, 0.0, 0.0, 0.0, 1.0,
     ]
 }
 

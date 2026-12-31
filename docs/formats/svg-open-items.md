@@ -4,41 +4,57 @@
 
 ### SV-1. CSS stylesheet cascade and presentation appearance transfer
 
-**Question.** How should CSS `<style>` rules, inline `style="..."` properties,
-and presentation attributes (`stroke`, `fill`, `stroke-width`, `stroke-dasharray`,
-`opacity`) project into neutral CADIR `Appearance`, `PresentationLayer`, and
-curve style attributes?
+**Question.** Should stroke width/dash patterns, pseudo-classes, sibling
+combinators, and the full CSS Color 4 keyword/color-space grammar project into
+CADIR?
 
-**Known.** SVG elements inherit paint and stroke presentation properties down
-the `<g>` and `<use>` shadow tree, and `<style>` blocks select elements by
-tag, class, and `id`.
+**Known.** Bounded `<style>` rules (universal `*`, type, `.class`, `#id`,
+attribute `[attr]` / `[attr="val"]` / `[attr~="val"]`, compound, descendant
+`A B`, direct-child `A > B`, and comma-separated selectors), presentation
+attributes, inline `style="..."` declarations (with `!important`), numeric CSS
+colors (`#hex`, `rgb()`/`rgba()`, `hsl()`/`hsla()`, CSS Color 4 space-separated
+`/ alpha` syntax), `currentColor` inheritance, the compact core color keyword
+set, opacity, `visibility`/`display`, and `<g>` / Inkscape layers lower into
+deduplicated CADIR `Appearance`, `AppearanceBinding`, and `PresentationLayer`
+records. Unprojected stroke properties, unsupported `@` at-rules, sibling
+combinators, pseudo-classes, unrecognized color names, and `url(#...)` paint
+servers emit typed `svg/*` losses.
 
-**Need.** Define CSS selector precedence and inheritance rules for CADIR
-appearance bindings and layer mapping, verified against synthetic multi-layer
-SVG fixtures.
+**Need.** Decide whether CADIR should gain neutral curve-width / dash-pattern
+attributes or keep stroke styling as honest loss notes.
 
-### SV-2. `<text>` glyph outlines and annotation projection
+### SV-2. `<textPath>` and glyph outlines
 
-**Question.** Should `<text>`, `<tspan>`, and `<textPath>` elements lower into
-CADIR `SketchText` / `PmiAnnotation` records?
+**Question.** Should outlined text glyphs and multi-segment `<textPath>`
+curves lower into dedicated vector geometry or richer path-offset metadata?
 
-**Known.** SVG `<text>` carries `x`, `y`, `dx`, `dy`, `rotate`, `font-family`,
-`font-size`, `text-anchor`, and nested `<tspan>` text runs, while emitting
-`svg/text.not-transferred` today.
+**Known.** `<text>` and nested `<tspan>` runs lower at `DecodeDepth::Design`
+into `EntityForm::Text` (`SketchText`) records paired with a construction
+`DefiningRole::Anchor` point. Resolved `<textPath href="#id">` /
+`xlink:href="#id"` references (including `startOffset`, `side`, and nested
+`<tspan>` runs) lower to `EntityForm::Text` with `TextLayout::Path`, reusing
+in-sketch `<path>` entities or emitting a construction guide curve. Unresolved,
+external, non-`<path>`, or degenerate references still emit
+`svg/text.not-transferred`.
 
-**Need.** Specify anchor point calculation, font-size unit conversion, and
-mapping from `<text>` runs to CADIR `SketchText` without embedding a font
-shaping engine.
+**Need.** Decide whether CADIR `TextLayout::Path` should gain an explicit
+start-offset field and multi-curve chain support.
 
 ### SV-3. Clipping paths, masks, and boolean region trimming
 
-**Question.** How should `<clipPath>` geometry and `fill-rule` (`nonzero` vs
-`evenodd`) semantics interact with CADIR sketch profile loops and region picks?
+**Question.** Should `<clipPath>` and `<mask>` geometry map to a new CADIR
+sketch-clipping record or boolean-trimmed sketch regions?
 
-**Known.** SVG `<clipPath>` references closed shapes or paths that restrict
-rendered geometry, and compound `<path>` elements use `fill-rule` to classify
-outer contours and holes.
+**Known.** Closed compound `<path>` subpaths (and single closed primitives) are
+classified under `fill-rule` (`nonzero` winding vs `evenodd` parity) into outer
+contours and inner holes with canonical orientation (outer CCW, holes CW).
+CADIR's existing `DrawingDefinition::Clip` (`drawings.rs`) is strictly a
+rectangular `SheetSize` drawing-sheet clip window whose `items` may only
+reference drawing `View`, `ProjectionGroup`, or nested `Clip` records
+(`drawings.clip-item-kind`); it cannot represent arbitrary vector `<clipPath>`
+boundaries, `clipPathUnits="objectBoundingBox"`, or clipped `Sketch` entities
+and wire bodies. `<clipPath>`, `<mask>`, and `<filter>` therefore continue to
+emit `svg/filter.not-transferred` honestly.
 
-**Need.** Define loop-nesting classification for compound `<path>` subpaths and
-decide whether `<clipPath>` boundaries should map to CADIR `DrawingDefinition::Clip`
-or sketch regions.
+**Need.** Decide whether CADIR should add a planar vector clip boundary on
+sketches/bodies or lower `<clipPath>` via boolean-trimmed sketch regions.

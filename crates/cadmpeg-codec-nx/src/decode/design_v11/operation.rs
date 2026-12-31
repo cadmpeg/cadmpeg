@@ -1344,10 +1344,7 @@ fn linked_face(source: Option<&WaveSource>, operation: &Operation) -> Stated {
 }
 
 fn fillet(set: FilletSet) -> Stated {
-    Stated::partly_read(FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![set],
-        ..Fillet::new(BlendControls::default())
-    })))
+    Stated::partly_read(FeatureOperation::Fillet(Box::new(Fillet::single_set(set))))
 }
 
 const fn fillet_section() -> FilletSection {

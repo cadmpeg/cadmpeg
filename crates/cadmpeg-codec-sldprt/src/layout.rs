@@ -6422,3 +6422,15 @@ pub(crate) mod modeled_thread_method_block {
     /// Offset of `zero_tail` (`bytes[42]`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_TAIL: usize = 32;
 }
+
+/// Byte offsets for the `loft_group_member_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 142 B.
+pub(crate) mod loft_group_member_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 142;
+    /// Offset of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 66;
+    /// Stated value of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: [u8; 5] = [0x02, 0x00, 0x00, 0x00, 0x02];
+}

@@ -329,3 +329,35 @@ fn a_library_component_key_identifies_the_occurrence() {
         assert!(decode(&keyed_frame(&locked, unread)).is_none(), "{unread}");
     }
 }
+
+#[test]
+fn occurrence_property_prelude_accepts_nonzero_cross_segment_ref() {
+    let mut bytes = Vec::new();
+    // CrossSegment { target: 5, inline_type_guid: None, segment: 1, asset_guid: None }
+    bytes.push(1);
+    bytes.extend_from_slice(&5u64.to_le_bytes());
+    bytes.push(0);
+    bytes.push(1);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_ascii(&mut bytes, "Prop");
+    bytes.push(1);
+    // self local ref (record_index = 42)
+    bytes.push(1);
+    bytes.extend_from_slice(&42u64.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    // map ref = null
+    bytes.push(0);
+    // component local ref = (7, None)
+    bytes.push(1);
+    bytes.extend_from_slice(&7u64.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    lp_utf16(&mut bytes, "k");
+    let parsed = crate::test_support::with_decode_context(|ctx| {
+        super::super::occurrence_property_prelude(ctx, &bytes, 0, 42, (7, None))
+    });
+    assert!(
+        parsed.is_some(),
+        "CrossSegment leading reference with flag 1 must parse"
+    );
+}

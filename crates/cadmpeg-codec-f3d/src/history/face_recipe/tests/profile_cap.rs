@@ -38,7 +38,6 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     };
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use std::collections::HashMap;
 
     let mut operand = cap_operand(42, 9);
     let mut preceding = cylinder_topology(42, 9, 13);
@@ -139,7 +138,7 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
             &[],
             &[],
             &[history],
-            &HashMap::new(),
+            &crate::design::scope_histories::HistoryDraft::default(),
         )
     })
     .unwrap();

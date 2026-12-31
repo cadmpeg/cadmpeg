@@ -34,7 +34,10 @@ pub(super) fn resolve(
     let Some((scope, joined)) = scope.and_then(|scope| Some((scope, joins(scope)?))) else {
         return Ok(None);
     };
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let Some((states, named)) =
         states_of_scope(scope, histories).zip(profile_curves(group, operand, sketch, resolution))
     else {

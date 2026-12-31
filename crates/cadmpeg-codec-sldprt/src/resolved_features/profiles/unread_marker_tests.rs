@@ -656,3 +656,56 @@ fn a_full_circle_takes_its_center_from_the_stored_index() {
         );
     }
 }
+
+#[test]
+fn compact_profile_full_circle_requires_zero_center_index() {
+    use crate::resolved_features::{LEGACY_EXTENDED_SKETCH_MARKER, SKETCH_MARKER};
+    const PROFILE: [u8; 4] = [4, 0, 2, 0];
+    let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]];
+    // +56/+58 index 9 is out of range for the zero-based 4-point roster, so
+    // only compact_profile_full_circle (object_index == 9, docs/formats/sldprt.md:849)
+    // can draw it — and only when +76 is 0.
+    for (prefix, code, kind) in [
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            1_u32,
+            SketchInputKind::LineOrCircle,
+        ),
+        (SKETCH_MARKER, 2_u32, SketchInputKind::Arc),
+    ] {
+        for (center, wanted) in [(0u16, Some(([0.0, 0.0], 20.0))), (1u16, None)] {
+            let mut payload = marker_payload(prefix, 256);
+            payload[17..21].copy_from_slice(&code.to_le_bytes());
+            payload[23..27].copy_from_slice(&PROFILE);
+            set_fields(
+                &mut payload,
+                "@27 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0 u32:1 @78 i32:-2 i32:-2 i32:-2 i32:-2",
+            );
+            for (at, index) in [(56, 9u16), (58, 9u16), (76, center)] {
+                payload[at..at + 2].copy_from_slice(&index.to_le_bytes());
+            }
+            crate::test_support::sketch_records::put_marker_head(&mut payload, 104, prefix);
+            let mut markers = vec![input_marker("circle", 0, kind, None)];
+            for (ordinal, at) in (1_u32..).zip(points) {
+                let marker = marker_at(
+                    &format!("point-{ordinal}"),
+                    ordinal,
+                    200 + u64::from(ordinal),
+                    SketchInputKind::Point,
+                    Some(at),
+                );
+                markers.push(if ordinal == 3 {
+                    marker.with_test_identity(Some(9), None)
+                } else {
+                    marker
+                });
+            }
+            let (entities, _) = projected_entities(markers, payload);
+            assert_eq!(
+                circle_of(&entities, "circle"),
+                wanted,
+                "prefix={prefix:?} code={code} kind={kind:?} center={center}"
+            );
+        }
+    }
+}

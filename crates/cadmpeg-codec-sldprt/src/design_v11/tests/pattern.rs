@@ -659,6 +659,7 @@ fn a_mirror_states_the_references_of_a_plane_without_a_feature() {
         let reference = |local| WalkedPlaneReference {
             relation: Some(relation),
             entity: Some(WalkedEntity::Face(vec![40, face, 7, 0, local, 0])),
+            line: None,
         };
         let stored = Stored {
             mirror: Some(WalkedEntity::Datum(if own == 8 { 8 } else { 50 })),

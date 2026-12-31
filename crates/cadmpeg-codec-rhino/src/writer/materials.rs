@@ -341,6 +341,17 @@ impl<'a> MaterialPlan<'a> {
                 _ => unapplied.push(binding.id.as_str().to_owned()),
             }
         }
+        let precedence_bindings: Vec<String> = ir
+            .model
+            .appearance_bindings
+            .iter()
+            .filter(|binding| binding.precedence.is_some())
+            .map(|binding| binding.id.as_str().to_owned())
+            .collect();
+        losses.extend(RhinoLossCode::WriterValueOmitted.listed(
+            "drops appearance binding precedence, which 3DM does not hold",
+            precedence_bindings,
+        ));
         losses.extend(RhinoLossCode::WriterValueOmitted.listed(
             "omits conflicting appearance bindings on entities that already hold an earlier binding",
             conflicting,
@@ -502,6 +513,17 @@ fn build_material_spec(
     };
 
     let mut omitted = Vec::new();
+    for (field, present) in [
+        ("asset_guid", appearance.asset_guid.is_some()),
+        ("library_id", appearance.library_id.is_some()),
+        ("visual_guid", appearance.visual_guid.is_some()),
+        ("physical_token", appearance.physical_token.is_some()),
+        ("category", appearance.category.is_some()),
+    ] {
+        if present {
+            omitted.push(field.to_owned());
+        }
+    }
     if !appearance.textures.is_empty() {
         omitted.push(format!("{} texture(s)", appearance.textures.len()));
     }

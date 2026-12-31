@@ -38,7 +38,7 @@ use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::history::project::modify::body_retention_mode;
 use crate::records::classify;
-use crate::records::{self, BodyRetention, FeatureInputBodySelection};
+use crate::records::{self, BodyRetention, FeatureContent, FeatureInputBodySelection};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
@@ -46,20 +46,8 @@ use crate::stored::NATIVE_TO_IR;
 impl Reader<'_> {
     /// The tools that `picks` name: a sole reference plane, or geometry.
     fn split_tool(&mut self, picks: Vec<Picked>) -> Option<SplitTool> {
-        let plane = matches!(
-            picks.as_slice(),
-            [pick] if matches!(pick.target, PickTarget::Datum { .. } | PickTarget::Principal { .. })
-        );
-        if plane {
-            let picks = named(picks.into_iter().map(Some))?;
-            let plane = coincident(self.selection(picks));
-            return Some(SplitTool::Plane(Box::new(plane)));
-        }
         let picks = named(picks.into_iter().map(Some))?;
-        Some(SplitTool::Geometry {
-            tools: self.selection(picks),
-            extend: None,
-        })
+        Some(SplitTool::of(self.selection(picks), None))
     }
 
     /// The pieces of `targets` that the feature keeps, each by the body that
@@ -439,6 +427,9 @@ impl<'a> BodySplit<'a> {
     }
 }
 
+/// The dimension that a projected split line can have beside those of its sketch.
+const PROJECTION_LENGTH: &str = "D1";
+
 /// A split line: the faces that its object names, divided by its sketch, which
 /// is projected along its normal, or by the tools that cross them.
 fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> SplitMode {
@@ -454,18 +445,9 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
     };
     let faces = walked.and_then(|line| picked(&line.faces));
     let crossed = walked.is_some_and(|line| line.form == WalkedSplitForm::Intersection);
-    let geometry = |tools| SplitTool::Geometry {
-        tools,
-        extend: None,
-    };
     let (tools, method) = if crossed {
         let tools = walked.map_or(&[][..], |line| &line.tools);
-        let tool = if let [Some(plane @ WalkedEntity::Datum(_))] = tools {
-            named(std::iter::once(reader.entity(plane)))
-                .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks)))))
-        } else {
-            picked(tools).map(geometry)
-        };
+        let tool = picked(tools).map(|tools| SplitTool::of(tools, None));
         (tool, Some(SplitMethod::Intersect))
     } else {
         let tool = read.objects.split_lines.get(&reader.record.id);
@@ -509,6 +491,26 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             }
             _ => reader.unread("the direction of a split line"),
         }
+        let read = reader.context.read;
+        // The record lists its own dimension and that of its sketch under one name.
+        let listed = reader.record.content.iter().filter(|content| {
+            matches!(content, FeatureContent::Dimension(name) if name.as_str() == PROJECTION_LENGTH)
+        });
+        let own =
+            listed.count() > 1 && !read.shows_sketch_dimension(reader.record, PROJECTION_LENGTH);
+        let length = own
+            .then(|| reader.named_size(PROJECTION_LENGTH, &LENGTH, Length::new))
+            .flatten();
+        if let Some(length) = length {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:projection_length"),
+                NativeOption::Length(length),
+            );
+            reader
+                .out
+                .split_line_lengths
+                .push(reader.feature.id.clone());
+        }
         let method = sketch.is_some().then(|| {
             let direction = ProjectionDirection::SketchNormal;
             SplitMethod::Project(Box::new(direction))
@@ -521,9 +523,13 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
                 .is_some()
                 .then(|| SplitMethod::Project(Box::new(direction)))
         });
-        (sketch.or(spatial).map(geometry), method)
+        (
+            sketch.or(spatial).map(|tools| SplitTool::of(tools, None)),
+            method,
+        )
     };
-    let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
+    let tools = tools
+        .unwrap_or_else(|| SplitTool::of(reader.unread_picks("the tool of a split line"), None));
     let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));
     SplitMode::ByTools {
         targets: Some(faces),

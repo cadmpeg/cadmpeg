@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::physics::PhysicsTarget;
@@ -40,6 +40,8 @@ pub(crate) struct Component {
     /// Whether the component has geometry of its own that the document holds
     /// as no body: that of a file that is not read, or a mesh.
     pub(crate) unmeasured: bool,
+    /// Whether neither the component nor one that holds it is hidden.
+    pub(crate) shown: bool,
 }
 
 /// A placed instance of a body.
@@ -90,6 +92,7 @@ impl Assembly {
         let mut order = Vec::new();
         let instances = placed_instances(ir, &mut |placed| {
             let chain: Chain = placed.chain.iter().map(|step| step.id.clone()).collect();
+            let shown = placed.chain.iter().all(|step| step.visible != Some(false));
             if meshed.contains(placed.definition) {
                 assembly.meshed.insert(placed.definition.clone());
             }
@@ -101,6 +104,7 @@ impl Assembly {
                     definition: placed.definition.clone(),
                     placement: placed.placement,
                     unmeasured: !placed.held || meshed.contains(placed.definition),
+                    shown,
                 },
             );
         })?;
@@ -289,6 +293,13 @@ struct Relations {
     mates: Vec<FeatureId>,
 }
 
+/// Whether `joint` holds the origins of two frames at a distance, as a joint of
+/// USD does. Another distance is a mate.
+pub(crate) fn ranges(joint: &Joint) -> bool {
+    let mut frames = joint.connectors.iter().map(JointConnector::component_frame);
+    matches!(joint.kind, JointKind::Distance { .. }) && frames.all(|frame| frame.is_some())
+}
+
 impl Relations {
     fn of(ir: &CadIr, components: &BTreeMap<Chain, Component>) -> Self {
         let mut chains: BTreeMap<&OccurrenceId, Vec<&Chain>> = BTreeMap::new();
@@ -369,15 +380,12 @@ impl Relations {
                             ..
                         }
                     );
-                    let moves = matches!(
-                        &joint.kind,
-                        JointKind::Motion { .. } | JointKind::Distance { .. }
-                    );
+                    let moves = matches!(&joint.kind, JointKind::Motion { .. });
                     match (attached, framed) {
                         ([Some(first), Some(second)], [false, _] | [_, false]) if rigid => {
                             relations.group([first, second]);
                         }
-                        (_, [true, true]) if moves => {}
+                        (_, [true, true]) if moves || ranges(joint) => {}
                         _ => relations.mates.push(feature.id.clone()),
                     }
                 }

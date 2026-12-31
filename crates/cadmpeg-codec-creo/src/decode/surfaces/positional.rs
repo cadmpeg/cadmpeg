@@ -4,7 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;

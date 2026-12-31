@@ -41,15 +41,11 @@ impl Patcher<'_> {
                 .offset
                 .checked_add(REVERSAL)
                 .ok_or("its end spec lies outside its lane")?;
-            let end = at
-                .checked_add(4)
-                .ok_or("its end spec lies outside its lane")?;
-            payloads
+            let payload = payloads
                 .entry(anchor.lane)
-                .or_insert_with(|| lane.native_payload.clone())
-                .get_mut(at..end)
-                .ok_or("its end spec lies outside its lane")?
-                .copy_from_slice(&0_u32.to_le_bytes());
+                .or_insert_with(|| lane.native_payload.clone());
+            cadmpeg_core::bytes::overwrite(payload, at, &0_u32.to_le_bytes())
+                .map_err(|_| "its end spec lies outside its lane")?;
             let id = &lane.id;
             let place = match lane_configurations.get(&anchor.lane) {
                 Some(configuration) if configuration.active => continue,

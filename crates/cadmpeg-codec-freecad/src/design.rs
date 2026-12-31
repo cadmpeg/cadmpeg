@@ -602,7 +602,7 @@ fn read_operation(
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
         }
-        kind if is_datum(kind) => datum::read(ctx, kind, owned)?.map(Read::Datum),
+        kind if is_datum(kind) => datum::read(kind, owned).map(Read::Datum),
         kind if is_stored_geometry_feature(kind) => Some(Read::Stored),
         "PartDesign::FeatureBase" => {
             body::read_base(owned, links.feature_ids).map(Read::FeatureBase)
@@ -611,14 +611,12 @@ fn read_operation(
             body::read_import(ctx, kind, owned)?.map(Read::Import)
         }
         "Part::Face" => surface::read_face(ctx, owned, links)?.map(Read::Face),
-        "Part::Plane" => primitive::read_plane(ctx, owned)?.map(Read::Plane),
+        "Part::Plane" => primitive::read_plane(owned).map(Read::Plane),
         kind if is_part_construction_geometry(kind) => {
             curve::read(ctx, kind, owned, entries)?.map(Read::Curve)
         }
         kind if is_parametric_helix(kind) => curve::read_helix(ctx, kind, owned)?.map(Read::Helix),
-        kind if is_primitive(kind) => {
-            primitive::read(ctx, kind, owned, links)?.map(Read::Primitive)
-        }
+        kind if is_primitive(kind) => primitive::read(kind, owned, links).map(Read::Primitive),
         kind if is_boolean(kind) => combine::read(kind, owned, links)?.map(Read::Combine),
         kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
         kind if is_sweep(kind) => pipe::read(ctx, kind, id, owned, links)?.map(Read::Pipe),
@@ -864,14 +862,7 @@ fn dependency_link(
         return false;
     }
     property.family == crate::native::PropertyFamily::Link
-        && !matches!(
-            property.type_name.as_str(),
-            "App::PropertyLinkHidden"
-                | "App::PropertyLinkListHidden"
-                | "App::PropertyLinkSubHidden"
-                | "App::PropertyLinkSubListHidden"
-                | "App::PropertyXLinkSubHidden"
-        )
+        && !property.type_name.ends_with("Hidden")
 }
 
 fn direct_spreadsheet_value<'a, 'input: 'a>(
@@ -1380,12 +1371,18 @@ fn append_operation_parameters(
         if known.contains(&property.name) {
             continue;
         }
-        let Some(value) = scalar_value(ctx, property)? else {
+        let Some(value) = scalar_value(property) else {
             continue;
         };
         let (engine, expression) = stored_expression(ctx, properties, property, value)?;
-        let mut parameter =
-            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        let mut parameter = property_parameter(
+            object,
+            owner.clone(),
+            property,
+            value,
+            expression,
+            engine.as_deref(),
+        )?;
         if matches!(
             property.type_name.as_str(),
             "App::PropertyInteger" | "App::PropertyIntegerConstraint"
@@ -1427,18 +1424,23 @@ fn append_operation_parameters(
             if known.contains(&property.name) {
                 continue;
             }
-            let Some(value) = scalar_value(ctx, property)? else {
+            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
+            else {
                 continue;
             };
-            let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            let (engine, expression) = match expression_binding(properties, &property.name) {
+                Some((engine, expression)) => (Some(engine), expression),
+                None => (None, fallback_text),
+            };
             known.insert(property.name.clone());
-            reads.push(property_parameter(
+            reads.push(component_parameters::build_stored_parameter(
                 object,
-                owner.clone(),
+                Some(owner.clone()),
                 property,
-                value,
+                &property.name,
+                Some(value),
                 expression,
-                engine,
+                engine.as_deref(),
             )?);
         }
     }
@@ -1567,28 +1569,15 @@ fn append_varset_parameters(
                 Some((engine, expression)) => (Some(engine), expression),
                 None => (None, fallback_text),
             };
-            let mut retained = BTreeMap::new();
-            if let Some(native_ref) = engine {
-                retained.insert(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    native_ref,
-                );
-            }
-            reads.push(StoredParameter {
-                id: parameter_id(object, ParameterPlace::Property(&property.name))?,
-                owner: None,
-                position: u32::try_from(property.order).map_err(|_| {
-                    CodecError::malformed(format_args!(
-                        "FreeCAD ordinal {} exceeds u32",
-                        property.order
-                    ))
-                })?,
-                name: property.name.clone(),
+            reads.push(component_parameters::build_stored_parameter(
+                object,
+                None,
+                property,
+                &property.name,
+                Some(value),
                 expression,
-                value: Some(value),
-                properties: retained,
-                native_ref: Some(property.id.clone()),
-            });
+                engine.as_deref(),
+            )?);
         }
     }
     Ok(())
@@ -1604,59 +1593,30 @@ fn property_parameter(
     property: &PropertyRecord,
     value: FiniteReal,
     expression: String,
-    engine: Option<String>,
+    engine: Option<&str>,
 ) -> Result<StoredParameter, CodecError> {
     let is_angle = property.type_name.contains("Angle")
         || (property.name == "Angle" && has_real_angle(&object.type_name));
-    let mut retained = BTreeMap::new();
-    if let Some(native_ref) = engine {
-        retained.insert(
-            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-            native_ref,
-        );
-    }
-    Ok(StoredParameter {
-        id: parameter_id(object, ParameterPlace::Property(&property.name))?,
-        owner: Some(owner),
-        position: u32::try_from(property.order).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "FreeCAD ordinal {} exceeds u32",
-                property.order
-            ))
-        })?,
-        name: property.name.clone(),
+    let stored = if is_angle {
+        cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
+    } else {
+        Some(StoredValue::Length(Length::from_assigned_real(value)))
+    };
+    component_parameters::build_stored_parameter(
+        object,
+        Some(owner),
+        property,
+        &property.name,
+        stored,
         expression,
-        value: if is_angle {
-            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
-        } else {
-            Some(StoredValue::Length(Length::from_assigned_real(value)))
-        },
-        properties: retained,
-        native_ref: Some(property.id.clone()),
-    })
+        engine,
+    )
 }
 
 struct SketchTransfer {
     parameters: Vec<StoredParameter>,
     stored: StoredSketch,
     externals: BTreeMap<SketchEntityId, StoredExternal>,
-}
-
-fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
-    let mut stated = node
-        .descendants()
-        .filter(|child| child.has_tag_name("Construction"))
-        .peekable();
-    if stated.peek().is_some() {
-        return stated.any(|child| child.attribute("value").is_some_and(|value| value != "0"));
-    }
-    node.descendants().any(|child| {
-        child.has_tag_name("GeoExtension")
-            && child.attribute("type") == Some("Sketcher::SketchGeometryExtension")
-            && child
-                .attribute("geometryModeFlags")
-                .is_some_and(|flags| flags.chars().rev().nth(1) == Some('1'))
-    })
 }
 
 fn sketch_carrier<'a, 'input>(
@@ -1972,7 +1932,7 @@ fn parse_sketch(
                 read_entities.push(ReadEntity::curve(
                     sketch_entity_id(object, index)?,
                     curve,
-                    is_construction_geometry(node),
+                    crate::native::is_construction_geometry(node),
                     Some(geometry.id.clone()),
                 ));
             }
@@ -2473,7 +2433,7 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
         return None;
     }
     let degree = node.attribute("Degree")?.parse::<u32>().ok()?;
-    let periodic = crate::native::parse_bool(node.attribute("IsPeriodic")?)?;
+    let periodic = crate::native::parse_int_flag(node.attribute("IsPeriodic")?)?;
     let pole_count = node.attribute("PolesCount")?.parse::<usize>().ok()?;
     let knot_count = node.attribute("KnotsCount")?.parse::<usize>().ok()?;
     if pole_count > MAX_SKETCH_RECORDS || knot_count > MAX_SKETCH_RECORDS {
@@ -2482,20 +2442,20 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
     let mut poles = Vec::new();
     for pole in node.children().filter(|child| child.has_tag_name("Pole")) {
         let point = FinitePoint2::new(Point2::new(
-            pole.attribute("X")?.parse().ok()?,
-            pole.attribute("Y")?.parse().ok()?,
+            crate::native::parse_finite(pole.attribute("X")?)?,
+            crate::native::parse_finite(pole.attribute("Y")?)?,
         ))?;
-        let z = FiniteReal::new(pole.attribute("Z")?.parse::<f64>().ok()?)?;
+        let z = FiniteReal::new(crate::native::parse_finite(pole.attribute("Z")?)?)?;
         if z.get() != 0.0 {
             return None;
         }
-        let weight = PositiveReal::new(pole.attribute("Weight")?.parse::<f64>().ok()?)?;
+        let weight = PositiveReal::new(crate::native::parse_finite(pole.attribute("Weight")?)?)?;
         poles.push((point, weight));
     }
     let mut knots = Vec::new();
     for knot in node.children().filter(|child| child.has_tag_name("Knot")) {
         knots.push((
-            FiniteReal::new(knot.attribute("Value")?.parse::<f64>().ok()?)?,
+            FiniteReal::new(crate::native::parse_finite(knot.attribute("Value")?)?)?,
             knot.attribute("Mult")?.parse::<usize>().ok()?,
         ));
     }
@@ -2555,8 +2515,7 @@ fn sketch_frame(properties: &[&PropertyRecord]) -> Option<ReadFrame> {
         });
     };
     if property.type_name != "App::PropertyPlacement"
-        || property.values().len() != 1
-        || property.values()[0].tag != "PropertyPlacement"
+        || property.sole_value("PropertyPlacement").is_none()
     {
         return None;
     }
@@ -2636,7 +2595,7 @@ fn bool_property(
     Ok(required!(scalar_text(
         ctx,
         required!(property(properties, name)),
-        crate::native::parse_bool
+        crate::native::property_bool_word
     )?))
 }
 
@@ -2713,7 +2672,7 @@ fn finite_float_selector(
         &[runtime_type],
         "Float",
         absent_default,
-        |text| text.parse::<f64>().ok().and_then(FiniteReal::new),
+        |text| crate::native::parse_finite(text).and_then(FiniteReal::new),
     )
 }
 
@@ -2724,7 +2683,7 @@ fn direct_bool_value(
     if property.type_name != "App::PropertyBool" {
         return Ok(None);
     }
-    direct_parsed_value(ctx, property, "Bool", crate::native::parse_bool)
+    direct_parsed_value(ctx, property, "Bool", crate::native::property_bool_word)
 }
 
 struct ParsedConstraints {
@@ -2804,7 +2763,7 @@ fn parse_constraints(
         })?;
         let parameter = if matches!(type_code, Some(6..=9 | 11 | 16 | 18 | 19)) {
             node.attribute("Value")
-                .and_then(|value| value.parse::<f64>().ok())
+                .and_then(crate::native::parse_finite)
                 .map(|value| {
                     let id = parameter_id(object, ParameterPlace::Constraint(index + 1))?;
                     let value = match type_code {
@@ -2844,10 +2803,25 @@ fn parse_constraints(
                         (indexed, named) => indexed.or(named),
                     };
                     let mut parameter_properties = BTreeMap::new();
-                    parameter_properties.insert(
-                        cadmpeg_core::nonblank_literal!("is_driving"),
-                        (node.attribute("IsDriving").unwrap_or("1")).to_owned(),
-                    );
+                    let is_driving = match node.attribute("IsDriving") {
+                        None => Some("1".to_owned()),
+                        Some(raw) if crate::native::parse_int_flag(raw).is_some() => {
+                            Some(raw.to_owned())
+                        }
+                        Some(raw) => {
+                            losses.push(crate::loss::FreecadLossCode::SketchNativeConstraint.note(
+                                format!(
+                                    "{} constraint {index} has invalid IsDriving flag {raw:?}",
+                                    property.id
+                                ),
+                            ));
+                            None
+                        }
+                    };
+                    if let Some(is_driving) = is_driving {
+                        parameter_properties
+                            .insert(cadmpeg_core::nonblank_literal!("is_driving"), is_driving);
+                    }
                     if let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) {
                         parameter_properties.insert(
                             if first_named.get(name) == Some(&index) {
@@ -2935,7 +2909,7 @@ fn parse_constraints(
             parameter,
             value: node
                 .attribute("Value")
-                .and_then(|value| value.parse::<f64>().ok()),
+                .and_then(crate::native::parse_finite),
             name: nonempty_attr(node, "Name"),
             active: bool_attr(node, "IsActive"),
             orientation: node
@@ -2977,11 +2951,11 @@ fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<S
 }
 
 fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    crate::native::parse_bool(node.attribute(name)?)
+    crate::native::parse_int_flag(node.attribute(name)?)
 }
 
 fn finite_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
-    FiniteReal::new(node.attribute(name)?.parse().ok()?)
+    FiniteReal::new(crate::native::parse_finite(node.attribute(name)?)?)
 }
 
 fn nonempty_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
@@ -3305,7 +3279,11 @@ fn sketch_geometry(
     if !kind.chars().any(|character| !character.is_whitespace()) {
         return Err(CodecError::malformed("native_kind must not be empty"));
     }
-    let number = |name: &str| attributes.get(name).and_then(|value| value.parse().ok());
+    let number = |name: &str| {
+        attributes
+            .get(name)
+            .and_then(|value| crate::native::parse_finite(value))
+    };
     let native = || -> Result<SketchCurve, CodecError> {
         let native_kind = cadmpeg_core::text::NonBlankString::new(kind.to_owned())
             .ok_or_else(|| CodecError::malformed("native_kind must not be empty"))?;
@@ -3552,22 +3530,10 @@ fn preceding_profile_feature_dependencies<'a>(
 
     let mut shape_property_by_owner = HashMap::with_capacity(properties_by_owner.len());
     for (owner, properties) in properties_by_owner {
-        let mut selected = None;
-        let mut duplicate = false;
-        for property in properties
-            .iter()
-            .filter(|property| property.name == "Shape")
+        if let Ok(Some(property)) =
+            crate::native::sole_named_property(owner, properties.iter().copied(), "Shape")
         {
-            if selected.is_some() {
-                duplicate = true;
-                break;
-            }
-            selected = Some(*property);
-        }
-        if !duplicate {
-            if let Some(property) = selected {
-                shape_property_by_owner.insert(*owner, property);
-            }
+            shape_property_by_owner.insert(*owner, property);
         }
     }
 
@@ -3723,14 +3689,11 @@ fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
         .filter(|root| tags.contains(root))
 }
 
-fn scalar_value(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<FiniteReal>, CodecError> {
-    let tag = required!(value_tag(&property.type_name, &["Integer", "Float"]));
-    direct_parsed_value(ctx, property, tag, |text| {
-        text.parse::<f64>().ok().and_then(FiniteReal::new)
-    })
+fn scalar_value(property: &PropertyRecord) -> Option<FiniteReal> {
+    let tag = value_tag(&property.type_name, &["Integer", "Float"])?;
+    crate::facts::attribute(property, tag)
+        .and_then(crate::native::parse_finite)
+        .and_then(FiniteReal::new)
 }
 
 fn direct_parsed_value<T>(
@@ -3989,15 +3952,8 @@ fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> 
     link.as_ref()
 }
 
-fn scalar_named(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<FiniteReal>, CodecError> {
-    Ok(property(properties, name)
-        .map(|property| scalar_value(ctx, property))
-        .transpose()?
-        .flatten())
+fn scalar_named(properties: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
+    scalar_value(property(properties, name)?)
 }
 
 fn string_property_value(
@@ -4010,21 +3966,17 @@ fn string_property_value(
     direct_root_value(ctx, property, "String", "value", str::to_owned)
 }
 
-fn integer_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<u64>, CodecError> {
-    let value = required!(scalar_named(ctx, properties, name)?);
+fn integer_property(properties: &[&PropertyRecord], name: &str) -> Option<u64> {
+    let value = scalar_named(properties, name)?;
     let value = value.get();
     if value < 0.0 || value.fract() != 0.0 {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(if value >= U64_UPPER_EXCLUSIVE {
-        u64::MAX
+    if value >= U64_UPPER_EXCLUSIVE {
+        Some(u64::MAX)
     } else {
-        required!(cadmpeg_core::convert::truncate_f64_to_u64(value))
-    }))
+        cadmpeg_core::convert::truncate_f64_to_u64(value)
+    }
 }
 
 fn numeric_list(
@@ -4066,10 +4018,11 @@ fn side_entry_list<const N: usize>(
         if property.side_entries() != [file] {
             return None;
         }
-        let data = entries.get(file).copied()?;
-        crate::real_list::read(View::over_retained(data))
-            .ok()
-            .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
+        crate::real_list::read_property_list(property, |entry| {
+            entries.get(entry).copied().map(View::over_retained)
+        })
+        .ok()
+        .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
     };
     Ok(direct_root(ctx, property, root_tag, read)?.flatten())
 }
@@ -4126,13 +4079,7 @@ fn read_open_conic_frame(
     fallback_angle_attr: &str,
     losses: &mut Vec<LossNote>,
 ) -> Option<(f64, f64, f64, Option<[f64; 2]>)> {
-    let number = |name: &str| {
-        attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-    };
+    let number = |name: &str| crate::native::parse_finite(attributes.get(name)?);
     let sense = ConicSense::read_reported(attributes, losses);
     let bounds = if is_arc {
         number("StartAngle")
@@ -4544,6 +4491,95 @@ mod direct_value_tests {
         property.body = PropertyBody::Unreadable("a second value".to_owned());
         assert_eq!(read(&property), None);
         assert_eq!(crate::facts::attribute(&property, "String"), None);
+    }
+
+    #[test]
+    fn property_bag_dynamic_scalar_uses_pre_parsed_values_without_reparsing_raw_xml() {
+        use crate::native::{DynamicPropertyMeta, ObjectRecord, ValueRecord};
+        use std::collections::BTreeMap;
+        let object = ObjectRecord {
+            identity: crate::native::object_identity::ObjectIdentity::from_name("Bag".to_owned()),
+            type_name: "App::FeaturePython".to_owned(),
+            persistent_id: None,
+            view_type: None,
+            attributes: BTreeMap::new(),
+            dependencies: Vec::new(),
+            dependency_allow_partial: None,
+            order: 0,
+            data: None,
+        };
+        let proxy = PropertyRecord {
+            id: "fcstd:native:property#Bag:Proxy".to_owned(),
+            owner: object.id().to_owned(),
+            name: "Proxy".to_owned(),
+            type_name: "App::PropertyPythonObject".to_owned(),
+            family: PropertyFamily::PythonObject,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: "Python".to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([
+                        ("module".to_owned(), "Path.Base.PropertyBag".to_owned()),
+                        ("class".to_owned(), "PropertyBag".to_owned()),
+                    ]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text("<Property/>".to_owned(), 0).expect("span"),
+        };
+        let dynamic_length = PropertyRecord {
+            id: "fcstd:native:property#Bag:CustomLen".to_owned(),
+            owner: object.id().to_owned(),
+            name: "CustomLen".to_owned(),
+            type_name: "App::PropertyLength".to_owned(),
+            family: PropertyFamily::Quantity,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: "Float".to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([("value".to_owned(), "12.5".to_owned())]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: Some(DynamicPropertyMeta {
+                    group: "Custom".to_owned(),
+                    documentation: None,
+                    attributes: None,
+                    read_only: None,
+                    hidden: None,
+                }),
+            },
+            order: 1,
+            xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+        let mut reads = Vec::new();
+        super::append_operation_parameters(
+            &ctx,
+            &mut reads,
+            0,
+            &object,
+            &[&proxy, &dynamic_length],
+        )
+        .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].name, "CustomLen");
+        assert_eq!(reads[0].expression, "12.5");
+        assert!(matches!(
+            reads[0].value,
+            Some(super::StoredValue::Length(length)) if length.get() == 12.5
+        ));
     }
 }
 

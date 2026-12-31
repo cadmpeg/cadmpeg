@@ -120,13 +120,43 @@ pub(super) fn magnitude(bytes: &[u8]) -> Option<f64> {
     number(text).map(|(value, _)| value)
 }
 
-fn number(text: &str) -> Option<(f64, &str)> {
+fn number_with_precision(text: &str) -> Option<(f64, usize, &str)> {
     let count = text
         .bytes()
         .take_while(|b| b.is_ascii_digit() || *b == b'.')
         .count();
-    let value = text.get(..count)?.parse::<f64>().ok()?;
-    value.is_finite().then_some((value, text.get(count..)?))
+    let token = text.get(..count)?;
+    let decimals = token.split_once('.').map_or(0, |(_, frac)| frac.len());
+    let value = token.parse::<f64>().ok()?;
+    value
+        .is_finite()
+        .then_some((value, decimals, text.get(count..)?))
+}
+
+fn number(text: &str) -> Option<(f64, &str)> {
+    number_with_precision(text).map(|(value, _, rest)| (value, rest))
+}
+
+fn dual_unit_matches(primary: f64, secondary: f64, decimals: usize, scale: f64) -> bool {
+    const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
+    if decimals > 15 {
+        return false;
+    }
+    let Ok(exponent) = i32::try_from(decimals) else {
+        return false;
+    };
+    let Some(negative) = exponent.checked_neg() else {
+        return false;
+    };
+    let tolerance = 0.5 * 10.0_f64.powi(negative) + VALUE_TOLERANCE;
+    let expected = if (scale - 1.0).abs() <= VALUE_TOLERANCE {
+        primary / MM_PER_INCH
+    } else if (scale - MM_PER_INCH).abs() <= VALUE_TOLERANCE {
+        primary * MM_PER_INCH
+    } else {
+        return false;
+    };
+    (secondary - expected).abs() <= tolerance
 }
 
 impl Frame {
@@ -177,6 +207,12 @@ impl Frame {
             text
         };
         let (magnitude, mut rest) = number(text)?;
+        if let Some(after) = rest.strip_prefix(" [") {
+            let (secondary, decimals, after) = number_with_precision(after)?;
+            let after = after.strip_prefix(']')?;
+            dual_unit_matches(magnitude, secondary, decimals, scale).then_some(())?;
+            rest = after;
+        }
         while !rest.trim_start_matches(' ').is_empty() {
             rest = rest.trim_start_matches(' ');
             let mut chars = rest.chars();

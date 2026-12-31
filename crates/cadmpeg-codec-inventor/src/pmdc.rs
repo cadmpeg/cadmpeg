@@ -386,6 +386,40 @@ impl PmDcListMetadata {
     }
 }
 
+/// The common header, flags, and version-dependent values of an entity record.
+pub(crate) struct EntityHead {
+    pub(crate) header: PmDcContentHeader,
+    pub(crate) entity_flags: u32,
+    pub(crate) values: Vec<u32>,
+}
+
+impl EntityHead {
+    pub(crate) fn read(
+        cursor: &mut Cursor<'_>,
+        version: u8,
+        flags_field: &'static str,
+        value_field: &'static str,
+    ) -> Result<Self, CodecError> {
+        Ok(Self {
+            header: content_header(cursor, version)?,
+            entity_flags: cursor.u32(flags_field)?,
+            values: entity_values(cursor, version, value_field)?,
+        })
+    }
+
+    pub(crate) fn read_body(
+        cursor: &mut Cursor<'_>,
+        version: u8,
+        flags_field: &'static str,
+        value_field: &'static str,
+    ) -> Result<(u32, Vec<u32>), CodecError> {
+        Ok((
+            cursor.u32(flags_field)?,
+            entity_values(cursor, version, value_field)?,
+        ))
+    }
+}
+
 /// The u32 values after an entity record's flags: two, and a third from segment
 /// major version 22.
 pub(crate) fn entity_values(
