@@ -972,7 +972,8 @@ mod admission;
 
 #[test]
 fn consolidated_tables_are_charged_one_record_at_a_time() {
-    let (limit, operations, native) = entity_refusals(&a5_native_edge_run_stream(6, 139, 142));
+    let (limit, operations, native) =
+        crate::test_support::entity_refusals(&a5_native_edge_run_stream(6, 139, 142));
     let records = [
         native.consolidated_a5_charts.len(),
         native.consolidated_a_class25_maps.len(),

@@ -13,7 +13,7 @@ use crate::wire::tokens::{field_token, CatiaFieldToken};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 const RETAIN_TREE: &str = "retain CATIA feature-tree membership";
 

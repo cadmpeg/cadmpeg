@@ -218,6 +218,9 @@ fn compact_inline_field_resolves_owner_class_storage_anchor() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (_ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &policy).expect("empty source context");
-    let fields = derive(&graphs, &native.entity_records, &native.catalogs);
+    let fields = crate::test_support::with_service_context(|ctx| {
+        derive(ctx, &graphs, &native.entity_records, &native.catalogs)
+    })
+    .expect("inline fields within budget");
     assert!(fields.is_empty());
 }
