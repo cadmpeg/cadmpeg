@@ -4517,6 +4517,28 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_without_an_authored_order_keeps_the_inserts_of_the_others() {
+        let mut unordered = component_insert_scope(60, "unordered-role");
+        unordered.id = "f3d:Other/BulkStream.dat:design-parameter-scope#60".into();
+        let mut duplicate = unordered.clone();
+        duplicate.id = "f3d:Other/BulkStream.dat:design-parameter-scope#61".into();
+        let placed = placed_component_insert_scope(40, "placed-role", [1.0, 2.0, 3.0], Some(1));
+        let timelines =
+            crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&placed));
+        let scopes = [placed.clone(), unordered, duplicate];
+
+        let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+
+        let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(occurrences[0].native_ref, native_record_id(&placed.id));
+        assert_eq!(
+            loss_codes(&inserts),
+            [crate::loss::F3dLossCode::ComponentInsertOrderUnknown.kind()]
+        );
+    }
+
+    #[test]
     fn component_inserts_without_an_authored_order_are_not_projected() {
         let scopes = [
             component_insert_scope(40, "first-role"),
