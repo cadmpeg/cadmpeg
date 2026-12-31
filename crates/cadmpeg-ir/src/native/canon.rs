@@ -1131,12 +1131,9 @@ struct NumberText {
 
 impl Write for NumberText {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let end = self
-            .len
-            .checked_add(bytes.len())
-            .filter(|end| *end <= self.bytes.len())
-            .ok_or_else(|| io::Error::other("native number text exceeds its fixed buffer"))?;
-        self.bytes[self.len..end].copy_from_slice(bytes);
+        let full = || io::Error::other("native number text exceeds its fixed buffer");
+        let end = self.len.checked_add(bytes.len()).ok_or_else(full)?;
+        cadmpeg_core::bytes::overwrite(&mut self.bytes, self.len, bytes).map_err(|_| full())?;
         self.len = end;
         Ok(bytes.len())
     }

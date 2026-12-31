@@ -3,6 +3,7 @@
 //! hybrid `/XRefStm`, incremental `/Prev` chain, and damaged-table scan rebuild.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -427,13 +428,8 @@ fn parse_xref_stream_section<'a>(
             let obj_num = start
                 .checked_add(i)
                 .ok_or_else(|| CodecError::Malformed("XRef object number overflow".into()))?;
-            let row_end = cursor
-                .checked_add(entry_width)
-                .ok_or_else(|| CodecError::Malformed("XRef stream offset overflow".into()))?;
-            let row = decoded
-                .get(cursor..row_end)
+            let row = take_at(&decoded, &mut cursor, entry_width)
                 .ok_or_else(|| CodecError::Malformed("truncated XRef stream row".into()))?;
-            cursor = row_end;
 
             let f0 = if w0 == 0 {
                 1_u64

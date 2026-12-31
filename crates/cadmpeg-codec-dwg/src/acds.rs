@@ -1145,20 +1145,19 @@ fn assemble_blob(
         let Some(pend) = pstart.checked_add(psize) else {
             return Ok(None);
         };
-        if pend > total_len {
+        let Ok(dst) = cadmpeg_core::bytes::slot_mut(&mut out, pstart, psize) else {
             losses.push(DwgLossCode::AcisStorageMalformed.note(format!(
                 "AcDb:AcDsPrototype_1b blob {entry_i} page {page_i} exceeds total size {total_len}"
             )));
             return Ok(None);
-        }
+        };
         let Some(src_start) = pg_base.checked_add(ACDS_BLOB_PAGE_HEADER_LEN) else {
             return Ok(None);
         };
         let Some(src_end) = src_start.checked_add(psize) else {
             return Ok(None);
         };
-        let (Some(src), Some(dst)) = (raw.get(src_start..src_end), out.get_mut(pstart..pend))
-        else {
+        let Some(src) = raw.get(src_start..src_end) else {
             losses.push(DwgLossCode::AcisStorageMalformed.note(format!(
                 "AcDb:AcDsPrototype_1b blob {entry_i} page {page_i} data is truncated"
             )));

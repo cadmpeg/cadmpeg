@@ -159,10 +159,21 @@ pub fn take_at_checked<'a, T>(
     at: &mut usize,
     len: usize,
 ) -> Result<&'a [T], RangeError> {
+    let range = take_range(at, len, items.len())?;
+    items.get(range).ok_or(RangeError::Truncated)
+}
+
+/// Return `*at..*at + len` and advance `*at`, when the range ends at or before `limit`.
+pub fn take_range(
+    at: &mut usize,
+    len: usize,
+    limit: usize,
+) -> Result<std::ops::Range<usize>, RangeError> {
     let end = at.checked_add(len).ok_or(RangeError::Overflow)?;
-    let slice = items.get(*at..end).ok_or(RangeError::Truncated)?;
-    *at = end;
-    Ok(slice)
+    if end > limit {
+        return Err(RangeError::Truncated);
+    }
+    Ok(std::mem::replace(at, end)..end)
 }
 
 /// Return `items[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.

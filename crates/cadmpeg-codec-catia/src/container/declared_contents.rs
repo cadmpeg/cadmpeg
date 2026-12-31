@@ -4,6 +4,7 @@
 
 use super::{Descriptor, InnerDir};
 use crate::layout::{container_property_header as header, container_property_record as record};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
 use std::collections::BTreeMap;
@@ -113,14 +114,12 @@ fn text_records(data: &[u8]) -> Option<Vec<&[u8]>> {
         {
             return None;
         }
-        let end = at.checked_add(size)?;
-        let value = data.get(at.checked_add(record::LEN)?..end)?;
+        let value = take_at(data, &mut at, size)?.get(record::LEN..)?;
         let (text, nul) = value.split_at(width.checked_sub(2)?);
         if nul != [0, 0] {
             return None;
         }
         texts.push(text);
-        at = end;
     }
     (at == data.len()).then_some(texts)
 }

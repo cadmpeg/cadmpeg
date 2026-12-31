@@ -1757,24 +1757,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             } else {
                 references[ordinal].value
             };
-            if bytes.get(cursor.checked_add(compact_entry::BODY_MARKER)?) != Some(&1)
-                || View::u32_le_at(
-                    bytes,
-                    cursor.checked_add(compact_entry::BODY_ENTITY_SUFFIX)?,
-                )? != expected
-            {
-                return None;
-            }
-            repeated_reference_fields.push(
-                bytes
-                    .get(
-                        cursor.checked_add(compact_entry::BODY_FIELD)?
-                            ..cursor.checked_add(compact_entry::LEN)?,
-                    )?
-                    .try_into()
-                    .ok()?,
-            );
-            cursor = cursor.checked_add(compact_entry::LEN)?;
+            repeated_reference_fields.push(compact_repeated_field(bytes, &mut cursor, expected)?);
         }
         let result_run_flag = *bytes.get(cursor)?;
         if result_run_flag > u8::from(ordinary_metadata_width.is_some()) {
@@ -1801,18 +1784,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             .zip(references)
             .zip(repeated_reference_fields)
         {
-            if bytes.get(cursor) != Some(&1) {
-                return None;
-            }
-            let result_at = cursor.checked_add(1)?;
-            let result = DesignBaseFeatureEntry {
-                value: View::u32_le_at(bytes, result_at)?,
-                offset: u64::try_from(result_at).ok()?,
-                field: bytes
-                    .get(cursor.checked_add(5)?..cursor.checked_add(11)?)?
-                    .try_into()
-                    .ok()?,
-            };
+            let result = marked_result_entry(bytes, &mut cursor)?;
             let row = (
                 DesignBaseFeatureResultBody {
                     entity,
@@ -1826,7 +1798,6 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             } else {
                 rest.push(row);
             }
-            cursor = cursor.checked_add(11)?;
         }
         let uuid_offset = usize::try_from(scope.kind_offset())
             .ok()?
@@ -1868,6 +1839,31 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
 const TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT: u64 = 79;
 const TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT: u64 = 12 + 51;
 
+/// Take one repeated-reference row that names `expected` and return its field.
+fn compact_repeated_field(bytes: &[u8], cursor: &mut usize, expected: u32) -> Option<[u8; 6]> {
+    let row = take_at(bytes, cursor, compact_entry::LEN)?;
+    if row.get(compact_entry::BODY_MARKER) != Some(&1)
+        || View::u32_le_at(row, compact_entry::BODY_ENTITY_SUFFIX)? != expected
+    {
+        return None;
+    }
+    row.get(compact_entry::BODY_FIELD..)?.try_into().ok()
+}
+
+/// Take one marked result row: its marker, u32 target and six-byte field.
+fn marked_result_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u32>> {
+    let value_at = cursor.checked_add(1)?;
+    let row = take_at(bytes, cursor, 11)?;
+    if row.first() != Some(&1) {
+        return None;
+    }
+    Some(DesignBaseFeatureEntry {
+        value: View::u32_le_at(row, 1)?,
+        offset: u64::try_from(value_at).ok()?,
+        field: row.get(5..)?.try_into().ok()?,
+    })
+}
+
 fn typed_local_target(bytes: &[u8], at: usize) -> Option<(u64, &str)> {
     use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut next = at;
@@ -1902,10 +1898,8 @@ fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFe
     let at = *cursor;
     let mut next = at;
     let entry = inline_body_reference_entry(bytes, &mut next)?;
-    let end = at.checked_add(typed_row::LEN)?;
-    let field =
-        local_reference_field(bytes.get(at.checked_add(typed_row::REFERENCE_FIELD)?..end)?)?;
-    *cursor = end;
+    let row = take_at(bytes, cursor, typed_row::LEN)?;
+    let field = local_reference_field(row.get(typed_row::REFERENCE_FIELD..)?)?;
     Some(DesignBaseFeatureEntry { field, ..entry })
 }
 
@@ -2187,24 +2181,11 @@ fn exact_suffix_result_bodies(
     cursor = cursor.checked_add(null_count::LEN)?;
     let mut repeated_fields = Vec::new();
     for body in &bodies {
-        if body.value == 0
-            || bytes.get(cursor.checked_add(compact_entry::BODY_MARKER)?) != Some(&1)
-            || u64::from(View::u32_le_at(
-                bytes,
-                cursor.checked_add(compact_entry::BODY_ENTITY_SUFFIX)?,
-            )?) != body.value
-        {
+        if body.value == 0 {
             return None;
         }
-        let field: [u8; 6] = bytes
-            .get(
-                cursor.checked_add(compact_entry::BODY_FIELD)?
-                    ..cursor.checked_add(compact_entry::LEN)?,
-            )?
-            .try_into()
-            .ok()?;
-        repeated_fields.push(field.into());
-        cursor = cursor.checked_add(compact_entry::LEN)?;
+        let expected = u32::try_from(body.value).ok()?;
+        repeated_fields.push(compact_repeated_field(bytes, &mut cursor, expected)?.into());
     }
     if bytes.get(cursor) != Some(&0) || bytes.get(cursor.checked_add(1)?) != Some(&1) {
         return None;
@@ -2223,19 +2204,7 @@ fn exact_suffix_result_bodies(
     cursor = cursor.checked_add(4)?;
     let mut results = Vec::new();
     for _ in 0..body_count {
-        if bytes.get(cursor) != Some(&1) {
-            return None;
-        }
-        let result_at = cursor.checked_add(1)?;
-        results.push(DesignBaseFeatureEntry {
-            value: View::u32_le_at(bytes, result_at)?,
-            offset: u64::try_from(result_at).ok()?,
-            field: bytes
-                .get(cursor.checked_add(5)?..cursor.checked_add(11)?)?
-                .try_into()
-                .ok()?,
-        });
-        cursor = cursor.checked_add(11)?;
+        results.push(marked_result_entry(bytes, &mut cursor)?);
     }
     let tail_end = start
         .checked_add(kind_offset)?
@@ -2286,21 +2255,19 @@ fn exact_base_feature_body_snapshot(
     let mut cursor = at(snapshot::LEN)?;
     let mut bodies = Vec::new();
     for _ in 0..body_count {
-        if bytes.get(cursor) != Some(&1) {
+        let row_at = cursor;
+        let row = take_at(bytes, &mut cursor, snapshot_entry::LEN)?;
+        if row.first() != Some(&1) {
             return None;
         }
-        let body_suffix_at = cursor.checked_add(snapshot_entry::BODY_ENTITY_SUFFIX)?;
+        let body_suffix_at = row_at.checked_add(snapshot_entry::BODY_ENTITY_SUFFIX)?;
         bodies.push(
             cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry {
-                value: View::u64_le_at(bytes, body_suffix_at)?,
+                value: View::u64_le_at(row, snapshot_entry::BODY_ENTITY_SUFFIX)?,
                 offset: u64::try_from(body_suffix_at).ok()?,
-                field: local_reference_field(bytes.get(
-                    cursor.checked_add(snapshot_entry::BODY_ENTITY_FIELD)?
-                        ..cursor.checked_add(snapshot_entry::LEN)?,
-                )?)?,
+                field: local_reference_field(row.get(snapshot_entry::BODY_ENTITY_FIELD..)?)?,
             },
         );
-        cursor = cursor.checked_add(snapshot_entry::LEN)?;
     }
     let preamble = bytes.get(cursor..cursor.checked_add(snapshot_expanded_preamble::LEN)?)?;
     let packed_guid_preamble = if preamble == [1, 0, 0, 0, 0, 1, 0, 0, 0] {

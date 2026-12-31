@@ -328,21 +328,16 @@ impl<'a> FieldReader<'a> {
             offset: self.pos,
             reason: "counted string offset overflow".to_string(),
         })?; // one separator byte after the length field
-        let end = self
-            .pos
-            .checked_add(len)
-            .filter(|end| *end <= self.bytes.len());
-        let Some(end) = end else {
+        let start = self.pos;
+        if take_at(self.bytes, &mut self.pos, len).is_none() {
             return Err(StreamError {
                 format: StreamFormat::Text,
                 offset: at,
                 reason: format!("truncated @{len} string"),
             }
             .into());
-        };
-        let payload = self.text(self.pos, end).into_owned();
-        self.pos = end;
-        Ok(payload)
+        }
+        Ok(self.text(start, self.pos).into_owned())
     }
 }
 

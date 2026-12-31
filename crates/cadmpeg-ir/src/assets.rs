@@ -2,6 +2,7 @@
 //! Embedded and externally referenced document resources.
 
 #[cfg(feature = "schema")]
+use cadmpeg_core::absent_key::admit_read;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -58,8 +59,9 @@ impl AssetData {
 
 impl<'de> Deserialize<'de> for AssetData {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(crate::bytes::deserialize(deserializer)?)
-            .ok_or_else(|| serde::de::Error::custom("asset data must not be empty"))
+        admit_read(deserializer, crate::bytes::deserialize, |data| {
+            Self::new(data).ok_or("asset data must not be empty")
+        })
     }
 }
 

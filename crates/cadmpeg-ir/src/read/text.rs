@@ -11,6 +11,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use serde_json::{Map, Number, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,14 +164,9 @@ impl<'a> Scanner<'a> {
     }
 
     fn hex4(&mut self) -> Result<u32, Stop> {
-        let end = self
-            .at
-            .checked_add(4_usize)
-            .ok_or_else(|| self.stop("four hex digits"))?;
-        let digits = self
-            .bytes
-            .get(self.at..end)
-            .ok_or_else(|| self.stop("four hex digits"))?;
+        let mut end = self.at;
+        let digits =
+            take_at(self.bytes, &mut end, 4_usize).ok_or_else(|| self.stop("four hex digits"))?;
         let mut unit = 0_u32;
         for digit in digits {
             let value = char::from(*digit)

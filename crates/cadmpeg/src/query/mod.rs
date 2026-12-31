@@ -30,6 +30,7 @@ mod schema;
 mod schema_infer;
 mod semantic;
 
+use cadmpeg_core::absent_key::admit_read;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -565,12 +566,14 @@ struct ContainerSummaryProbe {
 fn export_section<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<ExportReportProbe>, D::Error> {
-    match Option::<Value>::deserialize(deserializer)? {
-        Some(section @ Value::Object(_)) => json::from_value(section)
-            .map(Some)
-            .map_err(serde::de::Error::custom),
-        _ => Ok(None),
-    }
+    admit_read(
+        deserializer,
+        Option::<Value>::deserialize,
+        |section| match section {
+            Some(section @ Value::Object(_)) => json::from_value(section).map(Some),
+            _ => Ok(None),
+        },
+    )
 }
 
 #[derive(Deserialize)]

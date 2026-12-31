@@ -7,6 +7,7 @@ use crate::card::{
     counted_string, right_justified_number, CardScan, CardWidth, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
+use cadmpeg_core::bytes::take_range;
 use pointers::CurveUses;
 
 use crate::directory::{
@@ -993,23 +994,19 @@ impl TokenCursor<'_> {
         stride: usize,
         on_short: &mut impl FnMut(usize, usize),
     ) -> Option<Range<usize>> {
-        let start = self.pos;
-        let end = count
+        let range = count
             .checked_mul(stride)
-            .and_then(|len| start.checked_add(len));
-        if end.is_none_or(|end| end > self.limit) {
+            .and_then(|len| take_range(&mut self.pos, len, self.limit).ok());
+        if range.is_none() {
             if let Some(present) = self
                 .limit
-                .checked_sub(start)
+                .checked_sub(self.pos)
                 .and_then(|available| available.checked_div(stride))
             {
                 on_short(count, present);
             }
-            return None;
         }
-        let end = end?;
-        self.pos = end;
-        Some(start..end)
+        range
     }
 
     pub(crate) fn skip(&mut self, len: usize) -> Option<()> {

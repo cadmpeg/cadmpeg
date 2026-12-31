@@ -5,6 +5,7 @@
 //! corner, and optional texture coordinates and colours per corner.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -544,14 +545,8 @@ fn face_edges(
     for &word in &face.sizes_wire {
         let count = usize::try_from(word & !(FACE_WIRE_IS_NOT_DRAWN | FACE_WIRE_IS_CLOSING))
             .map_err(|_| invalid("a wire size is out of range"))?;
-        let end = at
-            .checked_add(count)
-            .ok_or_else(|| invalid("a wire size is out of range"))?;
-        let indices = tess
-            .wire_indices
-            .get(at..end)
+        let indices = take_at(&tess.wire_indices, &mut at, count)
             .ok_or_else(|| invalid("a face wire runs past the wire indices"))?;
-        at = end;
         if word & FACE_WIRE_IS_NOT_DRAWN != 0 {
             continue;
         }
