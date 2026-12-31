@@ -76,76 +76,55 @@ pub(crate) fn halve(
     max_depth: u32,
     mut middle: impl FnMut(&Span) -> Result<Middle, CodecError>,
 ) -> Result<Option<Halved>, CodecError> {
-    let mut halved = Halved {
-        parameters: parameters.first().copied().into_iter().collect(),
-        points: points.first().copied().into_iter().collect(),
-        departure: 0.0,
-        stopped: 0.0,
-    };
-    let mut pending = Vec::new();
-    let spans = parameters.windows(2).zip(points.windows(2));
-    let count = spans.len();
-    for (index, (range, ends)) in spans.enumerate() {
-        let Some(next_index) = index.checked_add(1) else {
-            return Ok(None);
+    let seeded: Vec<(Point3, f64)> = points
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, point)| (point, gap(index)))
+        .collect();
+    let mut departure = 0.0_f64;
+    let mut stopped = 0.0_f64;
+    let result = cadmpeg_ir::numeric::halve::halve_spans(parameters, &seeded, |raw, total| {
+        let span = Span {
+            start: raw.start,
+            from: raw.from.0,
+            end: raw.end,
+            to: raw.to.0,
+            gaps: [raw.from.1, raw.to.1],
+            depth: raw.depth,
         };
-        pending.push(Span {
-            start: range[0],
-            from: ends[0],
-            end: range[1],
-            to: ends[1],
-            gaps: [gap(index), gap(next_index)],
-            depth: 0,
-        });
-        while let Some(span) = pending.pop() {
-            match middle(&span)? {
-                Middle::Refuse => return Ok(None),
-                Middle::Keep => {}
-                Middle::At(point) => {
-                    let distance = point.distance(span.chord_middle());
-                    if distance > span.limit(target) {
-                        let total = count
-                            .checked_sub(index)
-                            .and_then(|n| n.checked_sub(1))
-                            .and_then(|remaining| {
-                                halved
-                                    .points
-                                    .len()
-                                    .checked_add(pending.len())?
-                                    .checked_add(remaining)?
-                                    .checked_add(2)
-                            });
-                        if span.depth < max_depth && total.is_some_and(|t| t <= MAX_POINTS) {
-                            let Some(depth) = span.depth.checked_add(1) else {
-                                return Ok(None);
-                            };
-                            let at = span.middle();
-                            pending.push(Span {
-                                start: at,
-                                from: point,
-                                gaps: [0.0, span.gaps[1]],
-                                depth,
-                                ..span
-                            });
-                            pending.push(Span {
-                                end: at,
-                                to: point,
-                                gaps: [span.gaps[0], 0.0],
-                                depth,
-                                ..span
-                            });
-                            continue;
-                        }
-                        halved.stopped = halved.stopped.max(distance);
+        match middle(&span) {
+            Err(error) => Err(Some(error)),
+            Ok(Middle::Refuse) => Err(None),
+            Ok(Middle::Keep) => Ok(cadmpeg_ir::numeric::halve::Step::Accept),
+            Ok(Middle::At(point)) => {
+                let distance = point.distance(span.chord_middle());
+                if distance > span.limit(target) {
+                    if span.depth < max_depth
+                        && total.checked_add(1).is_some_and(|t| t <= MAX_POINTS)
+                    {
+                        return Ok(cadmpeg_ir::numeric::halve::Step::Split {
+                            middle_t: span.middle(),
+                            middle: (point, 0.0),
+                        });
                     }
-                    halved.departure = halved.departure.max(distance);
+                    stopped = stopped.max(distance);
                 }
+                departure = departure.max(distance);
+                Ok(cadmpeg_ir::numeric::halve::Step::Accept)
             }
-            halved.parameters.push(span.end);
-            halved.points.push(span.to);
         }
+    });
+    match result {
+        Ok((parameters, pairs)) => Ok(Some(Halved {
+            parameters,
+            points: pairs.into_iter().map(|(point, _)| point).collect(),
+            departure,
+            stopped,
+        })),
+        Err(None) => Ok(None),
+        Err(Some(error)) => Err(error),
     }
-    Ok(Some(halved))
 }
 
 #[cfg(test)]

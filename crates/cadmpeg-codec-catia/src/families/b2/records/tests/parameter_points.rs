@@ -50,3 +50,60 @@ fn owner_chart_compares_operand_values_independently_of_compact_width() {
     let records = crate::wire::records::consolidated_records(&bytes);
     assert_eq!(b2_owner_charts_from_records(&bytes, &records).len(), 1);
 }
+
+#[test]
+fn parameter_points_read_four_and_six_scalar_sheet_lines() {
+    let build = |control: u8, scalars: &[f64]| {
+        let mut bytes = vec![
+            0xb2,
+            0x03,
+            0x18,
+            2 + u8::try_from(8 * scalars.len()).unwrap(),
+            5,
+            5,
+            control,
+        ];
+        for value in scalars {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    };
+    let six = build(0x00, &[0.0, 2.0, 1.0, 3.0, 1.0, 0.0]);
+    let four_v = build(0x40, &[0.0, 2.0, 1.0, 3.0]);
+    let four_u = build(0x80, &[0.0, 2.0, 1.0, 3.0]);
+    assert_eq!(
+        b2_parameter_points(&six).len(),
+        1,
+        "control 00 with six scalars"
+    );
+    assert_eq!(
+        b2_parameter_points(&four_v).len(),
+        1,
+        "control 40 with four scalars"
+    );
+    assert_eq!(
+        b2_parameter_points(&four_u).len(),
+        1,
+        "control 80 with four scalars"
+    );
+    let mut with_class25 = four_u.clone();
+    with_class25.extend_from_slice(&[0xb2, 0x03, 0x25, 1, 5, 0]);
+    let records = crate::wire::records::consolidated_records(&with_class25);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    assert!(
+        crate::families::b2::records::b2_parameter_points_with_refusals(
+            &with_class25,
+            &records,
+            &mut refusal
+        )
+        .is_empty(),
+        "control 80 before class 25 (SN-05) must be skipped"
+    );
+    assert!(
+        refusal
+            .take_notes()
+            .iter()
+            .any(|note| note.message.contains("SN-05")),
+        "skipped SN-05 descriptor must report a loss note"
+    );
+}

@@ -134,7 +134,10 @@ fn started(case: &Case) -> Vec<i64> {
             operands: &mut operands,
             own_names: &mut Vec::new(),
             histories: std::slice::from_ref(&history),
-            scope_histories: &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            scope_histories: &crate::test_support::history::settled_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]),
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },

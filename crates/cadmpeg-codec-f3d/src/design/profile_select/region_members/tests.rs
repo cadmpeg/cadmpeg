@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_ir::design::ids::SketchId;
@@ -64,7 +65,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
     })).unwrap();
     crate::test_support::with_decode_context(|ctx| {
         let work = crate::design::geometry::ProfileGeometryWork::new();
-        let histories = std::collections::HashMap::new();
+        let histories = ScopeHistories::default();
         let resolution = crate::design::profile_select::ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],
@@ -201,7 +202,7 @@ fn outcomes(
     let profile = operand(listed);
     crate::test_support::with_decode_context(|ctx| {
         let work = crate::design::geometry::ProfileGeometryWork::new();
-        let histories = std::collections::HashMap::new();
+        let histories = ScopeHistories::default();
         let resolution = crate::design::profile_select::ExtrudeProfileResolution {
             entities,
             spatial_sketches: &[],
@@ -316,7 +317,7 @@ fn with_resolution<T>(
 ) -> T {
     crate::test_support::with_decode_context(|ctx| {
         let work = crate::design::geometry::ProfileGeometryWork::new();
-        let histories = std::collections::HashMap::new();
+        let histories = ScopeHistories::default();
         let resolution = crate::design::profile_select::ExtrudeProfileResolution {
             entities,
             spatial_sketches: &[],

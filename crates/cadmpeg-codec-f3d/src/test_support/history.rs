@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound construction-history fixtures.
 
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
@@ -1034,4 +1035,22 @@ pub(crate) fn copied_body() -> (
         })
         .collect();
     (operand, topology)
+}
+
+/// A draft that binds each scope to a history, by id.
+pub(crate) fn drafted_histories(
+    bindings: impl IntoIterator<Item = (String, String)>,
+) -> HistoryDraft {
+    let mut draft = HistoryDraft::default();
+    for (scope, history) in bindings {
+        draft.infer(scope, history);
+    }
+    draft
+}
+
+/// The settled histories of the same bindings.
+pub(crate) fn settled_histories(
+    bindings: impl IntoIterator<Item = (String, String)>,
+) -> ScopeHistories {
+    drafted_histories(bindings).settle(&[])
 }

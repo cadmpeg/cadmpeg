@@ -541,6 +541,8 @@ pub(crate) enum SldprtLossCode {
     DesignFlexTrimNative,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
+    /// The own dimension of a projected split line is kept as a native option.
+    DesignSplitLineLengthRetained,
     /// The angles of a body move do not make its stored transform.
     DesignBodyMoveAnglesDiffer,
     /// The closing words and the boxes of a surface feature are read by their agreement with the
@@ -1109,6 +1111,7 @@ impl SldprtLossCode {
             Self::DesignFlexTrimNative => "design.flex-trim-native",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
+            Self::DesignSplitLineLengthRetained => "design.split-line-length-retained",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
             Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
@@ -1542,6 +1545,7 @@ impl SldprtLossCode {
             | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
             | Self::DesignOffsetSideAssumed
@@ -1834,6 +1838,7 @@ impl SldprtLossCode {
             | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
+            | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
             | Self::DesignOffsetSideAssumed
@@ -2590,6 +2595,7 @@ mod tests {
                 "design.flex-trim-native",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
+                "design.split-line-length-retained",
                 "design.body-move-angles-differ",
                 "design.surface-words-assumed",
                 "design.offset-side-assumed",

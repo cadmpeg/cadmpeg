@@ -52,7 +52,8 @@ fn a_tailless_scope_whose_entering_state_lost_the_creators_body_stays_native() {
 
     let mut records = document.records;
     records.histories.push(history(&[5], &[5, 6]));
-    let scope_histories = HashMap::from([(creator.id.clone(), HISTORY.to_owned())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(creator.id.clone(), HISTORY.to_owned())]);
     let (_, losses) = resolve_removal(
         &mut ir,
         &records,
@@ -95,7 +96,8 @@ fn an_unstored_tail_scope_does_not_pin_a_later_creator() {
     let (mut ir, scope_def) = base_ir(features, Some((&creator_id, after_creator)));
     let mut records = document.records;
     records.histories.push(history(&[], &[6]));
-    let scope_histories = HashMap::from([(creator.id.clone(), HISTORY.to_owned())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(creator.id.clone(), HISTORY.to_owned())]);
     let (_, _) = resolve_removal(
         &mut ir,
         &records,
