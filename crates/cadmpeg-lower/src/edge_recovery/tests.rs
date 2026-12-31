@@ -949,14 +949,58 @@ fn a_line_across_a_periodic_nurbs_seam_recovers_a_sampled_fit() {
 }
 
 #[test]
-fn an_unranged_spline_pcurve_recovers_the_edge_curve() {
+fn a_line_pcurve_without_a_range_recovers_the_edge_curve_on_a_spline_face() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+
     let mut ir = unit_cube().unwrap();
     let old_curve = ir.geometry.edges[0].curve().unwrap().clone();
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.curves.retain(|curve| curve.id != old_curve);
     let coedge = coedges_for_first_edge(&ir)[0];
-    attach_pcurve(&mut ir, coedge, false, 0.5);
+    attach_pcurve(&mut ir, coedge, false, 0.0);
     ir.geometry.coedges[coedge].pcurves[0].parameter_range = None;
+
+    let owner = &ir.geometry.coedges[coedge].owner_loop;
+    let lp = ir.geometry.loops.iter().find(|lp| lp.id == *owner).unwrap();
+    let face = ir.geometry.faces.iter().find(|face| face.id == lp.face);
+    let surface_id = face.unwrap().surface.clone();
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == surface_id)
+        .unwrap();
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+        panic!("cube plane")
+    };
+    let origin = plane.origin().get();
+    let u = *plane.frame().reference().as_raw();
+    let v = plane.frame().axis().as_raw().cross(u);
+    // A bilinear sheet whose parameters are those of the plane.
+    let rows = [-10.0, 10.0]
+        .map(|s| {
+            [-10.0, 10.0]
+                .map(|t| {
+                    Point3::new(
+                        origin.x + s * u.x + t * v.x,
+                        origin.y + s * u.y + t * v.y,
+                        origin.z + s * u.z + t * v.z,
+                    )
+                })
+                .to_vec()
+        })
+        .to_vec();
+    let knots = vec![-10.0, -10.0, 10.0, 10.0];
+    let sheet = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, knots.clone(), false),
+        NurbsSurfaceAxis::new(1, knots, false),
+        NurbsPoleGrid::Polynomial { rows },
+        false,
+    )
+    .unwrap();
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(sheet));
+
     let recovered = recover(&ir);
     assert!(recovered.document.geometry.edges[0].curve().is_some());
 }
