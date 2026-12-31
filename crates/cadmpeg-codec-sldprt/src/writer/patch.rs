@@ -441,13 +441,12 @@ impl Patcher<'_> {
     }
 
     fn finish(mut self, held: bool) -> Result<Patch, CodecError> {
-        let mut dropped = unwritten_edits(
+        let dropped = unwritten_edits(
             &self.read.design,
             &self.stored.design,
             &self.replayed.design,
+            std::mem::take(&mut self.refused),
         )?;
-        dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
-        dropped.append(&mut self.refused);
         self.losses.extend(dropped_edits("SLDPRT", &dropped));
         self.losses.extend(ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",

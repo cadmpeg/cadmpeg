@@ -498,16 +498,10 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
             .map(|loss| loss.message)
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(CodecError::NotImplemented(if named.is_empty() {
+        return Err(CodecError::NotImplemented(format!(
             "the document has an edit outside its design, in a record or a field that the F3D \
-             patch does not write"
-                .into()
-        } else {
-            format!(
-                "the document has an edit outside its design, in a record or a field that the F3D \
-                 patch does not write: {named}"
-            )
-        }));
+             patch does not write: {named}"
+        )));
     }
 
     let active_brep = baseline

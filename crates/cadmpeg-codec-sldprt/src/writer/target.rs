@@ -5,13 +5,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::target::{ResolvedWrite, WrittenRow};
-use cadmpeg_ir::codec::write::{edit_dropped_note, EncodeInput, ExportBody, WritePath};
+use cadmpeg_ir::codec::write::{EncodeInput, ExportBody, WritePath};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_lower::edits::dropped_records;
+use cadmpeg_lower::edits::kept_as_stored;
 
 use crate::loss::SldprtLossCode;
 use crate::writer::SourceInput;
@@ -139,20 +138,8 @@ fn stored_losses(
     let source = image
         .baseline(ctx, token)
         .and_then(|source| source.comparison(ctx));
-    let losses = readable(source)?.map_or_else(Vec::new, |source| {
-        dropped_records("SLDPRT", &reason, source.ir(), ir)
-    });
-    if !losses.is_empty() {
-        return Ok(losses);
-    }
-    Ok(vec![edit_dropped_note(
-        EntityKind::DesignFeature,
-        format!(
-            "The SLDPRT output is the source part as stored ({}), without the document's edits: \
-             {why}.",
-            crate::SOURCE_IMAGE_ID
-        ),
-    )])
+    let stored = readable(source)?.map(|source| source.ir());
+    Ok(kept_as_stored("SLDPRT", &reason, stored, ir))
 }
 
 fn drop_history(written: &mut Written, sidecar: bool) {

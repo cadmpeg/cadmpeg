@@ -13,6 +13,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::new_or_patched;
 use cadmpeg_ir::codec::write::{
     edit_unverified,
     target::{ResolvedWrite, WrittenRow},
@@ -24,7 +25,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_lower::edits::dropped_edits;
+use cadmpeg_lower::edits::{dropped_edits, dropped_records};
 
 use super::parametric::edits::ParameterEdits;
 use super::{recover, write, Omissions, WriteOutcome};
@@ -165,28 +166,11 @@ pub(crate) fn plan(
             }
         }
     }
-    let mut unconstructed = None;
-    if matches!(baseline, Baseline::Edited(_))
+    let constructible = matches!(baseline, Baseline::Edited(_))
         && *resolved.target_id() == FcstdDialect::Schema4.id()
-        && states_model(ir)
-    {
-        match construct_complete(ctx, input) {
-            Ok(mut body) => {
-                body.write_path = WritePath::Synthesized {
-                    consumption: Consumption::Degraded {
-                        reason: PATCH_DECLINED.to_owned(),
-                    },
-                };
-                return Ok(body);
-            }
-            Err(error) => {
-                unconstructed = Some(error.to_string());
-                recover(error)?;
-            }
-        }
-    }
-    let mut body = match patched {
-        Some(body) => body,
+        && states_model(ir);
+    let kept = || match patched {
+        Some(body) => Ok(body),
         None => {
             let (resolution, written_row) = resolve(ctx, token, input.ir(), resolved)?;
             let mut body = if baseline == Baseline::Edited(None) {
@@ -195,14 +179,21 @@ pub(crate) fn plan(
                 finish(ctx, &resolution, baseline)?
             };
             body.written_row = written_row;
-            body
+            Ok(body)
         }
     };
-    body.notes.extend(
-        unconstructed
-            .map(|reason| format!("schema-4 construction does not write this document: {reason}")),
-    );
-    Ok(body)
+    if !constructible {
+        return kept();
+    }
+    new_or_patched(
+        PATCH_DECLINED.to_owned(),
+        |consumption| {
+            let mut body = construct_complete(ctx, input)?;
+            body.write_path = WritePath::Synthesized { consumption };
+            Ok(body)
+        },
+        kept,
+    )
 }
 
 fn states_model(ir: &CadIr) -> bool {
@@ -356,7 +347,17 @@ fn patch_edits(
         .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
     let mut losses = Vec::new();
     if Some(&uncarried_digest(ctx, &elsewhere)?) != expected {
-        losses.extend(document_edit_dropped(resolution));
+        let named = dropped_records(
+            "FCStd",
+            "holds these records as the source file stores them",
+            edits.stored(),
+            &elsewhere,
+        );
+        if named.is_empty() {
+            losses.extend(document_edit_dropped(resolution));
+        } else {
+            losses.extend(named);
+        }
     }
     losses.extend(dropped_edits("FCStd", &edits.unwritten(&outcome.kept)?));
     let holds_every_edit = losses.is_empty() && outcome.kept.is_empty();
@@ -574,15 +575,14 @@ fn read_entries(
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });
-    let mut records = Vec::with_capacity(read.len());
-    let mut unreadable = Vec::new();
-    for ((id, record), crc32) in read.into_iter().zip(checked) {
-        match (record, crc32) {
-            (Some(entry), Some(crc32)) => records.push(Retained { entry, crc32 }),
-            _ => unreadable.push(id.to_owned()),
-        }
-    }
-    Ok((records, unreadable))
+    Ok(super::partition_readable(
+        read.into_iter().zip(checked).map(|((id, entry), crc32)| {
+            let retained = entry
+                .zip(crc32)
+                .map(|(entry, crc32)| Retained { entry, crc32 });
+            (id, retained)
+        }),
+    ))
 }
 
 fn entry_names(
@@ -614,7 +614,7 @@ fn read_declaration(
         .and_then(|text| super::parse_retained(ctx, text, super::DOCUMENT_XML))
         .and_then(|xml| {
             let (document, schema_version) =
-                crate::container::parse_document(&xml, &mut Vec::new())?;
+                crate::container::parse_document(xml.tree(), &mut Vec::new())?;
             let vocabulary = Vocabulary::from_declaration(&schema_version)?;
             Ok((document, schema_version, vocabulary))
         });

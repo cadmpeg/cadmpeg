@@ -19,7 +19,8 @@ pub use brep::plan_brep_file;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::decode::tree::XmlDocument;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, View};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ListedExportLoss, NativeDispositions};
@@ -119,15 +120,24 @@ fn read_arena<T: DeserializeOwned + Send>(
     }) {
         return Ok((read, Vec::new()));
     }
+    Ok(partition_readable(read_arena_each::<T>(
+        ctx, namespace, arena,
+    )?))
+}
+
+/// The records of an arena that read, and the identities of those that do not.
+fn partition_readable<T>(
+    records: impl IntoIterator<Item = (impl ToString, Option<T>)>,
+) -> (Vec<T>, Vec<String>) {
     let mut read = Vec::new();
     let mut unreadable = Vec::new();
-    for (id, record) in read_arena_each::<T>(ctx, namespace, arena)? {
+    for (id, record) in records {
         match record {
             Some(record) => read.push(record),
-            None => unreadable.push(id.to_owned()),
+            None => unreadable.push(id.to_string()),
         }
     }
-    Ok((read, unreadable))
+    (read, unreadable)
 }
 
 fn write_seekable(
@@ -620,8 +630,9 @@ fn without_properties(
                 .filter(|node| node.has_tag_name(tag))
                 .filter_map(|node| {
                     let property = targets.get(&(owner, node.attribute("name")?))?;
-                    (xml.get(node.range()) == Some(property.xml.text()))
-                        .then_some((node.range(), &property.id))
+                    let range = parsed.source_range(node.range());
+                    (xml.get(range.clone()) == Some(property.xml.text()))
+                        .then_some((range, &property.id))
                 })
                 .collect::<Vec<_>>();
             let Some(count) = container.attribute_node(field) else {
@@ -834,8 +845,8 @@ fn read_back(
     resolution: &Resolution<'_>,
     resolve: bool,
 ) -> Result<Option<Graph>, CodecError> {
-    let graph = parse_retained(ctx, xml, DOCUMENT_XML).and_then(|admitted| {
-        let admitted = cadmpeg_core::decode::tree::XmlDocument::original(admitted);
+    let written = |ctx: &DecodeContext<'_>, _: View<'_>| {
+        let admitted = parse_retained(ctx, xml, DOCUMENT_XML)?;
         let mut graph = crate::persistence::parse_document(&admitted, resolution.vocabulary())?;
         if !resolve {
             return Ok(graph);
@@ -851,7 +862,12 @@ fn read_back(
             &mut graph.losses,
         )?;
         Ok(graph)
-    });
+    };
+    let graph = cadmpeg_ir::codec::write::kept_source::read_back(
+        xml.as_bytes(),
+        ctx.policy().limits,
+        written,
+    );
     match graph {
         Ok(graph) => Ok(Some(graph)),
         Err(error) => recover(error).map(|()| None),
@@ -1046,7 +1062,8 @@ fn patch_object_touches(
             if let Some(attribute) = node.attribute_node("Touched") {
                 edits.push((attribute.range_value(), "1".to_owned()));
             } else {
-                let insert = node.range().start + 1 + node.tag_name().name().len();
+                let insert =
+                    xml.source_range(node.range()).start + 1 + node.tag_name().name().len();
                 edits.push((insert..insert, " Touched=\"1\"".to_owned()));
             }
         }
@@ -1139,7 +1156,7 @@ fn parse_retained<'input>(
     ctx: &DecodeContext<'_>,
     text: &'input str,
     operation: &'static str,
-) -> Result<roxmltree::Document<'input>, CodecError> {
+) -> Result<XmlDocument<'input>, CodecError> {
     ctx.parse_input_xml(text, operation)
         .map_err(|error| match error {
             CodecError::Malformed(error) => {
@@ -1155,7 +1172,7 @@ fn serialize_property(
 ) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", property.xml.text());
     let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
-    validate_property_wrapper(&parsed, property)?;
+    validate_property_wrapper(parsed.tree(), property)?;
     if matches!(property.body, PropertyBody::Unreadable(_)) {
         return Ok((property.xml.text().to_owned(), false));
     }

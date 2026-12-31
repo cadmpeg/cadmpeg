@@ -158,13 +158,14 @@ fn what_a_replay_does_not_hold_is_named_with_its_field() {
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].0, parameter("b"));
     assert_eq!(
-        unwritten_edits(&edited.design, &stored.design, &replayed.design).unwrap(),
+        unwritten_edits(&edited.design, &stored.design, &replayed.design, Vec::new(),).unwrap(),
         []
     );
 
     edited.design.parameters[0].comment = Some("edited".into());
     edited.design.parameters.remove(1);
-    let found = unwritten_edits(&edited.design, &stored.design, &replayed.design).unwrap();
+    let found =
+        unwritten_edits(&edited.design, &stored.design, &replayed.design, Vec::new()).unwrap();
     assert_eq!(
         found.iter().map(ToString::to_string).collect::<Vec<_>>(),
         [

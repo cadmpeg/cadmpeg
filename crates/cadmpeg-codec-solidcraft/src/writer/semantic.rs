@@ -15,13 +15,11 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edit_dropped_note;
 use cadmpeg_ir::codec::write::kept_source::admitted;
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 use serde_json::Value;
 use zip::CompressionMethod;
@@ -119,9 +117,7 @@ fn edits(
         let why = error.to_string();
         refused.push(DesignEdit::refused(PARAMETERS, parameter.as_str(), "", why));
     }
-    let mut dropped = unwritten_edits(&ir.design, &before.design, &replayed.design)?;
-    dropped.retain(|edit| !refused.iter().any(|refused| edit.is_part_of(refused)));
-    dropped.append(&mut refused);
+    let dropped = unwritten_edits(&ir.design, &before.design, &replayed.design, refused)?;
     Ok((edits.into_values().collect(), dropped))
 }
 
@@ -132,7 +128,7 @@ fn edited_elsewhere(
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut edited = ir.clone();
     edited.design.clone_from(&before.design);
-    let Some(losses) = cadmpeg_lower::edits::edits_outside_digest(
+    Ok(cadmpeg_lower::edits::edits_outside_digest(
         ctx,
         FORMAT,
         LABEL,
@@ -141,18 +137,7 @@ fn edited_elsewhere(
         before,
         &edited,
     )?
-    else {
-        return Ok(Vec::new());
-    };
-    Ok(if losses.is_empty() {
-        vec![edit_dropped_note(
-            EntityKind::DesignFeature,
-            "the SolidCraft write keeps the source file without the edits of the document \
-             outside its records",
-        )]
-    } else {
-        losses
-    })
+    .unwrap_or_default())
 }
 
 fn patch_params(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> {

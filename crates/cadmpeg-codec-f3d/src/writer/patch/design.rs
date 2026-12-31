@@ -91,12 +91,9 @@ pub(super) fn edits<'a>(
         &after.design,
         &before.design,
         replayed.as_ref().unwrap_or(&before.design),
+        refused,
     )?;
-    dropped.retain(|edit| {
-        !edits.iter().any(|written| written.states(edit))
-            && !refused.iter().any(|refused| edit.is_part_of(refused))
-    });
-    dropped.append(&mut refused);
+    dropped.retain(|edit| !edits.iter().any(|written| written.states(edit)));
     Ok((edits, dropped))
 }
 

@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use cadmpeg_check::edit::Editor;
-use cadmpeg_ir::codec::write::ListedExportLoss;
+use cadmpeg_ir::codec::write::{edit_dropped_note, ListedExportLoss};
 use cadmpeg_ir::compare::numbers_agree;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -125,8 +125,7 @@ pub fn dropped_edits(format: &str, edits: &[DesignEdit]) -> Vec<LossNote> {
 }
 
 /// Compares the local digests of `stored` and `edited` and, when they differ,
-/// returns [`dropped_records`] naming every added, removed or changed record.
-/// Returns `Ok(None)` when the digests match.
+/// returns [`kept_as_stored`]. Returns `Ok(None)` when the digests match.
 ///
 /// # Errors
 ///
@@ -152,7 +151,30 @@ pub fn edits_outside_digest(
     if digest(stored)? == digest(edited)? {
         return Ok(None);
     }
-    Ok(Some(dropped_records(label, reason, stored, edited)))
+    Ok(Some(kept_as_stored(label, reason, Some(stored), edited)))
+}
+
+/// The losses of a file that keeps stored records although `edited` is no
+/// longer `stored`: [`dropped_records`], or, where there is no stored document
+/// or the comparison names no record, one `export:edit.dropped` that says so.
+/// `reason` completes "the `format` write …".
+#[must_use]
+pub fn kept_as_stored(
+    format: &str,
+    reason: &str,
+    stored: Option<&CadIr>,
+    edited: &CadIr,
+) -> Vec<LossNote> {
+    let named = stored.map_or_else(Vec::new, |stored| {
+        dropped_records(format, reason, stored, edited)
+    });
+    if !named.is_empty() {
+        return named;
+    }
+    vec![edit_dropped_note(
+        EntityKind::DesignFeature,
+        format!("the {format} write {reason}; no record is named"),
+    )]
 }
 
 /// `export:edit.dropped` for each arena in which `edited` differs from
@@ -251,8 +273,9 @@ pub fn replay_expressions(
     .map_err(Into::into)
 }
 
-/// The edits of `edited` since `stored` that `replayed`, `stored` with the
-/// written edits applied, does not hold.
+/// The edits of `edited` since `stored` that a patched file does not hold:
+/// the differences that `replayed`, `stored` with the written edits applied,
+/// does not hold and no edit of `refused` covers, then `refused`.
 ///
 /// # Errors
 ///
@@ -261,6 +284,7 @@ pub fn unwritten_edits(
     edited: &Design,
     stored: &Design,
     replayed: &Design,
+    refused: Vec<DesignEdit>,
 ) -> Result<Vec<DesignEdit>, CodecError> {
     let Design {
         scopes: _,
@@ -309,6 +333,8 @@ pub fn unwritten_edits(
         let [edited, stored, replayed] = names;
         DOCUMENT.arena("names", [&edited?, &stored?, &replayed?], &mut found);
     }
+    found.retain(|edit| !refused.iter().any(|refused| edit.is_part_of(refused)));
+    found.extend(refused);
     Ok(found)
 }
 

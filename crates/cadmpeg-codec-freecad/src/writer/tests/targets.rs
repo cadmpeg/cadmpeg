@@ -984,15 +984,10 @@ fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_featu
             let named = report.losses.iter().any(|loss| loss.message.contains(id));
             assert_ne!(named, history_kept, "{id}");
         }
-        let document = crate::native::native_id("document", "0");
-        assert!(report
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains(document.as_str())));
-        assert!(report
-            .notes
-            .iter()
-            .any(|note| note.starts_with("schema-4 construction does not write this document: ")));
+        let body = edited.geometry.bodies[0].id.as_str();
+        assert!(report.losses.iter().any(|loss| loss.message.contains(body)));
+        assert!(report.notes.iter().any(|note| note
+            .starts_with("generation from the neutral model does not write this document: ")));
         let written = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode output");

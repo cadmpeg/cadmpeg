@@ -377,13 +377,13 @@ impl<'a> ParameterEdits<'a> {
                 [".definition", ".value"].map(|field| DesignEdit::refused(ARENA, id, field, ""))
             })
             .collect::<Vec<_>>();
-        let mut dropped =
-            unwritten_edits(&self.edited.design, &self.stored.design, &replayed.design)?;
-        dropped.retain(|edit| {
-            let covered = |other: &DesignEdit| edit.is_part_of(other);
-            !stated.iter().any(covered) && !self.refused.iter().any(covered)
-        });
-        dropped.append(&mut self.refused);
+        let mut dropped = unwritten_edits(
+            &self.edited.design,
+            &self.stored.design,
+            &replayed.design,
+            self.refused,
+        )?;
+        dropped.retain(|edit| !stated.iter().any(|stated| edit.is_part_of(stated)));
         Ok(dropped)
     }
 }
