@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -110,8 +111,15 @@ pub(crate) struct UnplacedLinkedScope {
 
 pub(crate) fn unplaced_linked_scopes<'a>(
     scopes: &'a [DesignParameterScope],
-    ordinals: &std::collections::HashMap<(&'a str, u32), u64>,
+    timelines: &[DesignFeatureTimeline],
 ) -> Vec<UnplacedLinkedScope> {
+    let Ok(ordinals) =
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+            scopes, timelines,
+        )
+    else {
+        return Vec::new();
+    };
     let stream_of = |scope: &'a DesignParameterScope| {
         native_stream(&scope.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
     };
@@ -132,4 +140,36 @@ pub(crate) fn unplaced_linked_scopes<'a>(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support::reverse_normal::{linked, timeline};
+
+    const LINK: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[test]
+    fn a_stream_without_an_authored_order_keeps_the_unplaced_links_of_the_others() {
+        let mut unordered = linked(60, None);
+        unordered.id = "f3d:Other/BulkStream.dat:design-parameter-scope#60".into();
+        let mut duplicate = unordered.clone();
+        duplicate.id = "f3d:Other/BulkStream.dat:design-parameter-scope#61".into();
+        let scopes = [
+            linked(40, Some(LINK)),
+            linked(41, Some(LINK)),
+            unordered,
+            duplicate,
+        ];
+
+        let unplaced = super::unplaced_linked_scopes(&scopes[..], &[timeline(&[40])]);
+
+        assert_eq!(
+            unplaced,
+            [super::UnplacedLinkedScope {
+                scope_id: scopes[1].id.clone(),
+                link: LINK.to_owned(),
+                shared: true,
+            }]
+        );
+    }
 }

@@ -34,8 +34,7 @@ fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
         report,
         native,
         &crate::design::sketches::Sketches::default(),
-    )
-    .unwrap();
+    );
 }
 
 #[test]

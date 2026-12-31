@@ -20,7 +20,6 @@ mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -405,7 +404,7 @@ fn constraint_name<'a>(
 fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
-) -> Result<DesignProjectionGaps, CodecError> {
+) -> DesignProjectionGaps {
     let scope_keys = native
         .design_parameter_scopes
         .iter()
@@ -652,21 +651,11 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes = readable(
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let unplaced_linked_scopes =
+        crate::design::feature_project::reverse_normal::unplaced_linked_scopes(
             &native.design_parameter_scopes,
             &native.design_feature_timelines,
-        ),
-    )?;
-    let unplaced_linked_scopes = authored_scopes
-        .as_ref()
-        .map(|ordinals| {
-            crate::design::feature_project::reverse_normal::unplaced_linked_scopes(
-                &native.design_parameter_scopes,
-                ordinals,
-            )
-        })
-        .unwrap_or_default();
+        );
     let mut gaps = DesignProjectionGaps {
         unplaced_linked_scopes,
         assumed_reference_image_flags: native
@@ -922,7 +911,7 @@ fn design_projection_gaps(
         .filter(|reference| !repaired_lost_edge_reference_ids.contains(reference.id.as_str()))
         .map(|reference| reference.id.as_str())
         .collect();
-    Ok(gaps)
+    gaps
 }
 
 const UNTYPED_UNITS: &str =
@@ -1170,8 +1159,8 @@ fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
-) -> Result<(), CodecError> {
-    let gaps = design_projection_gaps(native, sketches)?;
+) {
+    let gaps = design_projection_gaps(native, sketches);
     let history_budget_skips = native
         .asm_histories
         .iter()
@@ -1478,7 +1467,6 @@ fn report_design_projection_gaps(
     ] {
         push_named(&mut report.losses, code, records, finding);
     }
-    Ok(())
 }
 
 /// The first BREP entry of each selected basename. An entry whose payload does
@@ -2919,7 +2907,7 @@ impl<'a> F3dDecodeSession<'a> {
                             &mut self.report,
                             &self.native,
                             &self.sketches,
-                        )?;
+                        );
                     }
                 }
                 Some(index)
@@ -2962,7 +2950,7 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
-                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
+                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches);
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),
