@@ -86,11 +86,9 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
 
 impl From<crate::geometry_error::GeometryError> for CandidateError {
     fn from(error: crate::geometry_error::GeometryError) -> Self {
-        match error {
-            crate::geometry_error::GeometryError::Codec(error @ CodecError::ResourceLimit(_)) => {
-                Self::Codec(error)
-            }
-            error => Self::Admission(error.to_string()),
+        match error.unless_limit() {
+            Err(error) => Self::Codec(error),
+            Ok(error) => Self::Admission(error.to_string()),
         }
     }
 }
@@ -877,6 +875,15 @@ impl<'a> DecodeContext<'a> {
                     &mut self.mesh_budget,
                 );
                 if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                    self.report
+                        .typed_losses
+                        .extend(crate::class_wrapper::repeated_userdata(
+                            &object.userdata,
+                            crate::subd::SUBD_MESH_PROXY_USERDATA,
+                            UserdataSource::Any,
+                            format_args!("mesh object at offset {}", object.range.start),
+                            "first serialized record wins",
+                        ));
                     let proxy = userdata_records(
                         &object.userdata,
                         crate::subd::SUBD_MESH_PROXY_USERDATA,
@@ -995,6 +1002,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::V5_HATCH_EXTRA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "last valid serialized record wins",
             ));
@@ -1003,6 +1011,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::GRADIENT_COLOR_DATA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "first serialized record wins",
             ));
@@ -1014,12 +1023,7 @@ impl<'a> DecodeContext<'a> {
             &mut hatch,
         ) {
             for error in errors {
-                if let crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                ) = error
-                {
-                    return Err(error);
-                }
+                let error = error.unless_limit()?;
                 self.scan_coded_warning(
                     source_order,
                     Some(RhinoLossCode::ObjectDecodeDiagnostic),
@@ -1072,6 +1076,13 @@ impl<'a> DecodeContext<'a> {
         let Some(native) = self.built_native(source_order, "hatch", native)? else {
             return Ok(());
         };
+        for (index, hatch_loop) in hatch.loops.iter().enumerate() {
+            hatch_loop.curve.append_warnings(
+                self.expand.ctx(),
+                &mut hatch.warnings,
+                Some(format_args!("hatch loop {index}")),
+            )?;
+        }
         let hatch_loops = hatch.loops;
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
@@ -1119,10 +1130,8 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),
@@ -1364,9 +1373,8 @@ impl<'a> DecodeContext<'a> {
         label: &str,
         native: Result<PendingNative, cadmpeg_core::CodecError>,
     ) -> Result<Option<PendingNative>, cadmpeg_core::CodecError> {
-        match native {
+        match crate::loss::admit_non_resource(native)? {
             Ok(native) => Ok(Some(native)),
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -3325,10 +3333,8 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),
@@ -5719,15 +5725,15 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded =
                 crate::decoded_curve::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let exact =
-                crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                    crate::geometry_error::GeometryError::Codec(
-                        error @ CodecError::ResourceLimit(_),
-                    ) => ReferenceFailure::Codec(error),
-                    other => ReferenceFailure::Semantic(format!(
-                        "analytic instance curve conversion failed: {other}"
-                    )),
-                })?;
+            let exact = crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| {
+                error
+                    .unless_limit()
+                    .map_or_else(ReferenceFailure::Codec, |other| {
+                        ReferenceFailure::Semantic(format!(
+                            "analytic instance curve conversion failed: {other}"
+                        ))
+                    })
+            })?;
             placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }

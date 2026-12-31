@@ -851,12 +851,7 @@ pub(crate) fn project(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
-        read.member_owners = projected
-            .features
-            .iter()
-            .filter(|feature| is_of_member(feature))
-            .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
-            .collect();
+        read.member_owners = unstated_member_owners(&projected.features, &owners);
         let components = projected
             .features
             .iter()
@@ -1682,18 +1677,28 @@ fn is_of_member(feature: &cadmpeg_ir::design::feature::Feature) -> bool {
         .is_some_and(|stream| !cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
 }
 
+/// The model owner of each feature of an archive member that states no component.
+fn unstated_member_owners(
+    features: &[cadmpeg_ir::design::feature::Feature],
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+) -> HashMap<FeatureId, ProductDefinitionId> {
+    features
+        .iter()
+        .filter(|feature| feature.component.is_none() && is_of_member(feature))
+        .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
+        .collect()
+}
+
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,
     owner: &ProductDefinitionId,
 ) -> Option<ProductDefinitionId> {
-    let stream = feature
+    feature
         .native_ref
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
-        .and_then(cadmpeg_f3d_native::ids::native_stream)?;
-    cadmpeg_f3d_native::ids::document_prefix(stream)
-        .is_empty()
-        .then(|| owner.clone())
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .map(|_| owner.clone())
 }
 
 /// The scopes whose features leave the component unstated: Component Insert
@@ -1810,6 +1815,7 @@ fn settle_components(
             feature.component = None;
         }
     }
+    withhold_components_of_shared_spans(ir, scoped);
     for (definition, members) in scoped {
         let mut withheld = BTreeMap::<&ProductDefinitionId, Vec<&str>>::new();
         for feature in &ir.design.features {
@@ -1824,6 +1830,45 @@ fn settle_components(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
                 features.join(", ")
             )));
+        }
+    }
+}
+
+/// Leave the components of a member document unstated where stating them makes
+/// its scope span a record of another file, or a definition that another scope
+/// spans. A scope with several definitions spans the files without a scope that
+/// it places (CADIR §5.1). The `File` definition of such a file is a record of
+/// the file that places it, but its other records are its own (CADIR §2.2), and
+/// a body belongs to one scope.
+fn withhold_components_of_shared_spans(
+    ir: &mut CadIr,
+    scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
+) {
+    let spans = ir.spanned_definitions_of_scopes();
+    let mut spanning = BTreeMap::<&str, usize>::new();
+    for definition in spans.values().flatten() {
+        *spanning.entry(definition).or_default() += 1;
+    }
+    for (definition, members) in scoped {
+        let Some(key) = cadmpeg_f3d_native::ids::member_definition_key(definition.as_str()) else {
+            continue;
+        };
+        let shared = spans.get(definition.as_str()).is_some_and(|span| {
+            span.iter().any(|spanned| {
+                spanned != definition.as_str()
+                    && (cadmpeg_f3d_native::ids::member_key(spanned) != Some(key)
+                        || spanning
+                            .get(spanned.as_str())
+                            .is_some_and(|scopes| *scopes > 1))
+            })
+        });
+        if !shared {
+            continue;
+        }
+        for feature in &mut ir.design.features {
+            if members.contains(&feature.id) {
+                feature.component = None;
+            }
         }
     }
 }

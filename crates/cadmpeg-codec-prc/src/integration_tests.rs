@@ -90,7 +90,7 @@ fn inspects_and_decodes_standalone_prc_stream_with_pending_losses() {
             .map(String::as_str),
         Some("8137")
     );
-    assert!(outcome
+    assert!(!outcome
         .report()
         .losses
         .iter()

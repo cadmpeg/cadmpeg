@@ -715,7 +715,8 @@ pub(super) fn body_design_links(
 ) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
     let mut links = Vec::new();
     for attribute in &brep.attributes {
-        links.extend(crate::brep::body_link_groups(attribute)?);
+        let (mut groups, _) = crate::brep::body_link_groups(attribute)?;
+        links.append(&mut groups);
     }
     Ok(links)
 }

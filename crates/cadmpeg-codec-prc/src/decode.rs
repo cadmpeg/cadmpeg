@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding for ISO 14739-1 PRC streams and 3D PDF containers into
 //! [`cadmpeg_ir::CadIr`]: container/header framing, `ModelFileData` metadata,
-//! `FileStructureGlobals` (`303`), `FileStructureTree` (`304`), and
-//! `FileStructureTessellation` (`305`), with honest pending-loss reporting for
-//! exact B-rep (`306`/`307`) and unsupported entities.
+//! `FileStructureGlobals` (`303`), `FileStructureTree` (`304`),
+//! `FileStructureTessellation` (`305`), and exact B-rep bodies in
+//! `FileStructureGeometry` (`306`), with honest pending-loss reporting for
+//! compressed B-rep (`142`), unsupported entities, and non-empty
+//! `FileStructureExtraGeometry` (`307`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
@@ -20,8 +22,10 @@ use cadmpeg_ir::views::SavedView;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
+use crate::brep_lower::{self, BrepLowerInput, BrepLoweredCounts, BrepOwner};
 use crate::container::{self, insert_attribute, OpenedPrcStream};
 use crate::dialect::{self, PrcDialect};
+use crate::geometry::{self, PrcExtraGeometryHeader, PrcGeometrySection};
 use crate::globals::{self, PrcGlobals};
 use crate::loss::PrcLossCode;
 use crate::lower::{self, LowerInput, LoweredCounts};
@@ -41,12 +45,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     record_container_attributes(&opened, &mut attributes, &mut declared);
     let mut losses = std::mem::take(&mut opened.losses);
 
-    let mut has_geometry_sections = false;
+    let mut has_geometry_pending = false;
     let mut has_tessellation_pending = false;
     let mut has_tree_pending = false;
     let mut has_any_model_section = false;
     let mut total_uncompressed_files = 0_usize;
     let mut total_lowered = LoweredCounts::default();
+    let mut total_brep = BrepLoweredCounts::default();
     let mut primary_unit_mm: Option<f64> = None;
 
     for (stream_idx, stream) in opened.streams.iter().enumerate() {
@@ -68,6 +73,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let mut globals_span: Option<SectionSpan> = None;
             let mut tree_span: Option<SectionSpan> = None;
             let mut tess_span: Option<SectionSpan> = None;
+            let mut geom_span: Option<SectionSpan> = None;
+            let mut extra_geom_span: Option<SectionSpan> = None;
 
             for &span in spans {
                 match span.kind {
@@ -107,9 +114,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             has_any_model_section = true;
                         }
                     }
-                    SectionKind::Geometry | SectionKind::ExtraGeometry => {
+                    SectionKind::Geometry => {
                         if span.len() > 0 {
-                            has_geometry_sections = true;
+                            geom_span = Some(span);
+                            has_any_model_section = true;
+                        }
+                    }
+                    SectionKind::ExtraGeometry => {
+                        if span.len() > 0 {
+                            extra_geom_span = Some(span);
                             has_any_model_section = true;
                         }
                     }
@@ -141,6 +154,36 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut has_tessellation_pending,
                 &mut losses,
             )?;
+            let geom_opt = decode_section_geometry(
+                ctx,
+                stream,
+                stream_idx,
+                fs_idx,
+                geom_span,
+                &mut has_geometry_pending,
+                &mut losses,
+            )?;
+            let extra_geom_opt = decode_section_extra_geometry(
+                ctx,
+                stream,
+                stream_idx,
+                fs_idx,
+                extra_geom_span,
+                &mut has_geometry_pending,
+                &mut losses,
+            )?;
+            if let Some(extra_geom) = &extra_geom_opt {
+                if stream_idx == 0 && fs_idx == 0 && extra_geom.schema_entry_count > 0 {
+                    insert_attribute(
+                        &mut attributes,
+                        cadmpeg_core::nonblank_const!("prc.extra_geometry_schema_entries"),
+                        extra_geom.schema_entry_count.to_string(),
+                    );
+                }
+                if !extra_geom.is_empty {
+                    has_geometry_pending = true;
+                }
+            }
 
             if let Some(g) = &globals_opt {
                 if primary_unit_mm.is_none() {
@@ -151,10 +194,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
             }
 
+            let mm_per_unit = stream_unit_mm
+                .or_else(|| globals_opt.as_ref().and_then(|g| g.unit_mm))
+                .unwrap_or(1.0);
+            let mut brep_owners: Vec<BrepOwner> = Vec::new();
+            let mut first_part_id = None;
+
             if let (Some(g), Some(t)) = (globals_opt.as_ref(), tree_opt.as_ref()) {
                 let empty_tess = PrcTessellationSection::default();
                 let tess = tess_opt.as_ref().unwrap_or(&empty_tess);
-                let mm_per_unit = stream_unit_mm.or(g.unit_mm).unwrap_or(1.0);
                 if t.unsupported_entity_count > 0 {
                     has_tree_pending = true;
                 }
@@ -173,7 +221,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         tess_section: tess,
                     },
                 ) {
-                    Ok(counts) => total_lowered.add_assign(counts)?,
+                    Ok(output) => {
+                        total_lowered.add_assign(output.counts)?;
+                        brep_owners = output.brep_owners;
+                        first_part_id = output.first_part_id;
+                    }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(error) => {
                         has_tree_pending = true;
@@ -191,7 +243,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         let empty_globals = PrcGlobals::default();
                         let empty_tess = PrcTessellationSection::default();
                         let tess = tess_opt.as_ref().unwrap_or(&empty_tess);
-                        let mm_per_unit = stream_unit_mm.unwrap_or(1.0);
                         match lower::lower_file_structure(
                             ctx,
                             &mut ir,
@@ -204,7 +255,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 tess_section: tess,
                             },
                         ) {
-                            Ok(counts) => total_lowered.add_assign(counts)?,
+                            Ok(output) => {
+                                total_lowered.add_assign(output.counts)?;
+                                brep_owners = output.brep_owners;
+                                first_part_id = output.first_part_id;
+                            }
                             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                             Err(error) => {
                                 has_tree_pending = true;
@@ -218,6 +273,42 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 if let Some(tess) = &tess_opt {
                     if tess.unsupported_variant_count > 0 {
                         has_tessellation_pending = true;
+                    }
+                }
+            }
+
+            if let Some(geom) = &geom_opt {
+                if stream_idx == 0 && fs_idx == 0 && geom.schema_entry_count > 0 {
+                    insert_attribute(
+                        &mut attributes,
+                        cadmpeg_core::nonblank_const!("prc.geometry_schema_entries"),
+                        geom.schema_entry_count.to_string(),
+                    );
+                }
+                if !geom.is_fully_supported() {
+                    has_geometry_pending = true;
+                }
+                if !geom.contexts.is_empty() {
+                    match brep_lower::lower_geometry_section(
+                        ctx,
+                        &mut ir,
+                        &BrepLowerInput {
+                            stream_idx,
+                            fs_idx,
+                            mm_per_unit,
+                            geometry: geom,
+                            owners: &brep_owners,
+                            fallback_part_id: first_part_id.as_ref(),
+                        },
+                    ) {
+                        Ok(counts) => total_brep.add_assign(counts)?,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) => {
+                            has_geometry_pending = true;
+                            losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                                "PRC stream[{stream_idx}] file-structure[{fs_idx}] exact B-rep lowering failed: {error}"
+                            )));
+                        }
                     }
                 }
             }
@@ -239,9 +330,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         );
     }
     record_lowered_counts(total_lowered, &mut attributes);
+    record_brep_counts(total_brep, &mut attributes);
 
     if holds_model {
-        if has_geometry_sections {
+        if has_geometry_pending {
             losses.push(
                 PrcLossCode::GeometryPending
                     .note("PRC exact B-rep geometry section decoding is pending"),
@@ -398,6 +490,119 @@ fn decode_section_tessellation(
             )));
             Ok(None)
         }
+    }
+}
+
+fn decode_section_geometry(
+    ctx: &DecodeContext<'_>,
+    stream: &OpenedPrcStream<'_>,
+    stream_idx: usize,
+    fs_idx: usize,
+    span: Option<SectionSpan>,
+    has_geometry_pending: &mut bool,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<PrcGeometrySection>, CodecError> {
+    let Some(span) = span else {
+        return Ok(None);
+    };
+    let Some(slice) = prc::relative_child(stream.view, span.start, span.end) else {
+        *has_geometry_pending = true;
+        losses.push(PrcLossCode::SectionUnreadable.note(format!(
+            "PRC stream[{stream_idx}] file-structure[{fs_idx}] geometry span lies outside stream"
+        )));
+        return Ok(None);
+    };
+    let expanded = match inflate_zlib_member(ctx, slice, ExpandSpec::Unknown) {
+        Ok((view, _)) => view,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            *has_geometry_pending = true;
+            losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                "PRC stream[{stream_idx}] file-structure[{fs_idx}] geometry failed zlib decompression: {error}"
+            )));
+            return Ok(None);
+        }
+    };
+    match geometry::parse_geometry_section(expanded.window()) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
+            *has_geometry_pending = true;
+            losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                "PRC stream[{stream_idx}] file-structure[{fs_idx}] geometry unreadable: {error}"
+            )));
+            Ok(None)
+        }
+    }
+}
+
+fn decode_section_extra_geometry(
+    ctx: &DecodeContext<'_>,
+    stream: &OpenedPrcStream<'_>,
+    stream_idx: usize,
+    fs_idx: usize,
+    span: Option<SectionSpan>,
+    has_geometry_pending: &mut bool,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<PrcExtraGeometryHeader>, CodecError> {
+    let Some(span) = span else {
+        return Ok(None);
+    };
+    let Some(slice) = prc::relative_child(stream.view, span.start, span.end) else {
+        *has_geometry_pending = true;
+        losses.push(PrcLossCode::SectionUnreadable.note(format!(
+            "PRC stream[{stream_idx}] file-structure[{fs_idx}] extra-geometry span lies outside stream"
+        )));
+        return Ok(None);
+    };
+    let expanded = match inflate_zlib_member(ctx, slice, ExpandSpec::Unknown) {
+        Ok((view, _)) => view,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            *has_geometry_pending = true;
+            losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                "PRC stream[{stream_idx}] file-structure[{fs_idx}] extra-geometry failed zlib decompression: {error}"
+            )));
+            return Ok(None);
+        }
+    };
+    match geometry::parse_extra_geometry_section(expanded.window()) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
+            *has_geometry_pending = true;
+            losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                "PRC stream[{stream_idx}] file-structure[{fs_idx}] extra-geometry unreadable: {error}"
+            )));
+            Ok(None)
+        }
+    }
+}
+
+fn record_brep_counts(
+    counts: BrepLoweredCounts,
+    attributes: &mut BTreeMap<NonBlankString, String>,
+) {
+    if counts.bodies > 0 {
+        insert_attribute(
+            attributes,
+            cadmpeg_core::nonblank_const!("prc.brep_body_count"),
+            counts.bodies.to_string(),
+        );
+    }
+    if counts.faces > 0 {
+        insert_attribute(
+            attributes,
+            cadmpeg_core::nonblank_const!("prc.brep_face_count"),
+            counts.faces.to_string(),
+        );
+    }
+    if counts.edges > 0 {
+        insert_attribute(
+            attributes,
+            cadmpeg_core::nonblank_const!("prc.brep_edge_count"),
+            counts.edges.to_string(),
+        );
     }
 }
 

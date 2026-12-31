@@ -86,8 +86,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     let root_def_id = ProductDefinitionId::mint("dwf:model:product#root")
                         .map_err(|e| CodecError::malformed(format!("invalid root def id: {e}")))?;
                     let sheets = vec![decoded_w2d.sheet];
-                    let lowered =
-                        planar::lower_planar_sheets(ctx, &mut ir, &sheets, emit_design, "dwf.w2d")?;
+                    let lowered = planar::lower_planar_sheets(
+                        ctx,
+                        &mut ir,
+                        &sheets,
+                        emit_design,
+                        "dwf.w2d",
+                        &root_def_id,
+                    )?;
                     let mut root_def =
                         ProductDefinition::root(root_def_id.clone(), ExternalDocument::default());
                     root_def.kind = Some(ProductDefinitionKind::Part);
@@ -350,16 +356,17 @@ fn decode_archive(
         .clone_from(&state.properties.description);
 
     let lowered_planar =
-        planar::lower_planar_sheets(ctx, ir, &planar_sheets, emit_design, "dwf.2d")?;
+        planar::lower_planar_sheets(ctx, ir, &planar_sheets, emit_design, "dwf.2d", &root_def_id)?;
     root_def.bodies.clone_from(&lowered_planar.body_ids);
 
     embed_thumbnails(ctx, snapshot, &inventory, ir, &mut outcome)?;
 
     let need_root = !lowered_planar.body_ids.is_empty()
+        || !lowered_planar.tess_nodes.is_empty()
         || !lowered_planar.timeline_members.is_empty()
         || !ir.model.presentation_layers.is_empty()
         || !object_model.is_empty()
-        || w3d_scenes.iter().any(|(s, _)| !s.shells.is_empty());
+        || w3d_scenes.iter().any(|(s, _)| !s.is_empty());
 
     if need_root {
         ctx.charge_entities(1, "DWF root product definition")?;
@@ -374,9 +381,23 @@ fn decode_archive(
                 &lowered_planar.body_ids,
             )?;
         }
-        object_data::lower_object_data(ctx, ir, &root_def_id, &object_model)?;
+        let bindings = object_data::lower_object_data(ctx, ir, &root_def_id, &object_model)?;
+        bindings.bind_w2d_geometry(
+            ir,
+            &root_def_id,
+            &lowered_planar.body_nodes,
+            &lowered_planar.tess_nodes,
+        );
         for (stream_idx, (scene, scale_to_mm)) in w3d_scenes.iter().enumerate() {
-            w3d::lower_w3d_scene(ctx, ir, &root_def_id, stream_idx, scene, *scale_to_mm)?;
+            w3d::lower_w3d_scene(
+                ctx,
+                ir,
+                &root_def_id,
+                stream_idx,
+                scene,
+                *scale_to_mm,
+                &bindings,
+            )?;
         }
     }
 
@@ -654,7 +675,7 @@ fn decode_w3d_members(
             .or(state.properties.units.as_ref())
             .and_then(|u| unit_to_mm(u))
             .unwrap_or(1.0);
-        if !scene.shells.is_empty() {
+        if !scene.is_empty() {
             scenes.push((scene, scale_to_mm));
         }
     }

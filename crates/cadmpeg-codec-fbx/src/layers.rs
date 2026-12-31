@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
@@ -15,6 +16,10 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Color;
 
 use crate::ast::{FbxNode, FbxProperty};
+
+/// Maximum number of `LayerElementUV` channels retained per mesh.
+// resource-cap: MAX_UV_CHANNELS_PER_MESH = 2
+const MAX_UV_CHANNELS_PER_MESH: usize = 8;
 
 /// Standard FBX `MappingInformationType` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +70,7 @@ pub(crate) struct FbxLayerNormal {
     pub(crate) indices: Vec<i32>,
 }
 
-/// Parsed `LayerElementUV` lane (channel 0).
+/// Parsed `LayerElementUV` lane.
 #[derive(Debug, Clone)]
 pub(crate) struct FbxLayerUv {
     pub(crate) element_index: i64,
@@ -95,7 +100,7 @@ pub(crate) struct FbxLayerMaterial {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct FbxMeshLayers {
     pub(crate) normal: Option<FbxLayerNormal>,
-    pub(crate) uv0: Option<FbxLayerUv>,
+    pub(crate) uvs: Vec<FbxLayerUv>,
     pub(crate) color: Option<FbxLayerColor>,
     pub(crate) material: Option<FbxLayerMaterial>,
 }
@@ -119,12 +124,12 @@ pub(crate) fn extract_mesh_layers(geom_node: &FbxNode) -> FbxMeshLayers {
             }
             "LayerElementUV" => {
                 if let Some(uv) = parse_layer_uv(child) {
-                    let replace = layers
-                        .uv0
-                        .as_ref()
-                        .is_none_or(|existing| uv.element_index < existing.element_index);
-                    if replace {
-                        layers.uv0 = Some(uv);
+                    if !layers
+                        .uvs
+                        .iter()
+                        .any(|existing| existing.element_index == uv.element_index)
+                    {
+                        layers.uvs.push(uv);
                     }
                 }
             }
@@ -136,6 +141,11 @@ pub(crate) fn extract_mesh_layers(geom_node: &FbxNode) -> FbxMeshLayers {
             }
             _ => {}
         }
+    }
+
+    layers.uvs.sort_by_key(|uv| uv.element_index);
+    if layers.uvs.len() > MAX_UV_CHANNELS_PER_MESH {
+        layers.uvs.truncate(MAX_UV_CHANNELS_PER_MESH);
     }
 
     layers
@@ -391,13 +401,32 @@ pub(crate) fn build_tessellation_mesh(
     }
 }
 
-/// Lowers FBX `LayerElementUV` channel 0 into CADIR [`TextureCoordinates`] named `"uv0"`.
-pub(crate) fn build_uv0_coordinates(
+/// Lowers all extracted FBX `LayerElementUV` channels into CADIR [`TextureCoordinates`]
+/// named `"uv0"`, `"uv1"`, ... in sorted channel order.
+pub(crate) fn build_all_uv_coordinates(
+    layer_uvs: &[FbxLayerUv],
+    vertex_count: usize,
+    faces: &[TriangulatedFace],
+) -> Vec<TextureCoordinates> {
+    let mut out = Vec::with_capacity(layer_uvs.len());
+    for (slot, layer_uv) in layer_uvs.iter().enumerate() {
+        let Some(name) = NonBlankString::new(format!("uv{slot}")) else {
+            continue;
+        };
+        if let Some(coords) = build_uv_coordinates(layer_uv, name, vertex_count, faces) {
+            out.push(coords);
+        }
+    }
+    out
+}
+
+/// Lowers one FBX `LayerElementUV` into CADIR [`TextureCoordinates`] with the given name.
+fn build_uv_coordinates(
     layer_uv: &FbxLayerUv,
+    name: NonBlankString,
     vertex_count: usize,
     faces: &[TriangulatedFace],
 ) -> Option<TextureCoordinates> {
-    let name = cadmpeg_core::nonblank_const!("uv0");
     if layer_uv.mapping == MappingType::ByVertice {
         let mut values = Vec::with_capacity(vertex_count);
         for v_idx in 0..vertex_count {

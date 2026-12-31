@@ -129,14 +129,19 @@ impl<'a> Source<'a> {
     }
 
     /// The component that the feature works in: the one that it states, or the
-    /// definition of its scope. A feature of an archive member states none, and
+    /// definition of its scope. A feature of an archive member that states none
     /// has its model owner, where that reads.
     pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
-        if self.is_of_member() {
+        if self.lacks_member_component() {
             self.read.member_owners.get(self.feature)
         } else {
             Some(self.component.unwrap_or(self.read.definition()))
         }
+    }
+
+    /// Whether the feature belongs to an archive member and states no component.
+    pub(super) fn lacks_member_component(&self) -> bool {
+        self.component.is_none() && self.is_of_member()
     }
 
     pub(super) fn is_of_member(&self) -> bool {
@@ -1643,16 +1648,23 @@ fn split_tool(
 ) -> SplitTool {
     const OPERAND: &str = "the splitting tool";
     let picks = source.read.members(source.scope, group);
-    if let Some(plane) = plane_tool(&picks, source, OPERAND) {
+    let unresolved = unresolved_split_tool(&picks).filter(|_| !projected);
+    let extension = extend.map(|extend| {
+        if extend {
+            ToolExtension::Extended { method: None }
+        } else {
+            ToolExtension::Off
+        }
+    });
+    let tool = SplitTool::of(source.selection(picks, OPERAND), extension);
+    if matches!(tool, SplitTool::Plane(_)) {
         if let Some(extend) = extend {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
                 NativeOption::Bool(Dimension::Literal(extend)),
             );
         }
-        return plane;
-    }
-    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
+    } else if let Some(reason) = unresolved {
         let note = F3dLossCode::FeatureSplitToolFaceUnresolved
             .note(format!(
                 "feature {}: tool group {}: {reason}.",
@@ -1661,37 +1673,7 @@ fn split_tool(
             .about(source.feature);
         source.assumed.push(note);
     }
-    SplitTool::Geometry {
-        tools: source.selection(picks, OPERAND),
-        extend: extend.map(|extend| {
-            if extend {
-                ToolExtension::Extended { method: None }
-            } else {
-                ToolExtension::Off
-            }
-        }),
-    }
-}
-
-pub(super) fn plane_tool(
-    picks: &[Picked],
-    source: &mut Source<'_>,
-    operand: &'static str,
-) -> Option<SplitTool> {
-    use cadmpeg_ir::design::selection::PickTarget;
-    let [Picked {
-        target: PickTarget::Datum { .. } | PickTarget::Principal { .. },
-        ..
-    }] = picks
-    else {
-        return None;
-    };
-    Some(SplitTool::Plane(Box::new(Construction::new(
-        vec![ConstructionInput::coincident(
-            source.selection(picks.to_vec(), operand),
-        )],
-        None,
-    ))))
+    tool
 }
 
 /// Why the splitting tool that `picks` select does not state its surface: a

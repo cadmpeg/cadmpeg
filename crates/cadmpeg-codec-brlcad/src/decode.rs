@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -18,28 +18,27 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedBrlcad};
 use crate::csg_brep::{self, LoweredCsg};
+use crate::csg_extended;
+use crate::csg_geom::{convert_brlcad_matrix, would_create_cycle};
 use crate::dialect::{self, BrlcadDialect};
 use crate::ids;
 use crate::loss::BrlcadLossCode;
 use crate::pnts::ParsedPnts;
-use crate::v4::ParsedV4;
+use crate::v4::{ParsedV4, MAX_V4_SCAN_WORK};
+use crate::v4_decode;
 use crate::v5::{ParsedBot, ParsedV5, V5BrlcadMinor, V5MajorType, V5Object, V5ObjectPayload};
 
 /// Maximum extra `_GLOBAL` attributes mirrored into `SourceMeta`.
 // resource-cap: MAX_EXPOSED_GLOBAL_ATTRS = 2
 const MAX_EXPOSED_GLOBAL_ATTRS: usize = 64;
 
-/// Homogeneous bottom-row tolerance when validating BRL-CAD 4x4 matrices.
-const AFFINE_HOMOGENEOUS_TOL: f64 = 1.0e-6;
-
 /// Decodes a BRL-CAD v5 or v4 database into validated neutral [`CadIr`].
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    let opened = container::open(root)?;
+    let opened = container::open(ctx, root)?;
     match opened {
         OpenedBrlcad::V5 { parsed, losses } => decode_v5(ctx, root, &parsed, losses),
         OpenedBrlcad::V4 { parsed, losses } => decode_v4(ctx, root, &parsed, losses),
@@ -467,6 +466,15 @@ fn lower_v5_model(
                     }
                 }
             }
+            V5ObjectPayload::ExtendedPrimitive(prim) => {
+                let color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
+                if csg_extended::lower_extended_primitive(ctx, obj_idx, &obj.name, color, prim, ir)?
+                {
+                    geometry_transferred = true;
+                } else {
+                    pending_csg.push((obj.name.clone(), prim.label()));
+                }
+            }
             V5ObjectPayload::Pnts(pnts) => {
                 if !emit_point_cloud(ctx, obj_idx, obj, pnts, ir)? {
                     pending_binary.push((obj.name.clone(), "ID_PNTS"));
@@ -840,21 +848,25 @@ fn decode_v4(
 
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut ir = CadIr::empty();
+    let mut geometry_transferred = false;
 
     if holds_model {
-        let mut root_def = ProductDefinition::root(ids::document(), ExternalDocument::default());
-        root_def.kind = Some(ProductDefinitionKind::Assembly);
-        if !parsed.title.is_empty() {
-            root_def.source_name = Some(parsed.title.clone());
-        }
-        root_def.units = parsed.unit.unit_symbol().map(UnitSystem::new);
-        ctx.charge_entities(1, "BRL-CAD v4 document product definition")?;
-        ir.model.product_definitions.push(root_def);
+        let unit_system = parsed.unit.unit_symbol().map(UnitSystem::new);
+        let budget = WorkBudget::new(MAX_V4_SCAN_WORK);
+        let bodies = v4_decode::decode_v4_bodies(root, &budget, &mut losses);
+        let (transferred, pending_count) = v4_decode::lower_v4_model(
+            ctx,
+            &parsed.title,
+            unit_system.as_ref(),
+            &bodies,
+            &mut ir,
+            &mut losses,
+        )?;
+        geometry_transferred = transferred;
 
-        if parsed.body_granules > 0 {
+        if pending_count > 0 {
             losses.push(BrlcadLossCode::V4BodyPending.note(format!(
-                "BRL-CAD v4 database contains {} non-header body granule(s); v4 primitive and combination body decoding is pending",
-                parsed.body_granules
+                "BRL-CAD v4 database contains {pending_count} unsupported or unreadable body granule(s); decoding is pending"
             )));
         }
     }
@@ -865,7 +877,7 @@ fn decode_v4(
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     if !holds_model && parsed.body_granules > 0 {
         body.source_holds(ArenaClass::Model);
     }
@@ -901,58 +913,6 @@ fn is_lowered_object_attribute(key: &str) -> bool {
         key,
         "region" | "region_id" | "material_id" | "los" | "aircode" | "rgb" | "inherit"
     )
-}
-
-fn would_create_cycle(
-    edges: &BTreeMap<usize, Vec<usize>>,
-    proposed_parent: usize,
-    proposed_child: usize,
-) -> bool {
-    if proposed_parent == proposed_child {
-        return true;
-    }
-    let mut stack = vec![proposed_child];
-    let mut visited = BTreeSet::new();
-    while let Some(curr) = stack.pop() {
-        if !visited.insert(curr) {
-            continue;
-        }
-        if let Some(children) = edges.get(&curr) {
-            for &next in children {
-                if next == proposed_parent {
-                    return true;
-                }
-                stack.push(next);
-            }
-        }
-    }
-    false
-}
-
-/// Converts a BRL-CAD row-major 4x4 homogeneous matrix `m[0..16]` (operating on
-/// column vectors `v' = M * v`, with `m[15]` as uniform inverse scale) into a
-/// CADIR affine [`Transform`].
-fn convert_brlcad_matrix(m: [f64; 16]) -> Option<Transform> {
-    if !m.iter().all(|v| v.is_finite()) {
-        return None;
-    }
-    if m[12].abs() > AFFINE_HOMOGENEOUS_TOL
-        || m[13].abs() > AFFINE_HOMOGENEOUS_TOL
-        || m[14].abs() > AFFINE_HOMOGENEOUS_TOL
-        || m[15].abs() <= AFFINE_HOMOGENEOUS_TOL
-    {
-        return None;
-    }
-    let inv_w = 1.0 / m[15];
-    if !inv_w.is_finite() {
-        return None;
-    }
-    let rows = [
-        [m[0] * inv_w, m[1] * inv_w, m[2] * inv_w, m[3] * inv_w],
-        [m[4] * inv_w, m[5] * inv_w, m[6] * inv_w, m[7] * inv_w],
-        [m[8] * inv_w, m[9] * inv_w, m[10] * inv_w, m[11] * inv_w],
-    ];
-    Transform::affine(rows)
 }
 
 fn format_sample_pairs(items: &[(String, &'static str)], limit: usize) -> String {

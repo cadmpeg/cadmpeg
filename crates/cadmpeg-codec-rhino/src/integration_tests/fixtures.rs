@@ -46,24 +46,15 @@ pub(super) fn legacy_dimension_annotation(
     kind: i32,
     points: &[[f64; 2]],
 ) -> Vec<u8> {
-    let mut annotation = kind.to_le_bytes().to_vec();
-    annotation.extend(0_i32.to_le_bytes());
-    annotation.extend(plane());
-    annotation.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-    for point in points {
-        annotation.extend(point[0].to_le_bytes());
-        annotation.extend(point[1].to_le_bytes());
+    crate::test_support::test_dump::LegacyAnnotation {
+        kind,
+        plane: plane(),
+        points,
+        text: "<>",
+        user_positioned: 1,
+        style_index: 4,
     }
-    annotation.extend(crate::test_support::test_dump::utf16_bytes("<>"));
-    annotation.extend(1_i32.to_le_bytes());
-    annotation.extend(4_i32.to_le_bytes());
-    annotation.extend(1.5_f64.to_le_bytes());
-    annotation.extend(0_i32.to_le_bytes());
-    annotation.push(1);
-    annotation.extend(crate::test_support::test_dump::utf16_bytes("formula"));
-    annotation.extend((-1_i32).to_le_bytes());
-    annotation.extend(17_i32.to_le_bytes());
-    crate::test_support::test_dump::anonymous_chunk(archive, 3, &annotation)
+    .chunk(archive, 0, true, "formula", [-1, 17])
 }
 
 pub(super) fn opennurbs5_userdata(

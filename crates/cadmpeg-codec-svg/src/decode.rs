@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
     SketchEntity, SketchLoop, SketchOrigin, SketchPlane, SketchSolve, SketchText, TextAlign,
-    TextContent, TextHorizontalBox,
+    TextContent, TextHorizontalBox, TextLayout,
 };
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -838,6 +838,42 @@ impl LowerState<'_> {
             else {
                 continue;
             };
+
+            let layout = if let Some(tp) = &text.text_path {
+                let existing = group
+                    .curve_ids
+                    .get(&tp.ref_id)
+                    .and_then(|&idx| entity_ids.get(idx))
+                    .and_then(Option::as_ref)
+                    .cloned();
+                let curve_entity_id = match existing {
+                    Some(id) => id,
+                    None => {
+                        let Some(planar) = to_planar_curve(&tp.curve) else {
+                            continue;
+                        };
+                        let guide_id = self.mint_entity_id()?;
+                        self.ctx
+                            .charge_entities(1, "SVG textPath construction guide curve")?;
+                        self.ir.design.sketch_entities.push(SketchEntity {
+                            construction: Some(true),
+                            ..SketchEntity::new(
+                                guide_id.clone(),
+                                sketch_id.clone(),
+                                EntityDefinition::Free(planar),
+                            )
+                        });
+                        guide_id
+                    }
+                };
+                Some(TextLayout::Path {
+                    curve: curve_entity_id,
+                    reversed: tp.reversed,
+                })
+            } else {
+                None
+            };
+
             let text_id = self.mint_entity_id()?;
             let anchor_id = self.mint_entity_id()?;
             let font = text.font.clone().and_then(NonBlankString::new);
@@ -851,14 +887,17 @@ impl LowerState<'_> {
                 TextAnchor::Middle => TextAlign::Center,
                 TextAnchor::End => TextAlign::End,
             };
-            let sketch_text = SketchText::<Planar>::new(TextContent {
-                font,
-                height,
-                angle,
-                horizontal: Some(horizontal),
-                horizontal_box: Some(TextHorizontalBox::Pen),
-                ..TextContent::new(content)
-            });
+            let sketch_text = SketchText {
+                layout,
+                ..SketchText::<Planar>::new(TextContent {
+                    font,
+                    height,
+                    angle,
+                    horizontal: Some(horizontal),
+                    horizontal_box: Some(TextHorizontalBox::Pen),
+                    ..TextContent::new(content)
+                })
+            };
             self.ctx.charge_entities(2, "SVG sketch text and anchor")?;
             self.ir.design.sketch_entities.push(SketchEntity::new(
                 text_id.clone(),
