@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent zero-entity allocation graph references.
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 

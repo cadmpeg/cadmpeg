@@ -251,7 +251,15 @@ pub(super) fn validate_consolidated_edge_runs(
         }
     }
     let expected_nodes = nodes.to_vec();
-    let expected_identities = consolidated_vertex_identities(ctx, &expected_nodes)?;
+    let expected_identities = consolidated_vertex_identities(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &expected_nodes,
+    )
+    .map_err(|error| {
+        cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+            "CATIA records do not rederive: {error}"
+        ))
+    })?;
     if expected_nodes != nodes || expected_identities != vertex_identities {
         return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
             "consolidated vertex identities disagree with edge incidence".to_string(),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Consolidated edge nodes and their vertex-identity arena join.
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

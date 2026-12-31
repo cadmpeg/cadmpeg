@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -127,7 +128,7 @@ mod tests {
         ];
         bytes.extend_from_slice(&7_u32.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        let rows = with_service_context(|_ctx| object_chamfers(ctx, &bytes)?)
+        let rows = with_service_context(|ctx| object_chamfers(ctx, &bytes))
             .expect("valid bounded chamfer scan");
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -150,7 +151,7 @@ mod tests {
         assert!(json::from_value::<CatiaObjectChamfer>(invalid).is_err());
         let at = bytes.len() - 22;
         bytes[at + 2] = 3;
-        assert!(with_service_context(|_ctx| object_chamfers(ctx, &bytes)?)
+        assert!(with_service_context(|ctx| object_chamfers(ctx, &bytes))
             .expect("valid bounded chamfer scan")
             .is_empty());
     }
@@ -168,7 +169,7 @@ mod tests {
         let mut wrapped = vec![0xb5, 0x03, 0x42, u8::try_from(inner.len()).expect("len")];
         wrapped.extend_from_slice(&9_u32.to_le_bytes());
         wrapped.extend_from_slice(&inner);
-        assert!(with_service_context(|_ctx| object_chamfers(ctx, &wrapped)?)
+        assert!(with_service_context(|ctx| object_chamfers(ctx, &wrapped))
             .expect("valid bounded chamfer scan")
             .is_empty());
     }

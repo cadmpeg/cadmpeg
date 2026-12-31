@@ -447,7 +447,15 @@ impl CatiaNative {
         let mut external_references: Vec<CatiaExternalReference> =
             namespace.arena_as("external_references")?;
         external_references.sort_by_key(|reference| reference.byte_offset);
-        let expected_external_references = external_reference_views(ctx, &finjpl_segments)?;
+        let expected_external_references = external_reference_views(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &finjpl_segments,
+        )
+        .map_err(|error| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "CATIA records do not rederive: {error}"
+            ))
+        })?;
         if external_references != expected_external_references {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                 "stored CATIA external references disagree with their project-flags segments"

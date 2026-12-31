@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact inline field incidences and source-closed wide schema paths.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

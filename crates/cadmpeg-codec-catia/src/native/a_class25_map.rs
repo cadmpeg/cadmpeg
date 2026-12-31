@@ -2,6 +2,7 @@
 //! Complete A-family class-25 parameter maps.
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
