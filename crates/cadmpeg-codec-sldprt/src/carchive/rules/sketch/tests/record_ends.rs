@@ -289,6 +289,34 @@ fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
 }
 
 #[test]
+fn a_chooser_with_no_box_can_end_with_an_empty_group_after_a_word() {
+    use super::super::contourchooser;
+
+    let classes = HashMap::from([(1, "moRefPlane_c".into()), (5, "suObArray".into())]);
+    let end = |tail: &str| {
+        let head = "u16:0 u32:1 u16:42 u32:1 u32:2 u16:1 05 80 u16:0";
+        let mut lead = Vec::new();
+        push_fields(&mut lead, head);
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, &format!("{head} {tail}"));
+        read_with_classes(&bytes, classes.clone(), 6, Some(9_000), |reader| {
+            contourchooser(reader).expect("chooser with no box");
+            reader.p - lead.len()
+        })
+    };
+    // The group block, before an object and before the zero bytes of a feature's block.
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:0 01 80 00*8"), 18);
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:0 00*12"), 18);
+    // Two empty hop lists.
+    assert_eq!(end("u16:0 u16:0 01 80 00*16"), 4);
+    // No word, another group identifier, and a group count that is not zero: the hop lists end the
+    // chooser.
+    assert_eq!(end("00*8 u32:0 u32:100000 u16:0 01 80 00*8"), 4);
+    assert_eq!(end("00*8 u32:7 u32:99999 u16:0 01 80 00*8"), 4);
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:1 01 80 00*8"), 4);
+}
+
+#[test]
 fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
     use super::super::sketchextref;
     use crate::carchive::reader::{Reader, Stop};
