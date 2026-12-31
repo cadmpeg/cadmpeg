@@ -14,15 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 
+use crate::declaration::declaration_at;
 use crate::framed_string::read_framed_string;
 use crate::loss::SldprtLossCode;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use super::AssemblyProjection;
 
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration, and one that ends a reference.
-const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];
 /// The bit of an object tag that marks a reference to a declared class.
 const CLASS_REFERENCE_BIT: u16 = 0x8000;
@@ -92,23 +91,6 @@ fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
     bytes.get(at..).is_some_and(|rest| rest.starts_with(mark))
 }
 
-/// The class that a declaration at `at` names, and the offset after it.
-fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    if !starts_with(bytes, at, &NEW_CLASS) {
-        return None;
-    }
-    let length = usize::from(word(bytes, at.checked_add(4)?)?);
-    let start = at.checked_add(6)?;
-    let end = start.checked_add(length)?;
-    let name = bytes.get(start..end)?;
-    let valid = CLASS_NAME.contains(&length)
-        && !name.first()?.is_ascii_digit()
-        && name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then_some((name, end))
-}
-
 /// The framed string at `at` and the offset after it, or `None` where there is
 /// none that is valid.
 fn text(
@@ -148,7 +130,10 @@ impl<'a> Archive<'a> {
                     continue;
                 }
             }
-            let found = if let Some((class, body)) = declaration(bytes, at) {
+            let declared = declaration_at(bytes, at)
+                .filter(|found| CLASS_NAME.contains(&found.name.len()))
+                .and_then(|found| Some((found.name.as_bytes(), found.body()?)));
+            let found = if let Some((class, body)) = declared {
                 last = last.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("SolidWorks configuration manager class count overflows")
                 })?;

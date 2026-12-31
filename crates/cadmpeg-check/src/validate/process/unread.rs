@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::process::settings::{Leads, LineTurn};
 use cadmpeg_ir::process::stock::{StockRule, StockShape};
-use cadmpeg_ir::process::technology::{ChamferCut, FinishingSteps, Tabs, Technology};
+use cadmpeg_ir::process::technology::Technology;
 use cadmpeg_ir::process::Choice;
 use cadmpeg_ir::report::check::Finding;
 
@@ -45,75 +45,79 @@ fn check_shape(findings: &mut Vec<Finding>, id: &str, marked: bool, shape: &Stoc
                 }
             }
         }
-        StockShape::Cylinder { diameter, length } => {
-            if diameter.is_none() {
-                absent(findings, id, marked, "StockShape::Cylinder.diameter");
-            }
-            if length.is_none() {
-                absent(findings, id, marked, "StockShape::Cylinder.length");
-            }
-        }
+        StockShape::Cylinder { diameter, length } => check_absent(
+            findings,
+            id,
+            marked,
+            &[
+                (diameter.is_none(), "StockShape::Cylinder.diameter"),
+                (length.is_none(), "StockShape::Cylinder.length"),
+            ],
+        ),
         StockShape::Tube {
             outer,
             inner,
             length,
-        } => {
-            if outer.is_none() {
-                absent(findings, id, marked, "StockShape::Tube.outer");
-            }
-            if inner.is_none() {
-                absent(findings, id, marked, "StockShape::Tube.inner");
-            }
-            if length.is_none() {
-                absent(findings, id, marked, "StockShape::Tube.length");
-            }
-        }
+        } => check_absent(
+            findings,
+            id,
+            marked,
+            &[
+                (outer.is_none(), "StockShape::Tube.outer"),
+                (inner.is_none(), "StockShape::Tube.inner"),
+                (length.is_none(), "StockShape::Tube.length"),
+            ],
+        ),
     }
 }
 
 fn check_technology(findings: &mut Vec<Finding>, id: &str, marked: bool, technology: &Technology) {
-    check_steps(findings, id, marked, technology.finishing_stepdown.as_ref());
-    check_steps(findings, id, marked, technology.finishing_stepover.as_ref());
+    for steps in [
+        &technology.finishing_stepdown,
+        &technology.finishing_stepover,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        check_absent(
+            findings,
+            id,
+            marked,
+            &[
+                (steps.count.is_none(), "FinishingSteps.count"),
+                (steps.step.is_none(), "FinishingSteps.step"),
+            ],
+        );
+    }
     if let Some(chamfer) = &technology.chamfer {
-        check_chamfer(findings, id, marked, chamfer);
+        check_absent(
+            findings,
+            id,
+            marked,
+            &[
+                (chamfer.width.is_none(), "ChamferCut.width"),
+                (chamfer.tip_offset.is_none(), "ChamferCut.tip_offset"),
+            ],
+        );
     }
     if let Some(tabs) = &technology.tabs {
-        check_tabs(findings, id, marked, tabs);
+        check_absent(
+            findings,
+            id,
+            marked,
+            &[
+                (tabs.height.is_none(), "Tabs.height"),
+                (tabs.width.is_none(), "Tabs.width"),
+            ],
+        );
     }
 }
 
-fn check_steps(
-    findings: &mut Vec<Finding>,
-    id: &str,
-    marked: bool,
-    steps: Option<&FinishingSteps>,
-) {
-    let Some(steps) = steps else {
-        return;
-    };
-    if steps.count.is_none() {
-        absent(findings, id, marked, "FinishingSteps.count");
-    }
-    if steps.step.is_none() {
-        absent(findings, id, marked, "FinishingSteps.step");
-    }
-}
-
-fn check_chamfer(findings: &mut Vec<Finding>, id: &str, marked: bool, chamfer: &ChamferCut) {
-    if chamfer.width.is_none() {
-        absent(findings, id, marked, "ChamferCut.width");
-    }
-    if chamfer.tip_offset.is_none() {
-        absent(findings, id, marked, "ChamferCut.tip_offset");
-    }
-}
-
-fn check_tabs(findings: &mut Vec<Finding>, id: &str, marked: bool, tabs: &Tabs) {
-    if tabs.height.is_none() {
-        absent(findings, id, marked, "Tabs.height");
-    }
-    if tabs.width.is_none() {
-        absent(findings, id, marked, "Tabs.width");
+fn check_absent(findings: &mut Vec<Finding>, id: &str, marked: bool, fields: &[(bool, &str)]) {
+    for &(missing, operand) in fields {
+        if missing {
+            absent(findings, id, marked, operand);
+        }
     }
 }
 
