@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
@@ -214,7 +215,7 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
 pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
     let mut start = at.checked_add(1)?;
-    let raw = cadmpeg_core::bytes::take_at(payload, &mut start, length)?;
+    let raw = take_at(payload, &mut start, length)?;
     let text = printable_ascii(raw)?;
     *at = start;
     Some(text.to_owned())

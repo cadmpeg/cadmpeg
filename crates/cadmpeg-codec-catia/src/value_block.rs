@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::View;
@@ -433,9 +434,8 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
             next2.and_then(|pos| payload.get(pos)),
         ) {
             let inline = code.checked_sub(0xe7).map(usize::from).and_then(|len| {
-                let start = at.checked_add(3)?;
-                let end = start.checked_add(len)?;
-                Some((payload.get(start..end)?, end))
+                let mut end = at.checked_add(3)?;
+                Some((take_at(payload, &mut end, len)?, end))
             });
             if let Some((slice, end)) = inline {
                 fields.push(ValueField::Inline {
@@ -459,9 +459,8 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
             .and_then(|_| next1.and_then(|pos| View::u32_le_at(payload, pos)))
         {
             let byte_string = usize::try_from(len).ok().and_then(|len| {
-                let start = at.checked_add(5)?;
-                let end = start.checked_add(len)?;
-                Some((payload.get(start..end)?, end))
+                let mut end = at.checked_add(5)?;
+                Some((take_at(payload, &mut end, len)?, end))
             });
             if let Some((slice, end)) = byte_string {
                 fields.push(ValueField::ByteString {

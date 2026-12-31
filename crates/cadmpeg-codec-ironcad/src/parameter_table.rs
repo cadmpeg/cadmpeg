@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
@@ -153,7 +154,7 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
     let values = match flags {
         UNSET => None,
         0 if elements == count || (is_array && count <= elements) => {
-            let stored = cadmpeg_core::bytes::take_at(bytes, &mut at, count.checked_mul(width)?)?;
+            let stored = take_at(bytes, &mut at, count.checked_mul(width)?)?;
             Some(if width == 8 {
                 Values::Real(
                     stored

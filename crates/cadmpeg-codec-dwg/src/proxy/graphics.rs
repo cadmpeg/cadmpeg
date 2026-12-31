@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -298,19 +299,15 @@ pub(crate) fn decode_proxy_graphics(
             emit.summary.malformed = true;
             break;
         };
-        if chunk_size < 8 {
-            emit.summary.malformed = true;
-            break;
-        }
-        let Some(chunk_end) = offset.checked_add(chunk_size) else {
+        let Some(payload_len) = chunk_size.checked_sub(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload_start) = offset.checked_add(8) else {
+        let Some(mut chunk_end) = offset.checked_add(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload) = preview.get(payload_start..chunk_end) else {
+        let Some(payload) = take_at(preview, &mut chunk_end, payload_len) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1264,11 +1261,7 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let Some(face_end) = pos.checked_add(n) else {
-            emit.summary.malformed = true;
-            break;
-        };
-        let Some(outer_slice) = face_list.get(pos..face_end) else {
+        let Some(outer_slice) = take_at(&face_list, &mut pos, n) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1280,7 +1273,6 @@ fn emit_shell_mesh(
                 }
             }
         }
-        pos = face_end;
         let mut holes: Vec<Vec<u32>> = Vec::new();
         let mut truncated = false;
         while let Some(&raw_hole) = face_list.get(pos) {
@@ -1298,12 +1290,7 @@ fn emit_shell_mesh(
                 break;
             };
             pos = next_pos;
-            let Some(hole_end) = pos.checked_add(hlen) else {
-                emit.summary.malformed = true;
-                truncated = true;
-                break;
-            };
-            let Some(hole_slice) = face_list.get(pos..hole_end) else {
+            let Some(hole_slice) = take_at(&face_list, &mut pos, hlen) else {
                 emit.summary.malformed = true;
                 truncated = true;
                 break;
@@ -1316,7 +1303,6 @@ fn emit_shell_mesh(
                     }
                 }
             }
-            pos = hole_end;
             if hole.len() >= 3 {
                 holes.push(hole);
             }

@@ -88,6 +88,13 @@ fn assert_native_fixture(
             .code
     );
     assert_eq!(loss.severity, Severity::Warning);
+    assert_eq!(
+        loss.code.taxonomy(),
+        crate::loss::CatiaLossCode::TopologyZeroEntityGaugeSubstituted
+            .note("fixture")
+            .code
+            .taxonomy()
+    );
     assert_valid(&result);
     result
 }

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -446,7 +447,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
         if ver != FACET_FACE_VERSION {
             return None;
         }
-        let header = bytes.get(pos..pos.checked_add(FACET_FACE_HEADER_LEN)?)?;
+        let header = take_at(bytes, &mut pos, FACET_FACE_HEADER_LEN)?;
         let flags = View::u32_le_at(header, 4)?;
         let n_vertices = usize::try_from(View::u32_le_at(header, 12)?).ok()?;
         let n_polys = usize::try_from(View::u32_le_at(header, 16)?).ok()?;
@@ -455,26 +456,22 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
         if flags != FACET_FACE_FLAGS || zero != 0 {
             return None;
         }
-        pos = pos.checked_add(FACET_FACE_HEADER_LEN)?;
-
         let vertex_bytes = n_vertices.checked_mul(FACET_VERTEX_LEN)?;
-        let vertex_slice = bytes.get(pos..pos.checked_add(vertex_bytes)?)?;
+        let vertex_slice = take_at(bytes, &mut pos, vertex_bytes)?;
         let base_vertex = u32::try_from(vertices.len()).ok()?;
         let face_verts = parse_facet_vertices(vertex_slice, n_vertices)?;
-        pos = pos.checked_add(vertex_bytes)?;
 
         // Validate the display triangle-strip cache without decoding it.
         let strip_words = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
         pos = pos.checked_add(4)?;
         let strip_bytes = strip_words.checked_mul(4)?;
-        let strip_slice = bytes.get(pos..pos.checked_add(strip_bytes)?)?;
+        let strip_slice = take_at(bytes, &mut pos, strip_bytes)?;
         validate_strip_cache(strip_slice, n_vertices)?;
-        pos = pos.checked_add(strip_bytes)?;
 
         // Polygon and trailing edge topology block.
         let poly_block_len = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
         pos = pos.checked_add(4)?;
-        let poly_block = bytes.get(pos..pos.checked_add(poly_block_len)?)?;
+        let poly_block = take_at(bytes, &mut pos, poly_block_len)?;
         let poly_words_bytes = n_poly_words.checked_mul(4)?;
         let offsets_offset = poly_words_bytes.checked_add(n_poly_words)?;
         let offsets_bytes = n_polys.checked_add(1)?.checked_mul(2)?;
@@ -544,7 +541,6 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
             }
         }
         vertices.extend(face_verts);
-        pos = pos.checked_add(poly_block_len)?;
     }
 
     (pos == bytes.len()).then_some(FacetMesh {
@@ -661,7 +657,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         if ver != FACET_FACE_VERSION {
             return None;
         }
-        let header = bytes.get(pos..pos.checked_add(FACET_FACE_HEADER_LEN)?)?;
+        let header = take_at(bytes, &mut pos, FACET_FACE_HEADER_LEN)?;
         let flags = View::u32_le_at(header, 4)?;
         let n_vertices = usize::try_from(View::u32_le_at(header, 12)?).ok()?;
         let n_polys = usize::try_from(View::u32_le_at(header, 16)?).ok()?;
@@ -670,16 +666,13 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         if flags != LEGACY_FACET_FACE_FLAGS || zero != 0 {
             return None;
         }
-        pos = pos.checked_add(FACET_FACE_HEADER_LEN)?;
-
         let vertex_bytes = n_vertices.checked_mul(FACET_VERTEX_LEN)?;
-        let vertex_slice = bytes.get(pos..pos.checked_add(vertex_bytes)?)?;
+        let vertex_slice = take_at(bytes, &mut pos, vertex_bytes)?;
         let base_vertex = u32::try_from(vertices.len()).ok()?;
         let face_verts = parse_facet_vertices(vertex_slice, n_vertices)?;
-        pos = pos.checked_add(vertex_bytes)?;
 
         let poly_words_bytes = n_poly_words.checked_mul(2)?;
-        let poly_words = bytes.get(pos..pos.checked_add(poly_words_bytes)?)?;
+        let poly_words = take_at(bytes, &mut pos, poly_words_bytes)?;
         let mut cursor = 0_usize;
         let mut polys_seen = 0_usize;
         while cursor < n_poly_words {
@@ -717,20 +710,18 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         if polys_seen != n_polys {
             return None;
         }
-        pos = pos.checked_add(poly_words_bytes)?;
 
         // Flag bytes follow the polygon words, one byte per word (`0` or `1`).
-        let flag_bytes = bytes.get(pos..pos.checked_add(n_poly_words)?)?;
+        let flag_bytes = take_at(bytes, &mut pos, n_poly_words)?;
         if flag_bytes.iter().any(|&flag| flag > 1) {
             return None;
         }
-        pos = pos.checked_add(n_poly_words)?;
 
         // Offset table holds (n_polys + 1) six-byte triples (word_off, flag_off, 0).
         let table_bytes = n_polys
             .checked_add(1)?
             .checked_mul(LEGACY_FACET_OFFSET_ENTRY_LEN)?;
-        let table = bytes.get(pos..pos.checked_add(table_bytes)?)?;
+        let table = take_at(bytes, &mut pos, table_bytes)?;
         if n_polys > 0 {
             let mut prev = 0_usize;
             for entry in table.chunks_exact(LEGACY_FACET_OFFSET_ENTRY_LEN) {
@@ -746,13 +737,11 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
                 return None;
             }
         }
-        pos = pos.checked_add(table_bytes)?;
 
         let edge_count = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
         pos = pos.checked_add(4)?;
         let edge_bytes = edge_count.checked_mul(LEGACY_FACET_EDGE_LEN)?;
-        bytes.get(pos..pos.checked_add(edge_bytes)?)?;
-        pos = pos.checked_add(edge_bytes)?;
+        take_at(bytes, &mut pos, edge_bytes)?;
 
         vertices.extend(face_verts);
     }
@@ -778,14 +767,13 @@ fn validate_strip_cache(bytes: &[u8], n_vertices: usize) -> Option<()> {
         let count = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
         pos = pos.checked_add(4)?;
         let idx_bytes = count.checked_mul(4)?;
-        let slice = bytes.get(pos..pos.checked_add(idx_bytes)?)?;
+        let slice = take_at(bytes, &mut pos, idx_bytes)?;
         for chunk in slice.chunks_exact(4) {
             let idx = usize::try_from(View::u32_le_at(chunk, 0)?).ok()?;
             if idx >= n_vertices {
                 return None;
             }
         }
-        pos = pos.checked_add(idx_bytes)?;
     }
     Some(())
 }

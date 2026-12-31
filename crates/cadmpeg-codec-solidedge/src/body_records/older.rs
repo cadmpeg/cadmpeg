@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 
 use super::{owner_entries, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
@@ -50,13 +51,12 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
         return None;
     }
     if design {
-        let words = bytes.get(next..next.checked_add(ones::LEN)?)?;
+        let words = take_at(bytes, &mut next, ones::LEN)?;
         if View::u32_le_at(words, ones::ONE) != Some(ones::ONE_VALUE)
             || View::u32_le_at(words, ones::ONE_REPEAT) != Some(ones::ONE_REPEAT_VALUE)
         {
             return None;
         }
-        next = next.checked_add(ones::LEN)?;
     }
     let (features, next) = crate::counted_words(bytes, next)?;
     Some((
