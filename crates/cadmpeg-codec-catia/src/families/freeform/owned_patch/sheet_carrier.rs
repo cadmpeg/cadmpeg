@@ -201,8 +201,39 @@ impl Carrier<'_> {
                 turn,
                 fitted,
             }),
+            // No map of their own stated form is a surface of the same form, so
+            // the copy is the spline through the moved points.
+            other @ (Self::RollingBall(..)
+            | Self::OwnedRollingBall { .. }
+            | Self::Ruled(_)
+            | Self::OffsetTensor(..)) => {
+                Some(Self::OwnedTensor(Box::new(other.fitted(transform)?)))
+            }
             _ => None,
         }
+    }
+
+    /// The spline through the points of this carrier after `transform`, over
+    /// the pcurve coordinates of its bounds.
+    fn fitted(&self, transform: &Transform) -> Option<NurbsSurface> {
+        let [u, v] = self.bounds()?;
+        let (knots, v) = match self {
+            Self::Ruled(ruled) => (ruled.u_knots()?, ruled.v_span(v)),
+            Self::OffsetTensor(surface, ..) => (surface.u_knots().to_vec(), v),
+            _ => {
+                let (ProceduralSurfaceDefinition::RollingBallJet(jet), _) =
+                    self.rolling_definition()?
+                else {
+                    return None;
+                };
+                let knots = jet.stations().iter().map(|station| station.knot.get());
+                (knots.collect(), v)
+            }
+        };
+        surface_fit::bounded(knots.into_iter(), [u, v], |u, v| {
+            let point = self.evaluate(self.point([u, v]))?;
+            transform.apply_point(point).map(FinitePoint3::get)
+        })
     }
 
     pub(super) fn untransferred_plane_bounds(&self) -> Option<[[f64; 2]; 2]> {

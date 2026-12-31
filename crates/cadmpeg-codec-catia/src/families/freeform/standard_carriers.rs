@@ -28,6 +28,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::analytic::charts::CylinderChart;
@@ -69,8 +70,10 @@ use loop_chart::{extended, LoopChart};
 const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
-// resource-cap: MAX_ALIAS_DEPTH = 2
-const MAX_ALIAS_DEPTH: usize = 8;
+/// The longest chain of wrappers, offsets and copies that either follower of
+/// support references walks.
+// resource-cap: MAX_CARRIER_DEPTH = 2
+pub(super) const MAX_CARRIER_DEPTH: usize = 32;
 // resource-cap: MAX_JET_KNOTS = 2
 const MAX_JET_KNOTS: usize = 4096;
 
@@ -1328,7 +1331,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
     mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<(usize, &'a ConsolidatedRecord, usize)> {
     loop {
-        if depth > MAX_ALIAS_DEPTH {
+        if depth > MAX_CARRIER_DEPTH {
             return None;
         }
         let inner_ref = match (carrier.family(), carrier.class()) {
@@ -1361,37 +1364,78 @@ pub(super) fn unwrap_surface_alias_record<'a>(
     }
 }
 
-struct ResolvedOffset<'a> {
-    result: Option<&'a ConsolidatedRecord>,
-    support: Option<&'a ConsolidatedRecord>,
-    scalars: Option<OffsetScalars>,
+/// The records that a class-`30` or class-`31` offset names, as handles `H` of
+/// the route that follows them.
+pub(super) struct ResolvedOffset<H> {
+    /// The stated result, when it is not the support and has the stated class.
+    pub(super) result: Option<H>,
+    pub(super) support: Option<H>,
+    pub(super) scalars: Option<OffsetScalars>,
 }
 
-impl<'a> ResolvedOffset<'a> {
-    /// Read the class-`30` or class-`31` `record` at the journal `index`.
-    fn read(
-        data: &[u8],
-        sources: &[Vec<SourceExtent>],
-        journal: &AllocationJournal<'a>,
-        index: usize,
-        record: &ConsolidatedRecord,
-    ) -> Option<Self> {
-        let offset = OffsetRecord::read(record.class(), &record.payload_bytes(data, sources)?)?;
-        let support = journal.resolve_reference(index, offset.support);
+impl<H: Copy> ResolvedOffset<H> {
+    pub(super) fn of<'r>(
+        offset: &OffsetRecord,
+        resolve: impl Fn(AllocationReference) -> Option<H>,
+        record: impl Fn(H) -> Option<&'r ConsolidatedRecord>,
+    ) -> Self {
+        let support = resolve(offset.support);
+        let support_record = support.and_then(&record);
         let stated_class = offset.scalars.and_then(|scalars| scalars.result_class);
-        let result = offset
-            .result
-            .and_then(|reference| journal.resolve_reference(index, reference))
-            .filter(|record| {
-                support.is_none_or(|support| !std::ptr::eq(support, *record))
+        let result = offset.result.and_then(&resolve).filter(|&result| {
+            record(result).is_some_and(|record| {
+                support_record.is_none_or(|support| !std::ptr::eq(support, record))
                     && stated_class.is_none_or(|class| class == (record.family(), record.class()))
-            });
-        Some(Self {
+            })
+        });
+        Self {
             result,
             support,
             scalars: offset.scalars,
-        })
+        }
     }
+}
+
+/// The base and the rigid map that the class-`3d` copy at `index` states. A
+/// record is not a copy of itself.
+pub(super) fn copy_link<H: Copy + PartialEq>(
+    payload: &[u8],
+    index: H,
+    resolve: impl Fn(AllocationReference) -> Option<H>,
+) -> Option<(H, Transform)> {
+    let (base, map) = crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(payload)?;
+    let base = resolve(base)?;
+    (base != index).then_some((base, map))
+}
+
+/// The moved surface of the copy at `position`, with the loss that states it.
+pub(super) fn note_copy<T>(
+    moved: Option<T>,
+    position: usize,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Option<T> {
+    if moved.is_some() {
+        refusal.push_surface_copy_assumed(position);
+    } else {
+        refusal.push_surface_copy_unresolved(position);
+    }
+    moved
+}
+
+/// The links of the class-`30` or class-`31` `record` at the journal `index`.
+fn journal_offset<'a>(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    journal: &AllocationJournal<'a>,
+    index: usize,
+    record: &ConsolidatedRecord,
+) -> Option<ResolvedOffset<&'a ConsolidatedRecord>> {
+    let offset = OffsetRecord::read(record.class(), &record.payload_bytes(data, sources)?)?;
+    Some(ResolvedOffset::of(
+        &offset,
+        |reference| journal.resolve_reference(index, reference),
+        Some,
+    ))
 }
 
 /// The surfaces whose record states them without a reference to another carrier.
@@ -1536,8 +1580,8 @@ impl<'a> CarrierResolver<'a> {
         &self,
         index: usize,
         record: &ConsolidatedRecord,
-    ) -> Option<ResolvedOffset<'a>> {
-        ResolvedOffset::read(self.data, self.sources, self.journal, index, record)
+    ) -> Option<ResolvedOffset<&'a ConsolidatedRecord>> {
+        journal_offset(self.data, self.sources, self.journal, index, record)
     }
 
     /// The class-`2d` record whose chart a carrier keeps, through the aliases
@@ -1583,7 +1627,7 @@ impl<'a> CarrierResolver<'a> {
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<ResolvedJournalSurface>, CodecError> {
-        if depth > MAX_ALIAS_DEPTH {
+        if depth > MAX_CARRIER_DEPTH {
             return Ok(None);
         }
         let Some(start_index) = self
@@ -1790,17 +1834,15 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let Some((base_ref, map)) =
-            crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(&payload)
-        else {
+        let Some((base_record, map)) = copy_link(&payload, carrier.byte_offset(), |reference| {
+            Some(
+                self.journal
+                    .resolve_reference(carrier_index, reference)?
+                    .byte_offset(),
+            )
+        }) else {
             return Ok(None);
         };
-        let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {
-            return Ok(None);
-        };
-        if base_record.byte_offset() == carrier.byte_offset() {
-            return Ok(None);
-        }
         let Some(next_depth) = depth.checked_add(1) else {
             return Ok(None);
         };
@@ -1817,12 +1859,7 @@ impl<'a> CarrierResolver<'a> {
                 .map(|()| SolvedSurfaceGeometry::Nurbs(nurbs)),
             _ => None,
         };
-        let Some(moved) = moved else {
-            refusal.push_surface_copy_unresolved(position);
-            return Ok(None);
-        };
-        refusal.push_surface_copy_assumed(position);
-        Ok(Some((moved, base_chart)))
+        Ok(note_copy(moved, position, refusal).map(|moved| (moved, base_chart)))
     }
 
     #[inline(never)]
@@ -1831,7 +1868,7 @@ impl<'a> CarrierResolver<'a> {
         carrier: &ConsolidatedRecord,
         &ResolvedOffset {
             support, scalars, ..
-        }: &ResolvedOffset<'a>,
+        }: &ResolvedOffset<&'a ConsolidatedRecord>,
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
@@ -2069,7 +2106,7 @@ impl<'a> CarrierResolver<'a> {
         let mut wrapped = false;
         let mut stated = None;
         let mut sampled = None;
-        for _ in 0..MAX_ALIAS_DEPTH {
+        for _ in 0..MAX_CARRIER_DEPTH {
             if !matches!(record.class(), 0x24 | 0x25) {
                 break;
             }
@@ -2292,7 +2329,7 @@ impl<'a> CarrierResolver<'a> {
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(NurbsCurve, Option<f64>)>, CodecError> {
-        if depth > MAX_ALIAS_DEPTH {
+        if depth > MAX_CARRIER_DEPTH {
             return Ok(None);
         }
         let Some(next_depth) = depth.checked_add(1) else {
@@ -3167,7 +3204,7 @@ fn resolve_b2_plane<'a>(
             plane_record(&carrier.payload_bytes(data, sources)?).map(|(plane, _)| plane)
         }
         (ConsolidatedFamily::B, 0x30 | 0x31) => {
-            let offset = ResolvedOffset::read(data, sources, journal, index, carrier)?;
+            let offset = journal_offset(data, sources, journal, index, carrier)?;
             if let Some(found) = offset.result.and_then(&mut plane) {
                 return Some(found);
             }

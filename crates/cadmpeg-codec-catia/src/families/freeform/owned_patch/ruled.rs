@@ -46,6 +46,24 @@ impl Ruled {
         (chart.bounds[0][0] < chart.bounds[0][1]).then_some(chart)
     }
 
+    /// The knots along the guides.
+    pub(super) fn u_knots(&self) -> Option<Vec<f64>> {
+        match &self.guides[0] {
+            SolvedCurveGeometry::Nurbs(guide) => Some(guide.knots().to_vec()),
+            _ => None,
+        }
+    }
+
+    /// The V span `bounds`, or the span between the guides when the surface
+    /// states no end.
+    pub(super) fn v_span(&self, bounds: [f64; 2]) -> [f64; 2] {
+        if bounds.iter().all(|bound| bound.is_finite()) {
+            return bounds;
+        }
+        let [from, to] = self.guide_v;
+        [from.min(to), from.max(to)]
+    }
+
     pub(super) fn point(&self, u: f64, v: f64) -> Option<Point3> {
         let evaluate = |curve| {
             eval::decode::curve_point(EvaluationAdmission::Standard, curve, u)

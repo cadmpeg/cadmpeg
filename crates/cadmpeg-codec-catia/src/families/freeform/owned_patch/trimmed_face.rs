@@ -29,8 +29,10 @@ use crate::families::b2::records::{
     b2_circles_from_records, b2_cones_from_records, b2_spheres_from_records, b2_torus_charts,
     owned_edge_nodes,
 };
-use crate::families::b5::graph::surface_copy::CopyTail;
 use crate::families::chart_curve::LineRecord;
+use crate::families::freeform::standard_carriers::{
+    copy_link, note_copy, ResolvedOffset, MAX_CARRIER_DEPTH,
+};
 use crate::families::offset_record::OffsetRecord;
 use crate::families::spline_record::{space_spline, ChartSpline};
 use crate::nurbs::{exact_isocurve, straight_pcurve_ends, LaneRefusals};
@@ -66,8 +68,6 @@ const UV_AREA: f64 = 1.0e-10;
 const CHART_SLACK: f64 = 1.0e-5;
 const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
-// resource-cap: MAX_CARRIER_DEPTH = 2
-const MAX_CARRIER_DEPTH: usize = 32;
 
 struct CarrierState<'s> {
     carriers: &'s BTreeMap<usize, usize>,
@@ -169,7 +169,7 @@ where
         refusal: &mut LaneRefusals,
         visiting: &mut BTreeSet<usize>,
     ) -> Option<Carrier<'a>> {
-        if visiting.len() >= MAX_CARRIER_DEPTH || !visiting.insert(support) {
+        if visiting.len() > MAX_CARRIER_DEPTH || !visiting.insert(support) {
             return None;
         }
         let result = self.resolve_carrier(ir, support, carriers, refusal, visiting);
@@ -280,32 +280,44 @@ where
                     }
                 }
             }
-            (Family::B, 0x30) => {
-                let bridge = OffsetRecord::read(0x30, bytes)?;
-                let scalars = bridge.scalars?;
+            (Family::B, class @ (0x30 | 0x31)) => {
+                let offset = OffsetRecord::read(class, bytes)?;
+                let links = ResolvedOffset::of(
+                    &offset,
+                    |reference| (self.resolve)(support, reference),
+                    |index| self.records.get(index),
+                );
                 let mut attempt = LaneRefusals::new();
-                let result =
-                    self.offset_result(ir, support, &bridge, carriers, &mut attempt, visiting);
+                let result = links.result.and_then(|result| {
+                    let state = CarrierState {
+                        carriers,
+                        refusal: &mut attempt,
+                        visiting,
+                    };
+                    self.offset_result(ir, support, result, &links, state)
+                });
                 if result.is_some() {
                     refusal.repeat(&attempt);
                     return result;
                 }
-                let base = (self.resolve)(support, bridge.support)
+                let base = links
+                    .support
                     .and_then(|base| self.carrier_inner(ir, base, carriers, refusal, visiting));
-                let Some(base) = base else {
+                let (Some(base), Some(scalars)) = (base, links.scalars) else {
                     refusal.repeat(&attempt);
                     return None;
                 };
-                let offset = base.offset(scalars.distance.get(), scalars.bounds());
-                if offset.is_none() {
+                let offset_carrier = base.offset(scalars.distance.get(), scalars.bounds());
+                if offset_carrier.is_none() {
                     refusal.repeat(&attempt);
                     refusal.push_offset_supports_unbound(&[record.byte_offset()]);
-                } else if self.names_result_of_another_class(support, &bridge) {
+                } else if self.names_result_of_another_class(support, &offset) {
                     refusal.push_offset_result_class_disagrees(record.byte_offset());
                 }
-                offset
+                offset_carrier
             }
-            (Family::B, 0x27..=0x2b) => self.stored_analytic(record),
+            (Family::B, 0x27..=0x2b | 0x39) => self.stored_analytic(record),
+            (Family::A, 0x32) => self.rolling_carrier(record, refusal),
             (Family::B, 0x2c) => {
                 let ext = extrusion::DirectExtrusion::read(bytes)?;
                 let directrix_idx = (self.resolve)(support, ext.directrix)?;
@@ -382,29 +394,31 @@ where
             .is_some_and(|(stated, named)| stated != named)
     }
 
-    /// The carrier that a class-`30` record states as its result.
+    /// The carrier of the result `index` that the offset record at `support`
+    /// states. A result that states its surface for the bounds of the offset
+    /// takes them; any other result is its own carrier.
     fn offset_result<'a>(
         &'a self,
         ir: &'a CadIr,
         support: usize,
-        bridge: &OffsetRecord,
-        carriers: &BTreeMap<usize, usize>,
-        refusal: &mut LaneRefusals,
-        visiting: &mut BTreeSet<usize>,
+        index: usize,
+        links: &ResolvedOffset<usize>,
+        state: CarrierState<'_>,
     ) -> Option<Carrier<'a>> {
+        let CarrierState {
+            carriers,
+            refusal,
+            visiting,
+        } = state;
+        let Some(scalars) = links.scalars else {
+            return self.carrier_inner(ir, index, carriers, refusal, visiting);
+        };
         let record = self.records.get(support)?;
-        let scalars = bridge.scalars?;
-        let index = (self.resolve)(support, bridge.result?)?;
         let target = self.records.get(index)?;
         let bytes = payload(self.bytes, target)?;
         let bounds = scalars.bounds();
         let bridge_distance = scalars.distance.get();
-        let class = (target.family(), target.class());
-        if scalars.result_class != Some(class) {
-            return None;
-        }
-        match class {
-            (Family::B, 0x27..=0x2b) => self.stored_analytic(target),
+        match (target.family(), target.class()) {
             (Family::B, 0x2c) => {
                 let chart = Extrusion::read(bytes, bounds)?;
                 let mut state = CarrierState {
@@ -434,7 +448,7 @@ where
                 Carrier::Tensor(surface).offset(distance, bounds)
             }
             (Family::A, 0x32) => {
-                let basis = (self.resolve)(support, bridge.support)?;
+                let basis = links.support?;
                 let native =
                     a5_owned_rolling_curves(self.bytes, std::slice::from_ref(target)).next();
                 if native.as_ref().is_some_and(|jet| jet.tail_flag_inferred) {
@@ -488,7 +502,7 @@ where
                 }
                 Some(carrier)
             }
-            _ => None,
+            _ => self.carrier_inner(ir, index, carriers, refusal, visiting),
         }
     }
 
@@ -684,19 +698,15 @@ where
         refusal: &mut LaneRefusals,
         visiting: &mut BTreeSet<usize>,
     ) -> Option<Carrier<'a>> {
-        let (base_ref, map) = CopyTail::read_rigid_3d(bytes)?;
-        let base_idx = (self.resolve)(support, base_ref)?;
-        if base_idx == support {
-            return None;
-        }
-        let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
-        let position = self.records[support].byte_offset();
-        let Some(moved) = base.moved(&map) else {
-            refusal.push_surface_copy_unresolved(position);
-            return None;
-        };
-        refusal.push_surface_copy_assumed(position);
-        Some(moved)
+        let (base, map) = copy_link(bytes, support, |reference| {
+            (self.resolve)(support, reference)
+        })?;
+        let base = self.carrier_inner(ir, base, carriers, refusal, visiting)?;
+        note_copy(
+            base.moved(&map),
+            self.records[support].byte_offset(),
+            refusal,
+        )
     }
 
     fn rolling_carrier(
@@ -897,11 +907,11 @@ where
         self.stored_analytic(record)
     }
 
-    /// The analytic surface that a class-`27` to class-`2b` record stores.
+    /// The analytic surface that a class-`27` to class-`2b` or class-`39` record stores.
     fn stored_analytic(&self, record: &ConsolidatedRecord) -> Option<Carrier<'_>> {
         let one = std::slice::from_ref(record);
         match record.class() {
-            0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
+            0x27 | 0x39 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
             0x28 => CylinderChart::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
             0x29 => b2_cones_from_records(self.bytes, one)
                 .next()

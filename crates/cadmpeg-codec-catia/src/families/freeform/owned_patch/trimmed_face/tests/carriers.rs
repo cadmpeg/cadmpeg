@@ -994,3 +994,58 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
         "mismatched BackwardDistance(1) must fall back to UnverifiedFirstRef and report assumed"
     );
 }
+
+#[test]
+fn an_offset_whose_stated_result_is_a_revolution_takes_the_revolution() {
+    use std::f64::consts::PI;
+    let mut bytes = Vec::new();
+    let mut offset = vec![0x07, 0x03];
+    offset.extend(numbers(&[0.5]));
+    offset.push(0x1d);
+    offset.extend(numbers(&[0.0, 12.0, -3.0, 3.0]));
+    frame(&mut bytes, 0x30, &offset);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    let mut revolution = vec![0x03];
+    revolution.extend(numbers(&[
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, PI, 0.0, PI,
+    ]));
+    revolution.extend([0x05, 0x05]);
+    revolution.extend(numbers(&[1.0, 1.0, 1.0, 0.0]));
+    revolution.push(0x01);
+    revolution.extend(numbers(&[0.5 * PI]));
+    frame(&mut bytes, 0x2d, &revolution);
+    let circle = numbers(&[
+        8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, PI, 1.0, 0.0,
+    ]);
+    frame(&mut bytes, 0x0f, &circle);
+
+    let stated = carrier_point(&bytes, 0, [1.0, 1.0]).expect("the stated result");
+    let revolution = carrier_point(&bytes, 2, [1.0, 1.0]).expect("the revolution");
+
+    assert_eq!(stated, revolution);
+}
+
+#[test]
+fn a_class_39_record_is_a_plane_on_the_sheet_route() {
+    let mut bytes = Vec::new();
+    let mut plane = numbers(&[0.0, 0.0, 5.0]);
+    plane.push(0xc0);
+    plane.extend(numbers(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    frame(&mut bytes, 0x39, &plane);
+
+    let point = carrier_point(&bytes, 0, [2.0, 3.0]).expect("a point of the plane");
+
+    assert_eq!(point, Point3::new(2.0, 3.0, 5.0));
+}
+
+#[test]
+fn an_offset_without_scalars_is_its_result() {
+    let mut bytes = Vec::new();
+    frame(&mut bytes, 0x30, &[0x03, 0x07]);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+
+    let point = carrier_point(&bytes, 0, [2.0, 1.0]).expect("a point of the result");
+
+    let expected = Point3::new(2.0 * 1.0_f64.cos(), 2.0 * 1.0_f64.sin(), 1.0);
+    assert!(point.distance(expected) < 1e-12, "{point:?}");
+}

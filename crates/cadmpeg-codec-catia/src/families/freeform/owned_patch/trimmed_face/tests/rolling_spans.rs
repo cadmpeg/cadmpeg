@@ -106,3 +106,54 @@ fn extended_rolling_spans_preserve_native_coordinates_and_local_radius() {
         .expect("reference-closed extended construction");
     }
 }
+
+#[test]
+fn a_rigid_copy_of_a_rolling_ball_is_the_moved_surface() {
+    let base = extended_stream(false, true);
+    let mut bytes = base.clone();
+    let mut copy = vec![0x05];
+    for value in [0.0_f64, 0.0, 1.0, 1.0] {
+        copy.extend(value.to_le_bytes());
+    }
+    for ordinal in [1_u32; 4] {
+        copy.extend(ordinal.to_le_bytes());
+    }
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 20.0, 30.0,
+    ] {
+        copy.extend(value.to_le_bytes());
+    }
+    bytes.extend([
+        0xb2,
+        0x03,
+        0x3d,
+        u8::try_from(copy.len()).expect("short"),
+        5,
+    ]);
+    bytes.extend(copy);
+    let records = consolidated_records(&bytes);
+    let source = Source {
+        bytes: &bytes,
+        records: &records,
+        resolve: by_address(&records),
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
+        rolling: RollingSupports::default(),
+    };
+    let ir = CadIr::empty();
+    let carriers = BTreeMap::new();
+    let mut refusal = LaneRefusals::new();
+
+    let moved = source
+        .carrier(&ir, 8, &carriers, &mut refusal)
+        .expect("the copy");
+
+    // The quarter of the rolling circle at the first site, moved.
+    let point = moved
+        .evaluate(moved.point([0.0, 2.0]))
+        .expect("a point of the copy");
+    let angle = std::f64::consts::FRAC_PI_4;
+    let expected = Point3::new(angle.cos() + 10.0, angle.sin() + 20.0, 30.0);
+    assert!(point.distance(expected) < 1e-3, "{point:?}");
+}
