@@ -5,6 +5,7 @@ use cadmpeg_f3d_native::history_records::AsmHistoricalFaceSample;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickTarget, Picked, Picks, Selection, Witness,
 };
+use cadmpeg_ir::topology::Sense;
 
 pub(super) type Projected<T> = Result<T, &'static str>;
 
@@ -17,8 +18,15 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
 }
 
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
+    let sense = if sample.reversed {
+        Sense::Reversed
+    } else {
+        Sense::Forward
+    };
+    let stated = Witness::of_surface(&sample.surface.to_solved(), sense);
     Witness {
-        surface: Some(sample.surface.inline()),
+        surface: stated.surface,
+        direction: stated.direction,
         ..Witness::default()
     }
 }
@@ -47,6 +55,26 @@ pub(super) fn profile_anchor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_witness_of_a_reversed_plane_face_points_against_the_axis() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let witness = face_witness(&AsmHistoricalFaceSample {
+            face: 1,
+            surface: cadmpeg_f3d_native::history_records::HistoricalFaceSurface::Plane(plane),
+            reversed: true,
+        });
+        assert_eq!(
+            witness.direction.map(|direction| *direction.as_raw()),
+            Some(Vector3::new(0.0, 0.0, -1.0))
+        );
+    }
 
     #[test]
     fn profiles_of_unordered_sketches_use_current_scope() {

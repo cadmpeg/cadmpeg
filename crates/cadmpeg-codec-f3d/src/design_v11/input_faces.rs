@@ -423,9 +423,7 @@ fn retain_resolved_witness_indexed(pick: &mut Picked, state: &FaceState<'_>, bod
                 return None;
             }
             let surface = (*state.surfaces.get(face.surface.as_str())?)?;
-            let solved = surface.geometry.solved()?;
-            let flat = solved.flattened();
-            InlineSurface::from_solved(flat.as_deref().unwrap_or(solved))
+            InlineSurface::flattened_from(surface.geometry.solved()?)
         })
         .collect::<Option<Vec<_>>>();
     let Some(surfaces) = surfaces else {

@@ -862,6 +862,12 @@ impl InlineSurface {
             SolvedSurfaceGeometry::Unknown { .. } => None,
         }
     }
+
+    /// `surface` with its placements applied where its geometry allows.
+    #[must_use]
+    pub fn flattened_from(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        Self::from_solved(surface.flattened().as_deref().unwrap_or(surface))
+    }
 }
 
 /// The analytic, free-form, procedural, or opaque shape of a 3D curve carrier.

@@ -208,7 +208,7 @@ impl<'a> TopoIndex<'a> {
     fn inline_surface(&self, face: &Face) -> Option<InlineSurface> {
         self.row(|layer| &layer.surfaces, face.surface.as_str())?
             .solved()
-            .and_then(InlineSurface::from_solved)
+            .and_then(InlineSurface::flattened_from)
     }
 
     pub(super) fn face_surface(&self, face: &FaceId) -> Option<(InlineSurface, Sense)> {
@@ -274,7 +274,7 @@ impl<'a> TopoIndex<'a> {
                 .filter(|row| row.id == face.surface)
             {
                 let InlineSurface::Plane(plane) =
-                    InlineSurface::from_solved(surface.geometry.solved()?)?
+                    InlineSurface::flattened_from(surface.geometry.solved()?)?
                 else {
                     return None;
                 };

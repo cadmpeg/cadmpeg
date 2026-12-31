@@ -43,19 +43,26 @@ impl Witness {
         })
     }
 
-    /// The witness of `face` on `surface`: the surface, the origin or center
-    /// of an analytic one, and its axis. The axis of a plane is the outward
-    /// normal of the face. The origin need not lie on the face.
+    /// The witness of `face` on `surface`: [`Witness::of_surface`] in the
+    /// sense of the face.
     #[must_use]
     pub fn of_face(face: &Face, surface: &SurfaceGeometry) -> Self {
-        let Some(solved) = surface.solved() else {
-            return Self::default();
-        };
+        surface
+            .solved()
+            .map_or_else(Self::default, |solved| Self::of_surface(solved, face.sense))
+    }
+
+    /// The witness of a face that lies on `solved` with `sense`: the surface,
+    /// the origin or center of an analytic one, and its axis. The axis of a
+    /// plane is the outward normal of the face. The origin need not lie on the
+    /// face.
+    #[must_use]
+    pub fn of_surface(solved: &SolvedSurfaceGeometry, sense: Sense) -> Self {
         let flat = solved.flattened();
         let (point, direction) = match flat.as_deref() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let normal = *plane.frame().axis();
-                let outward = match face.sense {
+                let outward = match sense {
                     Sense::Forward => normal,
                     Sense::Reversed => normal.reversed(),
                 };
@@ -82,7 +89,7 @@ impl Witness {
         Self {
             point,
             direction,
-            surface: InlineSurface::from_solved(flat.as_deref().unwrap_or(solved)),
+            surface: InlineSurface::flattened_from(solved),
             ..Self::default()
         }
     }
