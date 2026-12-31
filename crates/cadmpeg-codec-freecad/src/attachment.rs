@@ -8,7 +8,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::enumeration::Enumeration;
 use crate::native::{
     has_link, legacy_support, stored_property, support_property, AttachmentRecord, ChosenSupport,
-    LinkTarget, ObjectRecord, PropertyBody, PropertyRecord, SUPPORT_NAMES,
+    LinkTarget, ObjectRecord, PropertyRecord, SUPPORT_NAMES,
 };
 use crate::product::{readable_property, stored_frame};
 
@@ -106,11 +106,6 @@ fn takes_attachment<'a>(
     get("MapMode").is_some()
         || crate::type_names::is_sketch(type_name)
         || get(SUPPORT_NAMES[0]).is_some()
-}
-
-/// Whether the support names an object, or cannot be read and so may name one.
-pub(crate) fn names_support(chosen: &ChosenSupport<'_>) -> bool {
-    has_link(chosen.property) || matches!(chosen.property.body, PropertyBody::Unreadable(_))
 }
 
 /// The `MapMode` restored from `MapMode` and any non-dynamic

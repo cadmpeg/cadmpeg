@@ -191,6 +191,11 @@ pub(crate) fn has_link(property: &PropertyRecord) -> bool {
         .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()))
 }
 
+/// Whether the support names an object, or cannot be read and so may name one.
+pub(crate) fn names_support(chosen: &ChosenSupport<'_>) -> bool {
+    has_link(chosen.property) || matches!(chosen.property.body, PropertyBody::Unreadable(_))
+}
+
 /// The attachment support restored from `AttachmentSupport` and legacy
 /// `Support`, matching `PropertyContainer::Restore` and
 /// `AttachExtension::extensionHandleChangedPropertyName`:
