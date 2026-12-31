@@ -4,7 +4,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::ids::OccurrenceId;
 
 use super::flexible::two_instances_of_one_part;
-use super::{ctx, named_block, synthetic_scan};
+use super::{ctx, named_block, synthetic_scan, IDENTITY};
 use crate::assembly::flexible_shape::{FlexiblePart, Sections, ShapeReference};
 use crate::test_support::stored_face::{
     compressed, curved_sheet, flat_sheet, stored, stored_with_lengths,
@@ -294,6 +294,61 @@ fn a_shape_without_its_instance_is_reported_beside_a_recognized_one() {
     );
     // Two sections that differ.
     assert_eq!(tags(&[first, b"moMate".to_vec()]), only);
+}
+
+/// The only flexible part places nothing in the active configuration. Its record
+/// still names an instance of the document, so no shape is without one.
+#[test]
+fn a_record_that_names_an_instance_without_an_occurrence_is_no_loss() {
+    let losses = |tree: &str, name: &str| {
+        let edge = reference(DECLARED, "Rim", "Edge", &circle([0.25, 0.0, 0.0], 0.0625));
+        let scan = synthetic_scan(
+            vec![
+                named_block(crate::assembly::TREE_SECTION, tree.as_bytes().to_vec()),
+                named_block(
+                    "Contents/CMgr",
+                    component(name, "Default-_flexible1", 1, &[edge]),
+                ),
+            ],
+            Vec::new(),
+        );
+        let code = crate::loss::SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred.kind();
+        crate::assembly::read(&ctx(), &scan)
+            .expect("read")
+            .expect("an assembly document")
+            .losses()
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count()
+    };
+    let suppressed = two_instances_of_one_part("0", r#" swSuppressed="YES""#);
+    assert_eq!(losses(&suppressed, "Pin-2"), 0);
+
+    // The placement of the instance is not read.
+    let placed = two_instances_of_one_part("0", r#" swHidden="NO""#);
+    let unplaced = placed.replace(
+        &format!(r#"swHidden="NO" swTransform="{IDENTITY}""#),
+        r#"swHidden="NO" swTransform="1 0""#,
+    );
+    assert_ne!(unplaced, placed);
+    assert_eq!(losses(&unplaced, "Pin-2"), 0);
+
+    // Only the root model of another configuration places the instance.
+    let model = format!(
+        r#"<swModel id="21" swFileRef="3" swConfigurationId="1"><swReference id="22" swName="Pin" swReferenceNumber="3" swModelRef="8" swConfigurationId="0" swTransform="{IDENTITY}"/></swModel></swModelList>"#
+    );
+    let other = two_instances_of_one_part("0", "")
+        .replace("</swModelList>", &model)
+        .replace(
+            "</swConfigurationList>",
+            r#"<swConfiguration id="2" swName="Long" swMostRecentConfiguration="NO" swModelRef="21"/></swConfigurationList>"#,
+        );
+    assert_eq!(losses(&other, "Pin-3"), 0);
+
+    // No model of the document places an instance of this name.
+    for tree in [&suppressed, &unplaced, &other] {
+        assert_eq!(losses(tree, "Pin-9"), 1);
+    }
 }
 
 const FLAT: [f32; 9] = [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.25, 0.0];

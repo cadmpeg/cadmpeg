@@ -41,8 +41,9 @@ pub(super) struct NativeAssembly {
     /// The part instances that can have a shape of their own. Only those that
     /// have one are left after [`Self::retain_flexible_parts`].
     flexible_parts: Vec<FlexibleInstance>,
-    /// Whether a part instance of any model has a shape of its own. Such an
-    /// instance can be suppressed, or belong to another configuration.
+    /// Whether a part instance of any model has a shape of its own, as the
+    /// component tree states or a shape record names. Such an instance can be
+    /// suppressed, or belong to another configuration.
     states_own_shape: bool,
     /// Whether the document names a shape that no instance is found for.
     unplaced_shape: bool,
@@ -135,14 +136,18 @@ impl NativeAssembly {
     /// shape the component tree states, and those of the root model that
     /// `shaped` names.
     ///
-    /// A shape whose instance the document's own models do not place leaves a
-    /// flexible part unknown, which [`Self::report_flexible_parts`] reports.
+    /// A record can name an instance that places nothing here: one that is
+    /// suppressed or that only another configuration places. That instance
+    /// has a shape of its own all the same. A shape whose instance the
+    /// document's own models do not place leaves a flexible part unknown,
+    /// which [`Self::report_flexible_parts`] reports.
     pub(super) fn retain_flexible_parts(
         &mut self,
         shaped: &super::flexible_shape::ShapedInstances,
     ) {
         self.flexible_parts
             .retain(|part| part.own_shape || part.root && shaped.names.contains(&part.name));
+        self.states_own_shape |= !shaped.names.is_disjoint(&self.instance_names);
         self.unplaced_shape = shaped.unnamed || !shaped.names.is_subset(&self.instance_names);
     }
 
