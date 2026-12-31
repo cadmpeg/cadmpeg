@@ -2089,6 +2089,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &group_places.profiles,
     );
+    let profile_groups =
+        crate::design::scope_members::ScopeGroups::of(&design.design_construction_operand_groups);
     losses.extend(
         crate::design::profile_select::bind_extrude_profile_selections(
             &mut extrusions,
@@ -2097,7 +2099,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 members: &design.design_extrude_selection_members,
                 sketches: &sketches.planar,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &design.design_construction_operand_groups,
+                    groups: &profile_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         profile_curves: &design.design_profile_curve_selections,
                         operands: &entity_operands,

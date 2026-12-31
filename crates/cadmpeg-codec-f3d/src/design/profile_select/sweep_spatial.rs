@@ -6,6 +6,7 @@ use super::{
     SketchProfileResolution,
 };
 use crate::design::profiles::ProfileRef;
+use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::SketchCurveIndex;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -27,6 +28,7 @@ pub(super) fn bind(
     bound: &mut BoundSketchSelections,
 ) -> Result<(), CodecError> {
     let curves = SketchCurveIndex::new(resolution.paths.curve_identities);
+    let scope_groups = ScopeGroups::of(groups);
     for scope in scopes
         .iter()
         .filter(|scope| scope.kind() == DesignFeatureKind::Sweep)
@@ -34,13 +36,7 @@ pub(super) fn bind(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let owned = groups
-            .iter()
-            .filter(|group| {
-                native_stream(&group.id) == Some(stream)
-                    && group.scope_record_index == scope.record_index
-            })
-            .collect::<Vec<_>>();
+        let owned = scope_groups.at(Some(stream), scope.record_index);
         // The profile of a guide-surface Sweep is the group beside the one that
         // holds the sketch-profile record.
         if owned
@@ -50,7 +46,8 @@ pub(super) fn bind(
             continue;
         }
         for group in owned
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)
         {
             let Some(operand) = scope

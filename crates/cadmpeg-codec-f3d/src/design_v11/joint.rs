@@ -40,6 +40,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 use cadmpeg_f3d_native::records::feature::assembly::{
@@ -624,26 +625,26 @@ pub(super) fn project(
         .iter()
         .filter_map(|feature| Some((&inputs.bound(feature)?.id, feature.id.clone())))
         .collect::<HashMap<_, _>>();
-    let mut unprojected = Vec::new();
-    let mut assumed = Vec::new();
-    let mut unframed = Vec::new();
-    let mut rigid_joints = Vec::new();
-    let mut rigid_pairs = Vec::new();
-    let mut rigid_groups = Vec::new();
-    let mut native_ranges = Vec::new();
-    let mut unread_ranges = Vec::new();
-    let mut dependent_ranges = Vec::new();
-    let mut unsigned_ranges = Vec::new();
-    let mut opposed_ranges = Vec::new();
-    let mut omitted = Vec::new();
-    let mut unplaced_owners = Vec::new();
-    let mut unplaced_origins = Vec::new();
-    let mut unresolved_members = Vec::new();
-    let mut assumed_ranges = Vec::new();
-    let mut assumed_senses = Vec::new();
-    let mut driven = Vec::new();
-    let mut native_states = Vec::new();
-    let mut assumed_bulbs = Vec::new();
+    let mut unprojected = NamedRecords::default();
+    let mut assumed = NamedRecords::default();
+    let mut unframed = NamedRecords::default();
+    let mut rigid_joints = NamedRecords::default();
+    let mut rigid_pairs = NamedRecords::default();
+    let mut rigid_groups = NamedRecords::default();
+    let mut native_ranges = NamedRecords::default();
+    let mut unread_ranges = NamedRecords::default();
+    let mut dependent_ranges = NamedRecords::default();
+    let mut unsigned_ranges = NamedRecords::default();
+    let mut opposed_ranges = NamedRecords::default();
+    let mut omitted = NamedRecords::default();
+    let mut unplaced_owners = NamedRecords::default();
+    let mut unplaced_origins = NamedRecords::default();
+    let mut unresolved_members = NamedRecords::default();
+    let mut assumed_ranges = NamedRecords::default();
+    let mut assumed_senses = NamedRecords::default();
+    let mut driven = NamedRecords::default();
+    let mut native_states = NamedRecords::default();
+    let mut assumed_bulbs = NamedRecords::default();
     for feature in features.iter_mut() {
         let link = is_motion_link(&feature.definition.operation);
         if !link
@@ -671,10 +672,10 @@ pub(super) fn project(
                     losses,
                 ) {
                     Ok(operation) => feature.definition.operation = operation,
-                    Err(reason) => unprojected.push(format!("{} ({reason})", feature.id)),
+                    Err(reason) => unprojected.push(&format!("{} ({reason})", feature.id)),
                 }
             } else if feature.native_ref.is_some() {
-                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
+                unprojected.push(&format!("{} (no joint record binds its scope)", feature.id));
             }
             continue;
         };
@@ -708,7 +709,7 @@ pub(super) fn project(
         let operation = match site.operation(joint) {
             Ok(operation) => operation,
             Err(reason) => {
-                unprojected.push(format!("{} ({reason})", feature.id));
+                unprojected.push(&format!("{} ({reason})", feature.id));
                 continue;
             }
         };
@@ -716,10 +717,10 @@ pub(super) fn project(
             .context_owner
             .is_some_and(|component| inputs.places.placement(component, owner).is_err())
         {
-            unplaced_owners.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unplaced_owners.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.group && site.assumes_an_origin(joint) {
-            unplaced_origins.push(feature.id.to_string());
+            unplaced_origins.push(feature.id.as_str());
         }
         if let FeatureOperation::RigidGroup(group) = &operation {
             let members = group
@@ -728,35 +729,35 @@ pub(super) fn project(
                 .filter(|name| name.as_str().starts_with(UNRESOLVED_MEMBER_OPTION))
                 .count();
             if members > 0 {
-                unresolved_members.push(format!("{} ({members} members)", feature.id));
+                unresolved_members.push(&format!("{} ({members} members)", feature.id));
             }
         }
         if cleared {
-            omitted.push(feature.id.to_string());
+            omitted.push(feature.id.as_str());
             feature.component = None;
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
         {
-            unframed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unframed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if matches!((&joint.form, &operation),
             (JointForm::Motion(stated), FeatureOperation::Joint(design))
                 if offset(stated, true) != offset(stated, false)
                     && inputs.opposed(design).is_none())
         {
-            assumed_senses.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_senses.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if let (JointForm::Motion(stated), FeatureOperation::Joint(design)) =
             (&joint.form, &operation)
         {
             if has_a_dependent_range(stated, design) {
-                dependent_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                dependent_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_by_sense(stated, design) && inputs.opposed(design).is_none() {
-                unsigned_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                unsigned_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_beside_z_turns(stated, design) && inputs.opposed(design) == Some(true) {
-                opposed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+                opposed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
             }
         }
         let rigid = matches!(
@@ -777,7 +778,7 @@ pub(super) fn project(
             )
         );
         if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
-            native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            native_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let opposed = matches!(
             &operation,
@@ -790,28 +791,28 @@ pub(super) fn project(
                 .motion
                 .is_some_and(|motion| leaves_a_range_unread(motion, &operation))
         {
-            unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            unread_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if assumed_range || source.motion.is_some_and(has_two_maxima) {
-            assumed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.motion.is_some_and(is_driven) {
-            driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            driven.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let (locked, unlit) = source.locked_and_unlit();
         if locked || unlit {
-            native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            native_states.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if unlit && matches!(&operation, FeatureOperation::RigidGroup(_)) {
-            assumed_bulbs.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_bulbs.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
-            assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
-            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.to_string()),
-            Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
-            Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
+            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.as_str()),
+            Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.as_str()),
+            Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.as_str()),
             Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
         }
         feature.definition.operation = operation;
@@ -915,12 +916,12 @@ pub(super) fn unbound<'a>(
         .iter()
         .filter(|joint| !joined.contains(joint.scope.as_str()))
         .map(|joint| joint.id.as_str())
-        .collect::<Vec<_>>();
+        .collect::<NamedRecords>();
     (!unbound.is_empty()).then(|| {
         F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
             "{} Fusion joint(s) have no joint feature: {}",
-            unbound.len(),
-            unbound.join(", ")
+            unbound.count(),
+            unbound
         ))
     })
 }
@@ -1422,7 +1423,7 @@ fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool
         return false;
     };
     place_limits(std::slice::from_mut(&mut placed), stated, opposed);
-    let same = crate::design::constraints::scalar_close;
+    let same = cadmpeg_ir::scalar::scalar_close;
     matches!(
         (stated_range(entry), stated_range(&placed)),
         (Some((minimum, maximum)), Some((low, high))) if same(minimum, low) && same(maximum, high)
