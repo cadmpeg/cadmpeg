@@ -1265,7 +1265,6 @@ fn emit_shell_mesh(
                 }
             }
         }
-
         let mut holes: Vec<Vec<u32>> = Vec::new();
         let mut truncated = false;
         while let Some(&raw_hole) = face_list.get(pos) {
@@ -1296,7 +1295,6 @@ fn emit_shell_mesh(
                     }
                 }
             }
-
             if hole.len() >= 3 {
                 holes.push(hole);
             }
