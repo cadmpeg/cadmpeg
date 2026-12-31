@@ -997,7 +997,7 @@ less by whole turns, so that it is below the end angle.
 
 For `CLSID_JLine2d`, `CLSID_JCircle2d` and `CLSID_JArc2d`, the role word
 `0x80000016` marks construction geometry and `0x80000018` marks a construction
-centerline.
+centerline. Any other role word marks neither.
 
 A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of
 an ellipse, in an object of 71 bytes. Lengths are in the profile frame:

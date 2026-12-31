@@ -44,7 +44,8 @@ pub(crate) struct MaterialInstance {
 /// Decoded `MaterialInstances` and `MaterialDefinitions` tables.
 #[derive(Debug, Default)]
 pub(crate) struct MaterialTable {
-    instances: BTreeMap<i64, MaterialInstance>,
+    /// `None` for a row that is there but cannot be decoded.
+    instances: BTreeMap<i64, Option<MaterialInstance>>,
     definitions_color: BTreeMap<i64, MaterialColor>,
     unparsed_instances: usize,
     scan_capped: bool,
@@ -81,6 +82,7 @@ impl MaterialTable {
                         .unparsed_instances
                         .checked_add(1)
                         .ok_or_else(|| CodecError::malformed("MaterialInstances count overflow"))?;
+                    table.instances.entry(instance_id).or_insert(None);
                     return Ok(());
                 };
                 match parse_instance_properties(definition_id, bytes) {
@@ -92,9 +94,10 @@ impl MaterialTable {
                                 inst.color = def_color;
                             }
                         }
-                        table.instances.insert(instance_id, inst);
+                        table.instances.insert(instance_id, Some(inst));
                     }
                     None => {
+                        table.instances.entry(instance_id).or_insert(None);
                         table.unparsed_instances =
                             table.unparsed_instances.checked_add(1).ok_or_else(|| {
                                 CodecError::malformed("MaterialInstances count overflow")
@@ -109,8 +112,10 @@ impl MaterialTable {
         Ok(table)
     }
 
-    pub(crate) fn get(&self, instance_id: i64) -> Option<&MaterialInstance> {
-        self.instances.get(&instance_id)
+    /// `None` when no row has the identifier; `Some(None)` when its row cannot
+    /// be decoded.
+    pub(crate) fn get(&self, instance_id: i64) -> Option<Option<&MaterialInstance>> {
+        self.instances.get(&instance_id).map(Option::as_ref)
     }
 
     pub(crate) fn unparsed_instances(&self) -> usize {

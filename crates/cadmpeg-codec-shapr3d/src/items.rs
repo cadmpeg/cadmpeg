@@ -249,15 +249,17 @@ fn read_history_metadata(
                 continue;
             };
             if let Some((body_id, face_id)) = names.unwrap_import_face_name(anchor_target) {
-                if let Some(mat) = materials.get(mat_id) {
-                    if mat.color == MaterialColor::DefinitionRequired {
-                        checked_inc(&mut items.unresolved_material_definitions)?;
+                match materials.get(mat_id) {
+                    Some(Some(mat)) => {
+                        if mat.color == MaterialColor::DefinitionRequired {
+                            checked_inc(&mut items.unresolved_material_definitions)?;
+                        }
+                        items
+                            .imported_face_colors
+                            .insert((body_id, face_id), mat.color);
                     }
-                    items
-                        .imported_face_colors
-                        .insert((body_id, face_id), mat.color);
-                } else {
-                    checked_inc(&mut items.missing_face_materials)?;
+                    Some(None) => {}
+                    None => checked_inc(&mut items.missing_face_materials)?,
                 }
             } else {
                 checked_inc(&mut items.unresolved_native_face_materials)?;
@@ -314,13 +316,15 @@ fn read_history_metadata(
                     .and_then(|mid| folder_by_meta.get(&mid).cloned());
                 if let Some((_, mat_id)) = meta_rows.material {
                     item.material_instance_id = Some(mat_id);
-                    if let Some(mat) = materials.get(mat_id) {
-                        if mat.color == MaterialColor::DefinitionRequired {
-                            checked_inc(&mut items.unresolved_material_definitions)?;
+                    match materials.get(mat_id) {
+                        Some(Some(mat)) => {
+                            if mat.color == MaterialColor::DefinitionRequired {
+                                checked_inc(&mut items.unresolved_material_definitions)?;
+                            }
+                            item.color = Some(mat.color);
                         }
-                        item.color = Some(mat.color);
-                    } else {
-                        checked_inc(&mut items.missing_body_materials)?;
+                        Some(None) => {}
+                        None => checked_inc(&mut items.missing_body_materials)?,
                     }
                 }
                 if item.name.is_none() {
@@ -1259,6 +1263,28 @@ mod tests {
                 "missing expected loss {code:?}"
             );
         }
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn an_undecodable_material_row_is_not_a_missing_row() {
+        use crate::material::MaterialTable;
+
+        let database = sqlite_db_with_tables(&[TableData {
+            name: "MaterialInstances",
+            sql: "CREATE TABLE MaterialInstances(InstanceID INTEGER, DefinitionID INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(7), Field::Int(1), Field::Blob(b"{}")])],
+        }]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, root) = DecodeContext::from_root_bytes(&database, &arena, &policy).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let materials = MaterialTable::load(&db).unwrap();
+
+        assert!(matches!(materials.get(7), Some(None)));
+        assert!(materials.get(8).is_none());
+        assert_eq!(materials.unparsed_instances(), 1);
         ctx.finish_session().unwrap();
     }
 

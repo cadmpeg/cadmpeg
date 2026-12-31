@@ -659,7 +659,8 @@ pub(crate) fn resolve_parts<'a>(
     let mut by_id: HashMap<u32, &LegacyPartObject> = HashMap::new();
     for part in &contents.parts {
         let first = *by_id.entry(part.id).or_insert(part);
-        if !std::ptr::eq(first, part) {
+        // An object that the stream states again in every field is one object.
+        if *first != *part {
             losses.push(IronCadLossCode::PlacementBoundByOrder.note(format!(
                 "legacy part objects `{}` and `{}` both have identifier {}; the first is read",
                 first.name, part.name, part.id
