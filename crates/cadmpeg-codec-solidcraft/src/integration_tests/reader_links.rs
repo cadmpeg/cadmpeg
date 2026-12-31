@@ -399,3 +399,32 @@ fn sketch_offsets_and_patterns_are_not_silently_dropped() {
     );
     assert!(!native.is_empty(), "{:?}", result.report().losses);
 }
+
+#[test]
+fn a_dimension_parameter_takes_no_name_that_the_feature_already_holds() {
+    let mut document = design(&[]);
+    document["params"] = json!([{"name": "k1", "expr": "5", "unit": "mm", "model": true}]);
+    document["features"][0]["held"] = json!("k1");
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k1", "type": "distance", "p": 0, "q": 1, "value": 20.0}]);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let parameters = &result.ir().design.parameters;
+    assert_eq!(parameters.len(), 2, "{parameters:?}");
+    assert_eq!(parameters[0].owner, parameters[1].owner);
+    assert_eq!(
+        parameters
+            .iter()
+            .map(|parameter| parameter.name.as_ref().map(|name| name.as_str()))
+            .collect::<Vec<_>>(),
+        [Some("k1"), None]
+    );
+    // The records and the dimensions are two lists, so neither gives a place.
+    assert!(parameters
+        .iter()
+        .all(|parameter| parameter.position.is_none()));
+}
