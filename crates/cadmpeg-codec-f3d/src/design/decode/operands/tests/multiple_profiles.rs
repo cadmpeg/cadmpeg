@@ -144,3 +144,36 @@ fn members_of_kind_zero_report_the_assumed_kind_where_the_operand_is_read() {
         );
     }
 }
+
+#[test]
+fn a_sweep_or_base_flange_reports_the_profiles_that_it_does_not_bind() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::BaseFlange] {
+        for (registered, expected) in [
+            (2, "feature.profile-group-native"),
+            (1, "feature.profile-sketch-absent"),
+        ] {
+            let (archive, extrude, headers, entities) = fixture(2);
+            let mut scope =
+                DesignParameterScope::try_empty(&extrude.id, kind.clone(), extrude.record_index)
+                    .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.reference_members = extrude.reference_members().clone();
+                    draft.layout_fixture_references();
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            let losses = bound_losses(&archive, &mut scope, &headers, &entities[..registered]);
+            assert_eq!(
+                losses
+                    .iter()
+                    .map(|loss| loss.code.local_code())
+                    .collect::<Vec<_>>(),
+                [expected],
+                "{kind:?} with {registered} sketches"
+            );
+        }
+    }
+}
