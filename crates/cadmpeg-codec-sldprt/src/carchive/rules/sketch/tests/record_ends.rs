@@ -297,8 +297,9 @@ const CHOOSER_HEADS: [&str; 2] = [
 const CHOOSER_CHAIN: &str =
     "05 80 u16:1 06 80 u16:1 u32:7 u16:0 00*24 ff fe ff 00 u16:0 u32:1 u32:0 00*12 u32:0";
 
-/// Where the chooser of `head` ends before `ending` and a further object.
-fn chooser_end_before(head: &str, ending: &str) -> (usize, usize) {
+/// Where the chain array of the chooser of `head` ends before `ending` and a further object, where
+/// the chooser ends, and its value.
+fn chooser_end_before(head: &str, ending: &str) -> (usize, usize, V) {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, head);
     push_fields(&mut bytes, CHOOSER_CHAIN);
@@ -310,20 +311,26 @@ fn chooser_end_before(head: &str, ending: &str) -> (usize, usize) {
         (5, "suObArray".into()),
         (6, "moSketchChain_c".into()),
     ]);
-    let end = read_with_classes(&bytes, classes, 7, None, |reader| {
-        super::super::contourchooser(reader).expect("the chooser");
-        reader.p
+    let (end, value) = read_with_classes(&bytes, classes, 7, None, |reader| {
+        let value = super::super::contourchooser(reader).expect("the chooser");
+        (reader.p, value)
     });
-    (chains_end, end)
+    (chains_end, end, value)
 }
 
 #[test]
 fn a_chooser_ends_after_a_group_block_without_groups() {
-    for head in CHOOSER_HEADS {
-        for word in [0, 2] {
-            let ending = format!("u32:{word} u16:18 u16:0 u32:100000 u16:0");
-            let (chains_end, end) = chooser_end_before(head, &ending);
-            assert_eq!(end, chains_end + 14, "{head} {word}");
+    let hops = || V::List(vec![V::List(vec![V::Int(42), V::Int(0), V::Int(0)])]);
+    let values = [
+        V::List(vec![V::Int(0), hops()]),
+        V::List(vec![V::Int(0), V::Int(1), hops()]),
+    ];
+    for (head, expected) in CHOOSER_HEADS.into_iter().zip(values) {
+        for words in ["u32:0 u16:18", "u32:2 u16:18", "u32:64 u16:64"] {
+            let ending = format!("{words} u16:0 u32:100000 u16:0");
+            let (chains_end, end, value) = chooser_end_before(head, &ending);
+            assert_eq!(end, chains_end + 14, "{head} {words}");
+            assert_eq!(value, expected, "{head} {words}");
         }
     }
 }
@@ -338,10 +345,52 @@ fn a_chooser_with_empty_hop_lists_ends_after_them() {
             "u16:0 u16:0 u16:18 u16:0 u32:99999 u16:0",
             // The u16 `0` of the group block is not zero.
             "u16:0 u16:0 u16:18 u16:0 u32:100000 u16:1",
+            // The u16 before the handle is zero or too large, or the handle is not null.
+            "u16:0 u16:0 u16:0 u16:0 u32:100000 u16:0",
+            "u16:0 u16:0 u16:65 u16:0 u32:100000 u16:0",
+            "u16:0 u16:0 u16:18 u16:9 u32:100000 u16:0",
         ] {
-            let (chains_end, end) = chooser_end_before(head, ending);
+            let (chains_end, end, _) = chooser_end_before(head, ending);
             assert_eq!(end, chains_end + 4, "{head} {ending}");
         }
+    }
+}
+
+/// The block of a loft cut with two sketches, each of which reuses the sketch of an earlier
+/// profile feature and ends with a contour chooser.
+#[test]
+fn a_loft_cut_reads_both_sketches_whose_choosers_have_no_groups() {
+    let block_end = "00*12 00*35 ff fe ff 00 00 ff ff 00*51 02 00 00*8";
+    for ending in ["u16:0 u16:0", "u32:0 u16:18 u16:0 u32:100000 u16:0"] {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "00*4 u16:0 u16:2");
+        for _ in 0..2 {
+            push_fields(
+                &mut bytes,
+                "02 80 01 80 ff fe ff 01 61 00 u32:0 u16:0 00 40 u32:77 u32:0 ff fe ff 00 00*8",
+            );
+            push_fields(&mut bytes, block_end);
+            push_fields(&mut bytes, "00*6 u32:3 u16:9 03 80");
+            push_fields(&mut bytes, CHOOSER_HEADS[0]);
+            push_fields(&mut bytes, CHOOSER_CHAIN);
+            push_fields(&mut bytes, ending);
+        }
+        push_fields(&mut bytes, block_end);
+        push_fields(&mut bytes, "01 80");
+        let classes = HashMap::from([
+            (1, "moNodeName_c".into()),
+            (2, "moProfileFeature_c".into()),
+            (3, "moContourChooser_c".into()),
+            (5, "suObArray".into()),
+            (6, "moSketchChain_c".into()),
+        ]);
+        let (kids, end) = read_with_classes(&bytes, classes, 20, Some(10_000), |reader| {
+            let kids = crate::carchive::rules::feature::block(reader, "moBlendCut_c", false)
+                .expect("the block");
+            (kids, reader.p)
+        });
+        assert_eq!(kids.as_list().map(<[V]>::len), Some(2), "{ending}");
+        assert_eq!(end, bytes.len() - 2, "{ending}");
     }
 }
 
