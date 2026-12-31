@@ -1447,4 +1447,5 @@ fn smart_pattern_seed_set_accepts_reordered_lists_and_rejects_mismatches() {
     assert!(!super::same_seed_set(&[10, 30], &[10, 20]));
 }
 
+mod arc_records;
 mod links;

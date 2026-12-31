@@ -20,13 +20,13 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
+use cadmpeg_ir::scalar::{Angle, InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::swept::Context;
-use super::sizes::{ANGLE, LENGTH};
+use super::sizes::{Value, ANGLE, LENGTH};
 use super::Reader;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::FeatureClass;
@@ -38,6 +38,7 @@ use crate::history::literals::{
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::hole_profile::SAME_ANGLE_RAD;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
@@ -806,7 +807,15 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             }));
         }
         if !countersink {
-            if let Some(angle) = reader.named_size("DrillPointAngle", &ANGLE, InteriorAngle::new) {
+            let flat = reader
+                .value("DrillPointAngle", &ANGLE, Angle::new)
+                .and_then(|Value(angle)| angle)
+                .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle.get(), SAME_ANGLE_RAD));
+            if flat {
+                bore.bottom = Some(HoleBottom::Flat);
+            } else if let Some(angle) =
+                reader.named_size("DrillPointAngle", &ANGLE, InteriorAngle::new)
+            {
                 bore.bottom = Some(HoleBottom::DrillPoint {
                     angle: Some(angle),
                     depth_to: None,

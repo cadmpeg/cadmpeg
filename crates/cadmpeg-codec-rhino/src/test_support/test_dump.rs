@@ -31,6 +31,10 @@ pub(crate) fn long_chunk(archive: ArchiveVersion, typecode: u32, body: &[u8]) ->
 }
 
 pub(crate) fn crc_chunk(archive: ArchiveVersion, typecode: u32, body: &[u8]) -> Vec<u8> {
+    if archive.uses_eight_byte_values() {
+        return crate::writer::crc_chunk_with_direct(typecode, body, body)
+            .expect("test CRC chunk fits i64");
+    }
     let mut payload = body.to_vec();
     payload.extend(crc32fast::hash(body).to_le_bytes());
     long_chunk(archive, typecode, &payload)

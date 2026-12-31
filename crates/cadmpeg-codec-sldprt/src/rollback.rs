@@ -116,7 +116,8 @@ impl std::fmt::Display for Unread {
             Self::NoMarkRecord => write!(f, "the feature stream holds no {MARK_CLASS} record"),
             Self::AfterLastFeature { current, last } => write!(
                 f,
-                "current mark {current} follows the last feature mark {last} on the main line"
+                "current mark {current} follows the last feature mark {last} on the main line, and an \
+                 earlier feature names a mark off that line"
             ),
             Self::NoFeatureMark { current } => {
                 write!(f, "current mark {current} is the mark of no feature")
@@ -504,6 +505,13 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
         };
     }
     let Some(index) = records.iter().rposition(|record| record.mark == current) else {
+        // The current state derives from each recorded state, so each recorded feature is built.
+        if records.iter().all(|record| main.contains(&record.mark)) {
+            return match holder(&last) {
+                Some(last) => Reading::End { last, recorded },
+                None => Reading::Unread(Unread::HolderUnresolved { current }),
+            };
+        }
         return Reading::Unread(if main.contains(&last.mark) {
             Unread::AfterLastFeature {
                 current,

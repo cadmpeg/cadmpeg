@@ -883,12 +883,15 @@ pub(crate) fn flange_edge(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.ptr(None)?.is_ref() {
         return Err(bad("flange edge: no back-reference"));
     }
+    let edge_at = reader.p;
     reader.ptr(Some(&["moCompEdge_c"]))?;
+    let edge = edge_at..reader.p;
     reader.expect_zeros(edge_zeros::LEN, "flange edge zeros")?;
     let geometry = reader.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     if ver_or(reader, 0) >= FLANGE_EDGE_WORD_VERSION {
         reader.expect_zeros(U32_LEN, "flange edge end word")?;
     }
+    reader.note_flange_edge(edge);
     Ok(V::from(geometry))
 }
 
