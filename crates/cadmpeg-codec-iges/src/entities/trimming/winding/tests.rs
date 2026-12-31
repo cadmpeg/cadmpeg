@@ -1572,7 +1572,7 @@ fn a_full_revolution_without_a_solved_form_keeps_its_period() {
         ),
         [0.0, TAU],
         None,
-        Some([0.0, 1.0]),
+        None,
         false,
         None,
     )
