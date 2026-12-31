@@ -390,7 +390,7 @@ fn a_radius_group_with_a_station_at_an_end_of_the_chain_is_invalid() {
             &synthetic_geometry_smbh(),
             &sets,
         ));
-        cadmpeg_ir::decode::with_test_context(|ctx| {
+        crate::test_support::with_decode_context(|ctx| {
             crate::validate::validate_native(ctx, result.ir()).unwrap()
         })
         .iter()
