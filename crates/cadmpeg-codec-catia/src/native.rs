@@ -1342,7 +1342,7 @@ impl TryFrom<CatiaConsolidatedEdgeUsesWire> for CatiaConsolidatedEdgeUses {
     type Error = String;
 
     fn try_from(wire: CatiaConsolidatedEdgeUsesWire) -> Result<Self, Self::Error> {
-        let senses = <[u8; 2]>::from(wire.senses);
+        let senses = wire.senses.into_inner();
         if !senses.iter().all(|sense| matches!(sense, 0x84 | 0x88)) {
             return Err("consolidated edge use senses are 0x84 or 0x88".to_owned());
         }
@@ -2212,11 +2212,19 @@ pub(crate) struct CatiaEntityReference {
 }
 
 impl CatiaEntityReference {
-    pub(crate) fn null(entity_id: u32) -> Self {
-        Self {
-            entity_id,
-            state: ReferenceState::Null,
+    /// Zero names nothing; another number names `entity` when one was found.
+    pub(crate) fn numbered(
+        entity_id: u32,
+        entity: Option<String>,
+        class_name: Option<String>,
+    ) -> Self {
+        if entity_id == NULL_ENTITY_ID {
+            return Self {
+                entity_id,
+                state: ReferenceState::Null,
+            };
         }
+        Self::resolved_or_unresolved(entity_id, entity, class_name)
     }
 
     pub(crate) fn unresolved(entity_id: u32) -> Self {
@@ -3831,14 +3839,11 @@ impl CatiaEntityReferenceIndex<'_> {
         graph_id: &str,
         entity_id: u32,
     ) -> Result<CatiaEntityReference, CodecError> {
-        if entity_id == NULL_ENTITY_ID {
-            return Ok(CatiaEntityReference::null(entity_id));
-        }
         let key = (graph_id.to_owned(), entity_id);
         let Some(entity) = self.entities.get(&key) else {
-            return Ok(CatiaEntityReference::unresolved(entity_id));
+            return Ok(CatiaEntityReference::numbered(entity_id, None, None));
         };
-        Ok(CatiaEntityReference::resolved_or_unresolved(
+        Ok(CatiaEntityReference::numbered(
             entity_id,
             Some(entity.to_owned()),
             self.classes

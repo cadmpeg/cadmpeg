@@ -17,22 +17,18 @@ use crate::native::{
 };
 use std::collections::{HashMap, HashSet};
 
+use super::require_ordered_records_named;
+
 pub(super) fn validate_consolidated_owner_packets(
     packets: &[CatiaConsolidatedOwnerPacket],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, packet) in packets.iter().enumerate() {
-        let valid_payload = crate::native::owner_frames::valid_owner_packet(packet);
-        if packet.id != format!("catia:consolidated:owner-packet#{:010}", packet.frame.pos)
-            || !valid_payload
-            || index > 0 && packets[index - 1].frame.pos >= packet.frame.pos
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated owner packet `{}` is structurally invalid",
-                packet.id
-            )));
-        }
-    }
-    Ok(())
+    require_ordered_records_named(
+        packets,
+        |_, packet| format!("catia:consolidated:owner-packet#{:010}", packet.frame.pos),
+        |packet| (&packet.id, packet.frame.pos),
+        |packet| !crate::native::owner_frames::valid_owner_packet(packet),
+        |id| format!("consolidated owner packet `{id}` is structurally invalid"),
+    )
 }
 
 pub(super) struct ConsolidatedSupportArenas<'a> {

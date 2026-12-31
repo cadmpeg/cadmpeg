@@ -30,8 +30,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::checked::{ExactHypotUnitVector3, UnitFrame3};
-
 use super::{SheetLine, SheetPlan};
 
 const ADMIT: &str = "admit outer sketch sheet entities";
@@ -59,37 +57,32 @@ fn sheet_id<T>(
 }
 
 fn lifted(plan: &SheetPlan, point: Point2) -> Option<FinitePoint3> {
+    let u_axis = *plan.frame.reference().as_raw();
     FinitePoint3::new(
         plan.origin
-            .translated(plan.u_axis, point.u)
+            .translated(u_axis, point.u)
             .translated(plan.v_axis, point.v),
     )
 }
 
 fn direction(plan: &SheetPlan, line: &SheetLine) -> Vector3 {
+    let u_axis = *plan.frame.reference().as_raw();
     Vector3::new(
-        plan.u_axis
+        u_axis
             .x
             .mul_add(line.direction.u, plan.v_axis.x * line.direction.v),
-        plan.u_axis
+        u_axis
             .y
             .mul_add(line.direction.u, plan.v_axis.y * line.direction.v),
-        plan.u_axis
+        u_axis
             .z
             .mul_add(line.direction.u, plan.v_axis.z * line.direction.v),
     )
 }
 
 fn plane(plan: &SheetPlan) -> Option<PlaneSurface> {
-    let unit = |v: Vector3| ExactHypotUnitVector3::new([v.x, v.y, v.z]);
-    let frame = unit(plan.u_axis.cross(plan.v_axis))
-        .zip(unit(plan.u_axis))
-        .zip(unit(plan.v_axis))
-        .and_then(|((normal, horizontal), vertical)| {
-            UnitFrame3::right_handed(normal, horizontal, vertical)
-        })?;
     let origin = FinitePoint3::new(plan.origin)?;
-    Some(PlaneSurface::new(origin, frame.into()))
+    Some(PlaneSurface::new(origin, plan.frame))
 }
 
 fn annotation(

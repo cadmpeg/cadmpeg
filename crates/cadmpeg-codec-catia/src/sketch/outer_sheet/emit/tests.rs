@@ -9,6 +9,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -57,7 +58,7 @@ fn plan(components: Vec<Vec<SheetLine>>) -> SheetPlan {
     SheetPlan {
         source_offset: 400,
         origin: Point3::new(0.0, 0.0, 0.0),
-        u_axis: Vector3::new(1.0, 0.0, 0.0),
+        frame: OrthonormalFrame3::IDENTITY,
         v_axis: Vector3::new(0.0, 1.0, 0.0),
         components,
     }
@@ -180,7 +181,9 @@ fn reversed_use_preserves_native_line_and_endpoint_parameterization() {
 fn translated_signed_chart_places_points_and_plane_without_reflection() {
     let mut source = plan(vec![triangle(500, 0.0, 10)]);
     source.origin = Point3::new(10.0, -20.0, 30.0);
-    source.u_axis = Vector3::new(0.0, 0.0, -1.0);
+    source.frame =
+        OrthonormalFrame3::new(Vector3::new(0.0, 1.0, 0.0), Vector3::new(0.0, 0.0, -1.0))
+            .expect("square axes");
     source.v_axis = Vector3::new(-1.0, 0.0, 0.0);
     let mut ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
@@ -326,7 +329,7 @@ fn overflowing_chart_withholds_its_plan_and_retains_another_valid_plan() {
     overflow.origin = Point3::new(f64::MAX * 0.75, 0.0, 0.0);
     assert!(!overflow
         .origin
-        .translated(overflow.u_axis, huge)
+        .translated(*overflow.frame.reference().as_raw(), huge)
         .is_finite());
     let mut valid = plan(vec![triangle(600, 0.0, 20)]);
     valid.source_offset = 900;

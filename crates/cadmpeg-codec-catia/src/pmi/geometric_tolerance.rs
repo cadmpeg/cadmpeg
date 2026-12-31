@@ -23,7 +23,7 @@ use cadmpeg_ir::topology::Unstated;
 use super::source::{entry, same_entity_frame};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::named_records::NamedRecords;
-use crate::native::paired_records::pair_in_graph;
+use crate::native::paired_records::{entities_by_graph, pair_in_graph};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
@@ -384,17 +384,17 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
     result
 }
 
-struct Graph<'a, 's> {
+struct Graph<'a, 's, 'e> {
     root: &'a CatiaObjectGraph,
     catalog: &'a CatiaCatalog,
-    entities: Vec<&'a CatiaEntityRecord>,
+    entities: &'e [&'a CatiaEntityRecord],
     source: View<'s>,
     targets: &'a SelectedTargets,
 }
 
-impl<'a> Graph<'a, '_> {
+impl<'a> Graph<'a, '_, '_> {
     fn record(&self, id: u32) -> Option<(&'a CatiaEntityRecord, &'a CatiaObjectRecord)> {
-        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
+        let (entity, object) = pair_in_graph(self.root, self.entities, id)?;
         same_entity_frame(self.source, entity)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         if let Some(body) = &object.inline_body {
@@ -740,7 +740,7 @@ fn labels<'a>(frame: Option<(&Frame<'a>, usize)>) -> Vec<Vec<&'a str>> {
     labels
 }
 
-impl<'a> Graph<'a, '_> {
+impl<'a> Graph<'a, '_, '_> {
     fn datum_frame(&self, id: u32) -> Option<Frame<'a>> {
         let (entity, _) = self.record(id)?;
         if inline_type(entity, self.catalog)? != "CATTPSReferenceFrame" {
@@ -872,7 +872,7 @@ fn instances(targets: Targets) -> Vec<InstanceTarget<PmiTarget>> {
 fn emit_frame(
     ctx: &DecodeContext<'_>,
     prepared: &mut Prepared<'_>,
-    graph: &Graph<'_, '_>,
+    graph: &Graph<'_, '_, '_>,
     (frame, count): (&Frame<'_>, usize),
     tolerance: (&CatiaEntityRecord, &[Vec<DatumModifier>]),
     stats: &mut Transfer,
@@ -981,7 +981,7 @@ struct Tolerance<'a> {
 fn emit_tolerance(
     ctx: &DecodeContext<'_>,
     prepared: &mut Prepared<'_>,
-    graph: &Graph<'_, '_>,
+    graph: &Graph<'_, '_, '_>,
     tolerance: Tolerance<'_>,
     stats: &mut Transfer,
 ) -> Result<Admission, CodecError> {
@@ -1272,13 +1272,7 @@ pub(crate) fn transfer(
 ) -> Result<Transfer, CodecError> {
     let mut stats = Transfer::default();
     let mut candidate_count = 0_usize;
-    let mut by_graph = std::collections::BTreeMap::new();
-    for entity in &native.entity_records {
-        by_graph
-            .entry(entity.object_graph.as_str())
-            .or_insert_with(Vec::new)
-            .push(entity);
-    }
+    let by_graph = entities_by_graph(&native.entity_records);
     let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
     let catalogs = native
         .catalogs
@@ -1348,12 +1342,9 @@ pub(crate) fn transfer(
             if candidates == 0 {
                 continue;
             }
-            let count = records(&root.id).count();
-            let mut entities = ctx.alloc_filled(count, &native.entity_records[0], OPERATION)?;
-            for (slot, entity) in entities.iter_mut().zip(records(&root.id)) {
-                *slot = entity;
-            }
-            entities.sort_unstable_by_key(|entity| entity.entity_id);
+            let Some(entities) = by_graph.get(root.id.as_str()) else {
+                continue;
+            };
             let graph = Graph {
                 root,
                 catalog,
@@ -1361,7 +1352,7 @@ pub(crate) fn transfer(
                 source,
                 targets,
             };
-            for entity in &graph.entities {
+            for entity in graph.entities {
                 let Some(kind_name) = inline_type(entity, catalog) else {
                     continue;
                 };

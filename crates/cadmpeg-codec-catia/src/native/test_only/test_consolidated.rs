@@ -192,37 +192,30 @@ pub(super) fn validate_consolidated_parameter_points(
 pub(super) fn validate_consolidated_plane_carriers(
     carriers: &[CatiaConsolidatedPlaneCarrier],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, carrier) in carriers.iter().enumerate() {
-        let (scalar_count, payload_valid) = match &carrier.payload {
-            B2PlaneCarrierPayload::Plane { layout, .. } => {
-                (layout.scalar_count(), carrier.payload.valid_plane())
-            }
-            B2PlaneCarrierPayload::ScalarLane { selector, values } => (
-                values.len(),
-                !values.is_empty() && B2PlaneCarrierLayout::try_from(*selector).is_err(),
-            ),
-        };
-        let header_limit = 1u32 << (8 * u8::from(carrier.width));
-        let scalar_count = u64::try_from(scalar_count).map_err(|_| {
-            cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated plane carrier `{}` has too many scalars",
-                carrier.id
-            ))
-        })?;
-        let expected_len = 4 + u64::from(u8::from(carrier.width)) + 2 + 8 * scalar_count;
-        if carrier.id != format!("catia:consolidated:plane-carrier#{index}")
-            || carrier.header_token >= header_limit
-            || carrier.byte_len != expected_len
-            || !payload_valid
-            || index > 0 && carriers[index - 1].byte_offset >= carrier.byte_offset
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated plane carrier `{}` is structurally invalid",
-                carrier.id
-            )));
-        }
-    }
-    Ok(())
+    require_ordered_records(
+        carriers,
+        "consolidated:plane-carrier",
+        |carrier| (&carrier.id, carrier.byte_offset),
+        |carrier| {
+            let (scalar_count, payload_valid) = match &carrier.payload {
+                B2PlaneCarrierPayload::Plane { layout, .. } => {
+                    (layout.scalar_count(), carrier.payload.valid_plane())
+                }
+                B2PlaneCarrierPayload::ScalarLane { selector, values } => (
+                    values.len(),
+                    !values.is_empty() && B2PlaneCarrierLayout::try_from(*selector).is_err(),
+                ),
+            };
+            let header_limit = 1u32 << (8 * u8::from(carrier.width));
+            let expected_len = u64::try_from(scalar_count)
+                .ok()
+                .map(|count| 4 + u64::from(u8::from(carrier.width)) + 2 + 8 * count);
+            carrier.header_token >= header_limit
+                || expected_len != Some(carrier.byte_len)
+                || !payload_valid
+        },
+        |id| format!("consolidated plane carrier `{id}` is structurally invalid"),
+    )
 }
 
 pub(super) fn validate_consolidated_reference_lists(

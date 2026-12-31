@@ -6,12 +6,14 @@ mod geometry;
 mod source;
 
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 #[derive(Clone)]
 struct SheetPlan {
     source_offset: u64,
     origin: Point3,
-    u_axis: Vector3,
+    /// The normal and the horizontal axis.
+    frame: OrthonormalFrame3,
     v_axis: Vector3,
     components: Vec<Vec<SheetLine>>,
 }

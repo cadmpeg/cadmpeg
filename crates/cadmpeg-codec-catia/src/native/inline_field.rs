@@ -135,20 +135,16 @@ fn incidence(
     records: &HashMap<u32, &CatiaObjectRecord>,
 ) -> InlineIncidence {
     let target = records.get(&source.identity);
-    let reference = if source.identity == super::NULL_ENTITY_ID {
-        CatiaEntityReference::null(source.identity)
-    } else {
-        CatiaEntityReference::resolved_or_unresolved(
-            source.identity,
-            target
-                .and_then(|r| r.entity_record())
-                .map(std::borrow::ToOwned::to_owned),
-            target
-                .and_then(|r| r.class.as_ref())
-                .and_then(|c| c.name.as_deref())
-                .map(std::borrow::ToOwned::to_owned),
-        )
-    };
+    let reference = CatiaEntityReference::numbered(
+        source.identity,
+        target
+            .and_then(|r| r.entity_record())
+            .map(std::borrow::ToOwned::to_owned),
+        target
+            .and_then(|r| r.class.as_ref())
+            .and_then(|c| c.name.as_deref())
+            .map(std::borrow::ToOwned::to_owned),
+    );
     InlineIncidence {
         body_offset: u64_from_index(source.offset),
         reference,

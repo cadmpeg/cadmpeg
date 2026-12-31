@@ -43,6 +43,7 @@ use crate::families::standard::records::{
     StandardSurfaceRecord,
 };
 use crate::nurbs::LaneRefusals;
+use crate::surface_distance::within;
 use crate::wire::records::vertex_table;
 use cadmpeg_ir::math::array::{cross, sub};
 
@@ -972,8 +973,7 @@ fn emit_faces(
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
     geometry
         .solved()
-        .and_then(|solved| solved.signed_distance(Point3::from(point)))
-        .is_some_and(|gap| gap.abs() <= CARRIER_TOL)
+        .is_some_and(|solved| within(solved, Point3::from(point), CARRIER_TOL))
 }
 
 #[cfg(test)]
