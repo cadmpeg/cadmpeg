@@ -719,64 +719,66 @@ fn support_deviation(
         ..SupportDeviation::default()
     };
     let mut seed: Option<cadmpeg_ir::math::Point2> = None;
-    let result = EvaluationAdmission::Standard.within_work_slice(&budget, |admission| {
-        let mut distance_at = |parameter: f64| -> Result<f64, EvaluationFailure<Point3>> {
-            let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
-            let image = match surface.solved() {
-                Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                    let nearest = |start| {
-                        eval::nurbs_surface_parameter_and_point_near_point(
-                            admission,
-                            nurbs,
-                            point.get(),
-                            start,
-                        )
-                        .map_err(EvaluationFailure::ResourceLimit)
-                    };
-                    let miss = |found: &Option<(_, cadmpeg_ir::scalar::FinitePoint3)>| {
-                        found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
-                    };
-                    let mut found = match seed {
-                        Some(_) => nearest(seed)?,
-                        None => None,
-                    };
-                    // A seeded search can stop on another turn of the surface.
-                    if miss(&found) > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
-                    {
-                        let other = nearest(None)?;
-                        if miss(&other) < miss(&found) {
-                            found = other;
+    let result: Result<(), EvaluationFailure<Point3>> = EvaluationAdmission::Standard
+        .within_work_slice(&budget, |admission| {
+            let mut distance_at = |parameter: f64| -> Result<f64, EvaluationFailure<Point3>> {
+                let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
+                let image = match surface.solved() {
+                    Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                        let nearest = |start| {
+                            eval::nurbs_surface_parameter_and_point_near_point(
+                                admission,
+                                nurbs,
+                                point.get(),
+                                start,
+                            )
+                            .map_err(EvaluationFailure::ResourceLimit)
+                        };
+                        let miss = |found: &Option<(_, cadmpeg_ir::scalar::FinitePoint3)>| {
+                            found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
+                        };
+                        let mut found = match seed {
+                            Some(_) => nearest(seed)?,
+                            None => None,
+                        };
+                        // A seeded search can stop on another turn of the surface.
+                        if miss(&found)
+                            > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                        {
+                            let other = nearest(None)?;
+                            if miss(&other) < miss(&found) {
+                                found = other;
+                            }
                         }
+                        let (uv, on) = found.ok_or(EvaluationFailure::NoValue)?;
+                        seed = Some(uv.get());
+                        on
                     }
-                    let (uv, on) = found.ok_or(EvaluationFailure::NoValue)?;
-                    seed = Some(uv.get());
-                    on
-                }
-                _ => {
-                    let uv = eval::analytic_surface_parameters(surface, point.get())
-                        .ok_or(EvaluationFailure::NoValue)?
-                        .get();
-                    eval::decode::surface_point(admission, surface, uv.u, uv.v)?
-                }
+                    _ => {
+                        let uv = eval::analytic_surface_parameters(surface, point.get())
+                            .ok_or(EvaluationFailure::NoValue)?
+                            .get();
+                        eval::decode::surface_point(admission, surface, uv.u, uv.v)?
+                    }
+                };
+                let distance = point.get().distance(image.get());
+                distance
+                    .is_finite()
+                    .then_some(distance)
+                    .ok_or(EvaluationFailure::NoValue)
             };
-            let distance = point.get().distance(image.get());
-            distance
-                .is_finite()
-                .then_some(distance)
-                .ok_or(EvaluationFailure::NoValue)
-        };
-        for sample in 0..33 {
-            let parameter = low + (high - low) * f64::from(sample) / 32.0;
-            match distance_at(parameter) {
-                Ok(distance) => measured.maximum = measured.maximum.max(distance),
-                Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(EvaluationFailure::ResourceLimit(limit));
+            for sample in 0..33 {
+                let parameter = low + (high - low) * f64::from(sample) / 32.0;
+                match distance_at(parameter) {
+                    Ok(distance) => measured.maximum = measured.maximum.max(distance),
+                    Err(EvaluationFailure::ResourceLimit(limit)) => {
+                        return Err(EvaluationFailure::ResourceLimit(limit));
+                    }
+                    Err(_) => measured.complete = false,
                 }
-                Err(_) => measured.complete = false,
             }
-        }
-        Ok(())
-    });
+            Ok(())
+        });
     eval::finite_or_refusal(result).map(|_| ())?;
     Ok(measured)
 }
