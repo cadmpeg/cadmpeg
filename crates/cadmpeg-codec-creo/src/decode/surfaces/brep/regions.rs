@@ -208,59 +208,16 @@ fn wrap_next(index: usize, len: usize) -> Option<usize> {
 }
 
 pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
-    if polygon.len() < 3 || polygon.iter().flatten().any(|value| !value.is_finite()) {
-        return false;
-    }
     let scale = polygon
         .iter()
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let tolerance = EPS_REGION * scale;
-    for i in 0..polygon.len() {
-        let Some(next) = wrap_next(i, polygon.len()) else {
-            return false;
-        };
-        let Some(after_next) = wrap_next(next, polygon.len()) else {
-            return false;
-        };
-        let a = Point2::new(polygon[i][0], polygon[i][1]);
-        let b = Point2::new(polygon[next][0], polygon[next][1]);
-        let length = (b.u - a.u).hypot(b.v - a.v);
-        if !length.is_finite() || length <= tolerance {
-            return false;
-        }
-        let c = Point2::new(polygon[after_next][0], polygon[after_next][1]);
-        let first = [b.u - a.u, b.v - a.v];
-        let second = [c.u - b.u, c.v - b.v];
-        let turn = first[0] * second[1] - first[1] * second[0];
-        let along = first[0] * second[0] + first[1] * second[1];
-        if !turn.is_finite()
-            || !along.is_finite()
-            || (turn.abs() <= tolerance * first[0].hypot(first[1]).max(second[0].hypot(second[1]))
-                && along < 0.0)
-        {
-            return false;
-        }
-        let Some(next_i) = i.checked_add(1) else {
-            return false;
-        };
-        for j in next_i..polygon.len() {
-            let Some(next_j) = j.checked_add(1) else {
-                return false;
-            };
-            if j == next_i || (i == 0 && next_j == polygon.len()) {
-                continue;
-            }
-            let c = Point2::new(polygon[j][0], polygon[j][1]);
-            let d_index = if next_j == polygon.len() { 0 } else { next_j };
-            let d = Point2::new(polygon[d_index][0], polygon[d_index][1]);
-            if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
-                return false;
-            }
-        }
-    }
-    true
+    let corners = polygon
+        .iter()
+        .map(|&point| Point2::from(point))
+        .collect::<Vec<_>>();
+    cadmpeg_ir::numeric::planar::polygon_is_simple(&corners, EPS_REGION * scale)
 }
 
 fn outer_region(

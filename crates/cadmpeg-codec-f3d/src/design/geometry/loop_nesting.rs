@@ -5,9 +5,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    analytic_segment_intersections, certified_curve_pieces, certified_pieces_separated,
-    nested_or_apart, padded_bounds, profile_boundaries, provably_disjoint, strict_nesting,
-    CertifiedPiece, ProfileBoundary, ProfileGeometryWork,
+    certified_curve_pieces, certified_pieces_separated, nested_or_apart, padded_bounds,
+    profile_boundaries, provably_disjoint, strict_nesting, CertifiedPiece, ProfileBoundary,
+    ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
@@ -216,7 +216,7 @@ fn piece_enters_boundary(piece: &CertifiedPiece, boundary: &ProfileBoundary) -> 
         let CertifiedPiece::Exact(other_seg) = other else {
             return true;
         };
-        let Some(hits) = analytic_segment_intersections(segment, other_seg) else {
+        let Some(hits) = segment.intersections(other_seg) else {
             return true;
         };
         for point in hits.into_iter().flatten() {

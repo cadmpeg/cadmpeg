@@ -271,6 +271,15 @@ impl PlanarSpans {
         Some(chords)
     }
 
+    /// Whether the curve over `range` lies within `error` of its chord there.
+    /// The bound holds at every parameter, not only at samples. `false` for a
+    /// range that the curve does not hold, or that spans a knot and is not flat
+    /// on each side of it.
+    pub fn flat_within(&self, range: [f64; 2], error: f64) -> bool {
+        let mut pieces = self.part(range).peekable();
+        pieces.peek().is_some() && pieces.all(|piece| piece.off_chord <= error)
+    }
+
     /// The point of the curve at a parameter, taken into the domain.
     pub fn point_at(&self, parameter: f64) -> Point2 {
         let at = self

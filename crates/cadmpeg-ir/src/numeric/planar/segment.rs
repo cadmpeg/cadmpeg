@@ -2,8 +2,9 @@
 //! Bounded lines and circular arcs in a plane, and distances to them.
 
 use super::{
-    joined_bounds, line_circle_contacts, line_projection_parameter, orientation,
-    point_segment_distance, ray_crosses, same_circle, LineCircleContacts,
+    circle_intersections, joined_bounds, line_circle_contacts, line_line_parameters,
+    line_projection_parameter, orientation, point_segment_distance, ray_crosses, same_circle,
+    LineCircleContacts,
 };
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -300,6 +301,115 @@ impl PlanarSegment {
             }
         }
         distance
+    }
+
+    /// The points where the two segments meet. `None` where they have no
+    /// finite set of points: parallel or collinear lines, arcs of one circle,
+    /// and values that are not finite.
+    pub fn intersections(&self, other: &Self) -> Option<[Option<Point2>; 2]> {
+        match (self, other) {
+            (Self::Line { start: a, end: b }, Self::Line { start: c, end: d }) => {
+                let [parameter, other_parameter] =
+                    line_line_parameters(*a, *b, *c, *d)?.map(crate::scalar::FiniteReal::get);
+                if !(0.0..=1.0).contains(&parameter) || !(0.0..=1.0).contains(&other_parameter) {
+                    return Some([None; 2]);
+                }
+                Some([
+                    Some(Point2::new(
+                        interpolate(a.u, b.u, parameter)?.get(),
+                        interpolate(a.v, b.v, parameter)?.get(),
+                    )),
+                    None,
+                ])
+            }
+            (Self::Line { start, end }, arc @ Self::Arc { .. })
+            | (arc @ Self::Arc { .. }, Self::Line { start, end }) => {
+                arc.chord_crossings((*start, *end))
+            }
+            (
+                Self::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                },
+                Self::Arc {
+                    center: other_center,
+                    radius: other_radius,
+                    start_angle: other_start,
+                    end_angle: other_end,
+                },
+            ) => Some(
+                circle_intersections(*center, radius.get(), *other_center, other_radius.get())?
+                    .map(|point| {
+                        point.map(FinitePoint2::get).filter(|point| {
+                            directed_angle_parameter(
+                                (point.v - center.v).atan2(point.u - center.u),
+                                *start_angle,
+                                *end_angle,
+                            )
+                            .is_some()
+                                && directed_angle_parameter(
+                                    (point.v - other_center.v).atan2(point.u - other_center.u),
+                                    *other_start,
+                                    *other_end,
+                                )
+                                .is_some()
+                        })
+                    }),
+            ),
+        }
+    }
+
+    /// Whether the two segments are arcs of one circle within `tolerance`.
+    pub fn on_same_circle(&self, other: &Self, tolerance: f64) -> bool {
+        match (self, other) {
+            (
+                Self::Arc { center, radius, .. },
+                Self::Arc {
+                    center: other_center,
+                    radius: other_radius,
+                    ..
+                },
+            ) => same_circle(
+                (*center, radius.get()),
+                (*other_center, other_radius.get()),
+                tolerance,
+            ),
+            _ => false,
+        }
+    }
+
+    /// Whether the two segments meet: lines by their chords, arcs of one circle
+    /// where one holds an end of the other, and other pairs where they have a
+    /// point in common.
+    pub fn meets(&self, other: &Self, tolerance: f64) -> bool {
+        match (self, other) {
+            (Self::Line { .. }, Self::Line { .. }) => chords_meet(self.ends(), other.ends()),
+            _ if self.on_same_circle(other, tolerance) => {
+                let holds_an_end = |arc: &Self, of: &Self| {
+                    let (start, end) = of.ends();
+                    arc.distance(start).min(arc.distance(end)) <= 2.0 * tolerance
+                };
+                holds_an_end(self, other) || holds_an_end(other, self)
+            }
+            _ => self
+                .intersections(other)
+                .is_some_and(|points| points.iter().any(Option::is_some)),
+        }
+    }
+
+    /// Whether each point that the two segments are known to share is within
+    /// `tolerance` of an end of one of them.
+    pub fn meets_only_at_ends(&self, other: &Self, tolerance: f64) -> bool {
+        let (first, second) = (self.ends(), other.ends());
+        let ends = [first.0, first.1, second.0, second.1];
+        self.intersections(other).is_none_or(|points| {
+            points.into_iter().flatten().all(|point| {
+                ends.iter()
+                    .any(|end| (point.u - end.u).hypot(point.v - end.v) <= tolerance)
+            })
+        })
     }
 
     /// The points where the line between the two points of `chord` meets an

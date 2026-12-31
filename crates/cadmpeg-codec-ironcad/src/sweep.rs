@@ -12,6 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
+use cadmpeg_ir::design::regions::nesting::admit_simple_ring;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,
@@ -21,8 +22,10 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
 
@@ -248,6 +251,23 @@ impl Segment {
         })
     }
 
+    /// The line or arc of the segment. `None` for an arc with no radius.
+    fn planar(&self) -> Option<PlanarSegment> {
+        let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+        Some(match self.arc() {
+            None => PlanarSegment::Line {
+                start: point(self.start),
+                end: point(self.end),
+            },
+            Some(arc) => PlanarSegment::Arc {
+                center: point(arc.center),
+                radius: PositiveLength::new(arc.radius)?,
+                start_angle: arc.start,
+                end_angle: arc.start + arc.turn,
+            },
+        })
+    }
+
     /// The point at the share `t` of the segment and the unit normal to the
     /// right of the direction there.
     fn at(&self, t: f64) -> ([f64; 2], [f64; 2]) {
@@ -335,6 +355,8 @@ impl Ring {
 /// One closed curve of the profile, with the side of its material.
 #[derive(Clone)]
 struct Outline {
+    /// The lines and arcs of the curve.
+    ring: Vec<PlanarSegment>,
     /// Points of the curve, for the nesting of the loops.
     polygon: Vec<[f64; 2]>,
     sides: Vec<Side>,
@@ -399,6 +421,7 @@ impl Outline {
                 })
                 .collect(),
             circle: None,
+            ring: segments.iter().filter_map(Segment::planar).collect(),
             polygon,
         }
     }
@@ -430,6 +453,7 @@ impl Outline {
             a[0].mul_add(b[0], a[1] * b[1]) >= PARALLEL
         });
         tangent.then(|| Self {
+            ring: self.ring.clone(),
             polygon: self.polygon.clone(),
             sides: self
                 .sides
@@ -447,16 +471,32 @@ impl Outline {
                 .map(|(center, radius)| (center, radius - distance)),
         })
     }
+}
 
-    fn encloses(&self, [x, y]: [f64; 2]) -> bool {
-        let sides = self.polygon.iter().zip(self.polygon.iter().cycle().skip(1));
-        sides
-            .filter(|(a, b)| (a[1] > y) != (b[1] > y))
-            .filter(|(a, b)| x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])
-            .count()
-            % 2
-            == 1
-    }
+/// Whether no segment of the outlines meets another, except two neighbors of one
+/// outline at their shared end.
+fn simple_and_apart(outlines: &[Outline]) -> bool {
+    outlines.iter().enumerate().all(|(at, outline)| {
+        let ring = &outline.ring;
+        let apart = outlines[..at].iter().all(|other| {
+            ring.iter().all(|segment| {
+                !other
+                    .ring
+                    .iter()
+                    .any(|met| segment.meets(met, AGREEMENT_MM))
+            })
+        });
+        apart
+            && admit_simple_ring(
+                ring.len(),
+                |_| false,
+                |i, j| Ok::<_, ()>(!ring[i].meets(&ring[j], AGREEMENT_MM)),
+                |i, j| Ok(ring[i].meets_only_at_ends(&ring[j], AGREEMENT_MM)),
+                || (),
+                || (),
+            )
+            .is_ok()
+    })
 }
 
 impl Swept {
@@ -487,16 +527,15 @@ impl Swept {
             .any(|segment| apart(segment.start, segment.end) <= AGREEMENT_MM);
         let mut outlines: Vec<Outline> =
             self.profile.curves.iter().filter_map(Outline::of).collect();
-        if degenerate || outlines.is_empty() {
+        if degenerate || outlines.is_empty() || !simple_and_apart(&outlines) {
             return None;
         }
         let holes: Vec<bool> = (0..outlines.len())
             .map(|at| {
                 let inside = outlines[at].polygon[0];
-                let around = outlines
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, outline)| *other != at && outline.encloses(inside));
+                let around = outlines.iter().enumerate().filter(|(other, outline)| {
+                    *other != at && encloses(outline.polygon.iter().copied(), inside)
+                });
                 around.count() % 2 == 1
             })
             .collect();

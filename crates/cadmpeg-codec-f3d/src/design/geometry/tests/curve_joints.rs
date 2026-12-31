@@ -84,11 +84,7 @@ fn overlapping_arcs_of_one_circle_up_to_rounding_meet() {
         ((0.0, 0.0), 10.0 + 1.0e-12),
         ((1.0e-12, 0.0), 10.0 + 1.0e-11),
     ] {
-        assert!(super::super::boundary_segments_intersect(
-            &quarter((0.0, 0.0), 10.0),
-            &quarter(center, radius),
-            1.0e-6,
-        ));
+        assert!(quarter((0.0, 0.0), 10.0).meets(&quarter(center, radius), 1.0e-6));
     }
 }
 

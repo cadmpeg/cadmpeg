@@ -1319,6 +1319,21 @@ pub(in crate::decode) fn place_on_containing_turn(
     }
 }
 
+/// Whether a loop polygon is simple within the contact tolerance of its size.
+fn simple_loop(polygon: &[[f64; 2]]) -> bool {
+    use cadmpeg_ir::math::Point2;
+    let scale = polygon
+        .iter()
+        .flatten()
+        .map(|value| value.abs())
+        .fold(1.0, f64::max);
+    let corners = polygon
+        .iter()
+        .map(|&point| Point2::from(point))
+        .collect::<Vec<_>>();
+    cadmpeg_ir::numeric::planar::polygon_is_simple(&corners, EPS_AGREE * scale)
+}
+
 fn ordered_contained_face_loops<'a>(
     mut loops: Vec<&'a crate::topology::Loop>,
     polygons: &[Vec<[f64; 2]>],
@@ -1327,7 +1342,7 @@ fn ordered_contained_face_loops<'a>(
         return None;
     }
     for polygon in polygons {
-        if !valid_parameter_polygon(polygon) {
+        if !valid_parameter_polygon(polygon) || !simple_loop(polygon) {
             return None;
         }
     }

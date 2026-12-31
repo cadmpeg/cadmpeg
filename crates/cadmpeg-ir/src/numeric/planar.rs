@@ -899,6 +899,35 @@ pub fn polygon_boundaries_intersect(
     false
 }
 
+/// Whether the closed ring of `corners`, the first not repeated, is simple:
+/// at least three finite corners, each side longer than `tolerance`, no side
+/// that turns back along the one before it, and no two sides that are not
+/// neighbors within `tolerance` of each other.
+#[must_use]
+pub fn polygon_is_simple(corners: &[Point2], tolerance: f64) -> bool {
+    let after = |skip| corners.iter().cycle().skip(skip);
+    corners.len() >= 3
+        && corners.iter().all(|corner| corner.is_finite())
+        && corners
+            .iter()
+            .zip(after(1))
+            .zip(after(2))
+            .all(|((a, b), c)| {
+                let first = [b.u - a.u, b.v - a.v];
+                let second = [c.u - b.u, c.v - b.v];
+                let length = first[0].portable_hypot(first[1]);
+                let turn = first[0] * second[1] - first[1] * second[0];
+                let along = first[0] * second[0] + first[1] * second[1];
+                length.is_finite()
+                    && length > tolerance
+                    && turn.is_finite()
+                    && along.is_finite()
+                    && (along >= 0.0
+                        || turn.abs() > tolerance * length.max(second[0].portable_hypot(second[1])))
+            })
+        && !polygon_boundaries_intersect(corners, corners, tolerance, true)
+}
+
 /// Shifts `point` by whole multiples of `periods` inside `[low, high]` and
 /// returns the first lifted point accepted by `accept`.
 ///

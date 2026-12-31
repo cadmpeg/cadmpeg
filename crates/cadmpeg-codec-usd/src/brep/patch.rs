@@ -7,7 +7,10 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{
+    bounds, polygon_area_twice, polygon_boundaries_intersect, polygon_is_simple,
+};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;
@@ -269,6 +272,36 @@ pub(crate) fn nesting(
 
 type FaceLoops = Vec<Vec<Nurbs<2>>>;
 
+/// Refuses a sampled loop that meets itself and two loops that meet.
+fn check_apart(polygons: &[Vec<Uv>]) -> Result<(), String> {
+    let loops: Vec<Vec<Point2>> = polygons.iter().map(|polygon| corners(polygon)).collect();
+    for (index, corners) in loops.iter().enumerate() {
+        if !polygon_is_simple(corners, 0.0) {
+            return Err(format!("trim loop {index} meets itself"));
+        }
+        if loops[..index]
+            .iter()
+            .any(|other| polygon_boundaries_intersect(corners, other, 0.0, false))
+        {
+            return Err(format!("trim loop {index} meets another trim loop"));
+        }
+    }
+    Ok(())
+}
+
+/// The corners of a sampled loop, with one corner at each joint of two curves.
+fn corners(polygon: &[Uv]) -> Vec<Point2> {
+    let [low, high] = bounds(polygon);
+    let near = LOOP_CLOSURE * (high[0] - low[0]).max(high[1] - low[1]);
+    let same = |a: Point2, b: Point2| (a.u - b.u).portable_hypot(a.v - b.v) <= near;
+    let mut corners: Vec<Point2> = polygon.iter().map(|&point| point.into()).collect();
+    corners.dedup_by(|a, b| same(*a, *b));
+    if corners.len() > 1 && same(corners[0], corners[corners.len() - 1]) {
+        corners.pop();
+    }
+    corners
+}
+
 /// The faces that `loops` bound by the even-odd rule: each loop at an even
 /// nesting depth is the outer loop of a face, and each loop at an odd depth
 /// an inner loop of the face of the loop that holds it. Each loop is
@@ -286,6 +319,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
+    check_apart(&polygons)?;
     let nesting = nesting(&polygons, [None; 2])
         .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
     let depth = |index: usize| nesting.around(index).len();
@@ -301,26 +335,15 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             reversed_loop(&curves).ok_or("a trim curve does not reverse")?
         });
     }
-    let mut faces: Vec<FaceLoops> = Vec::new();
-    let mut slots: Vec<Option<usize>> = vec![None; oriented.len()];
-    for (index, curves) in oriented.iter().enumerate() {
-        if depth(index) % 2 == 0 {
-            slots[index] = Some(faces.len());
-            faces.push(vec![curves.clone()]);
-        }
-    }
-    for (index, curves) in oriented.iter().enumerate() {
-        if depth(index) % 2 == 1 {
-            let parent = nesting
-                .around(index)
-                .iter()
-                .find(|holder| depth(**holder).checked_add(1) == Some(depth(index)))
-                .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
-            if let Some(slot) = slots[*parent] {
-                faces[slot].push(curves.clone());
-            }
-        }
-    }
+    let faces = nesting
+        .alternating()
+        .map(|(outer, holes)| {
+            std::iter::once(outer)
+                .chain(holes.iter().copied())
+                .map(|index| oriented[index].clone())
+                .collect()
+        })
+        .collect();
     Ok((faces, assumed))
 }
 
