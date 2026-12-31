@@ -102,8 +102,8 @@ fn own_parameter(r: &mut Reader<'_>, kind: u32) -> Res<V> {
     }
     let parameter = with_flag(
         r,
-        |st| st.part.value_parameter,
-        |st, value| st.part.value_parameter = value,
+        |st| st.dimension.value_parameter,
+        |st, value| st.dimension.value_parameter = value,
         true,
         |r| r.ptr(Some(OWN_PARAMETER)),
     )?;

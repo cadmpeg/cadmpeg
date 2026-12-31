@@ -61,7 +61,7 @@ fn a_reference_dimension_can_write_its_parameter_in_place() {
                 let read = refdim(reader).expect("the dimension");
                 assert_eq!(reader.p, bytes.len(), "{version}: {directions}");
                 assert_eq!(read.get("id"), &V::from(180_u32));
-                assert!(!reader.st.part.value_parameter);
+                assert!(!reader.st.dimension.value_parameter);
                 let [parameter] = reader.parameters.as_slice() else {
                     panic!("one parameter");
                 };

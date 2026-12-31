@@ -3701,7 +3701,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         V::from(r.f64()?)
     };
     let name = n.get("name").clone();
-    if r.st.part.value_parameter {
+    if r.st.dimension.value_parameter {
         r.expect_bytes(&[0], "parameter u8 0")?;
         record(r, entry.as_ref(), &name, &val, value_at, None);
         return Ok(V::map([("name", name), ("value", val)]));

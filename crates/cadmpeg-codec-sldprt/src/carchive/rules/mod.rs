@@ -79,6 +79,14 @@ pub(crate) struct State {
     pub(crate) block_owner: Option<String>,
     pub(crate) part: PartState,
     pub(crate) reference: ReferenceState,
+    pub(crate) dimension: DimensionState,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DimensionState {
+    /// Whether the parameter read is the own parameter of a reference dimension, which ends
+    /// behind its value.
+    pub(crate) value_parameter: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -87,9 +95,6 @@ pub(crate) struct PartState {
     pub(crate) header: bool,
     pub(crate) root: Option<u32>,
     pub(crate) settings: bool,
-    /// Whether the parameter read is the own parameter of a reference dimension, which ends
-    /// behind its value.
-    pub(crate) value_parameter: bool,
     pub(crate) message_at: Option<usize>,
     pub(crate) block_flag: Option<usize>,
 }
