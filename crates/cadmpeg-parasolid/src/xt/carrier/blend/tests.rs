@@ -68,7 +68,7 @@ use super::{
     MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES, MAX_BLEND_CONTACT_SEEDS,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3};
 
 #[test]
 fn blend_boundary_point_cache_evicts_old_entries_at_its_bound() {

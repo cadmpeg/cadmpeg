@@ -12,6 +12,7 @@ use super::offset::{
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
+#[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::edge_range::parameter_in_closed_turn;
@@ -37,7 +38,6 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-#[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::numeric::polynomial::{real_polynomial_roots, BoundedCoefficient};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;

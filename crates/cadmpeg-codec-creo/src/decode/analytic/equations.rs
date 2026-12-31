@@ -1095,7 +1095,6 @@ pub(in crate::decode) fn intersect_plane_with_two_quadrics(
 }
 
 pub(in crate::decode) fn intersect_two_planes_with_torus(
-    ctx: &DecodeContext<'_>,
     first: PlaneEquation,
     second: PlaneEquation,
     torus: TorusEquation,
@@ -1355,10 +1354,9 @@ mod tests {
             minor_radius: 1.0,
         };
 
-        let mut points = crate::decode::with_service_context(|ctx| {
-            super::intersect_two_planes_with_torus(ctx, offset_plane, equatorial_plane, torus)
-        })
-        .expect("torus intersections admitted");
+        let mut points =
+            super::intersect_two_planes_with_torus(offset_plane, equatorial_plane, torus)
+                .expect("torus intersections admitted");
         points.sort_by(|left, right| left[1].total_cmp(&right[1]));
 
         assert_eq!(points.len(), 4);

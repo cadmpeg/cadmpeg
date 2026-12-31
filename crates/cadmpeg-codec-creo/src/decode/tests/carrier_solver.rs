@@ -911,17 +911,14 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         origin: [0.0, 0.0, 0.0],
         normal: [0.0, 0.0, 1.0],
     };
-    let mut secant_points = crate::decode::with_service_context(|ctx| {
-        intersect_two_planes_with_torus(
-            ctx,
-            axial_plane,
-            equatorial_plane,
-            match torus {
-                CarrierEquation::Torus(torus) => torus,
-                _ => panic!("unexpected branch"),
-            },
-        )
-    })
+    let mut secant_points = intersect_two_planes_with_torus(
+        axial_plane,
+        equatorial_plane,
+        match torus {
+            CarrierEquation::Torus(torus) => torus,
+            _ => panic!("unexpected branch"),
+        },
+    )
     .expect("torus intersections admitted");
     secant_points.sort_by(|left, right| left[0].total_cmp(&right[0]));
     assert_eq!(
@@ -1001,26 +998,23 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
 
 #[test]
 fn a_line_that_touches_a_torus_away_from_the_origin_keeps_its_points() {
-    let mut points = crate::decode::with_service_context(|ctx| {
-        intersect_two_planes_with_torus(
-            ctx,
-            PlaneEquation {
-                origin: [0.0, 0.0, 2.0],
-                normal: [0.0, 0.0, 1.0],
-            },
-            PlaneEquation {
-                origin: [3.0, 0.0, 0.0],
-                normal: [1.0, 0.0, 0.0],
-            },
-            TorusEquation {
-                center: [0.0, 20.0, 0.0],
-                axis: [0.0, 0.0, 1.0],
-                ref_direction: [1.0, 0.0, 0.0],
-                major_radius: 5.0,
-                minor_radius: 2.0,
-            },
-        )
-    })
+    let mut points = intersect_two_planes_with_torus(
+        PlaneEquation {
+            origin: [0.0, 0.0, 2.0],
+            normal: [0.0, 0.0, 1.0],
+        },
+        PlaneEquation {
+            origin: [3.0, 0.0, 0.0],
+            normal: [1.0, 0.0, 0.0],
+        },
+        TorusEquation {
+            center: [0.0, 20.0, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+            major_radius: 5.0,
+            minor_radius: 2.0,
+        },
+    )
     .expect("torus intersections admitted");
     points.sort_by(|left, right| left[1].total_cmp(&right[1]));
     assert_eq!(points.len(), 2, "{points:?}");
