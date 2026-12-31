@@ -261,14 +261,14 @@ fn shared_constructions(geometry: &mut Topology, place: &str) -> Vec<LossNote> {
         .map(|construction| construction.id.as_str().to_owned())
         .collect();
     let mut losses: Vec<LossNote> = release_shared(&mut geometry.surfaces, &surfaces, |carrier| {
-        carrier.geometry.release(true, false)
+        carrier.geometry.release(true, false);
     })
     .into_iter()
     .map(|shared| loss("surfaces", "procedural_surfaces", shared))
     .collect();
     losses.extend(
         release_shared(&mut geometry.curves, &curves, |carrier| {
-            carrier.geometry.release(true, false)
+            carrier.geometry.release(true, false);
         })
         .into_iter()
         .map(|shared| loss("curves", "procedural_curves", shared)),
