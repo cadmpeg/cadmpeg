@@ -29,7 +29,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::word::{tag_at, CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{is_class_token, short_class_index, tag_at, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
@@ -680,7 +680,7 @@ pub(crate) fn operand_kind(
 ) -> Option<ArrayKind> {
     let class = match &operand.tag {
         HandleTag::Declared(name) => Some(name),
-        HandleTag::Class(tag) => classes.and_then(|classes| classes.get(&(tag & !CLASS_TAG_BIT))),
+        HandleTag::Class(tag) => short_class_index(*tag).and_then(|index| classes?.get(&index)),
         HandleTag::Wide(_) => None,
     };
     match class {

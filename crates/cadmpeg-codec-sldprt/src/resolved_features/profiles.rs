@@ -64,7 +64,7 @@ use super::transforms::{
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
-use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use super::SKETCH_POINT_TOLERANCE;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;

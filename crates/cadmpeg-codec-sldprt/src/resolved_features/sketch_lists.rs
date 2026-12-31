@@ -32,7 +32,7 @@ use crate::layout::{
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{class_tag_at, short_class_index, CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
@@ -1254,10 +1254,7 @@ fn text_record(payload: &[u8], offset: usize, classes: Option<&HashMap<u16, Stri
             return Some(declaration_at(payload, at)?.name.as_bytes() == TEXT_CLASS);
         }
         let tag = View::u16_le_at(payload, at)?;
-        Some(
-            tag & CLASS_TAG_BIT != 0
-                && classes?.get(&(tag & !CLASS_TAG_BIT))?.as_bytes() == TEXT_CLASS,
-        )
+        Some(classes?.get(&short_class_index(tag)?)?.as_bytes() == TEXT_CLASS)
     };
     text().unwrap_or(false)
 }

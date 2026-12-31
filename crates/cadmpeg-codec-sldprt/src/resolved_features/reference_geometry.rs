@@ -27,7 +27,7 @@ use crate::records::{
     FeatureInputName,
 };
 use crate::resolved_features::scalars::NamedLane;
-use crate::word::{tag_at, CLASS_TAG_BIT, LONG_TAG_LEN};
+use crate::word::{short_class_index, tag_at, LONG_TAG_LEN};
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
@@ -2555,7 +2555,7 @@ pub(super) fn profile_face_plane_frame(
             continue;
         }
         let token_at = body.checked_sub(2)?;
-        let index = View::u16_le_at(payload, token_at)? & !CLASS_TAG_BIT;
+        let index = short_class_index(View::u16_le_at(payload, token_at)?)?;
         if class_index == Some(index) {
             named.push(body);
         } else if class_index.is_none()

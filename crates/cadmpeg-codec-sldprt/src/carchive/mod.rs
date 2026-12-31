@@ -13,6 +13,7 @@
 
 pub(crate) mod molds;
 mod profile_inputs;
+use crate::word::LONG_TAG_WORD;
 use profile_inputs::recover_profile_inputs;
 
 use std::collections::{BTreeMap, HashMap};
@@ -38,7 +39,7 @@ pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
-const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
+const LONG_TAG_INDEX_FROM: u32 = LONG_TAG_WORD as u32;
 
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};

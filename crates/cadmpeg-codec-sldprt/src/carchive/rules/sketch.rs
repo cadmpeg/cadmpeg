@@ -372,6 +372,7 @@ use super::feature::{
 };
 use super::frame::{frame, frame_end, plane_trailer, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD};
 use super::refs::{handle_run, handle_run_end, refblock, version_tail};
+use crate::declaration::declaration_at;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
@@ -381,7 +382,6 @@ use crate::layout::context_vertex_name_tail as name_tail;
 use crate::layout::edge_context_lead_narrow as edge_lead_narrow;
 use crate::layout::face_support_two_sentinel as wide_support;
 use crate::layout::face_support_two_sentinel_narrow as narrow_support;
-use crate::layout::mfc_new_class_header as class_head;
 use crate::layout::named_two_sentinel_sketch_handle as named_handle;
 use crate::layout::named_two_sentinel_sketch_handle_before_9000 as named_handle_9000;
 use crate::layout::named_two_word_sketch_handle as two_word;

@@ -51,7 +51,7 @@ use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
-use crate::declaration::{declarations, Declaration};
+use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::word::{
     class_tag_at, class_tag_before, is_class_token, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD,

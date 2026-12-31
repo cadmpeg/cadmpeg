@@ -9,7 +9,7 @@ use super::parameter_classes::{
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
+use super::RELATION_INSTANCE_ID_PREFIX;
 use crate::archive::compound_opening;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};

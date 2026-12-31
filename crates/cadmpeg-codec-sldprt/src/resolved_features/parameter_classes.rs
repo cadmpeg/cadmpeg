@@ -11,7 +11,7 @@ use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
+use super::{scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
