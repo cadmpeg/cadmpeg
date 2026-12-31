@@ -13,9 +13,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_f3d_native::records::topology::sketch_profile::{
-    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
-};
+use cadmpeg_ir::report::check::{Check, Finding};
 
 use crate::validate::path_features::validate_path_feature_operand_roles;
 
@@ -51,27 +49,7 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
             10,
         )
         .unwrap();
-        let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
-            scope_reference_ordinal: 1,
-            record_index: 20,
-            byte_offset: 2000,
-            class_tag: "308".to_owned().try_into().unwrap(),
-            asset_id: "00000000-0000-0000-0000-000000000001"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 2040,
-            entity_id: "0_1".to_owned().try_into().unwrap(),
-            entity_reference_offset: 2120,
-            compact_tail_flags: None,
-            region_selection: None,
-            text_record_index: None,
-            selection_unread: false,
-            sketch_absent: false,
-            paired_class_tag: "259".to_owned().try_into().unwrap(),
-            paired_byte_offset: 2200,
-        })
-        .unwrap();
+        let profile = crate::test_support::history::sketch_profile_operand(20);
         let DesignScopePayloadMut::Sweep(payload) = scope.payload_mut() else {
             panic!("Sweep scope");
         };
@@ -157,8 +135,8 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
     }
 }
 
-#[test]
-fn sweep_profile_mismatch_emits_native_links_finding() {
+/// The findings of both operand checks on a Sweep that stores carrier 20.
+fn guideless_sweep_findings(profile_member: Option<u32>, unclosed: Vec<u32>) -> Vec<Finding> {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -166,27 +144,7 @@ fn sweep_profile_mismatch_emits_native_links_finding() {
         10,
     )
     .unwrap();
-    let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
-        scope_reference_ordinal: 1,
-        record_index: 20,
-        byte_offset: 2000,
-        class_tag: "308".to_owned().try_into().unwrap(),
-        asset_id: "00000000-0000-0000-0000-000000000001"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 2040,
-        entity_id: "0_1".to_owned().try_into().unwrap(),
-        entity_reference_offset: 2120,
-        compact_tail_flags: None,
-        region_selection: None,
-        text_record_index: None,
-        selection_unread: false,
-        sketch_absent: false,
-        paired_class_tag: "259".to_owned().try_into().unwrap(),
-        paired_byte_offset: 2200,
-    })
-    .unwrap();
+    let profile = crate::test_support::history::sketch_profile_operand(20);
     let DesignScopePayloadMut::Sweep(payload) = scope.payload_mut() else {
         panic!("Sweep scope");
     };
@@ -217,12 +175,13 @@ fn sweep_profile_mismatch_emits_native_links_finding() {
             draft.reference_members = ReferenceRun::unlocated(vec![11, 12]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
+            draft.unclosed_construction_operand_groups = unclosed;
         })
         .unwrap();
-    let groups = vec![
-        group(11, DesignOperandRole::ROLE_0X5, &[40]),
-        group(12, DesignOperandRole::PROFILE, &[99]),
-    ];
+    let groups = [group(11, DesignOperandRole::ROLE_0X5, &[40])]
+        .into_iter()
+        .chain(profile_member.map(|member| group(12, DesignOperandRole::PROFILE, &[member])))
+        .collect();
     let native = F3dNative {
         design_parameter_scopes: vec![scope],
         design_construction_operand_groups: groups,
@@ -237,11 +196,24 @@ fn sweep_profile_mismatch_emits_native_links_finding() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         );
         super::super::extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
+        validate_path_feature_operand_roles(&ctx, &mut findings);
     });
+    findings
+}
+
+#[test]
+fn sweep_profile_mismatch_emits_native_links_finding() {
+    let findings = guideless_sweep_findings(Some(99), Vec::new());
     assert!(
         findings
             .iter()
-            .any(|finding| finding.message.contains("Sweep profile conflicts")),
-        "expected Sweep profile mismatch finding, got: {findings:?}"
+            .any(|finding| finding.check == Check::NativeLinks),
+        "{findings:?}"
     );
+}
+
+#[test]
+fn a_sweep_whose_profile_group_does_not_close_has_no_profile_conflict() {
+    let findings = guideless_sweep_findings(None, vec![12]);
+    assert!(findings.is_empty(), "{findings:?}");
 }

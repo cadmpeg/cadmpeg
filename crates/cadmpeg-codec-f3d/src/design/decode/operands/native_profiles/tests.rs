@@ -14,16 +14,20 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+    DesignSweepScope,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft,
 };
-use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
 };
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
@@ -278,6 +282,42 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
         let cause = format!("its members [100] {cause}.");
         assert!(losses[0].message.ends_with(&cause), "{}", losses[0].message);
     }
+}
+
+#[test]
+fn a_guide_surface_sweep_names_the_section_beside_its_carrier_group() {
+    let (archive, ..) = crate::test_support::multiple_profiles::fixture(1);
+    let mut carrier = section(STREAM, 20);
+    carrier.record_index = 91;
+    let mut guide = section(STREAM, 21);
+    guide.record_index = 92;
+    guide.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::FACES);
+    let groups = [carrier, section(STREAM, 111), guide];
+    let faces = [face(111, 0, &[], true)];
+    let mut scope = sweep(STREAM, true);
+    let DesignScopePayloadMut::Sweep(Some(payload)) = scope.payload_mut() else {
+        panic!("Sweep scope");
+    };
+    payload.sweep_profile = Some(crate::test_support::history::sketch_profile_operand(20));
+    let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let header_index =
+            crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
+        let operands = SketchOperands {
+            scan,
+            headers: &header_index,
+            entities: &[],
+        };
+        unstated_sweep_profile_losses(
+            std::slice::from_ref(&scope),
+            &records(&groups, &faces, &[]),
+            &operands,
+        )
+        .unwrap()
+    });
+    let [loss] = losses.as_slice() else {
+        panic!("one note: {losses:?}")
+    };
+    assert_eq!(loss.code.local_code(), "feature.profile-region-unresolved");
 }
 
 fn extrude(number: u32, picks: &serde_json::Value) -> Feature {

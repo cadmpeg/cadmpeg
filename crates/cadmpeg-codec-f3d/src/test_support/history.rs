@@ -11,8 +11,35 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
+
+pub(crate) fn sketch_profile_operand(record_index: u32) -> DesignSketchProfileOperand {
+    DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
+        scope_reference_ordinal: 1,
+        record_index,
+        byte_offset: 2000,
+        class_tag: "308".to_owned().try_into().unwrap(),
+        asset_id: "00000000-0000-0000-0000-000000000001"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 2040,
+        entity_id: "0_1".to_owned().try_into().unwrap(),
+        entity_reference_offset: 2120,
+        compact_tail_flags: None,
+        region_selection: None,
+        text_record_index: None,
+        selection_unread: false,
+        sketch_absent: false,
+        paired_class_tag: "259".to_owned().try_into().unwrap(),
+        paired_byte_offset: 2200,
+    })
+    .unwrap()
+}
 
 pub(crate) fn operand_group_wire(
     id: &str,
