@@ -155,6 +155,7 @@ fn a_pose_with_a_superseded_chain_of_numbers_is_marked_and_passes_validation() {
             carrier_record_index: 900,
             frame_bytes: path.frame_bytes.clone(),
             transform: Some(rows.try_into().unwrap()),
+            last_operation_record_index: None,
             superseded: false,
         });
         mark_superseded(&mut carriers, &[path], &components);

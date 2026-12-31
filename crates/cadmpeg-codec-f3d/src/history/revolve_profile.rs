@@ -11,7 +11,6 @@ use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::feature_project::revolve::runs_against_plane;
-use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use cadmpeg_f3d_native::history_records::face_points::FacePoints;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -26,15 +25,8 @@ pub(crate) fn orient_face_profiles(
     tolerances: (f64, f64),
 ) {
     for revolution in revolutions {
-        let (
-            Some(axis),
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id, slots, ..
-            }),
-        ) = (
-            revolution.axis.as_ref(),
-            revolution.profile.as_ref().and_then(ProfileRef::planar),
-        )
+        let (Some(axis), Some((state_id, slots))) =
+            (revolution.axis.as_ref(), revolution.side_faces.as_ref())
         else {
             continue;
         };

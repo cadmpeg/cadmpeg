@@ -38,7 +38,6 @@ use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -2122,7 +2121,7 @@ fn distance<const N: usize>(one: [f64; N], other: [f64; N]) -> f64 {
 
 /// The samples of each knot span in the search for the parameter of a point.
 const SPAN_SAMPLES: u32 = 128;
-/// The most golden-section steps that narrow the interval around a sample.
+/// The steps that narrow the interval around a sample. Each keeps two thirds of it.
 const NARROWING_STEPS: u32 = 96;
 
 /// The parameter at which the spline passes within [`EPS_SPLINE_END_M`] of `point`: `usual`
@@ -2146,10 +2145,22 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
         if low >= high {
             continue;
         }
-        let step = (high - low) / f64::from(SPAN_SAMPLES);
-        let samples = (0..=SPAN_SAMPLES).map(|sample| low + step * f64::from(sample));
-        let gaps = samples.clone().map(gap).collect::<Option<Vec<_>>>()?;
-        for (index, at) in samples.enumerate() {
+        let samples = (0..=SPAN_SAMPLES)
+            .map(|sample| {
+                cadmpeg_ir::scalar::interpolate(
+                    low,
+                    high,
+                    f64::from(sample) / f64::from(SPAN_SAMPLES),
+                )
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let gaps = samples
+            .iter()
+            .copied()
+            .map(gap)
+            .collect::<Option<Vec<_>>>()?;
+        for (index, &at) in samples.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|index| gaps.get(index));
             let after = index.checked_add(1_usize).and_then(|next| gaps.get(next));
             if before
@@ -2159,14 +2170,21 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
             {
                 continue;
             }
-            let from = Minimum {
-                parameter: at,
-                value: gaps[index],
-            };
-            let bracket = [(at - step).max(low), (at + step).min(high)];
-            let near = narrowed(bracket, from, NARROWING_STEPS, f64::NEG_INFINITY, |t| {
-                gap(t).ok_or(())
-            })
+            let left = index.checked_sub(1).map_or(low, |prev| samples[prev]);
+            let right = index
+                .checked_add(1)
+                .and_then(|next| samples.get(next).copied())
+                .unwrap_or(high);
+            let near = cadmpeg_ir::numeric::minimum::narrowed(
+                [left, right],
+                cadmpeg_ir::numeric::minimum::Minimum {
+                    parameter: at,
+                    value: gaps[index],
+                },
+                NARROWING_STEPS,
+                EPS_SPLINE_END_M,
+                |parameter| gap(parameter).ok_or(()),
+            )
             .ok()?
             .parameter;
             if on(&near) {

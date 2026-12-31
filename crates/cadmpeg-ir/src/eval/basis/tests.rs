@@ -143,3 +143,40 @@ fn de_boor_blend_checks_bounds_and_handles_weights_and_zero_spans() {
     assert!(super::de_boor_blend(2, &repeated, 0, 0.0, &mut zero_span, None, 0.0).is_some());
     assert_eq!(zero_span[2], [1.0]);
 }
+
+#[test]
+fn fill_bspline_basis_with_partials_matches_cubic_bernstein_derivatives() {
+    let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let (mut values, mut partials) = ([0.0; 4], [0.0; 4]);
+    let span = super::fill_bspline_basis_with_partials::<true>(
+        &knots,
+        3,
+        4,
+        0.25,
+        &mut values,
+        &mut partials,
+    )
+    .expect("valid cubic span");
+    assert_eq!(span, 3);
+    let unit = super::ClampedBezierUnit::of(0.0, 1.0, 0.25).expect("unit");
+    for (got, expected) in values.iter().zip(unit.degree_3_values()) {
+        assert!((got - expected).abs() < 1e-12, "{got} vs {expected}");
+    }
+    for (got, expected) in partials.iter().zip(unit.degree_3_slopes()) {
+        assert!((got - expected).abs() < 1e-12, "{got} vs {expected}");
+    }
+    let mut vals0 = [0.0; 1];
+    let mut d0 = [0.0; 1];
+    assert_eq!(
+        super::fill_bspline_basis_with_partials::<true>(
+            &[0.0, 1.0],
+            0,
+            1,
+            0.5,
+            &mut vals0,
+            &mut d0
+        ),
+        Some(0)
+    );
+    assert_eq!((vals0[0], d0[0]), (1.0, 0.0));
+}

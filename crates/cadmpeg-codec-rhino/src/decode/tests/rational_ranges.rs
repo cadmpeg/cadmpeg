@@ -111,7 +111,23 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
                 .get();
         let placed = Point3::new(2.0 * 1.0_f64.cos(), 1.0_f64.sin(), 0.0);
         assert!(end.distance(placed) < 1.0e-12, "{end:?}");
+        assert_eq!(
+            field_exactness(&context, &geometry.edges[0].id, "carrier.param_range"),
+            Some(cadmpeg_ir::Exactness::Derived)
+        );
     });
+}
+
+fn field_exactness(
+    context: &DecodeContext<'_>,
+    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+    field: &str,
+) -> Option<cadmpeg_ir::Exactness> {
+    let note = context.annotations.exactness().get(&key.into())?;
+    note.fields()
+        .iter()
+        .find(|(name, _)| name.as_str() == field)
+        .map(|(_, exactness)| *exactness)
 }
 
 #[test]
@@ -185,6 +201,16 @@ fn scaling_instance_stretches_edge_vertex_and_face_tolerances() {
             geometry.faces[0].tolerance.expect("face tol").get(),
         ] {
             assert!((actual - expected).abs() < 1.0e-12, "{actual}");
+        }
+        for key in [
+            cadmpeg_ir::annotations::AnnotationKey::from(&geometry.edges[0].id),
+            (&geometry.vertices[0].id).into(),
+            (&geometry.faces[0].id).into(),
+        ] {
+            assert_eq!(
+                field_exactness(&context, key, "tolerance"),
+                Some(cadmpeg_ir::Exactness::Derived)
+            );
         }
     });
 }

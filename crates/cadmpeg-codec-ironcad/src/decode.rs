@@ -311,7 +311,14 @@ fn optional_last(
     let ir = &mut decoded.ir;
     let mut spare = Spare::default();
     if let Some(visuals) = legacy_visuals {
-        appearance::project_legacy(ctx, &visuals.paints, visuals.facets, result_bodies, ir);
+        appearance::project_legacy(
+            ctx,
+            &visuals.paints,
+            visuals.facets,
+            result_bodies,
+            ir,
+            &mut spare.losses,
+        );
     } else {
         appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
     }

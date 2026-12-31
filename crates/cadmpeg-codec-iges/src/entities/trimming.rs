@@ -44,7 +44,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -2123,15 +2122,25 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                             CodecError::malformed("curve polyline range out of bounds")
                         })?;
                         for pair in slice.windows(2) {
-                            let [lo, hi] = [pair[0].0, pair[1].0];
-                            let from = Minimum {
-                                parameter: lo.midpoint(hi),
-                                value: best_vertex,
-                            };
-                            best_vertex = narrowed([lo, hi], from, REFINE_STEPS, tolerance, |t| {
-                                eval_dist(pt, t)
-                            })?
-                            .value;
+                            let lo = pair[0].0;
+                            let hi = pair[1].0;
+                            let mid = lo.midpoint(hi);
+                            let mid_d = eval_dist(pt, mid)?;
+                            best_vertex = best_vertex.min(mid_d);
+                            if best_vertex <= tolerance {
+                                break;
+                            }
+                            let best = cadmpeg_ir::numeric::minimum::narrowed(
+                                [lo, hi],
+                                cadmpeg_ir::numeric::minimum::Minimum {
+                                    parameter: mid,
+                                    value: mid_d,
+                                },
+                                REFINE_STEPS,
+                                tolerance,
+                                |t| eval_dist(pt, t),
+                            )?;
+                            best_vertex = best_vertex.min(best.value);
                             if best_vertex <= tolerance {
                                 break;
                             }
