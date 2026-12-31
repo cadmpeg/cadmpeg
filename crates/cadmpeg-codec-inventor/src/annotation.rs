@@ -31,6 +31,7 @@ use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
