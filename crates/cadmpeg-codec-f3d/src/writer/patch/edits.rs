@@ -56,7 +56,7 @@ impl<'a> PatchNatives<'a> {
     }
 }
 
-fn maps_by_id<'a, T, K: Ord, V>(
+fn maps_by_id<'a, T, K: Ord + Display, V>(
     baseline: &'a [T],
     target: &'a [T],
     entry: impl Fn(&'a T) -> (K, V),
@@ -71,7 +71,7 @@ fn maps_by_id<'a, T, K: Ord, V>(
     Ok([baseline, target])
 }
 
-fn paired_by_id<'a, T, K: Ord, V>(
+fn paired_by_id<'a, T, K: Ord + Display, V>(
     baseline: &'a [T],
     target: &'a [T],
     entry: impl Fn(&'a T) -> (K, V),
