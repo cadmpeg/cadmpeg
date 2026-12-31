@@ -11,11 +11,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
-use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag, AsmHistory,
-};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 const OPERAND: &str = "f3d:Design/BulkStream.dat:design-face-operand#110";
@@ -62,16 +59,11 @@ fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
         for face in *faces {
             topology
                 .persistent_subentity_tags
-                .push(AsmHistoricalPersistentSubentityTag {
-                    entity_kind: AsmHistoricalEntityKind::Face,
-                    entity_ref: *face,
-                    selector: 1,
-                    token: token(faces).into(),
-                    token_integer: 0,
-                    discriminator: 0,
-                    design_references: vec![300].into(),
-                    ordinal: 0,
-                });
+                .push(crate::test_support::history::face_name_tag(
+                    *face,
+                    &token(faces),
+                    &[300],
+                ));
         }
     }
     topology

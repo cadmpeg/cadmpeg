@@ -1958,7 +1958,8 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
         return None;
     }
     let faces = super::selection::faces_in_topology(&face_reference.candidate_faces, topology);
-    let face_boundary_edges = face_boundary_edges(&faces, topology, topology_queries);
+    let face_boundary_edges =
+        super::face_boundaries::complete_face_boundary_edges(&faces, topology, topology_queries)?;
     let mut candidates = edge_reference
         .candidate_edges
         .iter()

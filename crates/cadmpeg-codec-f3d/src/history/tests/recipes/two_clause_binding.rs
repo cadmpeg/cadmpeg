@@ -11,8 +11,7 @@ use crate::test_support::two_clause_edge_recipe::{
     TWO_FACE_PROGRAM,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
-    AsmHistoricalTopology,
+    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -28,15 +27,14 @@ const KINDS: [DesignFeatureKind; 2] = [
 
 fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     let coedge = |place: usize| 30 + i64::try_from(place % 4).unwrap();
-    let tag = |name: usize, entity_kind, entity_ref| AsmHistoricalPersistentSubentityTag {
-        discriminator: 0,
-        entity_kind,
-        entity_ref,
-        selector: 1,
-        token: NAMES[name].into(),
-        token_integer: 0,
-        design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
-        ordinal: 0,
+    let tag = |name: usize, entity_kind, entity_ref| {
+        crate::test_support::history::entity_name_tag(
+            entity_kind,
+            entity_ref,
+            NAMES[name],
+            0,
+            &[i64::from(DESIGN_REFERENCE)],
+        )
     };
     let mut stored = edges.to_vec();
     if !stored.contains(&TARGET) {
@@ -228,15 +226,12 @@ fn two_face_topology() -> AsmHistoricalTopology {
     }
     topology.coedge_topology[1].radial_next = 34;
     topology.persistent_subentity_tags = [("8", FACE), ("6", 12)]
-        .map(|(token, entity_ref)| AsmHistoricalPersistentSubentityTag {
-            discriminator: 0,
-            entity_kind: AsmHistoricalEntityKind::Face,
-            entity_ref,
-            selector: 1,
-            token: token.into(),
-            token_integer: 0,
-            design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
-            ordinal: 0,
+        .map(|(token, entity_ref)| {
+            crate::test_support::history::face_name_tag(
+                entity_ref,
+                token,
+                &[i64::from(DESIGN_REFERENCE)],
+            )
         })
         .to_vec()
         .into();
@@ -274,16 +269,13 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
         let mut topology = two_face_topology();
         topology
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                discriminator: 0,
-                entity_kind: AsmHistoricalEntityKind::Edge,
-                entity_ref: tail_edge,
-                selector: 1,
-                token: "3".into(),
-                token_integer: 0,
-                design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::entity_name_tag(
+                AsmHistoricalEntityKind::Edge,
+                tail_edge,
+                "3",
+                0,
+                &[i64::from(DESIGN_REFERENCE)],
+            ));
         let bind = |kind: &DesignFeatureKind, tail: bool| {
             let mut records = decoded_with(kind.clone(), &names, &program);
             assert!(records.operand.recipe_structure.is_some());
@@ -395,18 +387,15 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
         ("6", OTHER_REFERENCE, AsmHistoricalEntityKind::Edge, TARGET),
         ("-3", DESIGN_REFERENCE, AsmHistoricalEntityKind::Edge, 23),
     ]
-    .map(
-        |(token, reference, entity_kind, entity_ref)| AsmHistoricalPersistentSubentityTag {
-            discriminator: 0,
+    .map(|(token, reference, entity_kind, entity_ref)| {
+        crate::test_support::history::entity_name_tag(
             entity_kind,
             entity_ref,
-            selector: 1,
-            token: token.into(),
-            token_integer: 0,
-            design_references: vec![i64::from(reference)].into(),
-            ordinal: 0,
-        },
-    )
+            token,
+            0,
+            &[i64::from(reference)],
+        )
+    })
     .to_vec()
     .into();
     let one = &[DESIGN_REFERENCE][..];

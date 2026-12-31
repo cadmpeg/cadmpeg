@@ -19,15 +19,8 @@ fn sheet(named: &[i64]) -> AsmHistoricalTopology {
         edges: vec![FREE[0], COMMON, FREE[1]].into(),
         ..AsmHistoricalTopology::default()
     };
-    let tag = |entity_kind, entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {
-        entity_kind,
-        entity_ref,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: vec![50].into(),
-        ordinal: 0,
+    let tag = |entity_kind, entity_ref, token: &str| {
+        crate::test_support::history::entity_name_tag(entity_kind, entity_ref, token, 0, &[50])
     };
     for ((face, free), token) in FACES.into_iter().zip(FREE).zip(["first", "second"]) {
         let loop_ = 10 * face;
@@ -251,16 +244,13 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
         for (entity_ref, token) in NEIGHBORS.into_iter().zip(["left", "right"]) {
             before
                 .persistent_subentity_tags
-                .push(AsmHistoricalPersistentSubentityTag {
-                    entity_kind: AsmHistoricalEntityKind::Edge,
+                .push(crate::test_support::history::entity_name_tag(
+                    AsmHistoricalEntityKind::Edge,
                     entity_ref,
-                    selector: 1,
-                    token: token.into(),
-                    token_integer: 0,
-                    discriminator: 0,
-                    design_references: vec![50].into(),
-                    ordinal: 0,
-                });
+                    token,
+                    0,
+                    &[50],
+                ));
         }
         selected_in(DesignFeatureKind::Loft, &ENDS, &references, before)
     };
