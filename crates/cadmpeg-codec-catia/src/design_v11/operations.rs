@@ -7,9 +7,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::body::{
-    Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode, SplitTool,
-};
+use cadmpeg_ir::design::ops::body::{Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Bore, Chamfer, ChamferSet, Draft, DraftSet, Fillet, FilletSection, FilletSet,

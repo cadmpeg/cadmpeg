@@ -28,19 +28,19 @@ macro_rules! one_zero_record {
 #[macro_export]
 macro_rules! rewrite_scalar {
     ([$($params:tt)*] $type:ty) => {
-        impl<$($params)*> crate::schema::rewrite::typed::RewriteIdentities for $type {
+        impl<$($params)*> $crate::schema::rewrite::typed::RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
             fn visit_typed_references(
                 &self,
                 _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                _visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>,
+                _visitor: &mut dyn FnMut(&str, $crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>,
             ) -> Result<(), cadmpeg_core::CodecError> {
                 Ok(())
             }
             fn rewrite_identities(
                 self,
                 _rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>,
-                _identity_map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+                _identity_map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>,
             ) -> Result<Self, cadmpeg_core::CodecError> {
                 Ok(self)
             }

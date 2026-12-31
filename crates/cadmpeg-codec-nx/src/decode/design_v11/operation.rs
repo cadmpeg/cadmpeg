@@ -23,7 +23,7 @@ use cadmpeg_ir::design::names::{
     TopoName,
 };
 use cadmpeg_ir::design::ops::body::{
-    DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,
+    DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds, Split, SplitMethod,
 };
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{

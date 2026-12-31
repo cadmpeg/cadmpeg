@@ -10,7 +10,7 @@ use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName}
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Heal, Kept, MoveFaces, PieceForm,
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
-    TransformBodies, TransformMode, TransformStep, Transformation,
+    TransformBodies, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::shared::Locus;

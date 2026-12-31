@@ -9,7 +9,7 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::body::{
-    DeleteBodies, DeleteFaces, MoveFaces, Retention, TransformBodies, TransformMode, TransformStep,
+    DeleteBodies, DeleteFaces, MoveFaces, TransformBodies, TransformMode, TransformStep,
     Transformation,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};

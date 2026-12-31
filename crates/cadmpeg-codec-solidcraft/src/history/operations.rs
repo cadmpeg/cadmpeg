@@ -25,8 +25,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Heal, Kept, Pattern, PatternInstances, PatternSeeds,
-    Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies,
-    TransformMode, TransformStep, Transformation,
+    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformMode,
+    TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{

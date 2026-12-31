@@ -6,8 +6,8 @@ use super::{
     Refusal, Source,
 };
 use cadmpeg_ir::design::ops::body::{
-    DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
-    TransformMode, TransformStep, Transformation,
+    DeleteBodies, Pattern, PatternInstances, PatternSeeds, TransformBodies, TransformMode,
+    TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::dressup::Thicken;
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};

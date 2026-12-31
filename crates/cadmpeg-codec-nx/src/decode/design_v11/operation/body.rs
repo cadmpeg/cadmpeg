@@ -3,9 +3,7 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::body::{
-    Combine, DeleteBodies, Extract, Retention, Split, SplitMode, SplitTool,
-};
+use cadmpeg_ir::design::ops::body::{Combine, DeleteBodies, Extract};
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::options::BooleanOp;

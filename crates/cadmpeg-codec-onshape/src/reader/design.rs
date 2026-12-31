@@ -275,7 +275,7 @@ impl<'a> Source<'a> {
     }
 
     fn required_flag(&self, key: &'static str) -> Reading<bool> {
-        features::required_flag(self.record, self.hole_key(key), self.usage)
+        features::required_flag(self.record, self.hole_key(key), &self.usage)
     }
 
     /// Accounts for each quantity row that the stated form does not use.
