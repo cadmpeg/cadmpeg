@@ -738,6 +738,77 @@ fn a_dropped_edit_is_an_error_named_by_its_record_kind() {
     );
 }
 
+/// A copy of the source file holds each value that a generated file would lose
+/// (§3.4, Records with unstated children).
+#[test]
+fn a_replay_charges_no_loss_for_what_its_source_states() {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::feature::Driver;
+    use crate::test_support::design as fixture;
+    use crate::topology::Unstated;
+
+    struct Replay;
+
+    impl EncoderBackend for Replay {
+        const FORMAT: FormatId = CatalogEncoder::FORMAT;
+        const NAME: &'static str = CatalogEncoder::NAME;
+        const DEMAND: DecodeDemand = CatalogEncoder::DEMAND;
+        const REUSES_SOURCE: bool = true;
+        const EDIT_SUPPORT: EditSupport = CatalogEncoder::EDIT_SUPPORT;
+        type Target = Catalog;
+        const TARGET: Catalog = CatalogEncoder::TARGET;
+
+        fn plan_resolved(
+            &self,
+            _: &DecodeContext<'_>,
+            _: crate::native::NativeToken,
+            input: EncodeInput<'_>,
+            _: ResolvedWrite<'_>,
+        ) -> Result<ExportBody, CodecError> {
+            let mut body = synthesized_body(input.ir);
+            body.write_path = WritePath::VerbatimReplay;
+            Ok(body)
+        }
+    }
+
+    let mut ir = fixture::document();
+    ir.model.product_definitions[0].active = Some(false);
+    ir.model.product_definitions[0].unstated = Some(Unstated::Members);
+    ir.design.features[0].unstated = Some(Unstated::Members);
+    ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
+    ir.design.scopes[0].current[0].status = EvaluationStatus::Stale;
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::StoredStates);
+
+    let codes = |report: &crate::report::export::ExportReport| {
+        report
+            .losses
+            .iter()
+            .map(|loss| code_name(&loss.code))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let generated = codes(
+        CatalogEncoder
+            .plan(EncodeInput::new(&ir, None))
+            .unwrap()
+            .report(),
+    );
+    let replayed = codes(Replay.plan(EncodeInput::new(&ir, None)).unwrap().report());
+    let lost = [
+        "export:evaluation.missing",
+        "export:evaluation.stale",
+        "export:product.omitted",
+        "export:value.unwritable",
+    ];
+    for code in lost {
+        assert!(
+            generated.contains(code),
+            "{code} missing from {generated:?}"
+        );
+        assert!(!replayed.contains(code), "{code} in {replayed:?}");
+    }
+}
+
 #[test]
 fn a_writer_reports_the_members_its_target_does_not_hold() {
     use cadmpeg_core::text::NonBlankString;
