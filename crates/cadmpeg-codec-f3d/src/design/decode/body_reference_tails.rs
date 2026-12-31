@@ -41,12 +41,10 @@ pub(crate) struct DecodedTails {
 impl DecodedTails {
     /// The loss of the records without an admitted frame.
     pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        (!self.unparsed.is_empty()).then(|| {
-            crate::loss::F3dLossCode::BodyReferenceTailUntyped.note_records(
-                &self.unparsed,
-                "whole-body reference tail(s) remain source-only because no complete standard reference-run frame was admitted.",
-            )
-        })
+        crate::loss::F3dLossCode::BodyReferenceTailUntyped.note_records_if_any(
+            &self.unparsed,
+            "whole-body reference tail(s) remain source-only because no complete standard reference-run frame was admitted.",
+        )
     }
 }
 

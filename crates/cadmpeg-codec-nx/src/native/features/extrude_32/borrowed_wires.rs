@@ -3,20 +3,14 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::serialize_feature_header;
+use super::super::borrowed_wires::{
+    serialize_feature_header, serialize_located_tokens, serialize_token_pair,
+};
 use super::FeatureExtrudePayload32Branch;
 use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
-
-struct RawFeatureToken(crate::om::reference_index::FeatureReferenceToken);
-
-impl Serialize for RawFeatureToken {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        cadmpeg_ir::native::bytes::NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
 
 impl Serialize for FeatureExtrudePayload32Branch {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -42,7 +36,7 @@ impl Serialize for FeatureExtrudePayload32Branch {
             "atom_data_blocks",
             &IterWire(frame.atoms().map(|(_, binding, _)| binding.as_deref())),
         )?;
-        super::super::borrowed_wires::serialize_located_tokens(
+        serialize_located_tokens(
             &mut wire,
             ("first_indices", "raw_first_indices", None, None),
             frame
@@ -61,7 +55,7 @@ impl Serialize for FeatureExtrudePayload32Branch {
                     .map(|(_, binding, _)| binding.as_deref()),
             ),
         )?;
-        super::super::borrowed_wires::serialize_located_tokens(
+        serialize_located_tokens(
             &mut wire,
             ("second_indices", "raw_second_indices", None, None),
             frame
@@ -80,10 +74,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
                     .map(|(_, binding, _)| binding.as_deref()),
             ),
         )?;
-        wire.serialize_entry("terminal_object_index", &frame.terminal().value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "terminal_object_index",
             "raw_terminal_object_index",
-            &RawFeatureToken(frame.terminal()),
+            frame.terminal().value(),
+            frame.terminal().raw(),
         )?;
         wire.serialize_entry("terminal_source_offset", &frame.terminal_offset())?;
         wire.serialize_entry("source_offset", &frame.origin())?;

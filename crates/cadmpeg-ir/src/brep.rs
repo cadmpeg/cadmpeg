@@ -798,26 +798,6 @@ impl Topology {
             .filter(move |region| &region.body == body)
     }
 
-    /// Total number of records across all 15 topology and carrier arenas.
-    #[must_use]
-    pub fn record_count(&self) -> usize {
-        self.bodies.len()
-            + self.regions.len()
-            + self.shells.len()
-            + self.faces.len()
-            + self.loops.len()
-            + self.coedges.len()
-            + self.edges.len()
-            + self.vertices.len()
-            + self.points.len()
-            + self.surfaces.len()
-            + self.curves.len()
-            + self.subds.len()
-            + self.pcurves.len()
-            + self.procedural_surfaces.len()
-            + self.procedural_curves.len()
-    }
-
     /// Every shell's faces and every body's regions, derived from the parent
     /// pointers in one pass over each arena.
     #[must_use]

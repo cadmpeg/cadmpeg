@@ -153,16 +153,15 @@ impl SymbolicThreadWitness {
                             return None;
                         }
                         let mut at = middle;
-                        let mut read_coordinate = || {
-                            let coordinate = ThreadCoordinate::read(bytes.get(at..tail)?)?;
-                            at = at.checked_add(coordinate.byte_len())?;
-                            Some(coordinate)
-                        };
-                        let [Some(x), Some(y), Some(z)] =
-                            std::array::from_fn::<_, 3, _>(|_| read_coordinate())
-                        else {
-                            return None;
-                        };
+                        let [x, y, z] = super::read_fixed_array(
+                            bytes.get(..tail)?,
+                            &mut at,
+                            |slice, offset| {
+                                let coordinate = ThreadCoordinate::read(slice.get(offset..)?)?;
+                                let width = coordinate.byte_len();
+                                Some((coordinate, width))
+                            },
+                        )?;
                         if at != tail {
                             return None;
                         }

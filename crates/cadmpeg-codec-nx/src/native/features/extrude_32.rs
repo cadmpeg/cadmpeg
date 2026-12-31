@@ -5,8 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::FeatureConstructionMember;
 use crate::om::branch_items::BranchItems;
-use cadmpeg_core::iter_wire::IterWire;
-use serde::ser::SerializeStruct;
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
 mod borrowed_wires;
@@ -35,32 +34,29 @@ pub(in crate::native) struct FeatureExtrude32Construction {
 
 impl Serialize for FeatureExtrude32Construction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct("ConstructionWire", 9)?;
-        wire.serialize_field("id", &self.id)?;
-        wire.serialize_field("operation_label", &self.operation_label)?;
-        wire.serialize_field("branch", &self.branch)?;
-        wire.serialize_field("body_object_index", &self.body_object_index)?;
-        wire.serialize_field(
+        let mut wire = serializer.serialize_map(Some(9))?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
+        wire.serialize_entry("branch", &self.branch)?;
+        wire.serialize_entry("body_object_index", &self.body_object_index)?;
+        super::borrowed_wires::serialize_column(
+            &mut wire,
             "profile_references",
-            &IterWire(
-                self.profiles
-                    .as_slice()
-                    .iter()
-                    .map(|member| member.reference.as_str()),
-            ),
+            self.profiles.as_slice(),
+            |member| member.reference.as_str(),
         )?;
-        wire.serialize_field(
+        super::borrowed_wires::serialize_column(
+            &mut wire,
             "profile_data_blocks",
-            &IterWire(
-                self.profiles
-                    .as_slice()
-                    .iter()
-                    .map(|member| member.data_block.as_str()),
-            ),
+            self.profiles.as_slice(),
+            |member| member.data_block.as_str(),
         )?;
-        wire.serialize_field("atom_data_blocks", self.atom_data_blocks.as_slice())?;
-        wire.serialize_field("first_data_blocks", self.first_data_blocks.as_slice())?;
-        wire.serialize_field("second_data_blocks", self.second_data_blocks.as_slice())?;
+        wire.serialize_entry("atom_data_blocks", self.atom_data_blocks.as_slice())?;
+        wire.serialize_entry("first_data_blocks", self.first_data_blocks.as_slice())?;
+        wire.serialize_entry("second_data_blocks", self.second_data_blocks.as_slice())?;
         wire.end()
     }
 }
