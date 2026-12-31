@@ -28,7 +28,7 @@ use crate::om::model_objects::{
     point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
     ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
-use crate::om::model_views::{model_views, ModelViews};
+use crate::om::model_views::{first_layout_cache, model_views, ModelViews};
 
 use super::feature_projection::DatumProjection;
 
@@ -95,6 +95,23 @@ impl ModelProjection {
             spans_by_entry.insert(entry_offset, spans);
             model_tables_by_entry.insert(entry_offset, model_tables);
             exp_tables_by_entry.insert(entry_offset, exp_tables);
+        }
+
+        // The caches of the layouts have no object ID, so the first one ends the
+        // objects whose IDs are known.
+        for (entry, section) in &om_sections {
+            let table = entry.file_span().and_then(|(entry_offset, _)| {
+                let place = crate::om::checked_relocate(entry_offset, section.offset)?;
+                model_tables_by_entry
+                    .get_mut(&entry_offset)?
+                    .iter_mut()
+                    .find(|table| table.section_file_offset() == place)
+            });
+            if let Some(table) = table {
+                if let Some(cache) = first_layout_cache(table, &section.types) {
+                    table.set_first_cache(cache);
+                }
+            }
         }
 
         for (entry, section) in om_sections {

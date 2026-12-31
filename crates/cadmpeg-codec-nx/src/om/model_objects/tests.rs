@@ -1301,3 +1301,57 @@ fn a_section_header_follows_the_longest_save_numbers_and_link() {
     );
     assert_eq!(find_section_header(&object), Some(at));
 }
+
+#[test]
+fn an_object_behind_the_last_object_id_is_reached_by_its_place() {
+    let section = build_model_section(&[(10, vec![0x0a; 3]), (20, vec![0x0b; 4])], true);
+    // The table then states two IDs for three objects.
+    let table = ModelObjectTable::parse(scan_om_sections(&section, 0)[0]).unwrap();
+    assert_eq!(table.object(1).unwrap().0, [0x0b; 4]);
+    assert_eq!(
+        (table.object(2).unwrap().0.len(), table.object_id(2)),
+        (0, None)
+    );
+    assert!(table.object(3).is_none());
+}
+
+#[test]
+fn a_section_with_view_caches_has_any_number_of_objects_without_an_id() {
+    // Two objects with IDs, and `caches` objects behind them.
+    let table = |class: &[u8], caches: u8| {
+        let mut section = [
+            &OM_SECTION_PREFIX[..],
+            &[0; 4],
+            b"OM\x01\x01",
+            class,
+            &[0xaa; 16],
+        ]
+        .concat();
+        let mut places = Vec::new();
+        for object in 0..2 + caches {
+            places.push(u32::try_from(section.len() - OBJECT_BASE).unwrap());
+            section.extend([0x0a, object]);
+        }
+        section.extend([0; 4]);
+        for word in places.into_iter().chain([2, 10, 20]) {
+            section.extend(word.to_le_bytes());
+        }
+        let span = OmSectionSpan {
+            file_offset: 0,
+            bytes: &section,
+        };
+        let mut table = ModelObjectTable::parse(span)?;
+        assert_eq!((table.object_id(0), table.index_by_oid(10)), (None, None));
+        table.set_first_cache(1);
+        assert_eq!(
+            (table.object_id(0), table.index_by_oid(10)),
+            (Some(10), Some(0))
+        );
+        assert_eq!((table.object_id(1), table.index_by_oid(20)), (None, None));
+        table.object(3).map(|(bytes, _)| bytes.to_vec())
+    };
+    for caches in [3, 8, 40] {
+        assert_eq!(table(VIEW_CACHE_CLASS, caches), Some(vec![0x0a, 3]));
+        assert_eq!(table(b"UGS::MATRIX", caches), None);
+    }
+}

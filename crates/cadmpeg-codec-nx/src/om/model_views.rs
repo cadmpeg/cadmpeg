@@ -94,9 +94,31 @@ pub(crate) fn model_views(
     })
 }
 
+/// The place of the first cache of a layout. `None` if a layout does not read,
+/// or if no layout has a cache.
+pub(crate) fn first_layout_cache(
+    table: &ModelObjectTable<'_>,
+    classes: &[TypeDefinition<'_>],
+) -> Option<usize> {
+    let section = Section { table, classes };
+    let (layouts, complete) = section.chain(&section.chain_heads()?, LAYOUT_TYPE);
+    complete.then_some(())?;
+    let mut caches = Vec::new();
+    for layout in layouts {
+        caches.extend(section.layout(layout)?.caches);
+    }
+    caches.into_iter().min()
+}
+
 struct Section<'a> {
     table: &'a ModelObjectTable<'a>,
     classes: &'a [TypeDefinition<'a>],
+}
+
+struct Layout {
+    caches: Vec<usize>,
+    /// Whether it is the layout of the drawing sheets.
+    sheets: bool,
 }
 
 /// The fields that every object with a type number starts with.
@@ -224,6 +246,12 @@ impl<'a> Section<'a> {
     }
 
     fn model_layout_cache(&self, index: usize) -> Option<usize> {
+        let layout = self.layout(index)?;
+        (!layout.sheets).then_some(())?;
+        layout.caches.first().copied()
+    }
+
+    fn layout(&self, index: usize) -> Option<Layout> {
         let mut fields = self.record(index)?;
         (fields.head()?.kind == LAYOUT_TYPE).then_some(())?;
         fields.list(|place| {
@@ -231,12 +259,11 @@ impl<'a> Section<'a> {
             place.scalars::<4>()?;
             place.link()
         })?;
-        let caches = fields.list(Fields::link)?;
+        let caches = fields.list(|caches| target(caches.link()?))?;
         fields.link()?;
         fields.read(read_short)?;
-        // One for the layout of the drawing sheets.
-        (fields.byte()? == 0).then_some(())?;
-        target(caches.into_iter().next()?)
+        let sheets = fields.byte()? != 0;
+        Some(Layout { caches, sheets })
     }
 }
 

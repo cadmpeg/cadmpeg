@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{model_views, ModelView, ModelViews, ViewKind};
+use super::{first_layout_cache, model_views, ModelView, ModelViews, ViewKind};
 use crate::om::model_objects::{ModelObjectTable, OmSectionSpan};
+use crate::om::TypeDefinition;
 use crate::test_support::test_bytes::shifted_f64_bytes;
 use crate::test_support::type_definitions;
 use cadmpeg_ir::math::Vector3;
@@ -149,7 +150,10 @@ fn objects() -> Vec<Vec<u8>> {
 }
 
 /// The last object has no object ID, and an unused one closes the table.
-fn read(objects: &[Vec<u8>]) -> Option<ModelViews> {
+fn with_table<T>(
+    objects: &[Vec<u8>],
+    read: impl FnOnce(&ModelObjectTable<'_>, &[TypeDefinition<'_>]) -> T,
+) -> T {
     const MARKER: usize = 12;
     let mut section = vec![0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
     section.extend(b"OM\x01\x01");
@@ -175,7 +179,11 @@ fn read(objects: &[Vec<u8>]) -> Option<ModelViews> {
         bytes: &section,
     })
     .expect("object table");
-    model_views(Some(&table), &type_definitions(CLASSES))
+    read(&table, &type_definitions(CLASSES))
+}
+
+fn read(objects: &[Vec<u8>]) -> Option<ModelViews> {
+    with_table(objects, |table, classes| model_views(Some(table), classes))
 }
 
 fn names(views: &ModelViews) -> Vec<&str> {
@@ -274,4 +282,21 @@ fn a_chain_that_does_not_end_is_not_complete() {
     let views = model_views(None, &type_definitions(CLASSES)).unwrap();
     assert!(views.views.is_empty() && !views.complete);
     assert_eq!(model_views(None, &type_definitions(["UGS::MATRIX"])), None);
+}
+
+#[test]
+fn the_first_cache_is_the_lowest_one_that_a_layout_lists() {
+    let first = |objects: &[Vec<u8>]| with_table(objects, first_layout_cache);
+    let mut objects = objects();
+    assert_eq!(first(&objects), Some(usize::from(LAYOUT_CACHE)));
+
+    // One of two layouts lists an object before the cache.
+    let sheet = objects[usize::from(SHEET_LAYOUT)].clone();
+    let listed = sheet.len() - 4;
+    objects[usize::from(SHEET_LAYOUT)][listed] = link(SHEET_LAYOUT, SECOND_VIEW);
+    assert_eq!(first(&objects), Some(usize::from(SECOND_VIEW)));
+
+    // Without a layout that reads, nothing states the place.
+    objects[usize::from(SHEET_LAYOUT)] = sheet[..listed].to_vec();
+    assert_eq!(first(&objects), None);
 }

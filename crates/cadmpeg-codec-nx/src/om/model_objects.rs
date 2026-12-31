@@ -32,6 +32,8 @@ const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 /// `OM` marker.
 pub(super) const OBJECT_BASE: usize = 12;
 
+const VIEW_CACHE_CLASS: &[u8] = b"UGS::LAYOUT_view_cache";
+
 const SKETCH_NEW_SKETCH_MARKER: [u8; 4] = [0xcc, 0x01, 0x0a, 0x01];
 const SKETCH_MATRIX_MARKER: [u8; 5] = [0xe0, 0x40, 0x01, 0x00, 0x61];
 const SKETCH_ORIGIN_MARKER: [u8; 8] = [0x2d, 0xfb, 0x7c, 0xdf, 0xd9, 0xd7, 0xbd, 0xbb];
@@ -172,42 +174,64 @@ pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
 
 /// Indexed object table of an NX `model` OM section.
 #[derive(Debug)]
-pub(crate) struct ModelObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
+pub(crate) struct ModelObjectTable<'a> {
+    objects: super::index_table::FixedObjectTable<'a>,
+    /// The object IDs go with the objects before this place. The rest of the
+    /// objects has an ID that the reader does not know, or none.
+    ids_end: usize,
+}
 
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        super::index_table::FixedObjectTable::parse(
+        // The caches of the layouts have no object ID. A part with a drawing
+        // has one cache for each view on the sheet.
+        // [`Self::set_first_cache`] tells where they start.
+        let (without_id, ids_end) = match find(span.bytes, VIEW_CACHE_CLASS) {
+            Some(_) => (1..=span.bytes.len(), 0),
+            None => (1..=2, usize::MAX),
+        };
+        let objects = super::index_table::FixedObjectTable::parse(
             span.bytes,
             span.file_offset,
             OBJECT_BASE,
             16,
-            false,
-        )
-        .map(Self)
+            without_id,
+        )?;
+        Some(Self { objects, ids_end })
+    }
+
+    /// Takes the place of the first layout cache, the first object without an
+    /// object ID.
+    pub(crate) fn set_first_cache(&mut self, place: usize) {
+        self.ids_end = place;
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.objects.len()
     }
 
     pub(crate) fn section_file_offset(&self) -> u64 {
-        self.0.section_file_offset()
+        self.objects.section_file_offset()
     }
 
     /// Returns the object byte slice and its absolute file offset.
     pub(crate) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
-        self.0.object(index)
+        self.objects.object(index)
     }
 
     pub(crate) fn object_id(&self, index: usize) -> Option<u32> {
-        self.0.object_id(index)
+        self.objects
+            .object_id(index)
+            .filter(|_| index < self.ids_end)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.0.index_by_oid(oid)
+        self.objects
+            .index_by_oid(oid)
+            .filter(|index| *index < self.ids_end)
     }
 }
 
@@ -227,7 +251,7 @@ impl<'a> ExpressionObjectTable<'a> {
             span.file_offset,
             OBJECT_BASE,
             12,
-            true,
+            0..=2,
         )
         .map(Self)
     }
