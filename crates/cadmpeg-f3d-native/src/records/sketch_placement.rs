@@ -2,7 +2,6 @@
 //! Sketch visibility, placement and the frame a sketch is placed on.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::feature::scope_layout::sole;
 use super::identity::{
     require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
 };
@@ -391,26 +390,17 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
-    fn sole_in_stream<'a>(
-        placements: &'a [Self],
-        stream: &str,
-        mut matches: impl FnMut(&Self) -> bool,
-    ) -> Option<&'a Self> {
-        sole(
-            placements.iter().filter(|placement| {
-                native_stream(&placement.id) == Some(stream) && matches(placement)
-            }),
-        )
-    }
-
     pub fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        Self::sole_in_stream(placements, stream, |placement| {
-            placement.entity_id == *entity
-        })
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id == *entity,
+        )
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name
@@ -427,9 +417,12 @@ impl DesignSketchPlacement {
         stream: &str,
         suffix: u64,
     ) -> Option<&'a Self> {
-        Self::sole_in_stream(placements, stream, |placement| {
-            placement.entity_id.suffix() == suffix
-        })
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id.suffix() == suffix,
+        )
     }
 
     pub fn byte_offset(&self) -> u64 {

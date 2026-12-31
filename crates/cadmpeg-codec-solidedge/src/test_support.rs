@@ -688,7 +688,7 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
     body
 }
 
-fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+pub(crate) fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
     use crate::layout::{bsp_curve_2d, object_frame};
 
     let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
@@ -716,7 +716,7 @@ fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
     body
 }
 
-fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
+pub(crate) fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
     let mut body = vec![0_u8; 71 - 8];
     put_reals(&mut body, 10, &values[..5]);
     body[50 - 8] = direction;
@@ -1825,6 +1825,7 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
 }
 
 pub(crate) mod documents;
+pub(crate) mod open_limits;
 pub(crate) mod scale;
 pub(crate) mod second_extents;
 

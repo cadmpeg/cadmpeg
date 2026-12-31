@@ -221,6 +221,34 @@ fn a_revolution_of_an_archive_member_places_the_profile_and_the_axis() {
 }
 
 #[test]
+fn a_member_revolution_that_states_its_component_keeps_the_placement_only_where_it_moved() {
+    for (z, moved) in [(10.0, false), (30.0, true)] {
+        let stated = of_member(z).stating_component().stated();
+        assert_eq!(option(&stated).is_some(), moved, "{z}");
+        assert_eq!(stated.lost(STORED), moved, "{z}");
+        assert!(contexts(&stated).iter().all(|held| held.is_some() == moved));
+        assert!(!stated.lost(HOLDER), "{z}: {:?}", stated.losses);
+    }
+}
+
+#[test]
+fn a_target_of_a_member_revolution_that_states_its_component_is_charged_in_another_frame() {
+    for (source, charged) in [(0.0, true), (1.0, false)] {
+        let mut document = of_member(10.0).stating_component();
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .push(places(120, place(&[], source)));
+        let stated = document.stated();
+        assert_eq!(
+            stated.lost(HOLDER),
+            charged,
+            "{source}: {:?}",
+            stated.losses
+        );
+    }
+}
+
+#[test]
 fn a_member_operand_that_no_placement_covers_is_charged() {
     let target: Change = |document| {
         document.records.design_parameter_scopes[0]

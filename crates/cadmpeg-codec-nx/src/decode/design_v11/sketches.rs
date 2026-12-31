@@ -144,6 +144,11 @@ pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSk
                         second: [operand(&second[0]), operand(&second[1])],
                     }
                 }
+                SketchConstraintKind::Symmetric { a, b, about } => SketchRelation::Symmetric {
+                    a: operand(a),
+                    b: operand(b),
+                    about: operand(about),
+                },
                 SketchConstraintKind::Fixed(id) => SketchRelation::Fixed {
                     of: Operand::Entity(id.clone()),
                 },
