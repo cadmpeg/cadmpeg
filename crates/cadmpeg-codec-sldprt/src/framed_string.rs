@@ -1,57 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The framed counted `CString` (MFC archive form), read in one place.
+//! Decoding of the framed `CString` that [`cadmpeg_core::mfc_string`] frames.
 //!
-//! The framed string form is the marker `ff fe ff`, a short, `u16` or `u32`
-//! count frame, and the counted UTF-16LE code units. A count byte below `ff`
-//! is the unit count; `ff` selects a little-endian `u16` count, and `ffff`
-//! selects a little-endian `u32` count. [`text_range`] finds the code units,
-//! [`text_at`] decodes them without a charge, and [`read_framed_string`] and
-//! [`string_at`] decode them in a decode context. The decoders reject unpaired
-//! surrogates.
+//! [`text_at`] decodes a string without a charge, and [`read_framed_string`]
+//! and [`string_at`] decode it in a decode context. The decoders reject
+//! unpaired surrogates.
 
 use std::ops::Range;
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, utf16le, DecodeContext, ParseError, View};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, utf16le, DecodeContext, View};
 use cadmpeg_core::error::readable;
+use cadmpeg_core::mfc_string::{text_range, unit_count, MARKER};
 use cadmpeg_core::CodecError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FramedString {
     pub(crate) value: String,
     pub(crate) offset: usize,
-}
-
-pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-const WIDE_COUNT: u8 = 0xff;
-const FAR_COUNT: u16 = 0xffff;
-
-pub(crate) fn encode_units(units: &[u16]) -> Option<Vec<u8>> {
-    let mut encoded = MARKER.to_vec();
-    let len = units.len();
-    if let Some(count) = u8::try_from(len).ok().filter(|&count| count < WIDE_COUNT) {
-        encoded.push(count);
-    } else if let Some(count) = u16::try_from(len).ok().filter(|&count| count < FAR_COUNT) {
-        encoded.push(WIDE_COUNT);
-        encoded.extend_from_slice(&count.to_le_bytes());
-    } else {
-        let count = u32::try_from(len).ok()?;
-        encoded.push(WIDE_COUNT);
-        encoded.extend_from_slice(&FAR_COUNT.to_le_bytes());
-        encoded.extend_from_slice(&count.to_le_bytes());
-    }
-    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    Some(encoded)
-}
-
-pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
-    if !bytes.get(at..)?.starts_with(&MARKER) {
-        return None;
-    }
-    let mut view = View::over_retained(bytes);
-    view.seek(at.checked_add(MARKER.len())?)?;
-    let units = bounded_len(unit_count(&mut view).ok()?, 2, view.remaining())?;
-    let start = view.position();
-    Some(start..start.checked_add(units.checked_mul(2)?)?)
 }
 
 pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
@@ -108,18 +72,6 @@ pub(crate) fn read_framed_string(
     read.map(Some)
 }
 
-fn unit_count(view: &mut View<'_>) -> Result<u64, ParseError> {
-    let first = view.req_u8()?;
-    if first != WIDE_COUNT {
-        return Ok(u64::from(first));
-    }
-    let second = view.req_u16_le()?;
-    if second != FAR_COUNT {
-        return Ok(u64::from(second));
-    }
-    Ok(u64::from(view.req_u32_le()?))
-}
-
 fn read_after_marker(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -142,8 +94,12 @@ fn read_after_marker(
 
 #[cfg(test)]
 mod tests {
-    use super::{read_framed_string, text_at, text_range, FAR_COUNT, MARKER, WIDE_COUNT};
+    use super::{read_framed_string, text_at};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::mfc_string::{text_range, MARKER};
+
+    const WIDE_COUNT: u8 = 0xff;
+    const FAR_COUNT: u16 = 0xffff;
 
     fn decode(
         bytes: &[u8],

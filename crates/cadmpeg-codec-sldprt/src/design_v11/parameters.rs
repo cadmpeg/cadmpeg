@@ -112,7 +112,6 @@ use crate::stored::NATIVE_TO_IR;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
-const EPS_DISPLAY_READING: f64 = 1.0e-12;
 /// How far a stored value can lie from the number of a text with a unit, relative to the number.
 const EPS_SHOWN_VALUE: f64 = 1.0e-6;
 
@@ -645,7 +644,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
         Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
-        (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
+        (number - reading).abs() <= EPS_STORED_DISPLAY * number.abs().max(reading.abs()).max(1.0)
     };
     close(display) || close(display * NATIVE_TO_IR) || close(display.to_radians())
 }
@@ -981,8 +980,7 @@ impl<'a> Entries<'a> {
         for entry in &self.list {
             let unvalued_user = entry.owner.is_none() && !entry.text.trim().is_empty();
             if !unvalued.contains(&entry.id)
-                || (!unvalued_user
-                    && named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty())
+                || (!unvalued_user && named_parameters(entry, entry.text, &names).is_empty())
             {
                 continue;
             }
@@ -1740,7 +1738,7 @@ fn read_text(
             unvalued: None,
         };
     }
-    let named = named_parameters(text, entry.owner.as_ref(), names);
+    let named = named_parameters(entry, text, names);
     let references = !named.is_empty();
     let shown = DisplayNumber::of(text);
     let bare = shown.map(|shown| shown.number);
@@ -2380,13 +2378,19 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
+/// The other parameters that `text`, the text of `entry`, names.
 fn named_parameters(
+    entry: &Entry<'_>,
     text: &str,
-    owner: Option<&FeatureId>,
     names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
-    let reference =
-        |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
+    let owner = entry.owner.as_ref();
+    let reference = |name: &str| {
+        names
+            .resolve(name, owner)
+            .filter(|parameter| **parameter != entry.id)
+            .map(|parameter| ParameterRef::new(RefTarget::Parameter(parameter.clone())))
+    };
     if is_text(text) {
         let name = text.trim();
         let Some(start) = text.len().checked_sub(text.trim_start().len()) else {
@@ -2395,19 +2399,17 @@ fn named_parameters(
         let Some(end) = start.checked_add(name.len()) else {
             return Vec::new();
         };
-        return names
-            .resolve(name, owner)
-            .map(|parameter| (start..end, reference(parameter)))
+        return Some(name)
+            .filter(|name| !equation::is_constant(name))
+            .and_then(reference)
+            .map(|named| (start..end, named))
             .into_iter()
             .collect();
     }
     equation::names(text)
         .into_iter()
         .flatten()
-        .filter_map(|name| {
-            let parameter = names.resolve(&name.text, owner)?;
-            Some((name.at, reference(parameter)))
-        })
+        .filter_map(|name| Some((name.at, reference(&name.text)?)))
         .collect()
 }
 
@@ -2438,6 +2440,19 @@ pub(super) mod repeats;
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
     pub(crate) mm_per_unit: f64,
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn a_stored_length_near_its_bare_number_reads_it() {
+        let stored = Stored::Length(Length::new(25.4 * (1.0 + 5.0e-10)).unwrap());
+        assert!(super::reads_display(&stored, 25.4));
+        assert!(!super::reads_display(&stored, 25.5));
+    }
 }
 
 #[cfg(test)]

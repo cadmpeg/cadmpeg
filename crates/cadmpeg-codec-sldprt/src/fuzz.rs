@@ -5,65 +5,76 @@
 //! checks that no input panics. Resource-aware scanners can return a refusal.
 #![doc(hidden)]
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::CodecError;
 
-/// Exercise outer-container scanning.
-pub fn container(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+/// Runs one parser over `data` under the service decode policy.
+fn with_service_ctx(
+    data: &[u8],
+    run: impl FnOnce(&DecodeContext<'_>, View<'_>) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
-    drop(crate::container::scan(&ctx, root)?);
-    Ok(())
+    run(&ctx, root)
+}
+
+/// Exercise outer-container scanning.
+pub fn container(data: &[u8]) -> Result<(), CodecError> {
+    with_service_ctx(data, |ctx, root| {
+        drop(crate::container::scan(ctx, root)?);
+        Ok(())
+    })
 }
 
 /// Exercise embedded Parasolid stream extraction.
-pub fn parasolid(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
-    drop(crate::parasolid::extract_streams_with_offsets(data, &ctx)?);
-    Ok(())
+pub fn parasolid(data: &[u8]) -> Result<(), CodecError> {
+    with_service_ctx(data, |ctx, _| {
+        drop(crate::parasolid::extract_streams_with_offsets(data, ctx)?);
+        Ok(())
+    })
 }
 
 /// Exercise the SLDPRT host of the shared XT driver over one inflated
 /// Parasolid stream.
-pub fn xt_stream(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
-    let Some(header) = crate::parasolid::stream_header(data)? else {
-        return Ok(());
-    };
-    let section = cadmpeg_ir::stream_name!("parasolid");
-    drop(crate::brep::xt_host::decode_bodies(
-        &ctx,
-        &[crate::brep::xt_host::BodyStream::new(
-            data,
-            &header,
-            section.clone(),
-        )],
-        &section,
-    )?);
-    Ok(())
+pub fn xt_stream(data: &[u8]) -> Result<(), CodecError> {
+    with_service_ctx(data, |ctx, _| {
+        let Some(header) = crate::parasolid::stream_header(data)? else {
+            return Ok(());
+        };
+        let section = cadmpeg_ir::stream_name!("parasolid");
+        drop(crate::brep::xt_host::decode_bodies(
+            ctx,
+            &[crate::brep::xt_host::BodyStream::new(
+                data,
+                &header,
+                section.clone(),
+            )],
+            &section,
+        )?);
+        Ok(())
+    })
 }
 
 /// Exercise framed counted-`CString` reading.
 ///
 /// Invariant: malformed input never panics; a failed read leaves the view at
 /// the entry position, and an accepted read starts there.
-pub fn framed_string(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, mut view) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
-    let start = view.position();
-    match crate::framed_string::read_framed_string(&ctx, &mut view)? {
-        Some(framed) => {
-            assert_eq!(framed.offset, start);
-            assert!(view.position() > start);
+pub fn framed_string(data: &[u8]) -> Result<(), CodecError> {
+    with_service_ctx(data, |ctx, mut view| {
+        let start = view.position();
+        match crate::framed_string::read_framed_string(ctx, &mut view)? {
+            Some(framed) => {
+                assert_eq!(framed.offset, start);
+                assert!(view.position() > start);
+            }
+            None => assert_eq!(view.position(), start),
         }
-        None => assert_eq!(view.position(), start),
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Exercise the attribute facts of one stream.
-pub fn entity(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+pub fn entity(data: &[u8]) -> Result<(), CodecError> {
     let attributes = cadmpeg_parasolid::xt::attribute::attribute_facts(data)?;
     let records = cadmpeg_parasolid::xt::attribute::entity_51_records(data);
     drop(crate::brep::entity::metadata(data, &records, &attributes));
@@ -74,11 +85,13 @@ pub fn entity(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
 ///
 /// Invariant: malformed input never panics; successful records keep patch
 /// offsets consistent across an in-place value edit and reparse.
-pub fn pmi(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(data, &arena, &DecodePolicy::service())?;
+pub fn pmi(data: &[u8]) -> Result<(), CodecError> {
+    with_service_ctx(data, |ctx, _| patch_round_trip(ctx, data))
+}
+
+fn patch_round_trip(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<(), CodecError> {
     let mut losses = Vec::new();
-    let records = crate::pmi::parse_payload(&ctx, data, &mut losses)?;
+    let records = crate::pmi::parse_payload(ctx, data, &mut losses)?;
     for record in records {
         if record.item_count.get() != 1 {
             continue;
@@ -92,7 +105,7 @@ pub fn pmi(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
             continue;
         }
         let mut again_losses = Vec::new();
-        let again = crate::pmi::parse_payload(&ctx, &patched, &mut again_losses)?;
+        let again = crate::pmi::parse_payload(ctx, &patched, &mut again_losses)?;
         if let Some(parsed) = again.iter().find(|candidate| candidate.guid == record.guid) {
             assert_eq!(parsed.value.get().to_bits(), edited.to_bits());
             assert_eq!(parsed.value_offset, record.value_offset);

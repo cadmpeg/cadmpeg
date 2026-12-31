@@ -251,6 +251,9 @@ fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
     let (agree, agree_len, agree_losses) = read(&[1.0, 1.0]);
     assert_eq!((agree, agree_len), (vec![None], 1));
     assert!(agree_losses.is_empty());
+    let (near, near_len, near_losses) = read(&[1.0, 1.0 + 1.0e-12]);
+    assert_eq!((near, near_len), (vec![None], 1));
+    assert!(near_losses.is_empty());
     let (disagree, disagree_len, disagree_losses) = read(&[1.0, 1.5]);
     assert_eq!((disagree, disagree_len), (vec![], 0));
     assert_eq!(disagree_losses.len(), 1);
@@ -394,26 +397,38 @@ fn spatial_sketches_charges_loss_on_disagreeing_vertex_lines() {
             Some("mo3DProfileFeature_c"),
         )
     }]);
-    let mut nodes = vec![feature_node(
-        FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
-        Some("3D Sketch"),
-        "sketch",
-        Role::SpatialSketch(None),
-    )];
-    let mut losses = Vec::new();
-    let (sketches, entities) = spatial_sketches(
-        &mut nodes,
-        &[history],
-        &[lane(0, 1.0), lane(1, 2.0)],
-        None,
-        &mut losses,
-    );
+    let read = |end_x: f64| {
+        let mut nodes = vec![feature_node(
+            FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
+            Some("3D Sketch"),
+            "sketch",
+            Role::SpatialSketch(None),
+        )];
+        let mut losses = Vec::new();
+        let (sketches, entities) = spatial_sketches(
+            &mut nodes,
+            std::slice::from_ref(&history),
+            &[lane(0, 1.0), lane(1, end_x)],
+            None,
+            &mut losses,
+        );
+        let codes = losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        (sketches.len(), entities.len(), codes)
+    };
+    // A difference in the last digit keeps the point and the vertex line.
+    assert_eq!(read(1.0 + 1.0e-12), (1, 2, vec![]));
     // Agreeing point kept, disagreeing vertex lines omitted with loss.
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(entities.len(), 1);
-    assert!(losses.iter().any(|loss| {
-        loss.code == crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()
-    }));
+    assert_eq!(
+        read(2.0),
+        (
+            1,
+            1,
+            vec![crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()]
+        )
+    );
 }
 
 #[test]

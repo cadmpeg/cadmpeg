@@ -2550,12 +2550,12 @@ fn append_pcurves(
     Ok(indices)
 }
 
-fn brep_entities(
+fn brep_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     ignored_carriers: &IgnoredCarrierGeometry,
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -3564,12 +3564,12 @@ fn undefined_bounded_surface(
     ))
 }
 
-fn topology_entities(
+fn topology_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     (ignored_carriers, seam_cuts): (&IgnoredCarrierGeometry, &rational_support::SeamCuts),
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -5983,8 +5983,8 @@ fn surface_entities_for_ir(
     }
 }
 
-struct SweptDirectrix<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct SweptDirectrix<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     id: &'a CurveId,
     geometry: &'a CurveGeometry,
     carrier_interval: [f64; 2],
@@ -5998,7 +5998,7 @@ struct SweptDirectrix<'a> {
 fn swept_profile_ends(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
 ) -> Result<
     (
         cadmpeg_ir::scalar::FinitePoint3,
@@ -6054,7 +6054,7 @@ fn append_directrix_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
     span: &CurveSpan,
 ) -> Result<usize, CodecError> {
     let local_index = append_curve_entity(
@@ -6821,8 +6821,8 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
 const NESTED_COMPOSITE: &str = "IGES writer composite curve";
 
 #[derive(Clone, Copy)]
-struct CurveEntityRequest<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct CurveEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     curve_id: &'a CurveId,
     geometry: &'a CurveGeometry,
@@ -6833,19 +6833,13 @@ struct CurveEntityRequest<'a> {
 }
 
 struct CurveLookup<'ir> {
-    curves: BTreeMap<&'ir str, &'ir cadmpeg_ir::geometry::Curve>,
+    records: cadmpeg_ir::index::records::TopologyRecords<'ir>,
     edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
     construction: ConstructionCurveIndex<'ir>,
 }
 
 impl<'ir> CurveLookup<'ir> {
     fn new(ir: &'ir CadIr) -> Self {
-        let curves = ir
-            .geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect();
         let mut edges_by_curve = BTreeMap::<&'ir str, Vec<&'ir Edge>>::new();
         for edge in &ir.geometry.edges {
             if let Some(curve) = edge.curve() {
@@ -6853,14 +6847,14 @@ impl<'ir> CurveLookup<'ir> {
             }
         }
         Self {
-            curves,
+            records: cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
             edges_by_curve,
             construction: ConstructionCurveIndex::build(ir),
         }
     }
 
     fn curve(&self, id: &CurveId) -> Option<&'ir cadmpeg_ir::geometry::Curve> {
-        self.curves.get(id.as_str()).copied()
+        self.records.curves(id.as_str())
     }
 
     fn edges(&self, id: &CurveId) -> &[&'ir Edge] {
@@ -6874,7 +6868,7 @@ fn append_curve_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<usize, CodecError> {
     let mut emitter = CurveEntityEmitter {
         ctx,
@@ -6898,7 +6892,7 @@ fn append_curve_constituents(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<Vec<usize>, CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) = request.geometry
     else {
@@ -6916,17 +6910,17 @@ fn append_curve_constituents(
     emitter.append_composite_constituents(segments, request.sense)
 }
 
-struct CurveEntityEmitter<'a> {
-    ctx: &'a DecodeContext<'a>,
+struct CurveEntityEmitter<'a, 'c, 'ir> {
+    ctx: &'a DecodeContext<'c>,
     entities: &'a mut Vec<Entity>,
     ir: &'a CadIr,
-    lookup: &'a CurveLookup<'a>,
+    lookup: &'a CurveLookup<'ir>,
     active: BTreeSet<CurveId>,
     version: crate::IgesVersion,
     reference_offset: usize,
 }
 
-impl CurveEntityEmitter<'_> {
+impl CurveEntityEmitter<'_, '_, '_> {
     fn append(
         &mut self,
         curve_id: &CurveId,
@@ -7273,31 +7267,18 @@ fn curve_reference_span_inner(
 }
 
 struct ConstructionCurveIndex<'ir> {
-    procedural_surfaces: std::collections::HashMap<
-        &'ir cadmpeg_ir::ids::ProceduralSurfaceId,
-        &'ir cadmpeg_ir::geometry::ProceduralSurface,
-    >,
     support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
 }
 
 impl<'ir> ConstructionCurveIndex<'ir> {
     fn build(ir: &'ir CadIr) -> Self {
-        let procedural_surfaces = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .map(|row| (&row.id, row))
-            .collect();
         let support_curves = ir
             .geometry
             .curves
             .iter()
             .filter(|curve| is_support_curve(curve))
             .collect();
-        Self {
-            procedural_surfaces,
-            support_curves,
-        }
+        Self { support_curves }
     }
 
     fn mark_curves(
@@ -7313,7 +7294,7 @@ impl<'ir> ConstructionCurveIndex<'ir> {
         else {
             return Ok(());
         };
-        let Some(procedural) = self.procedural_surfaces.get(construction).copied() else {
+        let Some(procedural) = lookup.records.procedural_surfaces(construction.as_str()) else {
             return Ok(());
         };
         let directrix = match procedural.definition() {

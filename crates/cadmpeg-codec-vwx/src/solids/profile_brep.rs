@@ -2597,20 +2597,14 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
     }
 
     fn close_radial_pairs(&mut self) -> Result<(), String> {
-        for indices in self.coedge_by_edge.values() {
-            let n = indices.len();
-            if n == 0 {
-                continue;
-            }
-            if n > 2 {
-                return Err("non-manifold edge with more than two coedges".to_owned());
-            }
-            for k in 0..n {
-                let next_k = wrap_next(k, n)?;
-                let next_id = self.topology.coedges[indices[next_k]].id.clone();
-                self.topology.coedges[indices[k]].radial_next = next_id;
-            }
+        if self
+            .coedge_by_edge
+            .values()
+            .any(|indices| indices.len() > 2)
+        {
+            return Err("non-manifold edge with more than two coedges".to_owned());
         }
+        cadmpeg_ir::topology::radial_rings::link(&mut self.topology.coedges);
         Ok(())
     }
 }
