@@ -26,6 +26,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
+use crate::resolved_features::setbacks::{self, DraftPoints, MeasuredLength};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
@@ -438,6 +439,16 @@ impl Read<'_> {
         self.listed(record, ExactProfiles::member_parts)
     }
 
+    /// What the object of the macro feature `record` holds, where it has one part.
+    pub(in crate::design_v11) fn macro_part(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        self.exact_in_span(record, |exact, lane, _| {
+            exact.macro_part(lane, record.source_value()?)
+        })
+    }
+
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, ExactProfiles::combine_word)
     }
@@ -506,6 +517,7 @@ impl Read<'_> {
     ) -> Option<(&records::Feature, Vec<&str>)> {
         let (lane, _) = self.object_span(record)?;
         let sketch = self.record_of_source(contour.sketch)?;
+        let sketch = self.repeated(sketch).unwrap_or(sketch);
         Some((sketch, self.chain_curves(lane, &contour.curves, sketch)?))
     }
 
@@ -681,28 +693,64 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
         name: &str,
-    ) -> Vec<([f64; 3], [f64; 3])> {
-        let Some(feature) = record.source_value() else {
-            return Vec::new();
-        };
+    ) -> Vec<&MeasuredLength> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let before = self.source_before(record);
+        self.lanes
+            .iter()
+            .filter_map(|lane| {
+                let lengths = exact.measured_lengths(&lane.id);
+                let objects = self.parameter_objects(record, name, lane);
+                setbacks::of_objects(lengths, name, &objects).or_else(|| {
+                    let (before, feature) = before?;
+                    setbacks::of_feature(lengths, name, before, feature)
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::design_v11) fn draft_points(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Vec<&DraftPoints> {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.lanes
+            .iter()
+            .filter_map(|lane| {
+                let objects = self.parameter_objects(record, name, lane);
+                setbacks::of_objects(exact.draft_points(&lane.id), name, &objects)
+            })
+            .collect()
+    }
+
+    /// The numbers of the parameter objects that the input stream `lane` holds for `record` under
+    /// `name`.
+    fn parameter_objects(
+        &self,
+        record: &records::Feature,
+        name: &str,
+        lane: &FeatureInputLane,
+    ) -> Vec<u32> {
+        let owned = self.named_scalars().get(&(record.id.as_str(), name));
+        owned
+            .into_iter()
+            .flatten()
+            .filter(|scalar| scalar.lane.id == lane.id)
+            .filter_map(|scalar| scalar.object)
+            .collect()
+    }
+
+    /// The source identifier of `record` and the one that comes before it.
+    fn source_before(&self, record: &records::Feature) -> Option<(u32, u32)> {
+        let feature = record.source_value()?;
         let sources = self
             .histories
             .iter()
             .flat_map(|history| &history.features)
             .filter_map(records::Feature::source_value);
-        let before = sources
-            .filter(|source| *source < feature)
-            .max()
-            .unwrap_or(0);
-        let exact = self.objects.witnessed.exact_profiles;
-        self.lanes
-            .iter()
-            .filter_map(|lane| {
-                let lengths = exact.measured_lengths(&lane.id);
-                crate::resolved_features::setbacks::of_feature(lengths, name, before, feature)
-            })
-            .map(|length| (length.start, length.end))
-            .collect()
+        let before = sources.filter(|source| *source < feature).max();
+        Some((before.unwrap_or(0), feature))
     }
 
     pub(in crate::design_v11) fn stored_length(
@@ -710,10 +758,10 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let entries = self.named_lengths().get(&(record.id.as_str(), name))?;
+        let entries = self.named_scalars().get(&(record.id.as_str(), name))?;
         let readings: Vec<_> = entries
             .iter()
-            .map(|&(lane, bits)| (lane, Some(bits)))
+            .filter_map(|scalar| Some((scalar.lane, Some(scalar.length?))))
             .collect();
         StreamVotes::new(self.hops.active)
             .decided(&readings)
