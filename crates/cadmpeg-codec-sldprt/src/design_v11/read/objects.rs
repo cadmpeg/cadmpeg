@@ -10,6 +10,7 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::Witnessed;
+use crate::carchive::reader::SweepTwist;
 use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
 use crate::records::classify;
@@ -61,6 +62,8 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) witnessed: Witnessed<'a>,
     pub(in crate::design_v11) split_lines: HashMap<String, Option<String>>,
     pub(in crate::design_v11) sweeps: HashMap<String, SweepOperands>,
+    /// What the lanes of all configurations state together, after `inherit`.
+    pub(in crate::design_v11) sweep_twists: HashMap<String, SweepTwist>,
     pub(in crate::design_v11) lofts: HashMap<String, LoftOperands>,
     pub(in crate::design_v11) sweep_paths: HashMap<String, SweepReferencePath>,
     pub(in crate::design_v11) joined_sweeps: HashSet<String>,
@@ -92,6 +95,7 @@ impl<'a> Objects<'a> {
             }
         }
         let mut sweeps = HashMap::new();
+        let mut sweep_twists = HashMap::new();
         let mut joined_sweeps = HashSet::new();
         let mut loft_operands = HashMap::new();
         let mut operations = HashMap::new();
@@ -149,6 +153,8 @@ impl<'a> Objects<'a> {
             if classify(record) == Some(FeatureClass::Sweep) {
                 let operands = sweeps::operands(record, histories, lanes, votes);
                 sweeps.extend(operands.map(|operands| (record.id.clone(), operands)));
+                let twist = sweeps::twist(record, histories, lanes, witnessed.exact_profiles);
+                sweep_twists.extend(twist.map(|twist| (record.id.clone(), twist)));
                 if sweep_joins(record, &lane_names, form_padding) {
                     joined_sweeps.insert(record.id.clone());
                 }
@@ -230,6 +236,7 @@ impl<'a> Objects<'a> {
             witnessed,
             split_lines: split_line_projections(histories, lanes),
             sweeps,
+            sweep_twists,
             lofts: loft_operands,
             sweep_paths: sweep_reference_paths(histories, lanes),
             joined_sweeps,
@@ -287,6 +294,7 @@ impl<'a> Objects<'a> {
         for (record, base) in &base.profiles {
             self.profiles.entry(record).or_insert(base);
         }
+        self.sweep_twists.clone_from(&base.sweep_twists);
         for (record, base) in &base.sweeps {
             let own = self.sweeps.entry(record.clone());
             own.and_modify(|own| own.inherit(base))
@@ -334,6 +342,7 @@ impl<'a> Objects<'a> {
             witnessed: _,
             split_lines,
             sweeps,
+            sweep_twists,
             lofts,
             sweep_paths,
             joined_sweeps,
@@ -359,6 +368,7 @@ impl<'a> Objects<'a> {
         self.revolutions.inputs.clone_from(inputs);
         self.split_lines.clone_from(split_lines);
         self.sweeps.clone_from(sweeps);
+        self.sweep_twists.clone_from(sweep_twists);
         self.lofts.clone_from(lofts);
         self.sweep_paths.clone_from(sweep_paths);
         self.joined_sweeps.clone_from(joined_sweeps);
@@ -437,6 +447,7 @@ mod tests {
             },
             split_lines: HashMap::default(),
             sweeps: HashMap::default(),
+            sweep_twists: HashMap::default(),
             lofts: HashMap::default(),
             sweep_paths: HashMap::default(),
             joined_sweeps: HashSet::default(),
@@ -467,6 +478,27 @@ mod tests {
         assert_eq!(own.body_moves.keys().collect::<Vec<_>>(), ["absent"]);
         assert_eq!(own.face_moves.keys().collect::<Vec<_>>(), ["absent"]);
         assert_eq!(own.joined_sweeps.iter().collect::<Vec<_>>(), ["absent"]);
+    }
+
+    /// The base reads the lanes of all configurations, so its conflict is that of each of them.
+    #[test]
+    fn inherit_takes_the_twist_that_all_configurations_state() {
+        use crate::carchive::reader::SweepTwist;
+        use cadmpeg_ir::scalar::Angle;
+
+        let exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+        let own_twist = SweepTwist::Angle(Angle::QUARTER_TURN);
+        for all in [own_twist, SweepTwist::Conflicting] {
+            let mut base = empty_objects(&exact, &patterns);
+            base.sweep_twists.insert("sweep".to_owned(), all);
+            let mut own = empty_objects(&exact, &patterns);
+            own.sweep_twists.insert("sweep".to_owned(), own_twist);
+            own.inherit(&base);
+            assert_eq!(own.sweep_twists.get("sweep"), Some(&all));
+            base.restate(&own);
+            assert_eq!(base.sweep_twists.get("sweep"), Some(&all));
+        }
     }
 
     #[test]
