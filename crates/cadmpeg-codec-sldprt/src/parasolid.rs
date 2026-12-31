@@ -94,18 +94,12 @@ pub(crate) fn extract_streams_in_section(
         if !direct.streams.is_empty() {
             return Ok(direct);
         }
-        if memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none() {
-            return damaged.map_or(Ok(direct), Err);
+        if let Some(error) = damaged {
+            return Err(error);
         }
-        // A wrapper later in the section can hold what the extents do not.
-        let wrapped = extract_streams_with_offsets(payload, ctx)?;
-        return match damaged {
-            Some(error) if wrapped.streams.is_empty() => Err(error),
-            _ => Ok(ExtractedStreams {
-                unread_extents: direct.unread_extents,
-                ..wrapped
-            }),
-        };
+        if memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none() {
+            return Ok(direct);
+        }
     }
     let dedup = section.is_none_or(|s| !crate::parasolid::is_local_bodies_section(s));
     extract_streams_with_offsets_mode(payload, ctx, dedup)

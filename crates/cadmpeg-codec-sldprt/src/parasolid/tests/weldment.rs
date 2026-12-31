@@ -173,18 +173,3 @@ fn a_damaged_weldment_extent_is_reported_as_an_extent() {
     assert!(loss.contains("weldment XT extent"), "{loss}");
     assert!(!loss.contains("ZLB"), "{loss}");
 }
-
-#[test]
-fn a_damaged_weldment_extent_does_not_hide_a_wrapped_member() {
-    let xt = parasolid_with_body(
-        "auxiliary XT",
-        "SCH_2900195_28101_13006",
-        &crate::test_support::parasolid::triangle_body(),
-    );
-    let mut payload = entry(&stream());
-    payload[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    payload.extend(crate::test_support::parasolid::legacy_probe_payload(&xt, 0));
-    let (streams, losses) = scan_losses(&payload);
-    assert_eq!(streams, 1, "{losses:?}");
-    assert_eq!(losses.len(), 1, "{losses:?}");
-}
