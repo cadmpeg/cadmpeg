@@ -143,7 +143,6 @@ pub(crate) struct TopologyBudgets<'inputs> {
     pub(crate) adaptive_geometry: &'inputs GeometryWorkBudget<'inputs>,
     pub(crate) completion_geometry: &'inputs GeometryWorkBudget<'inputs>,
     pub(crate) fin_pcurve_check: &'inputs GeometryWorkBudget<'inputs>,
-    pub(crate) workers: usize,
 }
 
 pub(crate) struct TopologyLosses<'losses> {
@@ -221,7 +220,6 @@ pub(crate) fn emit_topology(
         adaptive_geometry: adaptive_geometry_budget,
         completion_geometry: completion_geometry_budget,
         fin_pcurve_check: fin_pcurve_check_budget,
-        workers: topology_workers,
     } = topology_budgets;
 
     let &TopologyStream {
@@ -1510,7 +1508,7 @@ pub(crate) fn emit_topology(
         });
     }
     let nurbs_ranges = ctx.try_map_ordered_with(
-        Schedule::at_once(topology_workers).when(range_jobs.len() >= 4),
+        Schedule::at_once(completion_geometry_budget.workers()).when(range_jobs.len() >= 4),
         &range_jobs,
         |ctx, job| match ir.geometry.curves[job.curve_index].geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
@@ -1905,9 +1903,7 @@ pub(crate) fn emit_topology(
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
             .collect();
-        let checks = fin_pcurve_check_budget.with_workers(topology_workers, || {
-            check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget)
-        })?;
+        let checks = { check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget) }?;
         let mut valid_pcurve_fins: Membership<u32> = Membership::default();
         for ((fin_xmt, edge, support, carrier, parameter_range), check) in
             tasks.into_iter().zip(checks)
@@ -2421,7 +2417,7 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        completion_geometry_budget.with_workers(topology_workers, || {
+        {
             complete_exact_boundary_intersection_pcurves_with_budget(
                 ir,
                 annotations,
@@ -2429,7 +2425,7 @@ pub(crate) fn emit_topology(
                 exact_transfer_budget,
                 completion_geometry_budget,
             )
-        })?;
+        }?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 

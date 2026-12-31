@@ -8,6 +8,7 @@
 //! accounting.
 
 use cadmpeg_ir::eval::decode;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::borrow::Cow;
 use std::collections::HashMap;
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -1141,29 +1142,16 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
         return false;
     }
     let radius = radius.get();
-    let mut runs = 0usize;
-    let mut previous = 0.0;
-    let mut count = 0usize;
-    for knot in knots {
-        if !knot.is_finite() {
-            return false;
-        }
-        if runs == 0 {
-            previous = *knot;
-            count = 1;
-            runs = 1;
-        } else if *knot == previous {
-            count += 1;
-        } else {
-            if *knot <= previous || count != if runs == 1 { 3 } else { 2 } {
-                return false;
-            }
-            previous = *knot;
-            count = 1;
-            runs += 1;
-        }
-    }
-    if runs < 2 || count != 3 || runs - 1 != (radial_control_points.len() - 1) / 2 {
+    let (values, multiplicities) = knot_runs(knots);
+    let spans = (radial_control_points.len() - 1) / 2;
+    if values.iter().any(|value| !value.is_finite())
+        || values.windows(2).any(|pair| pair[1] <= pair[0])
+        || multiplicities.len() != spans + 1
+        || multiplicities
+            .iter()
+            .enumerate()
+            .any(|(run, &count)| count != if run == 0 || run == spans { 3 } else { 2 })
+    {
         return false;
     }
     let weight = |index: usize| weights.map_or(1.0, |weights| weights[index]);

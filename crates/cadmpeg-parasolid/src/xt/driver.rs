@@ -3309,46 +3309,51 @@ fn project_stream_topology(
         BTreeSet::new()
     };
     let (emit_permit, emit_workers) = acquire_fit_workers(pass.host);
-    let topology_projection = emit_topology(
-        ctx,
-        ir,
-        &TopologyStream {
-            stream_index: ordinal,
-            graph,
-            points: points_by_xmt,
-            surfaces: surfaces_by_xmt,
-            refused_carriers,
-            framed: &framed,
-            curves: curves_by_xmt,
-            reversed_curves,
-            pcurves: pcurves_by_xmt,
-            pcurve_supports: pcurve_supports_by_xmt,
-            trimmed_curves: &view.trimmed_curves,
-            surface_curves: &view.surface_curves,
-            trim_ranges,
-            extended_pcurve_domains,
-            chart_fit_tolerances,
-            source_stream,
-            intersection_starts,
-            procedural_start,
-            host: projection_host,
-        },
-        annotations,
-        intersection_index,
-        &TopologyBudgets {
-            exact_transfer: exact_transfer_budget,
-            completion_ledger,
-            adaptive_geometry: adaptive_geometry_budget,
-            completion_geometry: completion_geometry_budget,
-            fin_pcurve_check: fin_pcurve_check_budget,
-            workers: emit_workers,
-        },
-        TopologyLosses {
-            issues: projection_issues,
-            parts,
-            part_stream,
-        },
-    )?;
+    let topology_projection = adaptive_geometry_budget.with_workers(emit_workers, || {
+        completion_geometry_budget.with_workers(emit_workers, || {
+            fin_pcurve_check_budget.with_workers(emit_workers, || {
+                emit_topology(
+                    ctx,
+                    ir,
+                    &TopologyStream {
+                        stream_index: ordinal,
+                        graph,
+                        points: points_by_xmt,
+                        surfaces: surfaces_by_xmt,
+                        refused_carriers,
+                        framed: &framed,
+                        curves: curves_by_xmt,
+                        reversed_curves,
+                        pcurves: pcurves_by_xmt,
+                        pcurve_supports: pcurve_supports_by_xmt,
+                        trimmed_curves: &view.trimmed_curves,
+                        surface_curves: &view.surface_curves,
+                        trim_ranges,
+                        extended_pcurve_domains,
+                        chart_fit_tolerances,
+                        source_stream,
+                        intersection_starts,
+                        procedural_start,
+                        host: projection_host,
+                    },
+                    annotations,
+                    intersection_index,
+                    &TopologyBudgets {
+                        exact_transfer: exact_transfer_budget,
+                        completion_ledger,
+                        adaptive_geometry: adaptive_geometry_budget,
+                        completion_geometry: completion_geometry_budget,
+                        fin_pcurve_check: fin_pcurve_check_budget,
+                    },
+                    TopologyLosses {
+                        issues: projection_issues,
+                        parts,
+                        part_stream,
+                    },
+                )
+            })
+        })
+    })?;
     drop(emit_permit);
     Ok((topology_projection, intersection_starts))
 }

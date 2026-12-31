@@ -31,6 +31,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 
 /// The parameter-space curves on a model in the parameters of the records that
 /// a writer writes for their surfaces.
@@ -300,12 +301,10 @@ pub fn redrawn_pcurves(
     if charts.is_empty() {
         return Ok(RedrawnPcurves::default());
     }
-    let mut loops = HashMap::new();
-    for face in &model.faces {
-        if let Some(chart) = charts.get(&face.surface) {
-            loops.extend(face.loops.stated().map(|id| (id, chart)));
-        }
-    }
+    let loops: HashMap<_, _> = surfaces_of_loops(&model.faces, &model.loops)
+        .into_iter()
+        .filter_map(|(id, surface)| Some((id, charts.get(surface)?)))
+        .collect();
     let records = &written.records;
     let on_edges = model.coedges.iter().filter_map(|coedge| {
         let chart = *loops.get(&coedge.owner_loop)?;

@@ -684,14 +684,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             });
         }
         let evaluated = evaluate_in_order(
-            (
-                &tasks,
-                if tasks.len() >= 8 {
-                    cadmpeg_core::parallelism()
-                } else {
-                    1
-                },
-            ),
+            (&tasks, 8),
             geometry_budget,
             |task| {
                 task.supports
@@ -1027,7 +1020,7 @@ fn edge_vertex_repair_sides(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Vec<Option<usize>>, cadmpeg_core::CodecError> {
     evaluate_in_order(
-        (probes, cadmpeg_core::parallelism()),
+        (probes, 1),
         geometry_budget,
         |probe| {
             [0, 1].map(|side| {
@@ -1847,7 +1840,6 @@ fn raise_cache_tolerances_within_lane_work(
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: usize,
 ) -> Result<CacheRaises, cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let raised = ledger.raised();
     if raised.is_empty() {
         return Ok(CacheRaises::default());
@@ -1887,7 +1879,7 @@ fn raise_cache_tolerances_within_lane_work(
         }
 
         found = evaluate_in_order(
-            (&tasks, workers),
+            (&tasks, 1),
             geometry_budget,
             |&(_, context, _)| {
                 context.sides().each_ref().map(|side| {
@@ -1967,7 +1959,7 @@ fn blend_boundary_transfer_available(
 }
 
 fn boundary_attempts<'t, T: Sync, R: Send, S>(
-    (tasks, workers): (&'t [T], usize),
+    tasks: &'t [T],
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
     state: &mut S,
     needed: impl Fn(&mut S, &T) -> bool,
@@ -1985,7 +1977,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
     commit: impl Fn(&mut S, &T, R),
 ) -> Result<(), cadmpeg_core::CodecError> {
     boundary_attempts_with_speculation(
-        (tasks, workers),
+        tasks,
         (geometry, transfers),
         state,
         needed,
@@ -1996,7 +1988,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
 }
 
 fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
-    (tasks, workers): (&'t [T], usize),
+    tasks: &'t [T],
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
     state: &mut S,
     needed: impl Fn(&mut S, &T) -> bool,
@@ -2018,7 +2010,10 @@ fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = Projections::current();
     attempt_in_order_conflict_aware_with_speculation(
-        ((geometry.ctx, workers.max(1)), (2 * workers.max(1)).max(16)),
+        (
+            (geometry.ctx, geometry.workers().max(1)),
+            (2 * geometry.workers().max(1)).max(16),
+        ),
         tasks,
         &mut BlendGrids::new(),
         || {
@@ -2094,10 +2089,9 @@ pub(crate) fn check_fin_endpoints<T: Sync>(
     tasks: &[FinCheck<'_, T>],
     fin_pcurve_check_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Vec<PcurveEndpointCheck>, cadmpeg_core::CodecError> {
-    let workers = fin_pcurve_check_budget.workers();
     let mut checks = Vec::new();
     boundary_attempts(
-        (tasks, workers),
+        tasks,
         (fin_pcurve_check_budget, &WorkBudget::new(0)),
         &mut checks,
         |_, _| true,
@@ -2313,7 +2307,6 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let (procedural_start, raises) = scope;
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let vertex_points = vertex_point_positions(ir);
@@ -2431,7 +2424,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
         });
     }
     boundary_attempts(
-        (&tasks, workers),
+        &tasks,
         (geometry_budget, transfer_budget),
         &mut replacements,
         |_, _| true,
@@ -3750,14 +3743,21 @@ fn transfer_intersection_pcurve_with_budget(
     else {
         return Ok(None);
     };
+    let Some(mut parameters) = (1..=continuation_steps)
+        .map(|sample_index| {
+            finite_parameter_sample(parameter_range, sample_index, continuation_steps)
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    // A corner of the source between two samples ends a segment.
+    parameters.extend(source_pcurve.breaks_between(parameter_range[0], parameter_range[1]));
+    parameters.sort_by(f64::total_cmp);
+    parameters.dedup();
     let mut coarse = Vec::new();
     coarse.push(first);
-    for sample_index in 1..=continuation_steps {
-        let Some(parameter) =
-            finite_parameter_sample(parameter_range, sample_index, continuation_steps)
-        else {
-            return Ok(None);
-        };
+    for parameter in parameters {
         let Some(sample) = transferred_pcurve_sample_with_budget(
             index,
             &TransferredPcurveFit {
@@ -4741,7 +4741,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             BTreeMap::new(),
         );
         boundary_attempts(
-            (&probes, cadmpeg_core::parallelism()),
+            &probes,
             (geometry_budget, &WorkBudget::new(0)),
             &mut results,
             |(valid, fits), probe| {
@@ -5301,7 +5301,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget(
             if !misses.is_empty() {
                 let mut miss_checks = Vec::new();
                 boundary_attempts_with_speculation(
-                    (&misses, workers),
+                    &misses,
                     (geometry_budget, &WorkBudget::new(0)),
                     &mut miss_checks,
                     |_, _| true,

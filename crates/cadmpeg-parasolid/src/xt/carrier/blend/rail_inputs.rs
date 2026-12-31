@@ -12,21 +12,52 @@ use cadmpeg_ir::geometry::{
     CurveGeometry,
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::owners::loops_from_faces;
-use cadmpeg_ir::topology::{Coedge, Face, Loop};
+use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, LoopBoundary};
 use std::collections::HashMap;
 
 pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
 
+/// The coedges of the rings of `face`, in the order of its loops.
+pub(crate) fn face_coedges<'a>(
+    face: &'a Face,
+    loop_of: impl Fn(&LoopId) -> Option<&'a Loop> + 'a,
+) -> impl Iterator<Item = &'a CoedgeId> + 'a {
+    face.loops
+        .stated()
+        .filter_map(move |id| match &loop_of(id)?.boundary {
+            LoopBoundary::Ring(ring) => Some(ring.coedges()),
+            LoopBoundary::Vertex { .. } => None,
+        })
+        .flatten()
+}
+
+/// Reads the corners of a face from `coedges`: `visit` takes the tag of each
+/// coedge, its edge, and the points at the ends of that edge.
+pub(crate) fn walk_corners<'a, T, E>(
+    coedges: impl IntoIterator<Item = (T, &'a Coedge)>,
+    edge_of: impl Fn(&EdgeId) -> Option<&'a Edge>,
+    point_of: impl Fn(&VertexId) -> Option<Point3>,
+    mut visit: impl FnMut(T, &'a Edge, [Option<Point3>; 2]) -> Result<(), E>,
+) -> Result<(), E> {
+    for (tag, coedge) in coedges {
+        if let Some(edge) = edge_of(&coedge.edge) {
+            let ends = [edge.start(), edge.end()].map(|vertex| point_of(vertex?));
+            visit(tag, edge, ends)?;
+        }
+    }
+    Ok(())
+}
+
 /// The distinct corner points of the faces on each wanted surface, in the
-/// order of the coedges. `ends_of` gives the points at the ends of an edge.
-/// `corners` sees those of each coedge with its face.
+/// order of the coedges. `corners` sees those of each coedge with its face.
 pub(crate) fn walk_corner_points<'a>(
     (faces, loops, coedges): (&'a [Face], &'a [Loop], &'a [Coedge]),
-    ends_of: impl Fn(&EdgeId) -> Option<[Option<Point3>; 2]>,
+    edge_of: impl Fn(&EdgeId) -> Option<&'a Edge>,
+    point_of: impl Fn(&VertexId) -> Option<Point3>,
     want: impl Fn(&SurfaceId) -> bool,
     mut corners: impl FnMut(&'a FaceId, [Option<Point3>; 2]),
 ) -> Samples<'a> {
@@ -40,33 +71,32 @@ pub(crate) fn walk_corner_points<'a>(
         return ordered;
     }
     let loop_faces = loops_from_faces(&faces, loops);
-    for coedge in coedges {
-        let Some(&(face, surface)) = loop_faces.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let Some(ends) = ends_of(&coedge.edge) else {
-            continue;
-        };
-        let points = ordered.entry(surface).or_default();
-        corners(face, ends);
-        for point in ends.into_iter().flatten() {
-            if !points.contains(&point) {
-                points.push(point);
+    let Ok(()) = walk_corners(
+        coedges
+            .iter()
+            .filter_map(|coedge| Some((*loop_faces.get(&coedge.owner_loop)?, coedge))),
+        edge_of,
+        point_of,
+        |(face, surface), _, ends| {
+            let points: &mut Vec<Point3> = ordered.entry(surface).or_default();
+            corners(face, ends);
+            for point in ends.into_iter().flatten() {
+                if !points.contains(&point) {
+                    points.push(point);
+                }
             }
-        }
-    }
+            Ok::<_, std::convert::Infallible>(())
+        },
+    );
     ordered
 }
 
-/// The points at the ends of the edge `id`, for [`walk_corner_points`].
-fn edge_ends(index: &ModelIndex<'_>, id: &EdgeId) -> Option<[Option<Point3>; 2]> {
-    let edge = index.edges(id.as_str(), StandardIndex)?;
-    Some([edge.start(), edge.end()].map(|vertex| {
-        let vertex = index.vertices(vertex?.as_str(), StandardIndex)?;
-        index
-            .points(vertex.point.as_str(), StandardIndex)
-            .map(|point| point.position().get())
-    }))
+/// The point of the vertex `id`, for [`walk_corner_points`].
+fn vertex_point(index: &ModelIndex<'_>, id: &VertexId) -> Option<Point3> {
+    let vertex = index.vertices(id.as_str(), StandardIndex)?;
+    index
+        .points(vertex.point.as_str(), StandardIndex)
+        .map(|point| point.position().get())
 }
 
 pub(crate) fn settled_blend_points_for_surfaces<'a>(
@@ -77,7 +107,8 @@ pub(crate) fn settled_blend_points_for_surfaces<'a>(
     let geometry = &ir.geometry;
     walk_corner_points(
         (&geometry.faces, &geometry.loops, &geometry.coedges),
-        |id| edge_ends(index, id),
+        |id| index.edges(id.as_str(), StandardIndex),
+        |id| vertex_point(index, id),
         want,
         |_, _| {},
     )
@@ -94,7 +125,8 @@ pub(crate) fn surface_corner_points<'a>(
     let geometry = &ir.geometry;
     let coedge_order = walk_corner_points(
         (&geometry.faces, &geometry.loops, &geometry.coedges),
-        |id| edge_ends(index, id),
+        |id| index.edges(id.as_str(), StandardIndex),
+        |id| vertex_point(index, id),
         want,
         |face, ends| {
             face_points

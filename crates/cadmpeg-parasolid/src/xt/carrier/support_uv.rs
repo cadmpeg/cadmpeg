@@ -1007,7 +1007,7 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
         });
     }
     let assigned_list = evaluate_in_order(
-        (&tasks, if tasks.len() >= 4 { workers } else { 1 }),
+        (&tasks, 4),
         geometry_budget,
         |task| {
             task.surfaces
@@ -1232,7 +1232,7 @@ fn loose_lanes(
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let lanes = spine_lanes(&index, pending, |_| true);
     let checks = evaluate_in_order(
-        (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
+        (&lanes, 4),
         geometry_budget,
         |lane| [Some(&lane.surface.id), None],
         |lane, budget| {
@@ -1300,7 +1300,7 @@ fn restore_lanes_without_a_better_one(
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut lanes = spine_lanes(&index, pending, |lane| sides.contains_key(&lane));
         let nearer = evaluate_in_order(
-            (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
+            (&lanes, 4),
             geometry_budget,
             |lane| [Some(&lane.surface.id), None],
             |lane, budget| {
@@ -2560,14 +2560,21 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
 }
 
 pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
-    (tasks, workers): (&'t [T], usize),
+    (tasks, min_parallel): (&'t [T], usize),
     budget: &GeometryWorkBudget<'_>,
     blend_supports: impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
     evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, cadmpeg_core::CodecError> + Sync,
 ) -> Result<Vec<R>, cadmpeg_core::CodecError> {
     let mut values = Vec::new();
     attempt_in_order_conflict_aware(
-        (budget.ctx, workers.max(1)),
+        (
+            budget.ctx,
+            if tasks.len() >= min_parallel {
+                budget.workers().max(1)
+            } else {
+                1
+            },
+        ),
         tasks,
         &mut BlendGrids::new(),
         || {
@@ -4881,14 +4888,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }
         endpoint_tasks.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         let endpoints = evaluate_in_order(
-            (
-                &endpoint_tasks,
-                if endpoint_tasks.len() >= 4 {
-                    workers
-                } else {
-                    1
-                },
-            ),
+            (&endpoint_tasks, 4),
             geometry_budget,
             |((_, surface), _)| {
                 [
@@ -5543,7 +5543,7 @@ fn measure_departures_within(
         return Ok(());
     }
     let measured = evaluate_in_order(
-        (&*rest, schedule.workers),
+        (&*rest, 1),
         budget,
         |statement| {
             [

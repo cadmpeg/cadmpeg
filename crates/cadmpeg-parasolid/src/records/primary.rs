@@ -419,19 +419,16 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
         return false;
     }
     // A mesh body has the schema-35001 BODY, less what it does not declare.
-    let expected = base::v35001::BODY
-        .iter()
-        .map(|field| field.name)
-        .filter(|&name| match name {
-            "lattice" => lattice,
-            "boundary_lattice" => boundary_lattice,
-            "mesh_offset_data" => mesh_offset_data,
-            _ => true,
-        });
+    let expected = base::v35001::BODY.iter().filter(|field| match field.name {
+        "lattice" => lattice,
+        "boundary_lattice" => boundary_lattice,
+        "mesh_offset_data" => mesh_offset_data,
+        _ => true,
+    });
     fields.len() == expected.clone().count()
-        && fields.iter().zip(expected).all(|(actual, name)| {
-            actual.name.as_str() == name
-                && match base.iter().find(|field| field.name == name) {
+        && fields.iter().zip(expected).all(|(actual, mesh)| {
+            actual.name.as_str() == mesh.name
+                && match base.iter().find(|field| field.name == mesh.name) {
                     Some(base) => {
                         actual.data_type == base.data_type
                             && keeps_pointer_role(kind, actual, base)
@@ -439,11 +436,9 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
                             && actual.transmit == base.transmit
                     }
                     None => {
-                        let data_type = match name {
-                            "index_map_offset" | "lowest_node_id" => DataType::Integer,
-                            _ => DataType::Pointer,
-                        };
-                        actual.data_type == data_type && actual.n_elements == 0 && actual.transmit
+                        actual.data_type == mesh.data_type
+                            && actual.n_elements == 0
+                            && actual.transmit
                     }
                 }
         })

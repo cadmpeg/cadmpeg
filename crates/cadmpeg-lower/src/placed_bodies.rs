@@ -38,6 +38,7 @@ use cadmpeg_ir::scalar::{
     DirectionAboveEpsilon, FinitePoint3, FiniteVector, FiniteVector3, UnitVector3,
 };
 use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -701,7 +702,7 @@ impl<'a> Records<'a> {
             }
             self.place_surface(&mut image, id, transform, &mut charts, &mut visiting)?;
         }
-        let mut loops = HashMap::new();
+        let mut face_charts = HashMap::default();
         for face in &geometry.faces {
             if !used.contains(face.id.as_str()) {
                 continue;
@@ -713,12 +714,13 @@ impl<'a> Records<'a> {
             if reflected != (chart.determinant() < 0.0) {
                 image.turned.insert(face.id.as_str().to_owned());
             }
-            for id in face.loops.stated() {
-                loops.insert(id.as_str(), chart);
-            }
+            face_charts.insert(&face.id, chart);
         }
+        let loops = loops_from_faces(&face_charts, &geometry.loops);
         if reflected {
-            image.turned.extend(loops.keys().map(|id| (*id).to_owned()));
+            image
+                .turned
+                .extend(loops.keys().map(|id| id.as_str().to_owned()));
         }
         let edges: HashMap<_, _> = (geometry.edges.iter())
             .filter(|edge| used.contains(edge.id.as_str()))
@@ -732,7 +734,7 @@ impl<'a> Records<'a> {
             })
             .collect();
         for coedge in &geometry.coedges {
-            let Some(chart) = loops.get(coedge.owner_loop.as_str()) else {
+            let Some(chart) = loops.get(&coedge.owner_loop) else {
                 continue;
             };
             let (scale, range) = (edges.get(coedge.edge.as_str()).copied()).unwrap_or((1.0, None));
@@ -741,7 +743,7 @@ impl<'a> Records<'a> {
             }
         }
         for loop_ in &geometry.loops {
-            let Some(chart) = loops.get(loop_.id.as_str()) else {
+            let Some(chart) = loops.get(&loop_.id) else {
                 continue;
             };
             for use_ in loop_.vertex_pcurves() {

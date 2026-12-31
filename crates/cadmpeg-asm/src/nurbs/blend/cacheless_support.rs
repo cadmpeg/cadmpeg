@@ -40,8 +40,14 @@ pub(super) fn agrees(
             .pcurve
             .clone()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs });
-        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let parameter = (1.0 - fraction) * lower + fraction * upper;
+        let corners = pcurve
+            .iter()
+            .flat_map(|pcurve| pcurve.breaks_between(lower, upper));
+        for parameter in [0.0, 0.25, 0.5, 0.75, 1.0]
+            .map(|fraction| (1.0 - fraction) * lower + fraction * upper)
+            .into_iter()
+            .chain(corners)
+        {
             let Some(cached) =
                 evaluated(decode::nurbs_surface_point(ctx, cache, boundary, parameter))?
             else {

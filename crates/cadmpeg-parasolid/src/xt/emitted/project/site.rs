@@ -5,8 +5,9 @@
 type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
+use super::super::carrier::cache_fit_tolerances;
 use super::super::evaluate::finite;
-use crate::xt::carrier::blend::rail_inputs::walk_corner_points;
+use crate::xt::carrier::blend::rail_inputs::{face_coedges, walk_corner_points, walk_corners};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
@@ -2340,15 +2341,9 @@ impl<'a> BlendStaticContext<'a> {
 
     fn face_edges(
         &self,
-        face: &cadmpeg_ir::topology::Face,
+        face: &'a cadmpeg_ir::topology::Face,
     ) -> HashSet<&'a cadmpeg_ir::ids::EdgeId> {
-        face.loops
-            .stated()
-            .filter_map(|loop_id| match &self.loops.get(loop_id)?.boundary {
-                cadmpeg_ir::topology::LoopBoundary::Ring(ring) => Some(ring.coedges()),
-                cadmpeg_ir::topology::LoopBoundary::Vertex { .. } => None,
-            })
-            .flatten()
+        face_coedges(face, |id| self.loops.get(id).copied())
             .filter_map(|coedge| Some(&self.coedges.get(coedge)?.edge))
             .collect()
     }
@@ -2432,13 +2427,8 @@ impl<'a> BlendStaticContext<'a> {
             let swept: HashSet<_> = sweeps.iter().map(|&(id, _)| id).collect();
             let corners = walk_corner_points(
                 (faces, self.loop_records, self.coedge_records),
-                |id| {
-                    let edge = self.edges.get(id)?;
-                    Some(
-                        [edge.start(), edge.end()]
-                            .map(|vertex| self.vertex_points.get(vertex?).copied()),
-                    )
-                },
+                |id| self.edges.get(id).copied(),
+                |id| self.vertex_points.get(id).copied(),
                 |id| swept.contains(id),
                 |_, _| {},
             );
@@ -2635,46 +2625,30 @@ where
                 let mut own_vertices = Vec::new();
                 let mut own_covered = Vec::new();
                 let mut edge_allowance = BLEND_VERTEX_MISS_FLOOR_MM;
-                for loop_id in faces[position].loops.stated() {
-                    let Some(lp) = loops.get(loop_id) else {
-                        continue;
-                    };
-                    let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &lp.boundary else {
-                        continue;
-                    };
-                    for coedge in ring.coedges() {
-                        let Some(edge) = coedges.get(coedge).and_then(|c| edges.get(&c.edge))
-                        else {
-                            continue;
-                        };
+                walk_corners(
+                    face_coedges(&faces[position], |id| loops.get(id).copied())
+                        .filter_map(|id| Some(((), *coedges.get(id)?))),
+                    |id| edges.get(id).copied(),
+                    |id| vertex_points.get(id).copied(),
+                    |(), edge, ends| {
                         if let Some(tolerance) = edge.tolerance {
                             edge_allowance = edge_allowance.max(tolerance.get());
                         }
-                        for vertex in edge.vertices() {
-                            if let Some(point) = vertex_points.get(vertex) {
-                                own_vertices.push(*point);
-                            }
-                        }
+                        own_vertices.extend(ends.into_iter().flatten());
                         if let Some(curve) = edge.curve().and_then(|curve| curves.get(curve)) {
-                            let ends = edge
-                                .start()
-                                .and_then(|vertex| vertex_points.get(vertex))
-                                .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
-                                .map(|(start, end)| [*start, *end]);
-                            let range = edge
-                                .param_range()
-                                .map(cadmpeg_ir::scalar::FiniteVector::get);
                             super::super::blend_surface::sample_edge(
                                 ctx,
                                 curve,
-                                range,
-                                ends,
+                                edge.param_range()
+                                    .map(cadmpeg_ir::scalar::FiniteVector::get),
+                                ends[0].zip(ends[1]).map(|(start, end)| [start, end]),
                                 &mut boundary,
                                 &mut own_covered,
                             )?;
                         }
-                    }
-                }
+                        Ok::<_, CodecError>(())
+                    },
+                )?;
                 edges_of_faces.extend(static_ctx.face_edges(&faces[position]));
                 vertices.extend_from_slice(&own_vertices);
                 own_covered.extend_from_slice(&own_vertices);
@@ -3071,11 +3045,11 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
         return Ok(DroppedBlendPcurves::default());
     }
     let caches = nurbs_caches(brep, recharted);
-    let chart_tolerances: HashMap<_, _> = brep
-        .procedural_curves
-        .iter()
-        .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
-        .collect();
+    let chart_tolerances: HashMap<_, _> = cache_fit_tolerances(
+        brep.procedural_curves
+            .iter()
+            .map(|procedural| (&procedural.id, procedural.cache_fit_tolerance())),
+    );
     let linear = cadmpeg_ir::units::Tolerances::default().linear.get();
     let charts: HashMap<_, _> = brep
         .curves
@@ -3158,11 +3132,11 @@ fn nurbs_caches<'a>(
     surfaces: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
 ) -> HashMap<cadmpeg_ir::ids::SurfaceId, (&'a cadmpeg_ir::geometry::nurbs::NurbsSurface, f64)> {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    let tolerances: HashMap<_, _> = brep
-        .procedural_surfaces
-        .iter()
-        .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
-        .collect();
+    let tolerances: HashMap<_, _> = cache_fit_tolerances(
+        brep.procedural_surfaces
+            .iter()
+            .map(|procedural| (&procedural.id, procedural.cache_fit_tolerance())),
+    );
     brep.surfaces
         .iter()
         .filter(|surface| surfaces.contains(&surface.id))
@@ -5514,7 +5488,7 @@ pub(super) fn align_periodic_loop_pcurves(
             .flat_map(|coedge| &coedge.pcurves)
             .map(|used| used.pcurve.clone()),
     );
-    let faces: HashMap<_, _> = brep.faces.iter().map(|face| (&face.id, face)).collect();
+    let loop_surfaces = surfaces_of_loops(&brep.faces, &brep.loops);
     let coedges: HashMap<_, _> = brep
         .coedges
         .iter()
@@ -5532,9 +5506,9 @@ pub(super) fn align_periodic_loop_pcurves(
         let LoopBoundary::Ring(ring) = &lp.boundary else {
             continue;
         };
-        let Some(&surface) = faces
-            .get(&lp.face)
-            .and_then(|face| surfaces.get(&face.surface))
+        let Some(&surface) = loop_surfaces
+            .get(&lp.id)
+            .and_then(|&surface| surfaces.get(surface))
         else {
             continue;
         };

@@ -725,7 +725,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         let ctx_addr = std::ptr::from_ref(ctx).addr();
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1], 2),
+            &[0usize, 1],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -759,7 +759,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         let transfers = super::WorkBudget::new(5);
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1], 2),
+            &[0usize, 1],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -790,7 +790,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         transfers.exhaust();
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1, 2], 4),
+            &[0usize, 1, 2],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -1803,4 +1803,76 @@ fn boundary_curve_speed_bound_respects_reversed_torus_frame() {
     assert!((speed_at(false, pi, du) - 8.0 * du).abs() < 1.0e-12);
     assert!((speed_at(true, 0.0, du) - 8.0 * du).abs() < 1.0e-12);
     assert!((speed_at(false, 0.0, du) - 12.0 * du).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_corner_of_the_source_between_the_transfer_samples_is_in_the_transferred_pcurve() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let surface = |name: &str| {
+        let id = SurfaceId::mint(&format!("test:transfer-corner:surface#{name}"))
+            .expect("identity grammar");
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        (
+            id.clone(),
+            Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            ),
+        )
+    };
+    let mut ir = CadIr::empty();
+    let (source, plane) = surface("1");
+    ir.geometry.surfaces.push(plane);
+    let (target, plane) = surface("2");
+    ir.geometry.surfaces.push(plane);
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let curve = CurveId::mint("test:transfer-corner:curve#1").expect("identity grammar");
+    // The corner stands between the parameters 9 and 10 that the samples of
+    // the segment from 8 to 12 read.
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 9.3, 9.5, 9.7, 64.0, 64.0],
+            [(0.0, 0.0), (9.3, 0.0), (9.5, 5.0), (9.7, 0.0), (64.0, 0.0)]
+                .map(|(u, v)| Point2::new(u, v))
+                .to_vec(),
+            None,
+            false,
+        )
+        .expect("pcurve"),
+    };
+    let corner = crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let transfers = super::WorkBudget::new(1 << 16);
+        let grids = super::BlendGrids::new();
+        let transferred = super::transfer_intersection_pcurve(
+            &index,
+            &super::PcurveTransfer {
+                curve: &curve,
+                source_surface: &source,
+                source_pcurve: &pcurve,
+                target_surface: &target,
+                parameter_range: [0.0, 64.0],
+                tolerance: 1.0e-6,
+            },
+            &transfers,
+            &geometry,
+            &mut super::LaneGrids::new(&grids),
+        )
+        .expect("within budget")
+        .expect("transferred");
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &transferred, 9.5)
+            .expect("point")
+            .get()
+    });
+    assert!((corner.v - 5.0).abs() < 1.0e-6, "{corner:?}");
 }
