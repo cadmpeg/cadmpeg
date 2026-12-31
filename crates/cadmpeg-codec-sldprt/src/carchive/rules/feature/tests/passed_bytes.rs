@@ -128,6 +128,8 @@ fn a_sheet_metal_feature_keeps_the_file_of_its_bend_table() {
         &mut bytes,
         "ff fe ff 00 ff fe ff 00 ff fe ff 00 ff fe ff 00",
     );
+    // A dimension skips to an object within 64 bytes of its end when a string stands there.
+    push_fields(&mut bytes, "00*64");
     bytes.extend(display_object());
     bytes.extend(display_object());
     push_fields(&mut bytes, "00*16");

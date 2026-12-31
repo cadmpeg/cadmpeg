@@ -26,6 +26,7 @@ fn the_outline_of_a_flange_is_a_rectangle_along_the_sketch_axes() {
 
 #[test]
 fn a_bend_over_a_part_of_the_edge_states_its_setbacks_where_the_outline_is_as_wide() {
+    use super::super::tests::member_position as by_name;
     let span = |low, high| sheet::BendSpan {
         length: 100.0,
         low,
@@ -187,7 +188,6 @@ fn flange_outcome(
         &timeline,
     )
     .unwrap();
-    use super::super::tests::member_position as by_name;
     let (base, edge, bend, outline) = (
         by_name(&timeline, "Base"),
         by_name(&timeline, "Edge"),
