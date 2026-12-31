@@ -39,13 +39,23 @@ fn historical_edge_samples_with_mode(
         .iter()
         .map(|curve| (curve.id.as_str(), curve))
         .collect::<HashMap<_, _>>();
+    let constructions = brep
+        .procedural_curves
+        .iter()
+        .map(|(_, construction)| (&construction.id, construction))
+        .collect::<HashMap<_, _>>();
     let mut helix_edges = Vec::new();
     let mut samples = Vec::new();
     for edge in &brep.edges {
         let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
             continue;
         };
-        let Some([start, end]) = cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve, None)
+        let construction = curve
+            .geometry
+            .procedural_construction()
+            .and_then(|id| constructions.get(id).copied());
+        let Some([start, end]) =
+            cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve, construction)
         else {
             continue;
         };
@@ -56,6 +66,10 @@ fn historical_edge_samples_with_mode(
             helix_edges.push((*curve, edge_ref, [start, end]));
             continue;
         };
+        // The interval does not count in the parameters of such a cache.
+        if curve.parameter_geometry(construction).is_none() {
+            continue;
+        }
         let Some((interior, tangent)) =
             cadmpeg_ir::eval::edge_sample::middle(geometry, [start, end])?
         else {

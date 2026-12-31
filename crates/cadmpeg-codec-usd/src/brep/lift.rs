@@ -162,7 +162,7 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
     let largest = coefficients
         .iter()
         .fold(0.0_f64, |most, coefficient| most.max(coefficient[3].abs()));
-    let holds = nurbs_weight_holds(sum[3], largest, coefficients.len() - 1, 0);
+    let holds = nurbs_weight_holds(sum[3], largest, coefficients.len().checked_sub(1)?, 0);
     (holds && sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
 }
 

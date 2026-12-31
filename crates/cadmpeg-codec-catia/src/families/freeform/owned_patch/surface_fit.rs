@@ -292,8 +292,11 @@ impl TensorRow<'_> {
             dv = add_scaled(dv, slope, pole);
         }
         let weight = point[3];
-        let largest = self.poles[first..first + values.len()]
+        let largest = self
+            .poles
+            .get(first..)?
             .iter()
+            .take(values.len())
             .fold(0.0_f64, |most, [pole, _]| most.max(pole[3].abs()));
         if !eval::nurbs_weight_holds(weight, largest, self.degree, 0) {
             return None;

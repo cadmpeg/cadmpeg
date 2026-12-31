@@ -1543,10 +1543,10 @@ fn eval_bezier_curve(degree: usize, positions: &[[f64; 3]], weights: &[f64], t: 
         num[2] += bw * positions[i][2];
         den += bw;
     }
-    if !nurbs_weight_holds(den, largest, degree, 0) {
-        positions[0]
-    } else {
+    if nurbs_weight_holds(den, largest, degree, 0) {
         [num[0] / den, num[1] / den, num[2] / den]
+    } else {
+        positions[0]
     }
 }
 

@@ -1018,7 +1018,7 @@ fn written_part(
     ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
-    let curve_lookup = CurveLookup::new(ir);
+    let curve_lookup = index.curve_lookup();
     let entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,

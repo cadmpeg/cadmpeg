@@ -10,7 +10,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::transform::Transform;
-use std::collections::BTreeMap;
 
 use crate::clipping::{
     clip_mesh_by_half_space, clip_mesh_by_polygonal_bounded_half_space, cut_vertices, weld_vertex,
