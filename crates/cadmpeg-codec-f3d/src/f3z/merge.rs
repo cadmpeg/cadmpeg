@@ -253,13 +253,14 @@ impl MergeSession<'_, '_> {
         let mut member_roots = std::collections::BTreeMap::new();
         let session = self.session;
         self.hold_external(&session.model_root, &mut parent_report.losses);
+        let mut index = PlacementIndex::from_model(&parent_ir.model);
         let merged = self.merge_placements(
             parent_ir,
             parent_report,
             parent_fidelity,
             table,
             placements,
-            &mut member_roots,
+            (&mut member_roots, &mut index),
         )?;
         let unresolved = std::mem::take(&mut self.unresolved);
         parent_report.losses.extend(
@@ -343,10 +344,13 @@ impl MergeSession<'_, '_> {
         parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
         table: &XrefTable,
         placements: Vec<MemberPlacement<'_>>,
-        member_roots: &mut std::collections::BTreeMap<
-            cadmpeg_ir::ids::OccurrenceId,
-            cadmpeg_ir::ids::OccurrenceId,
-        >,
+        (member_roots, index): (
+            &mut std::collections::BTreeMap<
+                cadmpeg_ir::ids::OccurrenceId,
+                cadmpeg_ir::ids::OccurrenceId,
+            >,
+            &mut PlacementIndex,
+        ),
     ) -> Result<usize, CodecError> {
         let placed = placements
             .iter()
@@ -400,27 +404,16 @@ impl MergeSession<'_, '_> {
                     path_name: &path_name,
                     message: &message_label,
                 };
-                let Some((mut component, component_poses, sources, joints, walk)) =
+                let Some(opened) =
                     self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
                 else {
                     continue;
                 };
-                self.histories.insert(
-                    format!("{occurrence}@"),
-                    (reference.relative_path.as_str().to_owned(), walk),
-                );
-                self.poses
-                    .merge(component_poses, &message_label, &occurrence)?;
-                crate::cam::project::merge_native(
-                    self.session.token,
-                    &mut parent_ir.native,
-                    &mut component.ir.native,
-                );
-                self.absorb_member(
+                self.finish_opened_member(
                     parent_ir,
                     parent_report,
                     parent_fidelity,
-                    (component, sources, joints),
+                    opened,
                     &names,
                     &occurrence,
                 )?
@@ -453,7 +446,8 @@ impl MergeSession<'_, '_> {
                 };
                 counterparts.push((counterpart, root));
             }
-            let placed = in_owner_order(&parent_ir.model.product_definitions, counterparts);
+            index.sync_definitions(&parent_ir.model);
+            let placed = index.in_owner_order(counterparts);
             for (owner, root) in placed {
                 if owner.as_ref() == Some(&member.definition)
                     && !crate::xref::is_document_definition(&root.prototype)
@@ -462,15 +456,15 @@ impl MergeSession<'_, '_> {
                     member_roots.insert(root.id.clone(), placement.parent.clone());
                 }
                 if let Some(owner) = owner {
-                    crate::tree::place_in(&mut parent_ir.model, &owner, root.id.clone());
+                    index.place_in(&mut parent_ir.model, &owner, root.id.clone());
                 }
             }
             parent_ir.model.occurrences.extend(instance.occurrences);
-            let placing = parent_ir
-                .model
-                .occurrences
-                .iter_mut()
-                .find(|item| item.id == placement.parent)
+            index.sync_occurrences(&parent_ir.model);
+            let placing = index
+                .occs
+                .get(&placement.parent)
+                .and_then(|&pos| parent_ir.model.occurrences.get_mut(pos))
                 .ok_or_else(|| CodecError::malformed("missing F3Z placing occurrence"))?;
             placing.prototype = member.definition;
             self.instance_scopes
@@ -482,7 +476,7 @@ impl MergeSession<'_, '_> {
                 parent_fidelity,
                 &member.table,
                 child_placements,
-                member_roots,
+                (member_roots, index),
             )?;
             self.stack.pop();
             self.component_path_tables
@@ -543,7 +537,7 @@ impl MergeSession<'_, '_> {
             path_name: &name,
             message: &name,
         };
-        let Some((mut component, mut component_poses, sources, joints, _)) =
+        let Some((mut component, mut component_poses, sources, joints, walk)) =
             self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
         else {
             return Ok(None);
@@ -558,12 +552,11 @@ impl MergeSession<'_, '_> {
             (&component_poses.operations, &component_poses.superseded),
             &mut parent_report.losses,
         )?;
-        self.poses.merge(component_poses, &name, scope)?;
-        let member = self.absorb_member(
+        let member = self.finish_opened_member(
             parent_ir,
             parent_report,
             parent_fidelity,
-            (component, sources, joints),
+            (component, component_poses, sources, joints, walk),
             &names,
             scope,
         )?;
@@ -578,6 +571,33 @@ impl MergeSession<'_, '_> {
                 .retain(|occurrence| !unplaced.contains(occurrence));
         }
         Ok(Some(member))
+    }
+
+    fn finish_opened_member(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        (mut component, component_poses, sources, joints, walk): super::session::MemberDecoded,
+        names: &MemberNames<'_>,
+        scope: &str,
+    ) -> Result<MemberDefinition, CodecError> {
+        self.histories
+            .insert(format!("{scope}@"), (names.path.to_owned(), walk));
+        self.poses.merge(component_poses, names.message, scope)?;
+        crate::cam::project::merge_native(
+            self.session.token,
+            &mut parent_ir.native,
+            &mut component.ir.native,
+        );
+        self.absorb_member(
+            parent_ir,
+            parent_report,
+            parent_fidelity,
+            (component, sources, joints),
+            names,
+            scope,
+        )
     }
 
     fn open_member(
@@ -1674,28 +1694,98 @@ fn place_contained_poses_in_members_cached(
     Ok(left_identity)
 }
 
-fn in_owner_order<T>(
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
-    counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
-) -> Vec<(Option<cadmpeg_ir::ids::ProductDefinitionId>, T)> {
-    let mut owners = std::collections::HashMap::new();
-    for definition in definitions {
-        for (position, child) in definition.occurrences.iter().enumerate() {
-            owners.entry(child).or_insert((&definition.id, position));
+#[derive(Default)]
+struct PlacementIndex {
+    defs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::ProductDefinitionId,
+        usize,
+    >,
+    owners: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        (cadmpeg_ir::ids::ProductDefinitionId, usize),
+    >,
+    def_children:
+        Vec<cadmpeg_f3d_native::history_records::fast_map::FastSet<cadmpeg_ir::ids::OccurrenceId>>,
+    occs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        usize,
+    >,
+    defs_indexed: usize,
+    occs_indexed: usize,
+}
+
+impl PlacementIndex {
+    fn from_model(model: &Model) -> Self {
+        let mut index = Self::default();
+        index.sync_definitions(model);
+        index.sync_occurrences(model);
+        index
+    }
+
+    fn sync_definitions(&mut self, model: &Model) {
+        for (def_idx, def) in model
+            .product_definitions
+            .iter()
+            .enumerate()
+            .skip(self.defs_indexed)
+        {
+            self.defs.insert(def.id.clone(), def_idx);
+            let mut set = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+            for (pos, child) in def.occurrences.iter().enumerate() {
+                self.owners
+                    .entry(child.clone())
+                    .or_insert_with(|| (def.id.clone(), pos));
+                set.insert(child.clone());
+            }
+            self.def_children.push(set);
+        }
+        self.defs_indexed = model.product_definitions.len();
+    }
+
+    fn sync_occurrences(&mut self, model: &Model) {
+        for (pos, occ) in model.occurrences.iter().enumerate().skip(self.occs_indexed) {
+            self.occs.insert(occ.id.clone(), pos);
+        }
+        self.occs_indexed = model.occurrences.len();
+    }
+
+    fn in_owner_order<T>(
+        &self,
+        counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
+    ) -> Vec<(Option<cadmpeg_ir::ids::ProductDefinitionId>, T)> {
+        let mut placed = counterparts
+            .into_iter()
+            .map(|(c, item)| {
+                let (owner, pos) = self
+                    .owners
+                    .get(&c)
+                    .map_or((None, None), |(id, pos)| (Some(id.clone()), Some(*pos)));
+                (owner, pos, item)
+            })
+            .collect::<Vec<_>>();
+        placed.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        placed.into_iter().map(|(o, _, i)| (o, i)).collect()
+    }
+
+    fn place_in(
+        &mut self,
+        model: &mut Model,
+        owner: &cadmpeg_ir::ids::ProductDefinitionId,
+        occurrence: cadmpeg_ir::ids::OccurrenceId,
+    ) {
+        if let Some(&def_idx) = self.defs.get(owner) {
+            let def = &mut model.product_definitions[def_idx];
+            let pos = def.occurrences.len();
+            let inserted = crate::tree::place_in_if_new(def, occurrence.clone(), |_, occ| {
+                self.def_children[def_idx].insert(occ.clone())
+            });
+            if inserted {
+                self.owners
+                    .entry(occurrence)
+                    .or_insert_with(|| (owner.clone(), pos));
+            }
         }
     }
-    let mut placed = counterparts
-        .into_iter()
-        .map(|(counterpart, item)| {
-            let (owner, position) = owners.get(&counterpart).copied().unzip();
-            (owner.cloned(), position, item)
-        })
-        .collect::<Vec<_>>();
-    placed.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
-    placed
-        .into_iter()
-        .map(|(owner, _, item)| (owner, item))
-        .collect()
 }
 
 impl MemberDefinition {
@@ -2180,10 +2270,12 @@ mod tests {
         ];
         let definitions = [owner];
         let arena = ["a", "b", "c", "d"];
-        let placed = super::in_owner_order(
-            &definitions,
-            arena.iter().map(|name| (occurrence(name), *name)).collect(),
-        );
+        let model = cadmpeg_ir::document::Model {
+            product_definitions: definitions.to_vec(),
+            ..Default::default()
+        };
+        let placed = super::PlacementIndex::from_model(&model)
+            .in_owner_order(arena.iter().map(|name| (occurrence(name), *name)).collect());
         let names = placed.iter().map(|(_, name)| *name).collect::<Vec<_>>();
         assert_eq!(names, ["d", "b", "c", "a"]);
         assert!(placed

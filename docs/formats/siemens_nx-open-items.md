@@ -954,7 +954,7 @@ A document with a non-9 major version, non-little-endian byte order, or a segmen
 
 **Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
 
-**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. AM-10 records the missing physical-material binding.
 
 **Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
 
