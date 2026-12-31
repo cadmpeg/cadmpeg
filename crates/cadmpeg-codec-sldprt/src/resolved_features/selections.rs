@@ -32,6 +32,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
     FeatureInputSurfaceSelection, SketchInputKind,
 };
+use crate::stored::marker_header;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use std::{
@@ -1626,26 +1627,6 @@ pub(crate) fn component_vector_markers(
     let searched = payload.get(range.clone()).unwrap_or_default();
     memchr::memmem::find_iter(searched, &MARKER_VALUE)
         .filter_map(move |relative| range.start.checked_add(relative))
-}
-
-/// The count word twelve bytes before the marker at `marker`, when the marker stands there.
-pub(crate) fn marker_count(payload: &[u8], marker: usize) -> Option<u32> {
-    let end = marker.checked_add(MARKER_VALUE.len())?;
-    if payload.get(marker..end)? != MARKER_VALUE {
-        return None;
-    }
-    let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
-    View::u32_le_at(payload, start.checked_add(vector::CELL_COUNT)?)
-}
-
-/// [`marker_count`] for a header whose marker has a zero u16 after it, as a component vector
-/// and an identity reference header write it.
-pub(crate) fn marker_header(payload: &[u8], marker: usize) -> Option<u32> {
-    let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
-    if View::u16_le_at(payload, start.checked_add(vector::MARKER_TAIL)?)? != 0 {
-        return None;
-    }
-    marker_count(payload, marker)
 }
 
 /// The cell count and the selector of the component vector whose marker is at

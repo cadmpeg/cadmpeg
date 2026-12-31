@@ -9,6 +9,7 @@
 
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
+use crate::stored::ScaleCenter;
 use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
@@ -168,31 +169,6 @@ impl Scale {
     /// zero, a subnormal number and a number that is not finite are no factor.
     pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
         factors.into_iter().all(f64::is_normal)
-    }
-}
-
-/// The point a `moScale_c` object scales about, by its center word
-/// (sldprt.md §2.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScaleCenter {
-    Centroid,
-    Origin,
-}
-
-impl ScaleCenter {
-    pub(crate) fn from_word(word: u32) -> Option<Self> {
-        match word {
-            0 => Some(Self::Centroid),
-            1 => Some(Self::Origin),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn property(self) -> &'static str {
-        match self {
-            Self::Centroid => "Centroid",
-            Self::Origin => "Origin",
-        }
     }
 }
 

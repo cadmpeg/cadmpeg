@@ -10150,7 +10150,7 @@ value = 0
 
 [[record]]
 name = "scale_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "then its scale tail"

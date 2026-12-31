@@ -22,13 +22,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::curve_cells::{identity, repeated_identity};
 use super::stream_votes::StreamVotes;
-use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::carchive::reader::{Scale, ScaleTail};
 use crate::classification::FeatureClass;
 use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::classify;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::sole::sole;
+use crate::stored::{fixed_tail, ScaleCenter, ScaleFields};
 
 const SCALE_CLASS: &str = "moScale_c";
 
@@ -47,15 +48,6 @@ const CLOSING_ZEROS: usize = 12;
 
 const UNIFORM_FACTOR_MIN: f64 = 1e-4;
 const UNIFORM_FACTOR_MAX: f64 = 1e5;
-
-/// The fixed part of a `moScale_c` tail, from its lead word.
-pub(crate) struct Tail {
-    at: usize,
-    lead: u32,
-    pub(crate) factors: [f64; 3],
-    pub(crate) center: ScaleCenter,
-    bodies: u16,
-}
 
 enum IntervalRead {
     One {
@@ -393,40 +385,14 @@ fn uniform_scale(factors: [f64; 3]) -> bool {
     x == y && y == z && (UNIFORM_FACTOR_MIN..=UNIFORM_FACTOR_MAX).contains(&x)
 }
 
-/// The fixed part at `at`, when it has a center word and a zero u16. Its caller tests the lead
-/// word and the factors.
-pub(crate) fn fixed_tail(payload: &[u8], at: usize) -> Option<Tail> {
-    if at.checked_add(layout::LEN)? > payload.len() {
-        return None;
-    }
-    let lead = View::u32_le_at(payload, at)?;
-    let factor = |index: usize| {
-        let offset = layout::FACTORS.checked_add(index.checked_mul(8)?)?;
-        View::f64_le_at(payload, at.checked_add(offset)?)
-    };
-    let factors = [factor(0)?, factor(1)?, factor(2)?];
-    let center =
-        ScaleCenter::from_word(View::u32_le_at(payload, at.checked_add(layout::CENTER)?)?)?;
-    if View::u16_le_at(payload, at.checked_add(layout::ZERO)?)? != 0 {
-        return None;
-    }
-    Some(Tail {
-        at,
-        lead,
-        factors,
-        center,
-        bodies: View::u16_le_at(payload, at.checked_add(layout::BODY_COUNT)?)?,
-    })
-}
-
-fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
+fn parse_tail(payload: &[u8], at: usize) -> Option<ScaleFields> {
     fixed_tail(payload, at).filter(|tail| tail.lead <= 1 && Scale::is_stated(tail.factors))
 }
 
 fn accept_bodies(
     payload: &[u8],
     classes: &[FeatureInputClass],
-    tail: &Tail,
+    tail: &ScaleFields,
     end: usize,
 ) -> Option<BodyList> {
     let tail_end = tail.at.checked_add(layout::LEN)?;

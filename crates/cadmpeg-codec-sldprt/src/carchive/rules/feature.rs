@@ -1488,9 +1488,8 @@ use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::mate_operand_head as mate_operand_head_layout;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
-use crate::resolved_features::scale_tail::fixed_tail;
 use crate::sole::sole;
-use crate::stored::mate_operand_counts;
+use crate::stored::{fixed_tail, mate_operand_counts};
 use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
 use axis::axistail;
 use dimension::{

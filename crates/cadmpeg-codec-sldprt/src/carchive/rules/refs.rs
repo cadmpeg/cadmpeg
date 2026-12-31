@@ -9,7 +9,7 @@ use super::feature::{
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
-use crate::resolved_features::selections::{marker_count, marker_header};
+use crate::stored::{marker_count, marker_header};
 use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
