@@ -267,10 +267,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut ir = CadIr::empty();
-    let mut transferred = false;
     if !ctx.container_only() {
         let stats = lower::lower_document(ctx, &doc, &mut ir, &mut losses)?;
-        transferred = stats.transferred;
         if let Some(unit) = stats.unit_label {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("dxf.canonical_unit"),
@@ -283,7 +281,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

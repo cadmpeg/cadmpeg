@@ -16,6 +16,7 @@ members = [
   "crates/cadmpeg-mechanism",
   "crates/cadmpeg-measure",
   "crates/cadmpeg-parasolid",
+  "crates/cadmpeg-pdf",
   "crates/cadmpeg-registry",
   "crates/cadmpeg-tessellate",
   "crates/cadmpeg-test-support",
@@ -118,6 +119,7 @@ cadmpeg-lower = { path = "crates/cadmpeg-lower", version = "=0.7.19" }
 cadmpeg-mechanism = { path = "crates/cadmpeg-mechanism", version = "=0.7.19" }
 cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.19" }
 cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.19" }
+cadmpeg-pdf = { path = "crates/cadmpeg-pdf", version = "=0.7.19" }
 cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.19", default-features = false }
 cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.19" }
 cadmpeg-test-features = { path = "crates/cadmpeg-test-features" }
@@ -322,6 +324,9 @@ opt-level = 1
 # Parasolid framing and record scans run across SLDPRT, NX, and Solid Edge
 # decoders; opt-level 1 keeps scans fast while halving compile cost.
 [profile.dev.package.cadmpeg-parasolid]
+opt-level = 1
+
+[profile.dev.package.cadmpeg-pdf]
 opt-level = 1
 
 [profile.dev.package.cadmpeg-jt]

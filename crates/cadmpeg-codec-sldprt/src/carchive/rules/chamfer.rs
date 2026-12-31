@@ -178,15 +178,13 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let mut dims = Vec::new();
     displays(r, &mut dims)?;
     if isclass(r, r.p, EF)? {
-        let snapshot = r.snapshot();
-        r.ptr(None)?;
-        let Some(sub_at) = r.p.checked_add(2) else {
-            r.restore(snapshot);
-            return Err(bad("chamfer sublist offset"));
-        };
-        if !(r.eq(r.p, &[0, 0]) && isclass(r, sub_at, SUOBLIST)?) {
-            r.restore(snapshot);
-        }
+        r.form(|r| {
+            r.ptr(None)?;
+            let sub_at =
+                r.p.checked_add(2)
+                    .ok_or_else(|| bad("chamfer sublist offset"))?;
+            Ok((r.eq(r.p, &[0, 0]) && isclass(r, sub_at, SUOBLIST)?).then_some(()))
+        })?;
     }
     if r.eq(r.p, &[0, 0])
         && r.p
@@ -223,7 +221,12 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         r.skip(pre);
         let at = r.p;
         r.ptr(None)?;
-        first.get_or_insert_with(|| r.entity_in(at..r.p));
+        first.get_or_insert_with(|| {
+            let entity = r.entity_in(at..r.p)?;
+            let faces = entity.is_unlisted_edge().then(|| r.edge_faces_in(at..r.p));
+            let faces = faces.flatten().map(Vec::from);
+            Some(faces.map_or(entity, WalkedEntity::Edge))
+        });
         while r.zeros(r.p, 2)
             && r.p
                 .checked_add(2)

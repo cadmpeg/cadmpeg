@@ -26,11 +26,11 @@ use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec,
-    Target, GK15, GK7, NODES, NODES_GK7,
+    compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7,
+    sample_in_order, RuleSpec, Target, GK15, GK7, NODES, NODES_GK7, NODE_ORDER,
 };
 use crate::reason::UnavailableReason;
-use crate::region::Region;
+use crate::region::{LoopCut, Region, RegionPart};
 
 pub(crate) const FLUX: usize = 16;
 
@@ -753,24 +753,20 @@ fn eval_gk15_flux_panel<const K: usize>(
     b: f64,
     eval_density: impl Fn(&Partials) -> [f64; K],
 ) -> Measure<[[f64; K]; NODES]> {
-    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
     let xs = gauss_kronrod_nodes(a, b);
     let mut partials_buf = [Partials {
         point: Point3::new(0.0, 0.0, 0.0),
         du: Vector3::new(0.0, 0.0, 0.0),
         dv: Vector3::new(0.0, 0.0, 0.0),
     }; NODES];
-    let mut out = [[0.0; K]; NODES];
     if column.sample_span_partials_into(eval, &xs, &mut partials_buf)? {
-        for (slot, partials) in out.iter_mut().zip(&partials_buf) {
-            *slot = eval_density(partials);
-        }
-        return Ok(out);
+        return Ok(std::array::from_fn(|node| {
+            eval_density(&partials_buf[node])
+        }));
     }
-    for idx in FALLBACK_ORDER {
-        out[idx] = eval_density(&column.partials(eval, xs[idx])?);
-    }
-    Ok(out)
+    sample_in_order(&xs, NODE_ORDER, |x| {
+        Ok(eval_density(&column.partials(eval, x)?))
+    })
 }
 
 fn eval_gk15_orientation_panel(
@@ -780,16 +776,13 @@ fn eval_gk15_orientation_panel(
     b: f64,
     origin: Point3,
 ) -> Measure<[[f64; ORIENTATION_FLUX]; NODES]> {
-    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
     let xs = gauss_kronrod_nodes(a, b);
     if let Some(fluxes) = column.sample_span_orientation_flux::<NODES>(eval, &xs, origin)? {
         return Ok(fluxes);
     }
-    let mut out = [[0.0; ORIENTATION_FLUX]; NODES];
-    for idx in FALLBACK_ORDER {
-        out[idx] = orientation_density(&column.partials(eval, xs[idx])?, origin);
-    }
-    Ok(out)
+    sample_in_order(&xs, NODE_ORDER, |x| {
+        Ok(orientation_density(&column.partials(eval, x)?, origin))
+    })
 }
 
 fn accumulate_orientation_batch<const K: usize>(
@@ -1442,44 +1435,37 @@ impl FluxFrame<'_, '_> {
         resolved: &[Option<&ResolvedLoop<'_>>],
     ) -> Measure<Flux> {
         let mut flux = Flux::ZERO;
-        let wrap = region
-            .closed
-            .as_ref()
-            .and_then(|closed| closed.wrap.as_ref());
-        for (index, member) in region.loops.iter().enumerate() {
-            if member.factor == 0.0 {
-                continue;
-            }
-            let Some(Some(resolved)) = resolved.get(index) else {
-                continue;
-            };
-            let cut = wrap.map(|wrap| LoopCut {
-                period: wrap.period,
-                breaks: wrap.breaks.get(index).map_or(&[], Vec::as_slice),
-            });
-            flux = flux.add(
-                self.loop_flux(eval, resolved, region.base, cut)?,
-                member.factor,
-            );
-        }
-        if region.exterior != 0.0 {
-            flux = flux.add(self.domain_flux(eval, region)?, region.exterior);
-        }
-        if let (Some(closed), Some(span)) = (&region.closed, self.chart.closed_span()) {
-            for interval in &closed.top {
-                let strip =
-                    self.strip_flux(eval, *interval, [region.base, region.base + span], &[])?;
-                flux = flux.add(strip, 1.0);
+        for part in region.parts(resolved) {
+            match part {
+                RegionPart::Loop {
+                    factor,
+                    resolved,
+                    cut,
+                    ..
+                } => {
+                    flux = flux.add(self.loop_flux(eval, resolved, region.base, cut)?, factor);
+                }
+                RegionPart::Domain { factor } => {
+                    flux = flux.add(self.domain_flux(eval, region)?, factor);
+                }
+                RegionPart::Top(intervals) => {
+                    let Some(span) = self.chart.closed_span() else {
+                        continue;
+                    };
+                    for interval in intervals {
+                        let strip = self.strip_flux(
+                            eval,
+                            *interval,
+                            [region.base, region.base + span],
+                            &[],
+                        )?;
+                        flux = flux.add(strip, 1.0);
+                    }
+                }
             }
         }
         Ok(flux)
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct LoopCut<'a> {
-    pub(crate) period: f64,
-    pub(crate) breaks: &'a [Vec<f64>],
 }
 
 #[cfg(test)]
