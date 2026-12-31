@@ -873,11 +873,10 @@ fn counted_group_trailer(
     let Some(mut count_at) = zero_run.checked_add(1_usize) else {
         return false;
     };
-    if View::u32_le_at(tail, count_at) == Some(0) {
-        if take_at(tail, &mut count_at, GROUP_LIST_ZERO_BLOCK) != Some(&[0; GROUP_LIST_ZERO_BLOCK])
-        {
-            return false;
-        }
+    if View::u32_le_at(tail, count_at) == Some(0)
+        && take_at(tail, &mut count_at, GROUP_LIST_ZERO_BLOCK) != Some(&[0; GROUP_LIST_ZERO_BLOCK])
+    {
+        return false;
     }
     let (Some(marker_at), Some(index_at), Some(padding_at)) = (
         count_at.checked_add(4_usize),
