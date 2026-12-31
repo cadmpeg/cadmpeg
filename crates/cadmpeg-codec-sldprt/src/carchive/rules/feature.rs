@@ -669,8 +669,7 @@ fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
     (1..=LONGEST_NAME).find_map(|len| {
         let start = len.checked_add(new_class_header::LEN)?;
         let found = declaration_at(reader.b, end.checked_sub(start)?)?;
-        (found.schema <= 1 && found.is_distinct() && found.body() == Some(end))
-            .then_some(found.offset)
+        (found.schema <= 1 && found.body() == Some(end)).then_some(found.offset)
     })
 }
 
@@ -1485,7 +1484,7 @@ use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
-use crate::word::{tagword, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
+use crate::word::{tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -2524,7 +2523,7 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     let Ok(w) = r.pu16(q) else {
         return false;
     };
-    let declared = |found: Declaration<'_>| found.schema <= 1 && found.is_distinct();
+    let declared = |found: Declaration<'_>| found.schema <= 1;
     (w == 0xffff && declaration_at(r.b, q).is_some_and(declared)) || r.tagged_class_at(q).is_some()
 }
 
@@ -3779,10 +3778,10 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
             }
             let op = r.u16()?;
             ops.push(V::from(op));
-            if op & 0x8000 != 0 && r.zeros(r.p, 4) {
+            if op & CLASS_TAG_BIT != 0 && r.zeros(r.p, 4) {
                 // A class tag: an object written in place whose body is u32 0,
                 // which takes the next index and closes the operand list.
-                if let Some(class) = r.known.get(&u32::from(op & 0x7fff)).cloned() {
+                if let Some(class) = r.known.get(&u32::from(op & !CLASS_TAG_BIT)).cloned() {
                     r.objs.insert(r.counter, class);
                 }
                 r.bump_counter()?;
@@ -3793,20 +3792,24 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     } else {
         let mut ptrs: Vec<Ptr> = Vec::new();
         for _ in 0..cnt {
-            let snapshot = (ptrs.len() >= 2).then(|| r.snapshot());
-            let x = r.ptr(None)?;
-            if ptrs.len() >= 2
-                && x.is_ref()
-                && !x.ref_class().unwrap_or("").ends_with("Handle")
-                && ptrs
-                    .iter()
-                    .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")))
-            {
-                if let Some(snapshot) = snapshot {
-                    r.restore(snapshot);
-                }
-                break;
-            }
+            let x = if ptrs.len() < 2 {
+                r.ptr(None)?
+            } else {
+                // A reference after two handles that is no handle is not an operand.
+                let Some(x) = r.form(|r| {
+                    let x = r.ptr(None)?;
+                    let past = x.is_ref()
+                        && !x.ref_class().unwrap_or("").ends_with("Handle")
+                        && ptrs
+                            .iter()
+                            .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")));
+                    Ok((!past).then_some(x))
+                })?
+                else {
+                    break;
+                };
+                x
+            };
             ptrs.push(x);
         }
         ops = ptrs.into_iter().map(V::from).collect();
@@ -6893,7 +6896,7 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
     if reader.eq(reader.p, &[1, 0, 0, 0, 1, 0, 0, 1])
         && at_eq(reader, reader.p, 8, &STRING_MARKER)
         && schema_one_declarations(&reader.b[reader.p..])
-            .find(Declaration::is_distinct)
+            .next()
             .is_none()
     {
         // The pattern is the stream's last object: its trailing fields (u32 `1`, bytes `1 0 0 1`,

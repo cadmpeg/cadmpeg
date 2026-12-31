@@ -12,12 +12,10 @@ use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use crate::stored::NATIVE_TO_IR;
 use crate::word::CLASS_TAG_BIT;
 
-use super::{instance_name, placement, Model, Walk};
+use super::{instance_name, placement, same_placement, Model, Walk};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
-const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
-const EPS_SAME_ROTATION: f64 = 1e-9;
 
 type InstancePath = Vec<String>;
 
@@ -122,10 +120,6 @@ fn record_placement(view: &mut View<'_>) -> Option<Transform> {
         return None;
     }
     Transform::affine(rows).filter(Transform::is_proper_rigid)
-}
-
-fn same_placement(left: Transform, right: Transform) -> bool {
-    left.agrees_with(right, EPS_SAME_TRANSLATION_MM, EPS_SAME_ROTATION)
 }
 
 #[derive(Debug, Default)]

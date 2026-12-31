@@ -10,7 +10,7 @@
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use crate::word::{
-    self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+    self, tag_at, word_at, Word, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
@@ -2032,6 +2032,20 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// Reads a form that the bytes can fail to have: `Ok(None)` puts the reader back where the form
+    /// started. An error passes on.
+    pub(crate) fn form<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Res<Option<T>>,
+    ) -> Res<Option<T>> {
+        let snapshot = self.snapshot();
+        let found = read(self)?;
+        if found.is_none() {
+            self.restore(snapshot);
+        }
+        Ok(found)
+    }
+
     pub(crate) fn look_ahead<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let snapshot = self.snapshot();
         let seen = read(self);
@@ -2391,9 +2405,8 @@ impl<'b> Reader<'b> {
         while at.checked_add(TAG_LEN).is_some_and(|end| end <= to) {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                let declaration = declaration_at(bytes, at).filter(|found| {
-                    found.is_distinct() && found.body().is_some_and(|end| end <= to)
-                });
+                let declaration = declaration_at(bytes, at)
+                    .filter(|found| found.body().is_some_and(|end| end <= to));
                 if let Some(declaration) = declaration {
                     let end = declaration
                         .body()
@@ -2412,21 +2425,18 @@ impl<'b> Reader<'b> {
                     at = end;
                     continue;
                 }
-            } else if word == LONG_TAG_WORD
-                && at.checked_add(LONG_TAG_LEN).is_some_and(|end| end <= to)
-            {
-                let index_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
-                let index = View::u32_le_at(bytes, index_at).ok_or(Stop::End(at))?;
-                if index & LONG_CLASS_TAG_BIT == 0 {
-                    if (1..self.counter).contains(&index) {
-                        at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
+            } else if word == LONG_TAG_WORD {
+                if let Some(tag) = tag_at(bytes, at).filter(|tag| tag.end <= to) {
+                    if !tag.class {
+                        if (1..self.counter).contains(&tag.index) {
+                            at = tag.end;
+                            continue;
+                        }
+                    } else if let Some(class) = self.known.get(&tag.index).cloned() {
+                        self.count_skipped_object(class, at)?;
+                        at = tag.end;
                         continue;
                     }
-                } else if let Some(class) = self.known.get(&(index & !LONG_CLASS_TAG_BIT)).cloned()
-                {
-                    self.count_skipped_object(class, at)?;
-                    at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
-                    continue;
                 }
             } else if word & CLASS_TAG_BIT != 0
                 && at.checked_add(TWO_TAGS).is_some_and(|end| end <= to)
@@ -2470,9 +2480,7 @@ impl<'b> Reader<'b> {
         match word_at(self.b, after_tag) {
             Word::Small | Word::Data if ends_stored_value(self.b, after_tag_byte) => false,
             Word::End => false,
-            Word::Declaration => {
-                declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
-            }
+            Word::Declaration => declaration_at(self.b, after_tag).is_some(),
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
             Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
@@ -2697,12 +2705,7 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
-        let opens_object = if w == LONG_TAG_WORD {
-            self.pu32(self.p)? & LONG_CLASS_TAG_BIT != 0
-        } else {
-            w & CLASS_TAG_BIT != 0
-        };
-        if opens_object {
+        if tag_at(self.b, at).is_some_and(|tag| tag.class) {
             self.check_object_depth()?;
         }
         let class: Arc<str> = if w == 0xffff {
@@ -2722,23 +2725,19 @@ impl<'b> Reader<'b> {
             self.bump_counter()?;
             class
         } else if w == LONG_TAG_WORD {
-            let v = self.u32()?;
-            if v & LONG_CLASS_TAG_BIT == 0 {
-                self.note_ref_pointer(v)?;
+            self.u32()?;
+            let tag = tag_at(self.b, at).ok_or(Stop::End(at))?;
+            if !tag.class {
+                self.note_ref_pointer(tag.index)?;
                 return Ok(Ptr::Ref {
-                    index: v,
-                    class: self.objs.get(&v).cloned(),
+                    index: tag.index,
+                    class: self.objs.get(&tag.index).cloned(),
                 });
             }
             self.known
-                .get(&(v & !LONG_CLASS_TAG_BIT))
+                .get(&tag.index)
                 .cloned()
-                .ok_or_else(|| {
-                    bad(format!(
-                        "unknown long class index {}",
-                        v & !LONG_CLASS_TAG_BIT
-                    ))
-                })?
+                .ok_or_else(|| bad(format!("unknown long class index {}", tag.index)))?
         } else if w & CLASS_TAG_BIT != 0 {
             let index = u32::from(w & !CLASS_TAG_BIT);
             match self.known.get(&index).cloned() {

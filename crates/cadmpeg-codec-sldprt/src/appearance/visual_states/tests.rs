@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native ownership and precedence regressions.
 
-use super::{body_identity, merge, Choice};
+use super::{body_identity, merge, Choice, Layer};
 use crate::appearance::AppearanceDefinition;
 use crate::layout::visual_component_body_prefix as prefix;
 use cadmpeg_core::serde_erase::json;
@@ -31,9 +31,9 @@ fn body_scalar_requires_the_complete_duplicated_component_identity() {
     assert_eq!(body_identity(&bytes), None);
 }
 
-fn choice(rank: u8, rgb: Option<[u8; 3]>) -> Choice {
+fn choice(layer: Layer, rgb: Option<[u8; 3]>) -> Choice {
     Choice {
-        rank,
+        layer,
         ordinal: 8,
         definition: rgb.map(|rgb| AppearanceDefinition {
             name: "Scoped test appearance".into(),
@@ -50,16 +50,28 @@ fn choice(rank: u8, rgb: Option<[u8; 3]>) -> Choice {
 fn higher_scope_and_conflicting_equal_scope_remain_unresolved_in_both_orders() {
     let face = mint::<FaceId>("sldprt:brep:face#17");
     for inputs in [
-        [choice(1, Some([240, 240, 240])), choice(3, None)],
-        [choice(3, None), choice(1, Some([240, 240, 240]))],
-        [choice(3, Some([25, 50, 75])), choice(3, Some([75, 50, 25]))],
-        [choice(3, Some([75, 50, 25])), choice(3, Some([25, 50, 75]))],
+        [
+            choice(Layer::Part, Some([240, 240, 240])),
+            choice(Layer::Feature, None),
+        ],
+        [
+            choice(Layer::Feature, None),
+            choice(Layer::Part, Some([240, 240, 240])),
+        ],
+        [
+            choice(Layer::Feature, Some([25, 50, 75])),
+            choice(Layer::Feature, Some([75, 50, 25])),
+        ],
+        [
+            choice(Layer::Feature, Some([75, 50, 25])),
+            choice(Layer::Feature, Some([25, 50, 75])),
+        ],
     ] {
         let mut choices = BTreeMap::new();
         for input in inputs {
             merge(&mut choices, face.clone(), input);
         }
-        assert_eq!(choices[&face].rank, 3);
+        assert_eq!(choices[&face].layer, Layer::Feature);
         assert!(choices[&face].definition.is_none());
     }
 }
@@ -242,7 +254,7 @@ fn a_face_of_merged_faces_is_a_face_of_each_feature_whose_list_it_carries() {
         for (source, rgb) in [47, 48].into_iter().zip(colours) {
             let Some(rgb) = rgb else { continue };
             for target in resolved(source) {
-                merge(&mut choices, target, choice(3, Some(rgb)));
+                merge(&mut choices, target, choice(Layer::Feature, Some(rgb)));
             }
         }
         let first = Some(Color::from_rgba8(10, 20, 30, 255));

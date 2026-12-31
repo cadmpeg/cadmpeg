@@ -3993,7 +3993,7 @@ fn build_ir(
             continue;
         };
         let face = &ir.geometry.faces[idx];
-        if face.color.is_some() && choice.rank < 4 {
+        if face.color.is_some() && choice.layer < crate::appearance::Layer::Face {
             continue;
         }
         let appearance = ensure_display_appearance(

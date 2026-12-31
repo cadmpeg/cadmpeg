@@ -23,6 +23,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -490,7 +491,7 @@ impl<'l> TokenRelations<'l> {
             start.checked_add(class_prefix::PARAMETER_CLASS_TOKEN)?,
         )?;
         (is_class_token(relation) && zero == 0 && is_class_token(parameter))
-            .then_some((relation & 0x7fff, parameter & 0x7fff))
+            .then_some((relation & !CLASS_TAG_BIT, parameter & !CLASS_TAG_BIT))
     }
 
     /// The family and class of the relation instance that the display

@@ -211,13 +211,14 @@ pub(crate) fn is_saved_property_owner(owner: Section<'_>) -> bool {
     default_properties::is_owner(owner) || configuration_properties::is_owner(owner)
 }
 
+const TRANSFORMED_PLANE_CLASS: &str = "moTransRefPlaneData_c";
+
 fn scan_transformed_reference_plane(
     section: Section<'_>,
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    const TOKEN: &[u8] = b"moTransRefPlaneData_c";
-    for offset in memchr::memmem::find_iter(section.payload(), TOKEN) {
+    for offset in memchr::memmem::find_iter(section.payload(), TRANSFORMED_PLANE_CLASS.as_bytes()) {
         let Some(values) = transformed_enclosure(section.payload(), offset) else {
             continue;
         };
@@ -243,10 +244,9 @@ fn scan_transformed_reference_plane(
 
 pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64; 10]> {
     let declaration = token.checked_sub(6)?;
-    if payload.get(declaration..token) != Some(&[0xff, 0xff, 1, 0, 21, 0]) {
-        return None;
-    }
-    let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
+    let declaration = crate::declaration::declaration_at(payload, declaration)
+        .filter(|found| found.schema == 1 && found.name == TRANSFORMED_PLANE_CLASS)?;
+    let body = declaration.body()?;
     payload.get(body..body.checked_add(trans_plane::LEN)?)?;
     if body
         .checked_add(trans_plane::EXTENT_PRESENT)

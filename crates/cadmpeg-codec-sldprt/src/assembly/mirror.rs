@@ -42,8 +42,6 @@ const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-const EPS_RESULT_ROTATION: f64 = 1e-9;
-const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
 #[derive(Debug, Clone)]
 pub(super) struct RootInstance {
@@ -247,9 +245,8 @@ fn is_mirror_copy(
     seed: Transform,
     result: Transform,
 ) -> bool {
-    mirrored_placement(plane, Some(orientation), seed, result).is_some_and(|placement| {
-        result.agrees_with(placement, EPS_RESULT_TRANSLATION, EPS_RESULT_ROTATION)
-    })
+    mirrored_placement(plane, Some(orientation), seed, result)
+        .is_some_and(|placement| super::same_placement(result, placement))
 }
 
 fn operands(

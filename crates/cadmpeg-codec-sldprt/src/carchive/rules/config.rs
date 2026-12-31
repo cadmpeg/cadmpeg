@@ -778,9 +778,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
     while r.p.checked_add(1).is_some_and(|next| next < end) {
         let at = r.p;
         let held = r.tagged_class_at(at).cloned();
-        let declared = declaration_at(r.b, at)
-            .as_ref()
-            .is_some_and(Declaration::is_distinct);
+        let declared = declaration_at(r.b, at).is_some();
         let body = r.tag_end(at);
         let kind = r.pu32(body).unwrap_or(0);
         let unit = held.as_deref().is_some_and(|class| {
@@ -1004,10 +1002,7 @@ fn manager_declaration(r: &Reader<'_>, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
         at = r.find(DECLARATION, at, r.len())?;
-        if declaration_at(r.b, at)
-            .filter(Declaration::is_distinct)
-            .is_some_and(|decl| MANAGERS.contains(&decl.name))
-        {
+        if declaration_at(r.b, at).is_some_and(|decl| MANAGERS.contains(&decl.name)) {
             return Some(at);
         }
         at = at.checked_add(DECLARATION.len())?;

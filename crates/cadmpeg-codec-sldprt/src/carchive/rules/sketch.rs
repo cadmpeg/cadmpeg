@@ -1358,57 +1358,62 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
             ("body", V::Bytes(body)),
         ]));
     }
-    let saved = r.st.sk.three_d().then(|| r.snapshot());
+    if r.st.sk.three_d() {
+        if let Some(found) = r.form(|r| {
+            let a = r.u16()?;
+            let n = r.u16()?;
+            let mut handles = Vec::new();
+            for _ in 0..3 {
+                handles.push(r.ptr(None)?);
+            }
+            let extended = off(r.p, THREE_D_RECORD_TAIL)
+                .is_some_and(|p| r.zeros(p, THREE_D_EXTENSION_ZEROS))
+                && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION_ZEROS).is_some_and(|p| {
+                    r.pu32(p)
+                        .is_ok_and(|w| (1..=THREE_D_EXTENSION_WORD_MAX).contains(&w))
+                })
+                && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION + 4)
+                    .is_some_and(|p| isattr(r, p));
+            if off(r.p, THREE_D_RECORD_TAIL).is_some_and(|p| isattr(r, p)) || extended {
+                // A 3D sketch record whose handles are objects: the fixed tail
+                // follows them.
+                let body = r.slice(r.p, THREE_D_RECORD_TAIL - 4).to_vec();
+                r.skip(THREE_D_RECORD_TAIL - 4);
+                let id = r.u32()?;
+                let extension = if extended {
+                    // Fourteen zero bytes, a small u32, a u16 and a u32.
+                    r.skip(THREE_D_EXTENSION_ZEROS);
+                    V::List(vec![
+                        V::from(r.u32()?),
+                        V::from(r.u16()?),
+                        V::from(r.u32()?),
+                    ])
+                } else {
+                    V::None
+                };
+                return Ok(Some(V::map([
+                    ("extension", extension),
+                    ("kind", V::from(kind)),
+                    ("tag", V::from(tag)),
+                    ("a", V::from(a)),
+                    ("n", V::from(n)),
+                    (
+                        "handles",
+                        V::List(handles.into_iter().map(V::from).collect()),
+                    ),
+                    ("id", V::from(id)),
+                    ("body", V::Bytes(body)),
+                ])));
+            }
+            Ok(None)
+        })? {
+            return Ok(found);
+        }
+    }
     let a = r.u16()?;
     let n = r.u16()?;
-    let mut handles = Vec::new();
     for _ in 0..3 {
-        handles.push(r.ptr(None)?);
-    }
-    if let Some(saved) = saved {
-        let extended = off(r.p, THREE_D_RECORD_TAIL)
-            .is_some_and(|p| r.zeros(p, THREE_D_EXTENSION_ZEROS))
-            && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION_ZEROS).is_some_and(|p| {
-                r.pu32(p)
-                    .is_ok_and(|w| (1..=THREE_D_EXTENSION_WORD_MAX).contains(&w))
-            })
-            && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION + 4).is_some_and(|p| isattr(r, p));
-        if off(r.p, THREE_D_RECORD_TAIL).is_some_and(|p| isattr(r, p)) || extended {
-            // A 3D sketch record whose handles are objects: the fixed tail
-            // follows them.
-            let body = r.slice(r.p, THREE_D_RECORD_TAIL - 4).to_vec();
-            r.skip(THREE_D_RECORD_TAIL - 4);
-            let id = r.u32()?;
-            let extension = if extended {
-                // Fourteen zero bytes, a small u32, a u16 and a u32.
-                r.skip(THREE_D_EXTENSION_ZEROS);
-                V::List(vec![
-                    V::from(r.u32()?),
-                    V::from(r.u16()?),
-                    V::from(r.u32()?),
-                ])
-            } else {
-                V::None
-            };
-            return Ok(V::map([
-                ("extension", extension),
-                ("kind", V::from(kind)),
-                ("tag", V::from(tag)),
-                ("a", V::from(a)),
-                ("n", V::from(n)),
-                (
-                    "handles",
-                    V::List(handles.into_iter().map(V::from).collect()),
-                ),
-                ("id", V::from(id)),
-                ("body", V::Bytes(body)),
-            ]));
-        }
-        r.restore(saved);
-        r.skip(4);
-        for _ in 0..3 {
-            r.ptr(None)?;
-        }
+        r.ptr(None)?;
     }
     let m2 = r.u32()?;
     if m2 != 0xffff_fffe && m2 > 0xffff {
@@ -8543,35 +8548,38 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         // The in-context form: u16 `0`, u16 `0` or `1` and a context component (with the
         // version), twelve zero bytes and i32 `-1`; then u16 `0` before the backed-up object of a
         // sketch's reference, or eight zero bytes, the line (seven f64) and a zero byte.
-        let snapshot = r.snapshot();
-        r.skip(4);
-        let context = r.ptr(None)?;
-        let minus_one = at_off(r.p, IN_CONTEXT_AXIS_LEAD, "in-context axis lead")?;
-        let after = at_off(minus_one, 4, "in-context axis after")?;
-        if r.zeros(r.p, IN_CONTEXT_AXIS_LEAD) && r.ffs(minus_one, 4) {
-            if r.zeros(after, 2) && off(after, 2).is_some_and(|p| objat(r, p)) {
-                r.p = at_off(after, 2, "in-context axis obj")?;
-                return Ok(V::map([
-                    ("component", V::from(component)),
-                    ("fid", V::from(fid)),
-                    ("context", V::from(context)),
-                ]));
+        if let Some(found) = r.form(|r| {
+            r.skip(4);
+            let context = r.ptr(None)?;
+            let minus_one = at_off(r.p, IN_CONTEXT_AXIS_LEAD, "in-context axis lead")?;
+            let after = at_off(minus_one, 4, "in-context axis after")?;
+            if r.zeros(r.p, IN_CONTEXT_AXIS_LEAD) && r.ffs(minus_one, 4) {
+                if r.zeros(after, 2) && off(after, 2).is_some_and(|p| objat(r, p)) {
+                    r.p = at_off(after, 2, "in-context axis obj")?;
+                    return Ok(Some(V::map([
+                        ("component", V::from(component)),
+                        ("fid", V::from(fid)),
+                        ("context", V::from(context)),
+                    ])));
+                }
+                let line_at = at_off(after, IN_CONTEXT_AXIS_GAP, "in-context axis gap")?;
+                let end = at_off(line_at, 8 * IN_CONTEXT_AXIS_VALUES, "in-context axis end")?;
+                if r.zeros(after, IN_CONTEXT_AXIS_GAP) && r.zeros(end, 1) {
+                    r.p = line_at;
+                    let line = f64s(r, IN_CONTEXT_AXIS_VALUES)?;
+                    r.skip(1);
+                    return Ok(Some(V::map([
+                        ("component", V::from(component)),
+                        ("fid", V::from(fid)),
+                        ("context", V::from(context)),
+                        ("line", line),
+                    ])));
+                }
             }
-            let line_at = at_off(after, IN_CONTEXT_AXIS_GAP, "in-context axis gap")?;
-            let end = at_off(line_at, 8 * IN_CONTEXT_AXIS_VALUES, "in-context axis end")?;
-            if r.zeros(after, IN_CONTEXT_AXIS_GAP) && r.zeros(end, 1) {
-                r.p = line_at;
-                let line = f64s(r, IN_CONTEXT_AXIS_VALUES)?;
-                r.skip(1);
-                return Ok(V::map([
-                    ("component", V::from(component)),
-                    ("fid", V::from(fid)),
-                    ("context", V::from(context)),
-                    ("line", line),
-                ]));
-            }
+            Ok(None)
+        })? {
+            return Ok(found);
         }
-        r.restore(snapshot);
     }
     let start_12 = at_off(r.p, 12, "reference axis handle start")?;
     let reach_40 = at_off(r.p, 40, "reference axis handle reach")?;

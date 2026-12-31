@@ -53,7 +53,9 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
-use crate::word::{is_class_token, word_at, Word, CLASS_TAG_BIT};
+use crate::word::{
+    class_tag_at, is_class_token, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
+};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
@@ -620,26 +622,27 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if is_class_token(word) {
-                let index = i64::from(word & !CLASS_TAG_BIT);
+            if let Some((index, body_at)) = class_tag_at(payload, at) {
+                let index = i64::from(index);
                 let held = self
                     .known
                     .get(&index)
                     .copied()
                     .filter(|name| self.order.first() != Some(name));
                 if let Some(name) = held {
-                    if self.opens_object(at, name) {
+                    if self.opens_object(body_at, name) {
                         self.next = add(self.next, 1)?;
-                        at = at.checked_add(2).ok_or_else(count_overflow)?;
+                        at = body_at;
                         continue;
                     }
-                } else if at
-                    .checked_add(SITE_OPENING_LEN)
-                    .is_some_and(|end| end <= payload.len())
+                } else if word != LONG_TAG_WORD
+                    && at
+                        .checked_add(SITE_OPENING_LEN)
+                        .is_some_and(|end| end <= payload.len())
                     && self.reference_site(at, index)?
                 {
                     self.next = add(self.next, 1)?;
-                    at = at.checked_add(2).ok_or_else(count_overflow)?;
+                    at = body_at;
                     continue;
                 }
             }
@@ -717,11 +720,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    fn opens_object(&mut self, at: usize, name: &'p str) -> bool {
+    /// Whether the tag of the class `name` that ends at `body_at` opens an object.
+    fn opens_object(&mut self, body_at: usize, name: &'p str) -> bool {
         let Some(class) = self.classes.get(name) else {
-            return false;
-        };
-        let Some(body_at) = at.checked_add(2) else {
             return false;
         };
         let after = word_at(self.payload, body_at);
@@ -838,9 +839,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             if site < free || self.in_declaration(site) {
                 continue;
             }
-            if self.opens_object(site, name) {
+            let body_at = site.checked_add(TAG_LEN).ok_or_else(count_overflow)?;
+            if self.opens_object(body_at, name) {
                 self.next = add(self.next, 1)?;
-                free = site.checked_add(2).ok_or_else(count_overflow)?;
+                free = body_at;
             }
         }
         Ok(())
@@ -1214,8 +1216,7 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
 }
 
 fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
-    declarations(payload)
-        .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
+    declarations(payload).filter(|declaration| declaration.schema < SCHEMA_LIMIT)
 }
 
 fn opening(payload: &[u8], body: usize) -> &[u8] {

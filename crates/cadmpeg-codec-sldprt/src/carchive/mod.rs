@@ -824,17 +824,14 @@ fn pin(
     if probe.status == Status::End {
         return Ok(Pin::Unreferenced);
     }
-    let Some((at, word)) = rest.last_tag else {
+    let Some((at, _)) = rest.last_tag else {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
     };
-    let index = u32::from(word & 0x7fff);
-    if word == 0xffff
-        || word & 0x8000 == 0
-        || Some(probe.stop_at) != at.checked_add(2_usize)
-        || rest.known.contains_key(&index)
-    {
+    let Some((index, _)) = crate::word::class_tag_at(resolved, at)
+        .filter(|&(index, end)| probe.stop_at == end && !rest.known.contains_key(&index))
+    else {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
-    }
+    };
     let candidates = rest
         .known
         .keys()
