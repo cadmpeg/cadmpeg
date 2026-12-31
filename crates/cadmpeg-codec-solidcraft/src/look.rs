@@ -550,7 +550,6 @@ mod tests {
     use super::Looks;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::annotations::AnnotationBuilder;
-    use cadmpeg_ir::topology::{Body, BodyKind};
     use cadmpeg_ir::CadIr;
 
     #[test]
@@ -560,10 +559,8 @@ mod tests {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("ctx");
         let mut ir = CadIr::empty();
         let body_id = cadmpeg_ir::ids::BodyId::mint("solidcraft:model:body#0").expect("body id");
-        let mut body = Body::new(body_id.clone(), BodyKind::Solid);
         let mut looks = Looks::new(None);
         looks.assigned.push((body_id.clone(), "Steel".to_owned()));
-        let _ = &mut body;
         let mut annotations = AnnotationBuilder::new();
         looks
             .finish(&ctx, &mut ir, &mut annotations)

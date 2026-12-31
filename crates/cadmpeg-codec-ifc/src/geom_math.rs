@@ -7,6 +7,7 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform;
+use std::cell::Cell;
 
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -20,8 +21,6 @@ pub(crate) const MAX_MESH_TRIANGLES: usize = 4_000_000;
 
 const MIN_UNIT_VECTOR_LEN: f64 = 1e-12;
 const MIN_NORMAL_LEN: f64 = 1e-15;
-const MIN_EAR_CROSS_2D: f64 = 1e-12;
-const BARYCENTRIC_EDGE_TOLERANCE: f64 = 1e-12;
 const COINCIDENT_POINT_SQ_2D: f64 = 1e-18;
 
 pub(crate) type Vec3 = [f64; 3];
@@ -175,82 +174,22 @@ pub(crate) fn bridge_holes_2d(
     (outer, outer_ids)
 }
 
-/// Triangulates a simple CCW 2D polygon using ear-clipping with fan fallback.
-pub(crate) fn ear_clip_2d(pts: &[Vec2]) -> Vec<[usize; 3]> {
-    let n = pts.len();
-    if n < 3 {
-        return Vec::new();
-    }
-    if n == 3 {
-        return vec![[0, 1, 2]];
-    }
-    let mut indices: Vec<usize> = (0..n).collect();
+/// [`cadmpeg_tessellate::polygon`] of `ring`, counting in `off_outline` a ring
+/// whose triangles leave its outline.
+pub(crate) fn cut_ring(ring: &[Point3], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
     let mut tris = Vec::new();
-    if let Some(cap) = n.checked_sub(2) {
-        tris.reserve(cap);
-    }
-    let mut guard = n.checked_mul(n).unwrap_or(n);
-
-    while indices.len() > 3 && guard > 0 {
-        let Some(next_guard) = guard.checked_sub(1) else {
-            break;
-        };
-        guard = next_guard;
-        let len = indices.len();
-        let mut clipped = false;
-        for pos in 0..len {
-            let prev_pos = pos
-                .checked_add(len)
-                .and_then(|v| v.checked_sub(1))
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let prev = indices[prev_pos];
-            let curr = indices[pos];
-            let next_pos = pos
-                .checked_add(1)
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let next = indices[next_pos];
-            let a = pts[prev];
-            let b = pts[curr];
-            let c = pts[next];
-            if cross_2d(a, b, c) <= MIN_EAR_CROSS_2D {
-                continue;
-            }
-            let any_inside = indices.iter().any(|&other| {
-                other != prev
-                    && other != curr
-                    && other != next
-                    && point_in_triangle_2d(pts[other], a, b, c)
-            });
-            if !any_inside {
-                tris.push([prev, curr, next]);
-                indices.remove(pos);
-                clipped = true;
-                break;
-            }
-        }
-        if !clipped {
-            break;
-        }
-    }
-    if indices.len() == 3 {
-        tris.push([indices[0], indices[1], indices[2]]);
-    } else if indices.len() > 3 {
-        let ring: Vec<cadmpeg_ir::math::Point3> = indices
-            .iter()
-            .map(|&idx| cadmpeg_ir::math::Point3::new(pts[idx][0], pts[idx][1], 0.0))
-            .collect();
-        let mut local: Vec<[usize; 3]> = Vec::new();
-        // Keeps the fallback fan triangles appended by `polygon` when a ring self-intersects.
-        if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
-            // Fan triangles already appended to `local`.
-        }
-        for [a, b, c] in local {
-            tris.push([indices[a], indices[b], indices[c]]);
+    if !cadmpeg_tessellate::polygon(ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut tris) {
+        if let Some(next) = off_outline.get().checked_add(1) {
+            off_outline.set(next);
         }
     }
     tris
+}
+
+/// [`cut_ring`] of a CCW polygon in a plane.
+pub(crate) fn ear_clip_2d(pts: &[Vec2], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
+    let ring: Vec<Point3> = pts.iter().map(|p| Point3::new(p[0], p[1], 0.0)).collect();
+    cut_ring(&ring, off_outline)
 }
 
 pub(crate) fn project_polygon_to_2d(pts: &[Vec3]) -> Option<(Vec<Vec2>, Vec3, Vec3, Vec3)> {
@@ -494,15 +433,6 @@ pub(crate) fn signed_area_2d(pts: &[Vec2]) -> f64 {
 
 pub(crate) fn cross_2d(a: Vec2, b: Vec2, c: Vec2) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn point_in_triangle_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let c1 = cross_2d(a, b, p);
-    let c2 = cross_2d(b, c, p);
-    let c3 = cross_2d(c, a, p);
-    c1 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c2 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c3 >= -BARYCENTRIC_EDGE_TOLERANCE
 }
 
 fn dist_sq_2d(a: Vec2, b: Vec2) -> f64 {

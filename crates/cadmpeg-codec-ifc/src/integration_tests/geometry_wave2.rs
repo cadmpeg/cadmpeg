@@ -652,3 +652,23 @@ fn decodes_extended_properties_unit_overrides_material_profiles_and_void_fill() 
         );
     }
 }
+
+#[test]
+fn a_self_crossing_polygonal_face_keeps_its_triangles_and_is_reported() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'BowProj',$,$,$,$,$,#2);\n\
+        #20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(4.,4.,0.),(4.,0.,0.),(0.,2.,0.)));\n\
+        #21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n\
+        #22=IFCPOLYGONALFACESET(#20,.F.,(#21),$);\n\
+        #23=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#22));\n\
+        #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n\
+        #25=IFCWALL('w1',$,'Bow',$,$,$,#24,$);\n\
+    ";
+    let (ir, losses) = decode_checked(&synthetic_ifc("IFC4", "2;1", body));
+    assert_eq!(ir.model.tessellations.len(), 1);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message == "1 polygon(s) have triangles outside their outline"));
+}

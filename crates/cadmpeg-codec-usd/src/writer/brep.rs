@@ -27,6 +27,7 @@ pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 #[derive(Debug, Default)]
 pub(super) struct FaceFaults {
     pub(super) unmeshed: Vec<String>,
+    pub(super) refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     pub(super) coarse: Vec<String>,
     pub(super) fallback_normals: Vec<String>,
     pub(super) sense_reversed: Vec<String>,

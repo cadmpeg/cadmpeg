@@ -642,11 +642,11 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.model.tessellations,
             ) {
                 Ok((tess_id, approximated)) => {
-                    if approximated > 0 {
-                        self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
-                            "record {} (type 85): approximated {approximated} face(s) whose triangulation fell back to a fan",
-                            child_rec.index()
-                        )));
+                    if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                        self.losses.push(
+                            VwxLossCode::SolidBodyPartial
+                                .note(format!("record {} (type 85): {message}", child_rec.index())),
+                        );
                     }
                     inc_u64(
                         &mut self.missing.prim_95_mesh_fallback,
@@ -771,11 +771,11 @@ impl SolidsWalker<'_, '_> {
             &mut self.ir.model.tessellations,
         ) {
             Ok((tess_id, approximated)) => {
-                if approximated > 0 {
-                    self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
-                        "record {} (type 40): approximated {approximated} face(s) whose triangulation fell back to a fan",
-                        rec.index()
-                    )));
+                if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                    self.losses.push(
+                        VwxLossCode::SolidBodyPartial
+                            .note(format!("record {} (type 40): {message}", rec.index())),
+                    );
                 }
                 self.record_tess(rec, owner_layer, owner_symdef, tess_id)?;
             }

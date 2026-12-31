@@ -41,6 +41,7 @@ pub(crate) struct PreparedProfile {
 /// Normalizes a `Profile2D` so outer loop is CCW and all voids are CW.
 pub(crate) fn prepare_profile_mesh_data(
     mut profile: Profile2D,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<PreparedProfile, &'static str> {
     if profile.outer.len() < 3 {
         return Err("profile has fewer than 3 vertices");
@@ -77,7 +78,7 @@ pub(crate) fn prepare_profile_mesh_data(
     } else {
         bridge_holes_2d(profile.outer.clone(), outer_ids, holes_for_bridge)
     };
-    let raw_cap = ear_clip_2d(&merged_2d);
+    let raw_cap = ear_clip_2d(&merged_2d, off_outline);
     if raw_cap.is_empty() {
         return Err("profile triangulation produced no triangles");
     }

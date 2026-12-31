@@ -80,6 +80,8 @@ pub(crate) struct ProxyGraphicsSummary {
     pub(crate) texts_emitted: usize,
     pub(crate) rays_seen: usize,
     pub(crate) malformed: bool,
+    /// Faces with triangles outside their outline.
+    pub(crate) off_outline: usize,
     pub(crate) unsupported_opcodes: BTreeMap<u32, usize>,
 }
 
@@ -1314,7 +1316,15 @@ fn emit_shell_mesh(
             }
         }
         if outer.len() >= 3 {
-            triangulate_face_with_holes(&vertices, &outer, &holes, work, &mut triangles);
+            let off_outline = &mut emit.summary.off_outline;
+            triangulate_face_with_holes(
+                &vertices,
+                &outer,
+                &holes,
+                work,
+                &mut triangles,
+                off_outline,
+            );
         }
         if truncated {
             break;
@@ -1356,7 +1366,12 @@ fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> b
 
 type HoleEntry = (f64, usize, Vec<u32>, Vec<[f64; 2]>);
 
-fn push_polygon(vertices: &[Point3], outer: &[u32], out: &mut Vec<[u32; 3]>) {
+fn push_polygon(
+    vertices: &[Point3],
+    outer: &[u32],
+    out: &mut Vec<[u32; 3]>,
+    off_outline: &mut usize,
+) {
     let mut ring: Vec<cadmpeg_ir::math::Point3> = Vec::with_capacity(outer.len());
     for &raw in outer {
         let Ok(idx) = usize::try_from(raw) else {
@@ -1369,9 +1384,10 @@ fn push_polygon(vertices: &[Point3], outer: &[u32], out: &mut Vec<[u32; 3]>) {
         ring.push(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]));
     }
     let mut local: Vec<[usize; 3]> = Vec::new();
-    // Keeps the fallback fan triangles appended by `polygon` when a ring self-intersects.
     if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
-        // Fan triangles already appended to `local`.
+        if let Some(next) = off_outline.checked_add(1) {
+            *off_outline = next;
+        }
     }
     for [a, b, c] in local {
         out.push([outer[a], outer[b], outer[c]]);
@@ -1384,14 +1400,14 @@ fn triangulate_face_with_holes(
     holes: &[Vec<u32>],
     work: &cadmpeg_core::decode::WorkBudget,
     out: &mut Vec<[u32; 3]>,
+    off_outline: &mut usize,
 ) {
-    if holes.is_empty() && outer.len() == 3 {
-        out.push([outer[0], outer[1], outer[2]]);
-        return;
-    }
-    if holes.is_empty() && outer.len() == 4 {
-        out.push([outer[0], outer[1], outer[2]]);
-        out.push([outer[0], outer[2], outer[3]]);
+    if holes.is_empty() && outer.len() <= MAX_EAR_CLIP_VERTS {
+        if outer.len() == 3 {
+            out.push([outer[0], outer[1], outer[2]]);
+        } else if work.charge_by(outer.len()) {
+            push_polygon(vertices, outer, out, off_outline);
+        }
         return;
     }
     let Some(total_ring_verts) = holes.iter().try_fold(outer.len(), |acc, h| {
@@ -1425,11 +1441,11 @@ fn triangulate_face_with_holes(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let Some(n) = normalize(normal) else {
-        push_polygon(vertices, outer, out);
+        push_polygon(vertices, outer, out, off_outline);
         return;
     };
     let Some(ax_u) = arbitrary_x_axis(n) else {
-        push_polygon(vertices, outer, out);
+        push_polygon(vertices, outer, out, off_outline);
         return;
     };
     let ax_v = cross(n, ax_u);
@@ -1516,7 +1532,7 @@ fn triangulate_face_with_holes(
     let start_len = out.len();
     ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
-        push_polygon(vertices, outer, out);
+        push_polygon(vertices, outer, out, off_outline);
     }
 }
 
@@ -2075,6 +2091,7 @@ mod tests {
             &[vec![4, 5, 6, 7]],
             &work,
             &mut tris,
+            &mut 0,
         );
         let mut area = 0.0;
         for [i0, i1, i2] in tris {
@@ -2099,7 +2116,7 @@ mod tests {
         let outer: Vec<u32> = (0..oversized).map(|i| u32::try_from(i).unwrap()).collect();
         let mut tris = Vec::new();
         let tiny_work = cadmpeg_core::decode::WorkBudget::new(16);
-        triangulate_face_with_holes(&verts, &outer, &[], &tiny_work, &mut tris);
+        triangulate_face_with_holes(&verts, &outer, &[], &tiny_work, &mut tris, &mut 0);
         assert!(tris.is_empty());
 
         // Opcode 33 with blen = u32::MAX must not panic/overflow on 32-bit or 64-bit.
@@ -2159,5 +2176,42 @@ mod tests {
             );
             assert!(sum.malformed);
         }
+    }
+
+    #[test]
+    fn a_self_crossing_shell_face_keeps_its_triangles_and_is_counted() {
+        let mut shell = Vec::new();
+        shell.extend_from_slice(&4_u32.to_le_bytes());
+        for p in [
+            [0.0, 0.0, 0.0],
+            [4.0, 4.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+        ] {
+            push_pt(&mut shell, p);
+        }
+        shell.extend_from_slice(&5_u32.to_le_bytes());
+        for v in [4_i32, 0, 1, 2, 3] {
+            shell.extend_from_slice(&v.to_le_bytes());
+        }
+        let stream = build_stream(&[(9, shell)]);
+        let mut ir = CadIr::empty();
+        let work = cadmpeg_core::decode::WorkBudget::new(1000);
+        let sum = decode_proxy_graphics(
+            ProxyGraphicsInput {
+                entity_key: ObjectKey::Handle(0xB0),
+                preview: &stream,
+                version: DwgVersion::Ac1027,
+                codepage: 30,
+                unit_scale: 1.0,
+                owner_def: ids::root_definition_id(),
+                label: None,
+                default_color: None,
+                work: &work,
+            },
+            &mut ir,
+        );
+        assert_eq!(sum.meshes_emitted, 1);
+        assert_eq!(sum.off_outline, 1);
     }
 }

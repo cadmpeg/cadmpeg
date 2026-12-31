@@ -35,6 +35,7 @@ pub(crate) fn clip_mesh_by_half_space(
     mesh: &RawMesh,
     plane_pt: Vec3,
     keep_normal: Vec3,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut out_verts: Vec<Vec3> = Vec::new();
     let mut out_tris: Vec<[u32; 3]> = Vec::new();
@@ -309,7 +310,7 @@ fn append_cap_loops(
         } else {
             bridge_holes_2d(outer_pts, outer_ids, outer_holes)
         };
-        for [a, b, c] in ear_clip_2d(&merged_2d) {
+        for [a, b, c] in ear_clip_2d(&merged_2d, off_outline) {
             let (Ok(ia), Ok(ib), Ok(ic)) = (
                 u32::try_from(merged_ids[a]),
                 u32::try_from(merged_ids[b]),
@@ -356,10 +357,9 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     mesh: &RawMesh,
     plane_pt: Vec3,
     keep_normal: Vec3,
-    prism_origin: Vec3,
-    prism_x: Vec3,
-    prism_y: Vec3,
+    [prism_origin, prism_x, prism_y]: [Vec3; 3],
     raw_poly: &[Vec2],
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut poly = raw_poly.to_vec();
     strip_closing_duplicate_2d(&mut poly);
@@ -389,11 +389,11 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
         point_in_polygon_2d(p2, &poly) || point_on_polygon_edge_2d(p2, &poly)
     });
     if all_inside {
-        return clip_mesh_by_half_space(mesh, plane_pt, keep_normal);
+        return clip_mesh_by_half_space(mesh, plane_pt, keep_normal, off_outline);
     }
 
     // Decompose the simple CCW polygon into convex triangles.
-    let tri_indices = ear_clip_2d(&poly);
+    let tri_indices = ear_clip_2d(&poly, off_outline);
     if tri_indices.is_empty() {
         return Err("PolygonalBoundary triangulation failed");
     }

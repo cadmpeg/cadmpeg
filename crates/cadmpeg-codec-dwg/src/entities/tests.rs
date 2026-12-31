@@ -848,6 +848,89 @@ fn maps_mesh_entities_with_invisible_edges_subd_and_fallback() {
 }
 
 #[test]
+fn self_crossing_mesh_faces_are_not_reported_as_bad_indices() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let (mut db, mut ir) = new_db_and_ir();
+    let bowtie = [
+        [0.0, 0.0, 0.0],
+        [4.0, 4.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+    ];
+    for (h, p) in (0x50..).zip(bowtie) {
+        push(
+            &mut db,
+            &ctx,
+            h,
+            0x0D,
+            "VERTEX_PFACE",
+            ObjectPayload::Slice(Box::new(VertexPfaceEntity { flags: 0, point: p })),
+        );
+    }
+    push(
+        &mut db,
+        &ctx,
+        0x54,
+        0x0E,
+        "VERTEX_PFACE_FACE",
+        ObjectPayload::Slice(Box::new(VertexPfaceFaceEntity {
+            indices: [1, 2, 3, 4],
+        })),
+    );
+    push(
+        &mut db,
+        &ctx,
+        0x56,
+        0x1D,
+        "POLYLINE_PFACE",
+        ObjectPayload::Slice(Box::new(PolylinePfaceEntity {
+            num_verts: 4,
+            num_faces: 1,
+            vertices: OwnedVertices::List {
+                handles: vec![0x50, 0x51, 0x52, 0x53, 0x54],
+                seqend: 0,
+            },
+        })),
+    );
+    // Three faces on the edge (0,1) keep the mesh from being a subdivision cage.
+    let mut vertices = bowtie.to_vec();
+    vertices.extend([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]);
+    push(
+        &mut db,
+        &ctx,
+        0x60,
+        502,
+        "MESH",
+        ObjectPayload::Slice(Box::new(SubdMeshEntity {
+            subdiv_level: 0,
+            is_watertight: false,
+            num_subdiv_vertex: 6,
+            vertices,
+            faces: vec![4, 0, 1, 2, 3, 3, 0, 1, 4, 3, 0, 1, 5],
+            edges: Vec::new(),
+            creases: Vec::new(),
+            num_subent_overrides: 0,
+        })),
+    );
+    let mut losses = Vec::new();
+    map_all(
+        &db,
+        &std::collections::BTreeSet::new(),
+        &mut ir,
+        1.0,
+        &mut losses,
+    )
+    .unwrap();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message == "2 polygon(s) have triangles outside their outline"));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.message.contains("named no vertex")));
+}
+
+#[test]
 fn maps_hatch_all_edge_types_islands_and_mpolygon() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();

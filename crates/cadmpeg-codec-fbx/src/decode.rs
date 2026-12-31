@@ -1464,9 +1464,9 @@ fn emit_geometry_tessellation(
             geom.name, geom.fbx_id
         )));
     }
-    if approximated_polys > 0 {
+    if let Some(message) = cadmpeg_tessellate::outside_outline(approximated_polys) {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
-            "FBX Geometry `{}` (id {}) approximated {approximated_polys} polygon(s) whose triangulation fell back to a fan",
+            "FBX Geometry `{}` (id {}): {message}",
             geom.name, geom.fbx_id
         )));
     }

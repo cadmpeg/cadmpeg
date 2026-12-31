@@ -432,7 +432,7 @@ fn map_polyline_pface(
         }));
         local.clear();
         if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
-            bump_count(&mut ctx.counts.mesh_invalid_indices);
+            bump_count(&mut ctx.counts.mesh_off_outline);
         }
         for [a, b, c] in local.iter().copied() {
             let (t0, t1, t2) = (ring[a].0, ring[b].0, ring[c].0);
@@ -523,7 +523,7 @@ fn map_subd_mesh(
         }));
         local.clear();
         if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
-            bump_count(&mut ctx.counts.mesh_invalid_indices);
+            bump_count(&mut ctx.counts.mesh_off_outline);
         }
         for [a, b, c] in local.iter().copied() {
             tris.push([ring[a], ring[b], ring[c]]);

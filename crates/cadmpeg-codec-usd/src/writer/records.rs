@@ -604,6 +604,8 @@ pub(super) struct Unwritten {
     pub(super) pole_uses: usize,
     pub(super) outside_pcurve_ranges: usize,
     pub(super) unmeshed: Vec<String>,
+    /// The limit that stopped the check of a pcurve. It ends the write.
+    pub(super) refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     /// Faces that do not tell which of their loops is the outer one.
     pub(super) outer_loops: usize,
 }
@@ -1304,9 +1306,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             match self.pcurve(&face.surface, coedge, chart, planar) {
                                 Ok(pcurve) => pcurve,
                                 Err(limit) => {
-                                    self.unwritten
-                                        .unmeshed
-                                        .push(format!("{face_id}: {limit:?}"));
+                                    self.unwritten.refusal.get_or_insert(limit);
                                     None
                                 }
                             }

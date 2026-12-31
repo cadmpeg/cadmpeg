@@ -426,16 +426,6 @@ impl Carriers {
     ) -> (usize, Vec<usize>) {
         let mut refused = 0_usize;
         let mut untrimmed = Vec::new();
-        let edge_set: std::collections::BTreeSet<usize> = edges.iter().copied().collect();
-        let face_set: std::collections::BTreeSet<usize> = faces.iter().copied().collect();
-        let missing_edges = self.edges.keys().filter(|k| !edge_set.contains(k)).count();
-        let missing_faces = self.faces.keys().filter(|k| !face_set.contains(k)).count();
-        if let Some(next) = refused.checked_add(missing_edges) {
-            refused = next;
-        }
-        if let Some(next) = refused.checked_add(missing_faces) {
-            refused = next;
-        }
         for (record, element) in edges.iter().enumerate() {
             let Some(exact) = self.edges.get(element) else {
                 continue;

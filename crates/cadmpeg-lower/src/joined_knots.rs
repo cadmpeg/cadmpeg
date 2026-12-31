@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
 /// One parameter direction of a spline as its record states it.
@@ -68,15 +68,9 @@ pub fn curve_direction(
         rows: n.pole_count(),
         across: 1,
         tolerance,
-        pole: |row: usize, _: usize| {
-            let poles = n.pole_rows();
-            (
-                poles.point_at(row).map_or(
-                    Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::scalar::FinitePoint3::get,
-                ),
-                poles.weight_at(row).unwrap_or(1.0),
-            )
+        pole: |row: usize, _: usize| match n.pole_rows() {
+            NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
+            NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
         },
     }
 }

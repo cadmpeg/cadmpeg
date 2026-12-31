@@ -1022,7 +1022,7 @@ pub(crate) fn decode_extruded_area_solid(
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, &graph.off_outline)?;
 
     let position = item
         .ref_arg(1)
@@ -1144,7 +1144,7 @@ fn decode_revolved_area_solid(
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, &graph.off_outline)?;
 
     let position = item
         .ref_arg(1)
@@ -1829,7 +1829,7 @@ fn sweep_profile_along_frames(
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, &graph.off_outline)?;
     let n = all_2d.len();
     let is_closed = path.len() >= 3
         && path

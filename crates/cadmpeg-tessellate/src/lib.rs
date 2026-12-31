@@ -44,6 +44,12 @@ pub use pcurve::DerivedPcurve;
 pub use refusal::Refusal;
 pub use triangulate::polygon;
 
+/// What a decoder reports for the `count` rings that [`polygon`] returned
+/// `false` for, and nothing for none.
+pub fn outside_outline(count: usize) -> Option<String> {
+    (count > 0).then(|| format!("{count} polygon(s) have triangles outside their outline"))
+}
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;

@@ -15,7 +15,7 @@ use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
-    pcurve::{PcurveGeometry, PcurveNurbs},
+    pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles},
     placement,
     revolved::RevolvedForm,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -78,14 +78,13 @@ fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (
         across: 1,
         tolerance: EPS_PCURVE_JOIN,
         pole: |row: usize, _: usize| {
-            let poles = n.pole_rows();
-            let at = poles
-                .point_at(row)
-                .map_or([0.0, 0.0], |point| [point.get().u, point.get().v]);
-            (
-                Point3::new(at[0], at[1], 0.0),
-                poles.weight_at(row).unwrap_or(1.0),
-            )
+            let (at, weight) = match n.pole_rows() {
+                PcurveNurbsPoles::Polynomial { points } => (points[row], 1.0),
+                PcurveNurbsPoles::Rational { points } => {
+                    (points[row].point, points[row].weight.get())
+                }
+            };
+            (Point3::new(at.get().u, at.get().v, 0.0), weight)
         },
     }
 }

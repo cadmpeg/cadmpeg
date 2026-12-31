@@ -193,7 +193,7 @@ pub(crate) fn plan(
         );
         // A face the session refused is no unmeshed face but the session's
         // refusal (§2.5).
-        if let Some(limit) = ctx.resource_refusal() {
+        if let Some(limit) = ctx.resource_refusal().or(writer.unwritten.refusal) {
             return Err(CodecError::ResourceLimit(limit));
         }
         let LayerOutcome::Done {
@@ -302,6 +302,7 @@ struct Unwritten {
     solver_properties: usize,
     outside_pcurve_ranges: usize,
     unmeshed: Vec<String>,
+    refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     coarse: Vec<String>,
     fallback_normals: Vec<String>,
     sense_reversed: Vec<String>,
@@ -2097,6 +2098,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.unwritten.unprojected_guides += prepared.unprojected_guides;
                 self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
+                self.unwritten.refusal = self.unwritten.refusal.or(prepared.faults.refusal);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
                 self.unwritten
                     .fallback_normals

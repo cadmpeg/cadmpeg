@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use crate::geom_math::{
-    bridge_holes_2d, cartesian_point_3d, cross, dot, ear_clip_2d, normalize, one_based_index,
-    one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
-    sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES,
-    MAX_MESH_VERTICES,
+    bridge_holes_2d, cartesian_point_3d, cross, cut_ring, dot, ear_clip_2d, normalize,
+    one_based_index, one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list,
+    signed_area_2d, sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3,
+    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -154,7 +154,13 @@ pub(crate) fn decode_polygonal_face_set(
                 }
             }
         }
-        triangulate_indexed_face(&raw_pts, &outer_indices, &hole_indices, &mut triangles)?;
+        triangulate_indexed_face(
+            &raw_pts,
+            &outer_indices,
+            &hole_indices,
+            &mut triangles,
+            &graph.off_outline,
+        )?;
         if triangles.len() > MAX_MESH_TRIANGLES {
             return Err("triangle count exceeds cap");
         }
@@ -373,7 +379,7 @@ fn append_shell_faces(
         }
 
         if let Some(outer) = outer_loop {
-            triangulate_indexed_face(raw_pts, &outer, &holes, triangles)?;
+            triangulate_indexed_face(raw_pts, &outer, &holes, triangles, &graph.off_outline)?;
             if triangles.len() > MAX_MESH_TRIANGLES {
                 return Err("triangle count exceeds cap");
             }
@@ -405,6 +411,7 @@ fn triangulate_indexed_face(
     outer_indices: &[usize],
     hole_indices: &[Vec<usize>],
     out_tris: &mut Vec<[u32; 3]>,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<(), &'static str> {
     let mut outer_pts: Vec<Vec3> = Vec::with_capacity(outer_indices.len());
     let mut outer_clean: Vec<usize> = Vec::with_capacity(outer_indices.len());
@@ -440,12 +447,7 @@ fn triangulate_indexed_face(
             .iter()
             .map(|&p| cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
             .collect();
-        let mut local: Vec<[usize; 3]> = Vec::new();
-        // Keeps the fallback fan triangles appended by `polygon` when a ring self-intersects.
-        if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
-            // Fan triangles already appended to `local`.
-        }
-        for [a, b, c] in local {
+        for [a, b, c] in cut_ring(&ring, off_outline) {
             let i0 = u32::try_from(outer_clean[a]).map_err(|_| "vertex index overflow")?;
             let i1 = u32::try_from(outer_clean[b]).map_err(|_| "vertex index overflow")?;
             let i2 = u32::try_from(outer_clean[c]).map_err(|_| "vertex index overflow")?;
@@ -497,7 +499,7 @@ fn triangulate_indexed_face(
         bridge_holes_2d(outer_2d, outer_clean, holes_2d)
     };
 
-    let tris = ear_clip_2d(&merged_2d);
+    let tris = ear_clip_2d(&merged_2d, off_outline);
     for [a, b, c] in tris {
         let ia = u32::try_from(merged_idx[a]).map_err(|_| "vertex index overflow")?;
         let ib = u32::try_from(merged_idx[b]).map_err(|_| "vertex index overflow")?;
