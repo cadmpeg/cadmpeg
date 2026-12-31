@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
     SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
-use cadmpeg_ir::design::names::{CodecName, NameTable};
+use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
@@ -1108,14 +1108,11 @@ impl Projection<'_> {
                     )
                 }))
             }
-            Operation::Unmapped(name) => FeatureOperation::Native {
-                kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
-                    .ok_or_else(|| invalid("an operation record has no name"))?,
-                marker: None,
-                geometry: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            },
+            Operation::Unmapped(name) => FeatureOperation::try_native(
+                &cadmpeg_ir::codec_id!("alibre"),
+                &name.to_ascii_lowercase(),
+                "STEP_DATA feature model: an operation record has no name",
+            )?,
         })
     }
 
