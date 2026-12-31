@@ -937,11 +937,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 
     fn vertex_reach(&self, edge: &Edge) -> f64 {
-        edge_reach_for_start(&self.index, edge, self.brep.tolerance)
+        edge_reach_for_start(self.index, edge, self.brep.tolerance)
     }
 
     fn point_reach(&self, edge: &Edge) -> f64 {
-        edge_reach(&self.index, edge, self.brep.tolerance)
+        edge_reach(self.index, edge, self.brep.tolerance)
     }
 
     fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
