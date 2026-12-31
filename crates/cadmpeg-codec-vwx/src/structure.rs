@@ -4652,7 +4652,7 @@ mod tests {
         let mut payload = vec![0_u8; 0x20];
         payload[0x08..0x0a].copy_from_slice(&999_u16.to_le_bytes()); // fill_palette_idx (OOB)
         payload[0x14..0x18].copy_from_slice(&1_i32.to_le_bytes()); // fill_style != 0
-        let body = build_record(layout, kind::LINE_2D, 0, 0, ROOT_ADDR, uuid(1), &payload);
+        let body = build_record(layout, kind::LINE, 0, 0, ROOT_ADDR, [1; 16], &payload);
         let arena = DecodeArena::new();
         let (ctx, view) =
             DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
