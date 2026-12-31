@@ -966,6 +966,7 @@ impl ExactProfiles {
                 target: Some(place(false)?),
                 own: place(true),
             }),
+            plane: None,
         })
     }
 
