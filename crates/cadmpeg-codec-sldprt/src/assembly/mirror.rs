@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
+use crate::carchive::rules::frame::stored_frame;
 use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
@@ -136,32 +137,12 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
     let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
     crate::axis_tail::unit_direction_within(normal, EPS_PLANE_FRAME)?;
-    let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    let frame = at.checked_add(stored_plane::ROTATION)?;
-    let (columns, translation, scale) = match flag {
-        0 => (
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            View::f64s_le_at::<3>(bytes, frame)?,
-            frame.checked_add(24)?,
-        ),
-        1 => {
-            let rows = [
-                View::f64s_le_at::<3>(bytes, frame)?,
-                View::f64s_le_at::<3>(bytes, frame.checked_add(24)?)?,
-                View::f64s_le_at::<3>(bytes, frame.checked_add(48)?)?,
-            ];
-            let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-            (
-                [column(0), column(1), column(2)],
-                View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::TRANSLATION)?)?,
-                at.checked_add(stored_plane::SCALE)?,
-            )
-        }
-        _ => return None,
-    };
-    if View::f64_le_at(bytes, scale)?.to_bits() != 1.0_f64.to_bits() {
-        return None;
-    }
+    let frame = stored_frame(bytes, at.checked_add(stored_plane::FLAG)?)?;
+    let columns = frame.rotation.map_or(
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        |rows| [0, 1, 2].map(|column| [rows[column], rows[column + 3], rows[column + 6]]),
+    );
+    let translation = frame.translation;
     let orthonormal =
         Transform::from_columns(columns.map(Vector3::from))?.rigid_deviation() <= EPS_PLANE_FRAME;
     let offset = [0, 1, 2].map(|i| point[i] - translation[i]);
