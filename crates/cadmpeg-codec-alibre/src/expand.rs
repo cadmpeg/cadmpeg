@@ -229,8 +229,8 @@ pub(crate) fn decode_assembly<'a>(
         readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
     let mut carried = Vec::new();
     if constituents
-        .as_deref()
-        .is_some_and(|records| references::repeats(records, own.as_ref()))
+        .as_ref()
+        .is_some_and(|read| read.damaged == 0 && references::repeats(&read.records, own.as_ref()))
     {
         carried.push(CONSTITUENTS_STREAM);
     }
@@ -244,7 +244,16 @@ pub(crate) fn decode_assembly<'a>(
         carried.push(LIGHT_CONFIGURATION_STREAM);
     }
     losses.extend(container.undecoded_streams_loss(ctx, &carried));
-    losses.extend(reference_losses(&model, constituents.as_deref()));
+    losses.extend(
+        constituents
+            .as_ref()
+            .and_then(references::Constituents::note)
+            .map(|message| AlibreLossCode::AssemblyRecordUnreadable.note(message)),
+    );
+    losses.extend(reference_losses(
+        &model,
+        constituents.as_ref().map(|read| read.records.as_slice()),
+    ));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
     }

@@ -879,4 +879,11 @@ fn a_stream_with_a_broken_chain_is_given_up_and_reported_once() {
             .count(),
         1
     );
+    let summary = RvtCodec
+        .inspect(&mut Cursor::new(&bytes), &InspectOptions::default())
+        .expect("inspect");
+    assert!(!summary
+        .losses
+        .iter()
+        .any(|note| RvtLossCode::ContainerNoncanonical.matches(note)));
 }

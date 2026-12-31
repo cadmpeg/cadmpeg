@@ -183,11 +183,11 @@ impl PrcGlobals {
     pub(crate) fn resolve_style_color(&self, style_index: u32) -> Option<Color> {
         let idx = usize::try_from(style_index).ok()?;
         let style = self.styles.get(idx)?;
-        let style_opacity = style.transparency.map(|t| (1.0 - t).clamp(0.0, 1.0));
+        let style_opacity = style.transparency.map(|t| 1.0 - t);
         if style.is_material {
             let mat_idx = usize::try_from(style.material_index?).ok()?;
             let mat = self.materials.get(mat_idx)?;
-            let alpha = style_opacity.unwrap_or_else(|| (1.0 - mat.transparency).clamp(0.0, 1.0));
+            let alpha = style_opacity.unwrap_or(1.0 - mat.transparency);
             Color::new(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2], alpha)
         } else {
             let col_idx = usize::try_from(style.color_index?).ok()?;

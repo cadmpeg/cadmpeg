@@ -197,10 +197,25 @@ fn extract_texture(slot: &str, node: &AssetNode) -> Option<AppearanceTextureEntr
             .iter()
             .find_map(|prefix| find(&format!("{prefix}{suffix}")))
     };
-    let len_mm = |suffix: &str| match setting(suffix)? {
-        AppearancePropValue::Length { mm, .. } => *mm,
+    let mut unread_distances = 0_usize;
+    let mut length = |value: Option<&AppearancePropValue>| match value? {
+        AppearancePropValue::Length { mm } => {
+            if mm.is_none() {
+                unread_distances = unread_distances.checked_add(1).unwrap_or(unread_distances);
+            }
+            *mm
+        }
         _ => None,
     };
+    let scale_mm = (
+        length(setting("RealWorldScaleX")),
+        length(setting("RealWorldScaleY")),
+    );
+    let offset_mm = (
+        length(setting("RealWorldOffsetX")),
+        length(setting("RealWorldOffsetY")),
+    );
+    let bump_depth_mm = length(find("bumpmap_Depth"));
     let flag = |suffix: &str| match setting(suffix)? {
         AppearancePropValue::Bool(b) => Some(*b),
         _ => None,
@@ -208,10 +223,6 @@ fn extract_texture(slot: &str, node: &AssetNode) -> Option<AppearanceTextureEntr
     let angle_deg = match setting("WAngle") {
         Some(AppearancePropValue::Float(v)) => Some(*v),
         Some(AppearancePropValue::Int(v)) => i32::try_from(*v).ok().map(f64::from),
-        _ => None,
-    };
-    let bump_depth_mm = match find("bumpmap_Depth") {
-        Some(AppearancePropValue::Length { mm, .. }) => *mm,
         _ => None,
     };
     let bump_amount = match find("bumpmap_Amount").or_else(|| find("generic_bump_amount")) {
@@ -226,13 +237,14 @@ fn extract_texture(slot: &str, node: &AssetNode) -> Option<AppearanceTextureEntr
         slot: slot.to_owned(),
         schema: node.name.clone(),
         paths,
-        scale_mm: len_mm("RealWorldScaleX").zip(len_mm("RealWorldScaleY")),
-        offset_mm: len_mm("RealWorldOffsetX").zip(len_mm("RealWorldOffsetY")),
+        scale_mm,
+        offset_mm,
         rotation_deg: angle_deg,
         repeat_uv: flag("URepeat").zip(flag("VRepeat")),
         is_bump,
         bump_depth_mm,
         bump_amount,
+        unread_distances,
     })
 }
 
@@ -289,3 +301,6 @@ fn derive_pbr_summary(entry: &mut AppearanceAssetEntry) {
     entry.ior = get_float(&["generic_refraction_index", "transparent_ior", "opaque_f0"]);
     entry.bump_amount = get_float(&["generic_bump_amount", "bump_amount"]);
 }
+
+#[cfg(test)]
+mod tests;

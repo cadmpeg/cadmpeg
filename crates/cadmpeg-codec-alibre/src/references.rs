@@ -102,17 +102,53 @@ pub(crate) fn framed_text<'a>(stream: &mut View<'a>) -> Option<&'a str> {
     std::str::from_utf8(stream.take(length)?).ok()
 }
 
-pub(crate) fn constituents(mut stream: View<'_>) -> Option<Vec<Record>> {
-    let mut records = Vec::new();
-    while stream.remaining() > 0 {
-        let (first, second) = framed_text(&mut stream)?.split_once(":?/")?;
-        let read = record(first)?;
-        if record(second)? != read {
-            return None;
-        }
-        records.push(read);
+/// The records of a `CONSTITUENTS` stream that read.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Constituents {
+    pub(crate) records: Vec<Record>,
+    /// The records that do not read. A cut frame ends the stream and counts once.
+    pub(crate) damaged: usize,
+}
+
+impl Constituents {
+    pub(crate) fn note(&self) -> Option<String> {
+        (self.damaged > 0).then(|| {
+            format!(
+                "{} record(s) of the CONSTITUENTS stream do not read and are left out",
+                self.damaged
+            )
+        })
     }
-    Some(records)
+}
+
+/// Reads every record that is whole. A damaged record costs itself. `None` when
+/// the stream holds damage and no record at all.
+pub(crate) fn constituents(mut stream: View<'_>) -> Option<Constituents> {
+    let mut read = Constituents {
+        records: Vec::new(),
+        damaged: 0,
+    };
+    while stream.remaining() > 0 {
+        let text = stream
+            .u16_be()
+            .and_then(|length| stream.take(usize::from(length)));
+        let Some(text) = text else {
+            read.damaged = read.damaged.checked_add(1).unwrap_or(read.damaged);
+            break;
+        };
+        match constituent(text) {
+            Some(record) => read.records.push(record),
+            None => read.damaged = read.damaged.checked_add(1).unwrap_or(read.damaged),
+        }
+    }
+    (read.damaged == 0 || !read.records.is_empty()).then_some(read)
+}
+
+/// One `CONSTITUENTS` record, which holds two copies of one reference.
+fn constituent(text: &[u8]) -> Option<Record> {
+    let (first, second) = std::str::from_utf8(text).ok()?.split_once(":?/")?;
+    let read = record(first)?;
+    (record(second)? == read).then_some(read)
 }
 
 pub(crate) fn version(mut stream: View<'_>) -> Option<Record> {
@@ -286,7 +322,7 @@ mod tests {
     fn a_record_is_a_big_endian_length_and_two_copies_of_one_reference() {
         let mut bytes = twice("box", BOX);
         bytes.extend(twice("pin", PIN));
-        let records = constituents(View::over_retained(&bytes)).unwrap();
+        let records = constituents(View::over_retained(&bytes)).unwrap().records;
         assert_eq!(records.len(), 2);
         let references = [entity("pin", PIN), entity("box", BOX)]
             .iter()
@@ -295,14 +331,22 @@ mod tests {
         assert_eq!(difference(&records, references.iter()), None);
 
         bytes.pop();
-        assert_eq!(constituents(View::over_retained(&bytes)), None);
+        let cut = constituents(View::over_retained(&bytes)).unwrap();
+        assert_eq!((cut.records.len(), cut.damaged), (1, 1));
         let odd = framed(&format!(
             "{}:?/{}",
             one("box", BOX, "|"),
             one("pin", BOX, "||||")
         ));
         assert_eq!(constituents(View::over_retained(&odd)), None);
-        assert_eq!(constituents(View::over_retained(&[])), Some(Vec::new()));
+        let mut after = odd;
+        after.extend(twice("box", BOX));
+        let after = constituents(View::over_retained(&after)).unwrap();
+        assert_eq!((after.records.len(), after.damaged), (1, 1));
+        assert_eq!(
+            constituents(View::over_retained(&[])).map(|read| (read.records.len(), read.damaged)),
+            Some((0, 0))
+        );
     }
 
     #[test]
@@ -317,7 +361,9 @@ mod tests {
             "{text}"
         );
 
-        let records = constituents(View::over_retained(&twice("box", BOX))).unwrap();
+        let records = constituents(View::over_retained(&twice("box", BOX)))
+            .unwrap()
+            .records;
         assert!(repeats(&records, Some(&own)));
         assert!(!repeats(&records, None));
         let mut other = own;

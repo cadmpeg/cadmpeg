@@ -4,12 +4,13 @@
 use std::io::Cursor;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::appearance::{shown_color, stated_color};
 
 use crate::loss::SolidcraftLossCode;
-use crate::SolidcraftCodec;
+use crate::{SolidcraftCodec, SolidcraftEncoder};
 
 #[test]
 fn a_look_with_an_opacity_outside_the_unit_interval_is_opaque_and_is_named() {
@@ -275,4 +276,20 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
     assert_eq!(visible(None), Some(true));
     assert_eq!(visible(Some("Body1")), Some(false));
     assert_eq!(visible(Some("Body2")), Some(true));
+}
+
+#[test]
+fn a_hidden_body_is_written_as_hidden() {
+    let (ir, _, _) = looks(|document| {
+        document["visibility"] = json!({"hidden_bodies": ["Body1"]});
+    });
+    let plan = SolidcraftEncoder::new()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(document["visibility"]["hidden_bodies"], json!(["Body1"]));
 }

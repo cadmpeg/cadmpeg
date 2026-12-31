@@ -252,11 +252,8 @@ fn mate(
     let joint = id("joint", &format!("{}:{native}", key(path)))
         .try_into()
         .map_err(|e| unsupported(format!("{e}")))?;
-    let suppressed = suppressed
-        || feature
-            .get("suppressed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    let suppressed =
+        super::super::boolean_field(feature, "suppressed").map_err(unsupported)? || suppressed;
     let nested = first.nested || second.nested;
     Ok(Mate {
         id: joint,

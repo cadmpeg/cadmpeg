@@ -382,7 +382,7 @@ pub(crate) fn inspect_notes(
         _ => None,
     };
     let constituents = match readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))? {
-        Some(Some(stream)) => references::constituents(stream),
+        Some(Some(stream)) => references::constituents(stream).map(|read| read.records),
         _ => None,
     };
     let referenced = collect_referenced_models(
@@ -480,9 +480,16 @@ pub(crate) fn decode_drawing<'a>(
     let constituents = readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))?
         .flatten()
         .and_then(references::constituents);
-    let constituents_carried = constituents
-        .as_deref()
-        .is_some_and(|records| references::repeats(records, own_version.as_ref()));
+    losses.extend(
+        constituents
+            .as_ref()
+            .and_then(references::Constituents::note)
+            .map(|message| AlibreLossCode::DrawingStreamUnread.note(message)),
+    );
+    let constituents_carried = constituents.as_ref().is_some_and(|read| {
+        read.damaged == 0 && references::repeats(&read.records, own_version.as_ref())
+    });
+    let constituents = constituents.map(|read| read.records);
 
     let referenced_models = collect_referenced_models(
         constituents.as_deref(),

@@ -311,10 +311,11 @@ fn damaged_step_op(bytes: &[u8]) -> Option<String> {
 }
 
 /// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`). The flag
-/// is true when some part of a stored value does not read.
+/// is true when some part of a non-empty stored value does not read.
 pub(crate) fn parse_suppressed_nodes(raw: Option<&String>) -> (BTreeSet<i64>, bool) {
     let mut out = BTreeSet::new();
-    let Some(text) = raw else {
+    // An empty value stores no list.
+    let Some(text) = raw.filter(|text| !text.is_empty()) else {
         return (out, false);
     };
     let Ok(value) = serde_json::from_str::<Value>(text) else {

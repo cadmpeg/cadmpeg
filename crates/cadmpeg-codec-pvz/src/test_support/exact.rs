@@ -261,23 +261,15 @@ impl Stream {
             };
             if record.tag == wanted {
                 if seen == index {
-                    found = Some((at, record.payload.start(), record.payload.end()));
+                    found = Some((at, record.payload.end()));
                     break;
                 }
                 seen = seen.checked_add(1).expect("record count");
             }
         }
-        if let Some((at, payload, end)) = found {
-            let stated = u32::try_from(replacement.len()).expect("record length");
-            let length_at = at.checked_add(4).expect("length offset");
+        if let Some((at, end)) = found {
             self.bytes
-                .get_mut(length_at..payload)
-                .expect("record length bytes")
-                .copy_from_slice(&stated.to_le_bytes());
-            let tail = self.bytes.split_off(end);
-            self.bytes.truncate(payload);
-            self.bytes.extend_from_slice(replacement);
-            self.bytes.extend(tail);
+                .splice(at..end, super::ol::tlv(wanted, replacement));
             return self;
         }
         panic!("the stream has {seen} records of tag {wanted:#x}, not more than {index}");

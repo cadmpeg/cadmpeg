@@ -178,7 +178,7 @@ fn lower_appearances(
         let mut appearance = Appearance::new(id.clone());
         appearance.name.clone_from(&mat.name);
         appearance.schema = Some("prc_material".to_owned());
-        let alpha = (1.0 - mat.transparency).clamp(0.0, 1.0);
+        let alpha = 1.0 - mat.transparency;
         appearance.base_color = Color::new(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2], alpha);
         insert_real_prop(&mut appearance.properties, "shininess", mat.shininess);
         insert_real_prop(&mut appearance.properties, "transparency", mat.transparency);
@@ -213,7 +213,7 @@ fn lower_appearances(
             appearance.name.clone_from(&mat.name);
             appearance.schema = Some("prc_style_material".to_owned());
             let transparency = style.transparency.unwrap_or(mat.transparency);
-            let alpha = (1.0 - transparency).clamp(0.0, 1.0);
+            let alpha = 1.0 - transparency;
             appearance.base_color =
                 Color::new(mat.diffuse[0], mat.diffuse[1], mat.diffuse[2], alpha);
             insert_real_prop(&mut appearance.properties, "shininess", mat.shininess);
@@ -239,7 +239,7 @@ fn lower_appearances(
             .map_err(|e| CodecError::malformed(format_args!("prc style id: {e}")))?;
             ctx.charge_entities(1, "PRC style color appearance")?;
             let transparency = style.transparency.unwrap_or(0.0);
-            let alpha = (1.0 - transparency).clamp(0.0, 1.0);
+            let alpha = 1.0 - transparency;
             let color = Color::new(rgb[0], rgb[1], rgb[2], alpha)
                 .ok_or_else(|| CodecError::Malformed("PRC style color out of unit range".into()))?;
             let mut appearance = Appearance::of_color(id.clone(), "prc_style_color", color);

@@ -316,7 +316,7 @@ fn rule(
         let (loss, reason) = match (method, selected, value) {
             (_, Some(_), Some(value)) => (
                 SolidEdgeLossCode::SheetMetalBendValueUnstated,
-                format!("the bend value {value} gives no length in millimetres"),
+                format!("the bend value {value} gives no bend allowance"),
             ),
             (Some(code), Some(_), None) => (
                 SolidEdgeLossCode::SheetMetalBendMethodUnread,

@@ -1696,6 +1696,12 @@ fn emit_pending_losses(
     losses: &mut Vec<LossNote>,
 ) {
     let p = &doc.product;
+    if p.appearances.unread > 0 {
+        losses.push(QifLossCode::AppearanceUnreadable.note(format!(
+            "{} <Color> or <Transparency> value(s) do not read and are left out",
+            p.appearances.unread
+        )));
+    }
     let has_exact_brep_inventory = p.surface_exact_count > 0
         || p.curve12_count > 0
         || p.curve13_count > 0

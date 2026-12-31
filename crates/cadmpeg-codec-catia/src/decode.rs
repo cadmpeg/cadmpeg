@@ -1613,7 +1613,7 @@ fn decode_result(
             }
             crate::container::ScanNote::DocumentNameAmbiguous => {
                 body.losses.push(CatiaLossCode::SourceDocumentNameAmbiguous.note(
-                    "multiple CATStorageProperty identity blocks disagree on the document name; none was kept",
+                    "CATStorageProperty identity blocks disagree on the document name; the first stated name was kept",
                 ));
             }
             crate::container::ScanNote::NestedStoreBounded => {

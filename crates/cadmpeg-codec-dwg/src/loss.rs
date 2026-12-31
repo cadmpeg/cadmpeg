@@ -25,6 +25,7 @@ pub(crate) enum DwgLossCode {
     AssocSurfaceNotTransferred,
     HeaderUnreadable,
     ClassesUnreadable,
+    TextReplaced,
     HandleMapUnreadable,
     HandleMapFallback,
     ObjectRecordMalformed,
@@ -106,6 +107,7 @@ impl DwgLossCode {
             ),
             Self::HeaderUnreadable => ("header.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::ClassesUnreadable => ("classes.unreadable", LossTaxonomy::MetadataNotTransferred),
+            Self::TextReplaced => ("text.replaced", LossTaxonomy::MetadataNotTransferred),
             Self::HandleMapUnreadable => {
                 ("handle-map.unreadable", LossTaxonomy::MissingGeometryStream)
             }
@@ -243,6 +245,7 @@ mod tests {
             ),
             (DwgLossCode::HeaderUnreadable, "header.unreadable"),
             (DwgLossCode::ClassesUnreadable, "classes.unreadable"),
+            (DwgLossCode::TextReplaced, "text.replaced"),
             (DwgLossCode::HandleMapUnreadable, "handle-map.unreadable"),
             (DwgLossCode::HandleMapFallback, "handle-map.fallback"),
             (

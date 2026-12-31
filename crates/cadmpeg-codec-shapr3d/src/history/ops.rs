@@ -315,19 +315,18 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         }
     };
 
-    if let Some(p3) = ctx.param_literal(step, 3).and_then(TypedValue::as_list) {
-        if !p3.is_empty() {
-            if let Some(opt) = ctx
-                .param_literal(step, 3)
-                .and_then(TypedValue::to_native_option)
-            {
-                insert_native_option(&mut native_options, "p3", opt);
-                extra_losses.push(step.note(
-                    Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                    "carries non-empty context body list p[3]",
-                ));
-            }
-        }
+    if retain_unless(
+        ctx,
+        step,
+        3,
+        &TypedValue::List(Vec::new()),
+        "p3",
+        &mut native_options,
+    ) {
+        extra_losses.push(step.note(
+            Shapr3dLossCode::HistoryExtrudeOptionPartial,
+            "carries non-empty context body list p[3]",
+        ));
     }
     if let Some(p4) = ctx.param_literal(step, 4).and_then(TypedValue::as_int) {
         if retain_unless(ctx, step, 4, &TypedValue::Int(0), "p4", &mut native_options) {

@@ -717,3 +717,19 @@ fn a_base_tab_that_does_not_read_marks_the_feature() {
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
 }
+
+#[test]
+fn a_rule_stream_with_a_broken_chain_is_given_up() {
+    let document = base_tab_document(0.002, 1.0, Some(variable_table(12, &records(1.0))));
+    let result = decode(crate::test_support::break_stream(
+        document,
+        "CustomPropertyVariableInfo",
+    ));
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .count();
+    assert_eq!(given_up, 1);
+}

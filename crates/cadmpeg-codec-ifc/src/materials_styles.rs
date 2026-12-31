@@ -35,6 +35,8 @@ pub(crate) struct StyleInfo {
     pub(crate) style_id: u64,
     pub(crate) name: Option<String>,
     pub(crate) color: Color,
+    /// A colour channel or the transparency lay outside 0 to 1.
+    pub(crate) clamped: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -589,8 +591,11 @@ fn extract_surface_style_from_list(
                         ) else {
                             continue;
                         };
-                        let transparency = elem.number_arg(1).unwrap_or(0.0).clamp(0.0, 1.0);
-                        let alpha = 1.0 - transparency;
+                        let stated = elem.number_arg(1).unwrap_or(0.0);
+                        let clamped = [r, g, b, stated]
+                            .iter()
+                            .any(|value| *value < 0.0 || *value > 1.0);
+                        let alpha = 1.0 - stated.clamp(0.0, 1.0);
                         let Some(color) = Color::new(
                             r.clamp(0.0, 1.0),
                             g.clamp(0.0, 1.0),
@@ -603,6 +608,7 @@ fn extract_surface_style_from_list(
                             style_id: elem_id,
                             name: style_name,
                             color,
+                            clamped,
                         });
                     }
                 }

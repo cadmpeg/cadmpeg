@@ -189,8 +189,15 @@ pub(crate) fn extract_preview(
                 _ => 0,
             };
             let best_rank = best_entry.map_or(0, |e| e.0);
-            if rank > best_rank && preview_entry_has_valid_payload(root, code, start_abs, size) {
-                best_entry = Some((rank, code, start_abs, size));
+            if rank > 0 && size > 0 {
+                if !preview_entry_has_valid_payload(root, code, start_abs, size) {
+                    losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                        "AcDb:Preview entry with code {code} does not hold the image that its \
+                         code states"
+                    )));
+                } else if rank > best_rank {
+                    best_entry = Some((rank, code, start_abs, size));
+                }
             }
         }
         formats.push(label);

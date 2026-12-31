@@ -183,8 +183,16 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let mut losses: Vec<LossNote> = deviation_losses(&snapshot, |_| false).collect();
-    let basic_info = read_basic_file_info(ctx, &snapshot, &mut losses)?;
+    let mut unread = Vec::new();
+    let basic_info = read_basic_file_info(ctx, &snapshot, &mut unread)?;
+    // `read_basic_file_info` reports the broken chain of its own stream.
+    let reported = snapshot
+        .stream(BASIC_FILE_INFO)
+        .filter(|entry| entry.chain_error().is_some())
+        .map(CompoundStreamEntry::id);
+    let mut losses: Vec<LossNote> =
+        deviation_losses(&snapshot, |id| Some(id) == reported).collect();
+    losses.append(&mut unread);
     let kind = classify_kind(&snapshot, basic_info.as_ref());
     let mut declared = Vec::new();
     if let Some(info) = &basic_info {

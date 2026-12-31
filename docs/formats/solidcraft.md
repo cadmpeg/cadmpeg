@@ -453,7 +453,9 @@ includes a rolled-back `new_body`.
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. CADIR decision: the
+occurrence ids, with other hidden and shown sets. The writer lists a hidden
+body in `hidden_bodies`; where no written feature names the body, it reports
+`solidcraft/writer.look-omitted`. CADIR decision: the
 writer does not state a hidden state where a step of its path has no record or
 is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
 where a suppressed occurrence, or one inside a component that only suppressed

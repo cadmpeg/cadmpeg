@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
-use crate::placement::{text_count, NAME_MARKER};
+use crate::placement::{marked_units, text_count};
 
 /// Marker of a table that stores its byte length and UTF-16 formulas.
 const SIZED: i32 = -4;
@@ -182,17 +182,12 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
 
 /// The offset after the text at `at`: a counted UTF-16 name behind the name
 /// marker when `wide`, a counted ASCII name otherwise.
-fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
+fn after_text(bytes: &[u8], at: usize, wide: bool) -> Option<usize> {
     if wide {
-        let marker_end = at.checked_add(NAME_MARKER.len())?;
-        if bytes.get(at..marker_end)? != NAME_MARKER {
-            return None;
-        }
-        at = marker_end;
+        return marked_units(bytes, at).map(|(_, end)| end);
     }
     let (units, at) = text_count(bytes, at)?;
-    let unit_bytes = units.checked_mul(if wide { 2 } else { 1 })?;
-    let end = at.checked_add(unit_bytes)?;
+    let end = at.checked_add(units)?;
     (end <= bytes.len()).then_some(end)
 }
 

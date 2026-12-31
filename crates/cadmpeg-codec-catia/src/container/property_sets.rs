@@ -4,7 +4,8 @@
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::layout::property_sets_header as header;
 use crate::wire::tokens::ByteOrder;
@@ -101,7 +102,7 @@ pub(crate) struct SummaryInformation {
     pub(crate) build_level: Option<String>,
     pub(crate) saved_unix_seconds: Option<u32>,
     pub(crate) author: Option<String>,
-    pub(crate) user_properties: Vec<(String, String)>,
+    pub(crate) user_properties: BTreeMap<String, String>,
     /// Properties whose records disagree. Each keeps its first stated value.
     pub(crate) disagreeing: BTreeSet<String>,
 }
@@ -158,12 +159,15 @@ impl SummaryInformation {
     }
 
     fn state_user_property(&mut self, key: String, value: String) {
-        match self.user_properties.iter().find(|(held, _)| *held == key) {
-            None => self.user_properties.push((key, value)),
-            Some((_, held)) if *held != value => {
-                self.disagreeing.insert(format!("user_property_{key}"));
+        match self.user_properties.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(value);
             }
-            Some(_) => {}
+            Entry::Occupied(entry) if *entry.get() != value => {
+                self.disagreeing
+                    .insert(format!("user_property_{}", entry.key()));
+            }
+            Entry::Occupied(_) => {}
         }
     }
 }

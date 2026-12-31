@@ -449,10 +449,10 @@ fn populate_inventory_attributes(
             );
         }
     }
-    if inventory.duplicate_entity_ids > 0 {
+    if !inventory.repeats.is_empty() {
         attributes.insert(
             cadmpeg_core::nonblank_const!("ifc.duplicate_entity_ids"),
-            inventory.duplicate_entity_ids.to_string(),
+            inventory.repeats.len().to_string(),
         );
     }
 }

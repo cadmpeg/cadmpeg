@@ -313,14 +313,14 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
             }
         }
     }
-    let document_name = match identities.as_slice() {
-        [name] if !name.is_empty() => Some(name.clone()),
-        _ => None,
-    };
+    // An empty name states no save-time name.
+    let mut stated = identities.into_iter().filter(|name| !name.is_empty());
+    let document_name = stated.next();
+    let document_name_ambiguous = stated.any(|name| Some(&name) != document_name.as_ref());
     StorageProperties {
         external_references,
         document_name,
-        document_name_ambiguous: identities.len() > 1,
+        document_name_ambiguous,
     }
 }
 

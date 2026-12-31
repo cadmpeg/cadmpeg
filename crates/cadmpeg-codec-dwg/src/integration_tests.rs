@@ -1139,3 +1139,22 @@ fn preview_over_retained_budget_reports_loss_instead_of_dropping_silently() {
     );
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn a_preview_image_without_its_signature_is_reported() {
+    let mut bytes = build_r13_dwg(*b"AC1015", true, false);
+    let block = bytes
+        .windows(16)
+        .position(|window| window == crate::metadata::PREVIEW_START_SENTINEL)
+        .expect("preview block");
+    // The sentinel, the size, the count and one entry come before the image.
+    bytes[block + 16 + 4 + 1 + 9] = 0;
+    let decoded = DwgCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| DwgLossCode::MetadataUnreadable.matches(loss)));
+}

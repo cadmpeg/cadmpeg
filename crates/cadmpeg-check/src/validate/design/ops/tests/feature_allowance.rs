@@ -94,3 +94,20 @@ fn a_literal_k_factor_outside_the_sheet_is_refused() {
         "design.kfactor-outside-sheet",
     );
 }
+
+#[test]
+fn a_bound_k_factor_outside_the_sheet_is_refused() {
+    let held = cadmpeg_ir::test_support::design::parameter(
+        "k",
+        cadmpeg_ir::design::units::ValueKind::Integer,
+    );
+    let bound = BendAllowance::KFactor(Dimension::Parameter(held.id.clone()));
+    let mut ir = stating(flange(&[1], None), bound);
+    ir.design
+        .parameters
+        .push(cadmpeg_ir::design::parameter::DesignParameter {
+            value: Some(cadmpeg_ir::design::parameter::ParameterValue::Integer(2)),
+            ..held
+        });
+    assert_finding(&ir, "design.kfactor-outside-sheet");
+}

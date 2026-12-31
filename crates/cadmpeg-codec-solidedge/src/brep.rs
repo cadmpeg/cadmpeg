@@ -1325,9 +1325,7 @@ pub(crate) fn project(
             .flatten()
             .filter_map(|id| nodes.get(&id))
             .chain(std::iter::once(&node))
-            .filter_map(|node| node.real("tolerance"))
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value * MM_PER_M)
+            .filter_map(|node| node_tolerance_mm(*node))
             .fold(document_linear, f64::max);
         emitted.ends.entry(index).or_insert((ends, tolerance));
     }
@@ -2458,11 +2456,7 @@ fn sampled_reaches_vertices(
     let [Some(start), Some(end)] = ends.map(|id| vertex_position(nodes, id)) else {
         return false;
     };
-    let stated = |node: Node<'_>| {
-        node.real("tolerance")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map_or(0.0, |value| value * MM_PER_M)
-    };
+    let stated = |node: Node<'_>| node_tolerance_mm(node).unwrap_or(0.0);
     let allowances = ends.map(|id| {
         nodes
             .get(&id)
@@ -2823,6 +2817,14 @@ fn attach_fin_pcurves(
         )));
     }
     Ok(())
+}
+
+/// The positive tolerance that `node` stores, in millimetres.
+fn node_tolerance_mm(node: Node<'_>) -> Option<f64> {
+    let stored = node.real("tolerance")?;
+    positive_mm(stored, "tolerance")
+        .ok()
+        .map(PositiveLength::get)
 }
 
 #[cfg(test)]

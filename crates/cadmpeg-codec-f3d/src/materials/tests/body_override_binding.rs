@@ -169,7 +169,11 @@ fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
         .expect("decode fixed record")
         .expect("metal record decoded");
     assert_eq!(
-        decoded.properties.get("surface_roughness").map(|v| v.get()),
+        decoded
+            .0
+            .properties
+            .get("surface_roughness")
+            .map(|v| v.get()),
         Some(0.25)
     );
 }
