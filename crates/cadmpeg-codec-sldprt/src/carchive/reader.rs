@@ -2490,7 +2490,7 @@ impl<'b> Reader<'b> {
                 declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
             }
             Word::String => true,
-            Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            Word::Tag => self.tagged_class_at(after_tag).is_some(),
             Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
                 let named = self.objs.get(&u32::from(next));
                 named.is_some_and(|named| named.starts_with(COMPONENT_CLASS_PREFIX))

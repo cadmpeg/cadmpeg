@@ -262,7 +262,7 @@ pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
         == Some(&STRING_MARKER[..])
     {
         Word::String
-    } else if word & CLASS_TAG_BIT != 0 {
+    } else if class_tag_at(payload, at).is_some() {
         Word::Tag
     } else if word < DATA_WORD_FLOOR {
         Word::Small

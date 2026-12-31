@@ -1128,9 +1128,8 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         {
             return true;
         }
-        View::u16_le_at(payload, at).is_some_and(|word| {
-            is_class_token(word) && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
-        })
+        class_tag_at(payload, at)
+            .is_some_and(|(index, _)| self.known.contains_key(&i64::from(index)))
     }
 }
 
