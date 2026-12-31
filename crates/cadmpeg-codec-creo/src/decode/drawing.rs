@@ -140,7 +140,7 @@ pub(super) fn transfer_drawing(
         ir.model.drawings.push(set);
     }
 
-    losses.extend(CreoLossCode::DrawingSheetSizeUnresolved.notes_naming(
+    losses.extend(CreoLossCode::DrawingSheetSizeUnresolved.notes_about(
         "Drawing sheets carry no resolved unit or screen scale, so their size is omitted",
         &unresolved_sizes,
     ));

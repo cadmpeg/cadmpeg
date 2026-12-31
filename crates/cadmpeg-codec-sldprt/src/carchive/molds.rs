@@ -5,6 +5,7 @@
 use super::reader::{Reader, Trace, WalkedEntity};
 use super::references::Named;
 use super::rules::feature::after_loop_edge;
+use crate::word::tag_at;
 
 /// What the object of a mold feature names.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,10 +28,6 @@ pub(crate) enum WalkedMold {
 
 const EDGE: &str = "moCompEdge_c";
 const DIRECTION: &str = "moDirectionSpec_c";
-/// The first field of a data object is a reference to its feature: a u16 index, or `0x7fff` and
-/// a u32 index.
-const WIDE_INDEX: u16 = 0x7fff;
-
 /// The mold features of the stream, each with a place in its object. `None` stands for an object
 /// whose operands do not follow each other.
 pub(super) fn molds(reader: &Reader<'_>) -> Vec<(usize, Option<WalkedMold>)> {
@@ -54,10 +51,9 @@ pub(super) fn molds(reader: &Reader<'_>) -> Vec<(usize, Option<WalkedMold>)> {
     molds
 }
 
+/// The first field of a data object is a reference to its feature.
 fn after_owner(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    let wide = reader.pu16(at).ok()? == WIDE_INDEX;
-    let index = if wide { size_of::<u32>() } else { 0 };
-    at.checked_add(size_of::<u16>())?.checked_add(index)
+    tag_at(reader.b, at).map(|tag| tag.end)
 }
 
 /// The edges at `at`, a u16 count and that many components one after another, and where the last

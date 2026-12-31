@@ -44,7 +44,7 @@ impl Oriented {
     }
 }
 
-fn lifts(x0: f64, span: [f64; 2], period: Option<f64>) -> Outcome<Lifts> {
+pub(super) fn lifts(x0: f64, span: [f64; 2], period: Option<f64>) -> Outcome<Lifts> {
     match period {
         Some(period) => Lifts::periodic(x0, span, period),
         None => Ok(Lifts::fixed(x0, span)),

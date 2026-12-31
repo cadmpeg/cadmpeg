@@ -199,7 +199,8 @@ fn a_degree_one_pcurve_extends_linearly_over_its_trim_ranges() {
     assert_eq!(
         super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges)
             .unwrap()
-            .0,
+            .0
+            .len(),
         1
     );
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
@@ -238,7 +239,8 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     assert_eq!(
         super::extend_linear_pcurve_domains(&mut ir, &pcurves, &near)
             .unwrap()
-            .0,
+            .0
+            .len(),
         0
     );
     let (mut rational, id) =
@@ -248,7 +250,8 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     assert_eq!(
         super::extend_linear_pcurve_domains(&mut rational, &pcurves, &far)
             .unwrap()
-            .0,
+            .0
+            .len(),
         0
     );
 }
@@ -265,7 +268,7 @@ fn extending_a_shared_linear_pcurve_records_original_domain_for_untrimmed_use() 
     let trim_ranges = std::collections::BTreeMap::from([(7, [-0.2, 1.0])]);
     let (extended, originals) =
         super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges).unwrap();
-    assert_eq!(extended, 1);
+    assert_eq!(extended.len(), 1);
     assert_eq!(originals.get(&id).copied(), Some([0.0, 1.0]));
 }
 
@@ -332,7 +335,7 @@ fn a_closed_non_periodic_degree_two_pcurve_concatenates_across_a_cylinder_seam()
     let trim_ranges = std::collections::BTreeMap::from([(7, [0.6, 1.4])]);
     let (extended, originals) =
         super::extend_closed_pcurve_domains(&mut ir, &pcurves, &supports, &trim_ranges);
-    assert_eq!(extended, 1);
+    assert_eq!(extended.len(), 1);
     assert!(originals.is_empty());
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
         &ir.geometry.pcurves[0].geometry
@@ -390,13 +393,16 @@ fn a_closed_non_periodic_degree_one_pcurve_wraps_before_linear_extension() {
     let supports = std::collections::BTreeMap::from([(7, surface_id)]);
     let trim_ranges = std::collections::BTreeMap::from([(7, [0.5, 1.5])]);
     assert_eq!(
-        super::extend_closed_pcurve_domains(&mut ir, &pcurves, &supports, &trim_ranges).0,
+        super::extend_closed_pcurve_domains(&mut ir, &pcurves, &supports, &trim_ranges)
+            .0
+            .len(),
         1
     );
     assert_eq!(
         super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges)
             .unwrap()
-            .0,
+            .0
+            .len(),
         0
     );
     with_decode_context(|ctx| {
@@ -428,7 +434,9 @@ fn an_open_or_weight_mismatched_pcurve_is_not_seam_concatenated() {
     let supports = std::collections::BTreeMap::from([(7, surface_id)]);
     let trim_ranges = std::collections::BTreeMap::from([(7, [0.6, 1.4])]);
     assert_eq!(
-        super::extend_closed_pcurve_domains(&mut open_ir, &pcurves, &supports, &trim_ranges).0,
+        super::extend_closed_pcurve_domains(&mut open_ir, &pcurves, &supports, &trim_ranges)
+            .0
+            .len(),
         0
     );
 
@@ -445,7 +453,9 @@ fn an_open_or_weight_mismatched_pcurve_is_not_seam_concatenated() {
     let pcurves = std::collections::BTreeMap::from([(7, pcurve_id)]);
     let supports = std::collections::BTreeMap::from([(7, surface_id)]);
     assert_eq!(
-        super::extend_closed_pcurve_domains(&mut weight_ir, &pcurves, &supports, &trim_ranges).0,
+        super::extend_closed_pcurve_domains(&mut weight_ir, &pcurves, &supports, &trim_ranges)
+            .0
+            .len(),
         0
     );
 }

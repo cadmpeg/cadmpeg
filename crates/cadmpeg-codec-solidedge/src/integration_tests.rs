@@ -92,6 +92,21 @@ fn full_decode_reports_pending_bodies() {
 }
 
 #[test]
+fn a_body_record_without_geometry_states_no_transferred_geometry() {
+    let mut partition = test_support::sphere_partition();
+    // The body record alone: cut in front of its first region record.
+    let region = partition
+        .windows(4)
+        .position(|window| window == [0, 13, 0, 3])
+        .expect("region record");
+    partition.truncate(region);
+    partition.extend([0, 1, 0, 1]);
+    let result = decode_partition(partition);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(!result.report().geometry_transferred());
+}
+
+#[test]
 fn primary_partition_projects_an_exact_sphere_in_millimetres() {
     let bytes = test_support::with_partitions(&[test_support::sphere_partition()]);
     let result = test_support::decode(bytes);

@@ -1191,7 +1191,7 @@ const FIELDS_11004_72: [BorrowedField<'static>; 3] = [
 const FIELDS_11004_73: [BorrowedField<'static>; 3] = [
     BorrowedField::new("n_entries", DataType::Integer, 0, 0, true),
     BorrowedField::new("next_block", DataType::Pointer, 73, 0, true),
-    BorrowedField::new("entries", DataType::Unestablished(b't'), 0, 1, true),
+    BorrowedField::new("entries", DataType::Tag, 0, 1, true),
 ];
 
 const FIELDS_11004_74: [BorrowedField<'static>; 3] = [
@@ -1250,13 +1250,8 @@ const FIELDS_11004_84: [BorrowedField<'static>; 1] =
 const FIELDS_11004_85: [BorrowedField<'static>; 1] =
     [BorrowedField::new("values", DataType::Vector, 0, 1, true)];
 
-const FIELDS_11004_88: [BorrowedField<'static>; 1] = [BorrowedField::new(
-    "values",
-    DataType::Unestablished(b't'),
-    0,
-    1,
-    true,
-)];
+const FIELDS_11004_88: [BorrowedField<'static>; 1] =
+    [BorrowedField::new("values", DataType::Tag, 0, 1, true)];
 
 const FIELDS_11004_90: [BorrowedField<'static>; 7] = [
     BorrowedField::new("node_id", DataType::Integer, 0, 0, true),

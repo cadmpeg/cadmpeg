@@ -5310,27 +5310,21 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
 }
 
 pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
-    match geometry {
-        PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::SphericalGreatCircle(_) => true,
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_has_angular_parameterization(basis)
-        }
-        PcurveGeometry::Transformed(placed) => pcurve_has_angular_parameterization(placed.basis()),
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let basis = trimmed_pcurve.basis();
-            pcurve_has_angular_parameterization(basis)
-        }
-        PcurveGeometry::Line(_)
-        | PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::PolarNurbs { .. }
-        | PcurveGeometry::Nurbs { .. }
-        | PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Hyperbolic(_) => false,
+    use cadmpeg_ir::geometry::scaling::ParameterUnit;
+    match ParameterUnit::of_pcurve(geometry) {
+        Some(unit) => unit == ParameterUnit::Angle,
+        None => match geometry {
+            PcurveGeometry::Offset(offset_pcurve) => {
+                pcurve_has_angular_parameterization(offset_pcurve.basis())
+            }
+            PcurveGeometry::Transformed(placed) => {
+                pcurve_has_angular_parameterization(placed.basis())
+            }
+            PcurveGeometry::Trimmed(trimmed_pcurve) => {
+                pcurve_has_angular_parameterization(trimmed_pcurve.basis())
+            }
+            _ => false,
+        },
     }
 }
 

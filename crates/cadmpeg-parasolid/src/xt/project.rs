@@ -761,15 +761,6 @@ pub(crate) fn emit_topology(
             node,
             host.profiles.annotation.label(XtAnnotationSite::Vertex),
         );
-        if tolerance.is_some() {
-            write_fields(
-                annotations,
-                host.projection,
-                XtProjectionSite::Vertex,
-                &vertex,
-            )?;
-        }
-
         ir.geometry.vertices.push(Vertex {
             tolerance,
             ..Vertex::new(vertex.clone(), point_ref.clone())
@@ -1356,9 +1347,6 @@ pub(crate) fn emit_topology(
             node,
             label_for(host.projection, XtProjectionSite::Edge, "EDGE"),
         );
-        if decoded_tolerance(fields.tolerance()).is_some() {
-            write_fields(annotations, host.projection, XtProjectionSite::Edge, &id)?;
-        }
         let domain_range = curve.as_ref().and_then(|carrier| {
             let index = curve_indices.get(carrier).copied()?;
             let curve = ir.geometry.curves.get(index)?;
@@ -1692,10 +1680,6 @@ pub(crate) fn emit_topology(
             node,
             label_for(host.projection, XtProjectionSite::Face, "FACE"),
         );
-        if decoded_tolerance(fields.tolerance()).is_some() {
-            write_fields(annotations, host.projection, XtProjectionSite::Face, &id)?;
-        }
-
         if !fields.sense_stated {
             projection_issues.push(XtProjectIssue::FaceSenseUnstated {
                 stream: stream_index,
@@ -3794,6 +3778,10 @@ fn clamped_pcurve_domain(
     clamped.then_some((degree, [lower, upper]))
 }
 
+/// The pcurves an extension changed, and the stored domain of each that a use
+/// without a trim interval reads.
+type ExtendedPcurves = (Vec<PcurveId>, BTreeMap<PcurveId, [f64; 2]>);
+
 /// Extend a clamped, non-periodic `SP_CURVE` pcurve whose ends close on its
 /// support surface (modulo the support's parameter periods) by concatenating
 /// exact C0 shifted copies across the seam when a `TRIMMED_CURVE` interval
@@ -3803,7 +3791,7 @@ pub(crate) fn extend_closed_pcurve_domains(
     pcurves: &BTreeMap<u32, PcurveId>,
     supports: &BTreeMap<u32, SurfaceId>,
     trim_ranges: &BTreeMap<u32, [f64; 2]>,
-) -> (usize, BTreeMap<PcurveId, [f64; 2]>) {
+) -> ExtendedPcurves {
     let mut positions: Option<HashMap<&str, usize>> = None;
     let mut hulls: BTreeMap<&PcurveId, (usize, SurfaceId, [f64; 2])> = BTreeMap::new();
     let mut untrimmed: BTreeSet<&PcurveId> = BTreeSet::new();
@@ -3839,7 +3827,7 @@ pub(crate) fn extend_closed_pcurve_domains(
         hull[1] = hull[1].max(upper);
     }
     if hulls.is_empty() {
-        return (0, BTreeMap::new());
+        return (Vec::new(), BTreeMap::new());
     }
     let periods_by_id: BTreeMap<PcurveId, [Option<f64>; 2]> = {
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -3857,7 +3845,7 @@ pub(crate) fn extend_closed_pcurve_domains(
         .into_iter()
         .map(|(id, (position, _, hull))| (id.clone(), position, hull))
         .collect();
-    let mut extended = 0;
+    let mut extended = Vec::new();
     let mut original_domains = BTreeMap::new();
     for (pcurve_id, position, [trim_low, trim_high]) in hulls {
         let Some(pcurve) = ir.geometry.pcurves.get_mut(position) else {
@@ -3981,12 +3969,12 @@ pub(crate) fn extend_closed_pcurve_domains(
             continue;
         };
         if untrimmed.contains(&pcurve_id) {
-            original_domains.insert(pcurve_id, [lower, upper]);
+            original_domains.insert(pcurve_id.clone(), [lower, upper]);
         }
         pcurve.geometry = PcurveGeometry::Nurbs {
             nurbs: extended_nurbs,
         };
-        extended += 1;
+        extended.push(pcurve_id);
     }
     (extended, original_domains)
 }
@@ -3995,7 +3983,7 @@ pub(crate) fn extend_linear_pcurve_domains(
     ir: &mut CadIr,
     pcurves: &BTreeMap<u32, PcurveId>,
     trim_ranges: &BTreeMap<u32, [f64; 2]>,
-) -> Result<(usize, BTreeMap<PcurveId, [f64; 2]>), CodecError> {
+) -> Result<ExtendedPcurves, CodecError> {
     let mut positions: Option<HashMap<&str, usize>> = None;
     let mut hulls: BTreeMap<&PcurveId, (usize, [f64; 2])> = BTreeMap::new();
     let mut untrimmed: BTreeSet<&PcurveId> = BTreeSet::new();
@@ -4031,7 +4019,7 @@ pub(crate) fn extend_linear_pcurve_domains(
         .into_iter()
         .map(|(id, (position, hull))| (id.clone(), position, hull))
         .collect();
-    let mut extended = 0;
+    let mut extended = Vec::new();
     let mut original_domains = BTreeMap::new();
     for (pcurve_id, position, [lower, upper]) in hulls {
         let Some(pcurve) = ir.geometry.pcurves.get_mut(position) else {
@@ -4044,7 +4032,7 @@ pub(crate) fn extend_linear_pcurve_domains(
             continue;
         };
         if untrimmed.contains(&pcurve_id) {
-            original_domains.insert(pcurve_id, [first, last]);
+            original_domains.insert(pcurve_id.clone(), [first, last]);
         }
         if lower < first {
             let point = linear_pcurve_point(&knots[1..3], &points[0..2], lower);
@@ -4065,7 +4053,7 @@ pub(crate) fn extend_linear_pcurve_domains(
             cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(1, knots, points, None, false)
                 .map_err(|error| CodecError::malformed(error.to_string()))?;
         pcurve.geometry = PcurveGeometry::Nurbs { nurbs };
-        extended += 1;
+        extended.push(pcurve_id);
     }
     Ok((extended, original_domains))
 }
@@ -5152,6 +5140,7 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
         regions: &geometry.regions,
         shells: &geometry.shells,
         faces: &geometry.faces,
+        surfaces: &geometry.surfaces,
         loops: &geometry.loops,
         coedges: &geometry.coedges,
     }

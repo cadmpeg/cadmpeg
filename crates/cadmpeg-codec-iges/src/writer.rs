@@ -689,8 +689,9 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, and with each solid
-/// that does not close as a sheet, with the losses of both. IGES holds no cage, so a cage body is not written
+/// `ir` without its cage bodies and its partial topology, with each edge that is
+/// one point as a use of its vertex, and with each solid that does not close as
+/// a sheet, with the losses of these steps. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
@@ -710,6 +711,8 @@ fn complete_topology<'ir>(
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
     };
+    let (complete, omitted) = pole_edges::point_edges_as_vertex_uses(ctx, complete)?;
+    losses.extend(omitted);
     if !version.defines_solids() {
         return Ok((complete, losses));
     }
@@ -7752,9 +7755,12 @@ fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, Code
             .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
     };
     match geometry {
-        SolvedCurveGeometry::Circle(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Ellipse(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Nurbs(nurbs) => nurbs_domain(nurbs).map(FiniteVector::from),
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
+            .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
+            .and_then(|domain| checked(domain.endpoints())),
         SolvedCurveGeometry::Polyline(polyline) => {
             let last = polyline.point_count() - 1;
             let ends = [0, last].map(|index| polyline.parameter_at(index));

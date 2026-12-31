@@ -20,6 +20,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::brep::procedural_carriers;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::owners::curves_of_edges;
 use std::borrow::Cow;
@@ -66,6 +67,7 @@ use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
@@ -301,12 +303,7 @@ impl Failure {
             error: CodecError::InvalidInput(format!(
                 "F3D native records {}: {}",
                 unwritable.reason,
-                unwritable
-                    .records
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                unwritable.records.iter().collect::<NamedRecords>()
             )),
             culprit: None,
             native: Some(Box::new(unwritable)),
@@ -454,7 +451,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterFaceOmitted.note(format!(
                 "body {body} is written as a {kind} body without {} face(s) whose carriers F3D has no form for: {}",
                 faces.len(),
-                faces.join(", ")
+                faces.iter().collect::<NamedRecords>()
             )));
         }
         let written = self
@@ -941,7 +938,7 @@ impl<'a> Reduction<'a> {
                 format!(
                     "{} edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
                     invalid.len(),
-                    invalid.join(", ")
+                    invalid.iter().collect::<NamedRecords>()
                 ),
             ));
         }
@@ -1263,7 +1260,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterEdgeCurvesFitted.note(format!(
                 "{} edge curve(s) state only a construction that F3D has no form for, and are written as curves fitted to it within the model tolerance: {}",
                 fitted.len(),
-                fitted.join(", ")
+                fitted.iter().collect::<NamedRecords>()
             )));
         }
         Ok(())
@@ -1546,7 +1543,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterPcurveOmitted.note(format!(
                 "{} pcurve(s) were omitted with their coedge uses, and Fusion recomputes them ({reason}): {}",
                 ids.len(),
-                ids.into_iter().collect::<Vec<_>>().join(", ")
+                ids.into_iter().collect::<NamedRecords>()
             )));
         }
         Ok(())
@@ -1572,7 +1569,7 @@ impl<'a> Reduction<'a> {
                 }
             }
         }
-        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&allocated, "appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id"));
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&allocated.iter().collect(), "appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id"));
     }
 
     fn drop_unwritable_appearances(&mut self) {
@@ -1648,7 +1645,7 @@ impl<'a> Reduction<'a> {
                 replaced.push(format!("{} from {stated} to {guid}", appearance.id));
             }
         }
-        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&replaced, "appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id"));
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&replaced.iter().collect(), "appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id"));
     }
 
     /// Write no native Design record from here on. A native Design states
@@ -2143,7 +2140,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterGeometryOmitted.note(format!(
                 "{} topology and geometry record(s) of omitted bodies, or used by no written body, were not written ({reason}): {}",
                 unreachable.len(),
-                unreachable.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
+                unreachable.iter().collect::<NamedRecords>()
             )));
         }
         let named = unreachable.union(omitted).cloned().collect::<BTreeSet<_>>();
@@ -2515,15 +2512,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     let model = Carriers::new(geometry);
     let mut reductions = Vec::new();
     let mut scratch = Vec::new();
-    let mut surface_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Surface>>::new();
-    for surface in &geometry.surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            surface_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(surface);
-        }
-    }
+    let surface_carriers = procedural_carriers(&geometry.surfaces);
     for procedural in &geometry.procedural_surfaces {
         let carriers = surface_carriers
             .get(procedural.id.as_str())
@@ -2573,15 +2562,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
             });
         }
     }
-    let mut curve_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Curve>>::new();
-    for curve in &geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            curve_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(curve);
-        }
-    }
+    let curve_carriers = procedural_carriers(&geometry.curves);
     for procedural in &geometry.procedural_curves {
         let carriers = curve_carriers
             .get(procedural.id.as_str())
@@ -2628,31 +2609,10 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-macro_rules! for_each_geometry_arena {
-    ($apply:ident) => {
-        $apply!(
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves
-        )
-    };
-}
-
 pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             if !geometry.$field.is_empty() {
                 arenas.push(format!(
                     "{} {}: {}",
@@ -2662,20 +2622,19 @@ pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
                         .$field
                         .iter()
                         .map(|row| row.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                        .collect::<NamedRecords>()
                 ));
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
 pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             let mut by_id = std::collections::HashMap::new();
             for row in &kept.$field {
                 by_id.entry(row.id.as_str()).or_insert_with(Vec::new).push(row);
@@ -2691,12 +2650,12 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
                     "{} {}: {}",
                     outside.len(),
                     stringify!($field),
-                    outside.join(", ")
+                    outside.iter().collect::<NamedRecords>()
                 ));
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
@@ -2722,7 +2681,7 @@ fn unranged_open_edges(geometry: &Topology) -> Option<LossNote> {
         format!(
             "{} open edge(s) are written with the parameter range [0, 1]: the writer finds no range on the curve from the start vertex to the end vertex: {}",
             edges.len(),
-            edges.join(", ")
+            edges.iter().collect::<NamedRecords>()
         ),
     ))
 }
@@ -2781,16 +2740,11 @@ fn retain_bodies(
         bodies.filter(|body| kept.contains(body.as_str())),
     )?;
     let mut removed = BTreeSet::new();
-    macro_rules! remove {
-        ($($field:ident),*) => {$(
-            for row in &geometry.$field {
-                if !used.contains(row.id.as_str()) {
-                    removed.insert(row.id.as_str().to_owned());
-                }
-            }
-        )*};
+    for id in geometry.identities() {
+        if !used.contains(id) {
+            removed.insert(id.to_owned());
+        }
     }
-    for_each_geometry_arena!(remove);
     if !removed.is_empty() {
         ir.geometry.cut_to(|id| !removed.contains(id));
     }

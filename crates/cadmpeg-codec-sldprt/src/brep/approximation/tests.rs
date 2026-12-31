@@ -129,6 +129,32 @@ fn chart_support_projection_measures_deviation_without_moving_the_surface() {
 }
 
 #[test]
+fn a_sample_without_a_projection_does_not_hide_a_later_departure() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::Vector3;
+    // The apex lies on the fifth sample, which has no surface parameters. The
+    // departure grows along the axis to the last sample.
+    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.125, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            0.0,
+            1.0,
+            0.5,
+        )
+        .unwrap(),
+    ));
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(domed_chart(0.0)));
+    let measured = support_deviation(&curve, &cone).unwrap();
+    assert!(!measured.complete);
+    assert!((measured.maximum - 0.875 * 0.5_f64.tan()).abs() < 1.0e-9);
+}
+
+#[test]
 fn rational_patch_support_projection_measures_normal_offset() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};

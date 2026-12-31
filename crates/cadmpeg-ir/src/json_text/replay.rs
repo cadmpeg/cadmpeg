@@ -205,8 +205,7 @@ pub(crate) fn emit<S: ser::Serializer>(
 }
 
 pub(crate) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(json);
-    deserializer.disable_recursion_limit();
+    let mut deserializer = cadmpeg_core::serde_erase::str_deserializer(json);
     let written =
         de::Deserializer::deserialize_any(&mut deserializer, Transcode::<_, true>(serializer))
             .map_err(de_to_ser)?;
@@ -342,8 +341,7 @@ impl<'de, D: de::Deserializer<'de>> ser::Serialize for Pending<D> {
 /// key is plain text: the `serde_json` `Value` reader would treat a first key
 /// spelling its `RawValue` protocol token as embedded JSON.
 pub fn value(json: &str) -> serde_json::Result<Value> {
-    let mut deserializer = serde_json::Deserializer::from_str(json);
-    deserializer.disable_recursion_limit();
+    let mut deserializer = cadmpeg_core::serde_erase::str_deserializer(json);
     let value = de::DeserializeSeed::deserialize(Plain, &mut deserializer)?;
     deserializer.end()?;
     Ok(value)

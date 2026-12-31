@@ -1613,7 +1613,7 @@ pub(super) struct ParasolidEntity58TagRecord {
     pub(super) stream_ordinal: u32,
     /// Stream-local record identity.
     pub(super) xmt: NonNullXmt,
-    /// Ordered exact tag values.
+    /// Ordered encoded node indices of the tags.
     pub(super) values: CountedValues<u32>,
     /// Exact framed record length.
     pub(super) byte_len: u64,

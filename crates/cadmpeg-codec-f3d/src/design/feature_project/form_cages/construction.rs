@@ -13,8 +13,6 @@ pub(crate) struct FormInputs {
     pub(crate) parameters: BTreeMap<NonBlankString, String>,
     #[doc = "Ordered direct native references, including repetitions."]
     pub(crate) references: Vec<NativeId>,
-    #[doc = "Alternative direct-reference runs whose order is unresolved."]
-    pub(crate) reference_runs: Vec<Vec<NativeId>>,
     #[doc = "Native lists with their source paths, roles, declared counts, and readable members."]
     pub(crate) lists: Vec<FormNativeList>,
     #[doc = "Native reference slots with their roles and target evidence."]
@@ -35,7 +33,7 @@ pub(crate) struct FormInputs {
     pub(crate) resource_state_evidence: Vec<FormResourceStateEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "A source claim that places an observation at an ordinal."]
 pub(crate) struct FormPositionEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,7 +45,7 @@ pub(crate) struct FormPositionEvidence {
     pub(crate) ordinal: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "A source or assumed relative order of observations."]
 pub(crate) struct FormOrderEvidence {
     #[doc = "Origin of the order claim."]
@@ -56,7 +54,7 @@ pub(crate) struct FormOrderEvidence {
     pub(crate) members: Vec<FormObservationIndex>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "An earlier complete membership claim retained as evidence."]
 pub(crate) struct FormClosureEvidence {
     #[doc = "Observation indices in the claimed membership."]
@@ -239,6 +237,12 @@ pub(crate) struct FormInputPath {
     pub(crate) references: NonEmptyMembers<NativeId>,
 }
 
+impl std::hash::Hash for FormInputPath {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.references.as_slice().hash(state);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "Paths and binding evidence for one canonical cage observation."]
 pub(crate) struct FormCageObservation {
@@ -398,7 +402,7 @@ pub(crate) struct FormMember {
     pub(crate) ordinal: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Origin of an established order or membership claim."]
 pub(crate) enum FormKnownOrder {
@@ -505,20 +509,20 @@ impl FormConstruction {
                 return Err("invalid native Form list position");
             }
         }
-        for (index, evidence) in inputs.position_evidence.iter().enumerate() {
-            if evidence.observation.0 >= observations.len()
-                || inputs.position_evidence[..index].contains(evidence)
-            {
+        let mut seen = FastSet::default();
+        for evidence in &inputs.position_evidence {
+            if evidence.observation.0 >= observations.len() || !seen.insert(evidence) {
                 return Err("invalid Form position evidence");
             }
         }
-        for (index, evidence) in inputs.order_evidence.iter().enumerate() {
+        let mut seen = FastSet::default();
+        for evidence in &inputs.order_evidence {
             if evidence.members.len() < 2
                 || evidence
                     .members
                     .iter()
                     .any(|member| member.0 >= observations.len())
-                || inputs.order_evidence[..index].contains(evidence)
+                || !seen.insert(evidence)
             {
                 return Err("invalid Form order evidence");
             }
@@ -547,17 +551,6 @@ impl FormConstruction {
         for (index, state) in inputs.resource_state_evidence.iter().enumerate() {
             if inputs.resource_state_evidence[..index].contains(state) {
                 return Err("duplicate Form resource state evidence");
-            }
-        }
-        for (index, run) in inputs.reference_runs.iter().enumerate() {
-            if !inputs.references.is_empty()
-                || inputs.reference_runs.len() < 2
-                || run.is_empty()
-                || inputs.reference_runs[..index]
-                    .iter()
-                    .any(|other| other.starts_with(run) || run.starts_with(other))
-            {
-                return Err("invalid Form reference runs");
             }
         }
         if observations

@@ -50,10 +50,6 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     decode_document(unit_cube().expect("valid unit cube fixture"), spool)
 }
 
-fn unedited(result: &DecodeResult) -> EncodeInput<'_> {
-    EncodeInput::new(result.ir(), Some(result.source_fidelity())).unedited()
-}
-
 fn held_payload(result: &DecodeResult) -> Vec<u8> {
     let plan = CadirEncoder
         .plan(EncodeInput::new(
@@ -79,41 +75,35 @@ fn spooled(plan: ExportPlan) -> Vec<u8> {
     bytes
 }
 
+/// The file that the decode of `result` spooled, which its first CADIR export
+/// writes without a rendering of its own.
+fn rendering(result: &DecodeResult) -> Vec<u8> {
+    let spool = Counted::default();
+    let plan = CadirEncoder
+        .plan(EncodeInput::of_decode(result).with_spool(&spool))
+        .unwrap();
+    assert_eq!(spool.opened.get(), 0, "the plan renders again");
+    spooled(plan)
+}
+
 #[test]
 fn a_spooled_decode_leaves_the_canonical_json_its_content_digest_hashes() {
-    let mut result = decode(Some(&MemorySpool));
-    let rendering = result
-        .take_rendering()
-        .expect("the decode renders into its spool");
-    let content_digest = rendering.content_digest().clone();
-    let mut spooled = Vec::new();
-    rendering.into_payload().write_to(&mut spooled).unwrap();
+    let result = decode(Some(&MemorySpool));
+    let spooled = rendering(&result);
     let canonical = spooled
         .strip_suffix(b"\n")
         .expect("a CADIR file ends a line");
-    assert_eq!(content_digest, Sha256Digest::digest(canonical));
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(content_digest)
+        Some(Sha256Digest::digest(canonical))
     );
-    assert!(decode(None).take_rendering().is_none());
     assert_eq!(decode(None).source_fidelity(), result.source_fidelity());
 }
 
 #[test]
 fn a_cadir_plan_writes_the_rendering_its_decode_spooled() {
-    let spool = Counted::default();
-    let mut result = decode(Some(&spool));
-    let held = held_payload(&decode(None));
-    let opened = spool.opened.get();
-    let rendering = result.take_rendering().unwrap();
-
-    let plan = CadirEncoder
-        .plan_rendered(unedited(&result).with_spool(&spool), rendering)
-        .unwrap();
-
-    assert_eq!(spool.opened.get(), opened, "the plan renders again");
-    assert_eq!(spooled(plan), held);
+    let result = decode(Some(&MemorySpool));
+    assert_eq!(rendering(&result), held_payload(&decode(None)));
 }
 
 struct CheckedDecode<'a> {
@@ -133,8 +123,7 @@ impl CheckedDocument for CheckedDecode<'_> {
 
 #[test]
 fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
-    let mut result = decode(Some(&MemorySpool));
-    let rendering = result.take_rendering().unwrap();
+    let result = decode(Some(&MemorySpool));
     let error = Finding::new(
         Check::ReferentialIntegrity,
         crate::rule_name!("test.fixture-reference"),
@@ -142,7 +131,7 @@ fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
         "error".into(),
     );
     let checked = CheckedDecode {
-        input: unedited(&result),
+        input: EncodeInput::of_decode(&result),
         report: ValidationReport {
             findings: vec![error.clone()],
             ..ValidationReport::new(ValidationCoverage::default())
@@ -151,7 +140,7 @@ fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
     let spool = Counted::default();
 
     let plan = CadirEncoder
-        .plan_rendered(EncodeInput::checked(&checked).with_spool(&spool), rendering)
+        .plan(EncodeInput::checked(&checked).with_spool(&spool))
         .unwrap();
 
     assert_eq!(spool.opened.get(), 0, "the plan renders again");
@@ -161,69 +150,54 @@ fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
 
 #[test]
 fn a_second_export_of_one_decode_writes_the_bytes_of_the_first() {
-    let mut result = decode(Some(&MemorySpool));
-    let rendering = result.take_rendering().unwrap();
-    assert!(result.take_rendering().is_none());
-
-    let first = CadirEncoder
-        .plan_rendered(unedited(&result).with_spool(&MemorySpool), rendering)
-        .unwrap();
+    let result = decode(Some(&MemorySpool));
+    let first = rendering(&result);
     let second = CadirEncoder
-        .plan(unedited(&result).with_spool(&MemorySpool))
+        .plan(EncodeInput::of_decode(&result).with_spool(&MemorySpool))
         .unwrap();
-
-    assert_eq!(spooled(second), spooled(first));
+    assert_eq!(spooled(second), first);
 }
 
 #[test]
-fn a_rendering_writes_only_the_document_of_its_decode() {
+fn a_changed_decode_writes_the_document_it_holds() {
     let mut result = decode(Some(&MemorySpool));
-    let mut renamed = unit_cube().unwrap();
-    renamed.geometry.bodies[0].name = Some("other".into());
-    let mut other = decode_document(renamed, Some(&MemorySpool));
-    assert_ne!(held_payload(&result), held_payload(&other));
+    let decoded = held_payload(&result);
+    result.ir_mut().geometry.bodies[0].name = Some("edited".into());
+    let edited = held_payload(&result);
+    assert_ne!(edited, decoded);
 
-    let planned = |document: &DecodeResult, rendering| {
-        CadirEncoder
-            .plan_rendered(unedited(document).with_spool(&MemorySpool), rendering)
-            .unwrap()
-    };
-    let (own, foreign) = (
-        result.take_rendering().unwrap(),
-        other.take_rendering().unwrap(),
-    );
-    assert_eq!(spooled(planned(&result, foreign)), held_payload(&result));
-    assert_eq!(spooled(planned(&other, own)), held_payload(&other));
+    let input = EncodeInput::of_decode(&result);
+    assert!(!input.is_unedited());
+    let plan = CadirEncoder.plan(input.with_spool(&MemorySpool)).unwrap();
+    assert_eq!(spooled(plan), edited);
 }
 
+/// The decode found its document within the bounds of §2.5, which says
+/// nothing of a record that the document gained since.
 #[test]
-fn a_rendering_kept_across_an_edit_is_not_written() {
-    let mut result = decode(Some(&MemorySpool));
-    let rendering = result.take_rendering().unwrap();
-    let (mut ir, _, fidelity) = result.into_parts();
-    ir.geometry.bodies[0].name = Some("edited".into());
-
-    let kept = CadirEncoder
-        .plan_rendered(
-            EncodeInput::new(&ir, Some(&fidelity)).with_spool(&MemorySpool),
-            rendering,
-        )
+fn a_stream_of_a_changed_decode_measures_the_document_again() {
+    let mut result = decode(None);
+    super::add_procedural_curve(result.ir_mut(), "deep", None, Some(super::deep_line()));
+    let limits = cadmpeg_core::decode::ResourceLimits::service();
+    let held = CadirEncoder
+        .plan(EncodeInput::new(result.ir(), Some(result.source_fidelity())).with_limits(limits))
         .unwrap();
-    let mut fresh = Vec::new();
-    CadirEncoder
-        .plan(EncodeInput::new(&ir, Some(&fidelity)))
-        .unwrap()
-        .write_to(&mut fresh)
+    let streamed = CadirEncoder
+        .plan_stream(EncodeInput::of_decode(&result).with_limits(limits))
         .unwrap();
-
-    assert_eq!(spooled(kept), fresh);
+    assert_eq!(streamed.report(), held.report());
+    assert!(!held.report().losses.is_empty());
+    let (mut held_bytes, mut streamed_bytes) = (Vec::new(), Vec::new());
+    held.write_to(&mut held_bytes).unwrap();
+    streamed.write_to(&mut streamed_bytes).unwrap();
+    assert_eq!(streamed_bytes, held_bytes);
 }
 
 #[test]
 fn a_cadir_plan_without_a_rendering_renders_into_its_spool() {
     let result = decode(None);
     let plan = CadirEncoder
-        .plan(unedited(&result).with_spool(&MemorySpool))
+        .plan(EncodeInput::of_decode(&result).with_spool(&MemorySpool))
         .unwrap();
     assert_eq!(spooled(plan), held_payload(&result));
 }
@@ -246,10 +220,7 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
         .unwrap();
 
     assert!(spool.opened.get() > 1, "the decode gives up no record");
-    let rendering = result.take_rendering().unwrap();
-    let mut spooled = Vec::new();
-    rendering.into_payload().write_to(&mut spooled).unwrap();
-    assert_eq!(spooled, held_payload(&result));
+    assert_eq!(rendering(&result), held_payload(&result));
 }
 
 #[test]

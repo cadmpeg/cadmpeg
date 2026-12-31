@@ -6,7 +6,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::surface_curves::SpringLayout;
@@ -197,12 +197,12 @@ pub(crate) fn spring_supports(
     ir: &CadIr,
 ) -> Result<Vec<(usize, SpringCurvePayload)>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
-    let mut owners = FastMap::default();
-    for curve in &ir.geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
-        }
-    }
+    let owners = ProceduralOwners::from_claims(
+        ir.geometry
+            .curves
+            .iter()
+            .filter_map(|curve| Some((curve.geometry.procedural_construction()?.as_str(), curve))),
+    );
     let mut candidates = Vec::new();
     for (slot, curve) in ir.geometry.procedural_curves.iter().enumerate() {
         let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
@@ -211,7 +211,7 @@ pub(crate) fn spring_supports(
         if !matches!(spring.layout(), SpringLayout::CacheFirst { .. }) {
             continue;
         }
-        let Some(owner) = owners.get(&curve.id).copied().flatten() else {
+        let Some(owner) = owners.get(curve.id.as_str()) else {
             continue;
         };
         candidates.push((slot, curve, owner));
