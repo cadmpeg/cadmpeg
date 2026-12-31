@@ -24,9 +24,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 #[cfg(test)]
 mod tests;
 
-/// What `feature.output-body-unbound` reports of a feature, after the number
-/// of its slots without a body, where the state after it gives the others.
-
 /// The bodies of a feature that `feature.output-body-unbound` reports.
 pub(super) enum Unbound {
     /// The bodies of the changed slots that no current body has.

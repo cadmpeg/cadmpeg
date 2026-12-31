@@ -163,9 +163,7 @@ fn owned<T>(
     operand: &'static str,
     source: &mut Source<'_>,
 ) -> Option<Dimension<T>> {
-    let value = record
-        .and_then(|record| source.bound_value(record, quantity, literal))
-        .flatten();
+    let value = record.and_then(|record| source.bound_value(record, quantity, literal).value());
     if value.is_none() {
         source.unstated(operand);
     }

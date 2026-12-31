@@ -25,7 +25,6 @@ const EPS_SOLVED_RELATION_PARALLEL: f64 = 1.0e-9;
 
 /// The distance within which two positions with coordinates up to `size` are
 /// equal.
-
 fn position_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_POSITION * (1.0 + size))
 }

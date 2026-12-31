@@ -5509,7 +5509,7 @@ fn radial_locus_dimension_definition(
     let mut multiple = false;
     let mut concentric = 0_usize;
     for entity in candidates {
-        concentric += 1;
+        concentric = concentric.saturating_add(1);
         if let Some(result) = radial_dimension_definition_at_tolerance(
             entity,
             source_kind,
@@ -7358,7 +7358,7 @@ fn reflected_geometry_matches_at_tolerance(
         (first, second) => {
             let shape = |geometry: &SketchGeometry| match geometry {
                 SketchGeometry::Curve(curve) => Shape::of_planar(curve),
-                _ => None,
+                SketchGeometry::Text(_) => None,
             };
             // The axis is unbounded: its direction is exact, so its length
             // does not widen the tolerance.

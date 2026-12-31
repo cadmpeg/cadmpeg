@@ -390,7 +390,7 @@ fn thin_wall(
             .bound_value(stored.owner?, Quantity::LENGTH, |value| {
                 PositiveLength::new(value * MM_PER_CM)
             })
-            .flatten()?;
+            .value()?;
         let side = match (stored.location, kind) {
             (DesignExtrudeWallLocation::Center, _) => return Some(Thickness::Symmetric(value)),
             (DesignExtrudeWallLocation::Side1, ProfileKind::Regions) => WallSide::Inside,

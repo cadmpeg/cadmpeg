@@ -107,6 +107,22 @@ const FRAME_UNSTATED: &str = "is stated as stored, in the frame of the component
 const FRAME_UNPLACED: &str = "is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table";
 const FRAME_TURNED: &str = "is taken from the frame of the component that its record names into that of the component that owns the feature";
 
+/// What the parameter of an operand's owner record gives.
+pub(super) enum Bound<T> {
+    /// The record has no parameter of the quantity.
+    Unowned,
+    Owned(Option<Dimension<T>>),
+}
+
+impl<T> Bound<T> {
+    pub(super) fn value(self) -> Option<Dimension<T>> {
+        match self {
+            Self::Unowned => None,
+            Self::Owned(value) => value,
+        }
+    }
+}
+
 impl<'a> Source<'a> {
     pub(super) fn without_absent_limits(&self) -> Self {
         Source {
@@ -575,7 +591,7 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
-        if let Some(value) = self.bound_value(record, quantity, &literal) {
+        if let Bound::Owned(value) = self.bound_value(record, quantity, &literal) {
             return value;
         }
         let value = literal(self.stored_value(record)?)?;
@@ -591,15 +607,16 @@ impl<'a> Source<'a> {
 
     /// The value of an operand whose owner record has a parameter of
     /// `quantity`: that parameter where it agrees with the stored value, and
-    /// otherwise the stored value, which `literal` reads. `None` where the
-    /// record has no such parameter.
+    /// otherwise the stored value, which `literal` reads.
     pub(super) fn bound_value<T>(
         &self,
         record: u32,
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
-    ) -> Option<Option<Dimension<T>>> {
-        let parameter = self.owner(record, &ValueKind::Quantity(quantity))?;
+    ) -> Bound<T> {
+        let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) else {
+            return Bound::Unowned;
+        };
         let scale = match quantity {
             Quantity::LENGTH => Some(MM_PER_CM),
             Quantity::ANGLE | Quantity::REAL => Some(1.0),
@@ -610,9 +627,9 @@ impl<'a> Source<'a> {
             .zip(scale)
             .filter(|_| matches!(parameter.value, Some(ParameterValue::Number(_))));
         let Some((stored, scale)) = compared else {
-            return Some(Some(Dimension::Parameter(parameter.id.clone())));
+            return Bound::Owned(Some(Dimension::Parameter(parameter.id.clone())));
         };
-        Some(match matched(Some(parameter), (), stored * scale) {
+        Bound::Owned(match matched(Some(parameter), (), stored * scale) {
             Dimension::Parameter(id) => Some(Dimension::Parameter(id)),
             Dimension::Negated(id) => Some(Dimension::Negated(id)),
             Dimension::Literal(()) => {
@@ -629,8 +646,8 @@ impl<'a> Source<'a> {
         let ValueKind::Quantity(quantity) = kind else {
             return Some(parameter);
         };
-        match self.bound_value(record, quantity.clone(), |_| None::<()>) {
-            Some(Some(Dimension::Parameter(_))) => Some(parameter),
+        match self.bound_value(record, *quantity, |_| None::<()>) {
+            Bound::Owned(Some(Dimension::Parameter(_))) => Some(parameter),
             _ => None,
         }
     }
