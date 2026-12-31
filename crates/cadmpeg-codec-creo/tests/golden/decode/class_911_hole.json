@@ -866,6 +866,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#4",
         "severity": "warning"
       }

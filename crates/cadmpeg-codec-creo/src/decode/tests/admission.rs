@@ -386,6 +386,54 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     assert_eq!(named.count(), 1);
 }
 
+/// A round with the stated radius 3 owns a cylinder row with the radius 2.
+fn round_of_another_radius(states: &[u8]) -> Vec<u8> {
+    use crate::test_support::{dim_array, DimSlot};
+    let mut visible = b"srf_array\0\xf8\x01".to_vec();
+    visible.extend([9, 0x24, 0x59, 0x01, 0, 0]);
+    for value in [0.0_f64, 1.0, 1.5, 4.0, 5.0, 16.6, 27.8, 15.0, 26.4, 36.2] {
+        visible.push(0xed);
+        visible.extend(value.to_be_bytes());
+    }
+    visible.extend([0x8b, 0, 0, 0, 0, 0, 0, 0xe3]);
+    visible.extend(b"crv_array\0\xf3\xf8\0");
+    let dimension = DimSlot::Prototype(
+        b"\xe3\xe0\x00dtl_named_item\x00\xe2\xe0\x00dtl_item\x00\xe2\xe0\x0aname\x00\xf1\xe1\
+\xe0\x01type\x00\xf1\x08\xe0\x01dim_type\x00\x03\xe0\x01feat_id\x00\x59\
+\xe0\x01attr_arr\x00\xf8\x03\xf5\xeb\x7f\xff\xfe\xdf\xeb\x40\x00\x00\x20\x02\
+\xe0\x00dim_dat_ptr\x00\xe3\xe0\x02value\x00\x2f\x08\x00\xe0\x02bck_value\x00\x2f\x08\x00",
+    );
+    build_prt(
+        "c",
+        &[
+            ("MdlStatus", states.to_vec()),
+            ("AllFeatur", allfeatur_row(0x59, [0xeb, 0x04], 913, &[])),
+            ("FullMData", dim_array(b"", &[dimension]).0),
+            ("VisibGeom", visible),
+        ],
+    )
+}
+
+#[test]
+fn a_loss_names_a_feature_only_if_the_document_holds_it() {
+    for (states, held) in [
+        (b"\xe3Round id 89\0".as_slice(), true),
+        (b"\xe3Extrude id 89\0\xe3Hole id 89\0", false),
+    ] {
+        let result = crate::test_support::decode_prt(&round_of_another_radius(states));
+        assert_eq!(design::find_feature(result.ir(), 89).is_some(), held);
+        let code = crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.kind();
+        let named = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.entity.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(named, [held.then_some("creo:model:feature#89")]);
+    }
+}
+
 #[test]
 fn decode_admits_binary_inch_principal_unit() {
     let mut visible = visibgeom_payload(0, 0);

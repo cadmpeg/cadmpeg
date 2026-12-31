@@ -317,23 +317,17 @@ impl SourceUnitCarriers {
         self.pending_losses.borrow_mut().push(note);
     }
 
-    pub(super) fn push_round_radius_assumed(
-        &self,
-        feature_id: u32,
-        message: String,
-    ) -> Result<(), CodecError> {
+    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
         if self.warned_round_features.borrow_mut().insert(feature_id) {
-            let feature = crate::identity::compose_checked::<FeatureId>(
-                &crate::identity::MODEL_FEATURE,
-                feature_id,
-            )?;
             self.push_loss(
                 crate::loss::CreoLossCode::FeatureRoundRadiusAssumed
                     .note(message)
-                    .with_entity(feature.as_str()),
+                    .with_entity(crate::identity::text(
+                        &crate::identity::MODEL_FEATURE,
+                        feature_id,
+                    )),
             );
         }
-        Ok(())
     }
 
     pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -405,7 +399,7 @@ impl SourceUnitCarriers {
                 crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
                     "Feature {} {field} overflows millimetres under the model length scale and was dropped",
                     feature.id
-                )),
+                )).with_entity(feature.id.as_str()),
             );
         }
         feature.operation = operation;
@@ -481,13 +475,15 @@ impl SourceUnitCarriers {
         parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
             Ok(parameter) => parameter,
             Err(overflow) => {
-                self.push_loss(crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(
-                    format!(
-                        "Parameter {} length overflows millimetres ({}) and was dropped",
-                        parameter.id,
-                        overflow.reason()
-                    ),
-                ));
+                self.push_loss(
+                    crate::loss::CreoLossCode::GeometryLengthScaleOverflow
+                        .note(format!(
+                            "Parameter {} length overflows millimetres ({}) and was dropped",
+                            parameter.id,
+                            overflow.reason()
+                        ))
+                        .with_entity(parameter.id.as_str()),
+                );
                 parameter.reading = None;
                 parameter
             }
@@ -723,20 +719,24 @@ impl SourceUnitCarriers {
                         let surface = &mut ir.geometry.surfaces[index];
                         surface.source_object = Some(source_object);
                         self.replace_surface_geometry(ctx, surface, geometry, record.tag)?;
-                        self.push_loss(crate::loss::CreoLossCode::SurfaceCarrierConflict.note(
-                            format!(
+                        self.push_loss(
+                            crate::loss::CreoLossCode::SurfaceCarrierConflict
+                                .note(format!(
                                 "Surface {id} replaced {existing_tag} with disagreeing {} carrier",
                                 record.tag
-                            ),
-                        ));
+                            ))
+                                .with_entity(id.as_str()),
+                        );
                         return Ok(true);
                     }
                 }
                 self.push_loss(
-                    crate::loss::CreoLossCode::SurfaceCarrierConflict.note(format!(
-                        "Surface {id} kept {existing_tag} over disagreeing {} carrier",
-                        record.tag
-                    )),
+                    crate::loss::CreoLossCode::SurfaceCarrierConflict
+                        .note(format!(
+                            "Surface {id} kept {existing_tag} over disagreeing {} carrier",
+                            record.tag
+                        ))
+                        .with_entity(id.as_str()),
                 );
             }
             return Ok(false);
@@ -1252,6 +1252,47 @@ mod tests {
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
     use cadmpeg_test_support::ids::mint;
+
+    #[test]
+    fn a_carrier_conflict_names_the_surface_that_keeps_or_changes_its_carrier() {
+        for first in ["plane_local_system", "first_instance_surface_prototype"] {
+            let mut carriers = SourceUnitCarriers::default();
+            let mut ir = CadIr::empty();
+            let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+            for (height, tag) in [(0.0, first), (1.0, "protextrude_section_carrier")] {
+                crate::decode::with_service_context(|ctx| {
+                    carriers.admit_row_surface(
+                        ctx,
+                        &mut ir,
+                        &mut annotations,
+                        mint("creo:visibgeom:surface#7"),
+                        SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                            [0.0, 0.0, height],
+                            [0.0, 0.0, 1.0],
+                            [1.0, 0.0, 0.0],
+                        )),
+                        super::CarrierRecord {
+                            section: "VisibGeom",
+                            offset: 0,
+                            tag,
+                            object: format_args!("VisibGeom:7"),
+                        },
+                    )
+                })
+                .expect("carrier");
+            }
+            let losses = carriers.take_losses();
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::CreoLossCode::SurfaceCarrierConflict.kind()
+            );
+            assert_eq!(
+                losses[0].entity.as_deref(),
+                Some("creo:visibgeom:surface#7")
+            );
+        }
+    }
 
     fn record(id: &str, operation: Operation) -> FeatureRecord {
         FeatureRecord::new(

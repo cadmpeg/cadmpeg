@@ -525,11 +525,11 @@ pub(super) fn transfer(
                 })
                 .collect();
             if !shade.complete() || appearance.base_color.is_none() {
-                losses.push(CreoLossCode::AppearanceComponentUnresolved.note(format!("Color row {index} has unresolved components or transmission; known properties retained.")));
+                losses.push(CreoLossCode::AppearanceComponentUnresolved.note(format!("Color row {index} has unresolved components or transmission; known properties retained.")).with_entity(id.as_str()));
             }
             if let Some((_, name)) = named.as_ref().filter(|(row, _)| *row == index) {
                 appearance.name = Some(name.clone());
-                losses.push(CreoLossCode::AppearanceNameInferred.note(format!("Color row {index} takes display label `{name}` by equal complete values, by assumption.")));
+                losses.push(CreoLossCode::AppearanceNameInferred.note(format!("Color row {index} takes display label `{name}` by equal complete values, by assumption.")).with_entity(id.as_str()));
             }
             ctx.charge_entities(1, "Creo appearance")?;
             super::native::annotate(

@@ -12,10 +12,21 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
 };
+
+/// Takes the entity from each of `losses` that names no record of `ir`, the
+/// finished document. A note can name a record before the decoder knows whether
+/// the document holds it.
+pub(crate) fn name_held_records(ir: &CadIr, losses: &mut [LossNote]) {
+    let held = cadmpeg_ir::codec::write::record_ids(ir);
+    for loss in losses {
+        loss.entity = loss.entity.take().filter(|entity| held.contains(entity));
+    }
+}
 
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -309,8 +320,8 @@ impl CreoLossCode {
         losses.push(self.note(message.to_string()));
     }
 
-    /// One note for each of `records`, the ids of records of the document, that
-    /// says `text` of that record.
+    /// One note for each of `records`, the ids of records, that says `text` of
+    /// that record.
     pub(crate) fn notes_about<'a>(
         self,
         text: &'a str,

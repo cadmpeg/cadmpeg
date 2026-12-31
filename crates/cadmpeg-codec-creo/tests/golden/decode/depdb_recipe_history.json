@@ -718,6 +718,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#8053",
         "message": "Profile sweep features retain incomplete required construction operands: creo:model:feature#8053",
         "severity": "warning"
       },
