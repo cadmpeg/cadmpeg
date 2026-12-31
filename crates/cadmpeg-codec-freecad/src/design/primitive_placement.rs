@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primitive feature-local to document-model frame admission.
 
-use crate::native::{property, stored_property, support_property, ObjectRecord, PropertyRecord};
+use crate::attachment::{attachment_support, names_support};
+use crate::native::{property, stored_property, ObjectRecord, PropertyRecord};
 use crate::product::ParentMap;
 use cadmpeg_ir::transform::Transform;
 use std::collections::{HashMap, HashSet};
@@ -17,8 +18,8 @@ pub(crate) fn resolve(
     match crate::attachment::effective_map_mode_value(|name| property(owned, name)) {
         Some(Ok(mode)) if mode.0 <= 5 => {}
         Some(_) => return None,
-        None if support_property(|name| property(owned, name))
-            .is_some_and(|chosen| chosen.property.links().iter().any(Option::is_some)) =>
+        None if attachment_support(&object.type_name, |name| property(owned, name))
+            .is_some_and(|chosen| names_support(&chosen)) =>
         {
             return None;
         }

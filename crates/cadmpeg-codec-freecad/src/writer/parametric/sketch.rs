@@ -413,7 +413,11 @@ impl SketchPlan {
                 name,
                 "MapMode",
                 "App::PropertyEnumeration",
-                vec![FcstdPropertyValue::attribute("Integer", "value", "5")],
+                vec![FcstdPropertyValue::attribute(
+                    "Integer",
+                    "value",
+                    crate::attachment::FLAT_FACE.0.to_string(),
+                )],
             )?;
         placement(builder, name, "AttachmentOffset", self.offset)?;
         placement(builder, name, "Placement", self.placement)?;

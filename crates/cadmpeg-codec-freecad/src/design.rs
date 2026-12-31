@@ -394,7 +394,7 @@ pub(crate) fn transfer(
             ));
         }
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(&mut reads, reads_start, object, &owned)?;
+        append_operation_parameters(&mut reads, &mut losses, reads_start, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -479,7 +479,7 @@ pub(crate) fn transfer(
         &mut features,
     );
     clone::settle(&ir.geometry, &mut features);
-    append_varset_parameters(&mut reads, objects, &properties_by_owner)?;
+    append_varset_parameters(&mut reads, &mut losses, objects, &properties_by_owner)?;
     component_parameters::append(
         &mut reads,
         objects,
@@ -1221,6 +1221,8 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
 
 fn append_operation_parameters(
     reads: &mut Vec<StoredParameter>,
+    losses: &mut Vec<LossNote>,
+    losses: &mut Vec<LossNote>,
     reads_start: usize,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
@@ -1420,7 +1422,7 @@ fn append_operation_parameters(
             if known.contains(&property.name) {
                 continue;
             }
-            let Some((value, fallback_text)) = crate::facts::dynamic_scalar(property) else {
+            let Some((value, fallback_text)) = dynamic_value(property, losses) else {
                 continue;
             };
             let (engine, expression) = bound_expression(properties, &property.name, fallback_text);
@@ -1437,6 +1439,26 @@ fn append_operation_parameters(
         }
     }
     Ok(())
+}
+
+/// The value of a dynamic property. A stored value that is not read is reported.
+fn dynamic_value(
+    property: &PropertyRecord,
+    losses: &mut Vec<LossNote>,
+) -> Option<(StoredValue, String)> {
+    let read = crate::facts::dynamic_scalar(property);
+    let stored = || {
+        crate::property_type::property_type(&property.type_name)
+            .and_then(|spec| spec.root)
+            .is_some_and(|tag| property.values().iter().any(|value| value.tag == tag))
+    };
+    if read.is_none() && stored() {
+        losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
+            "{}: the value of {} is not read",
+            property.owner, property.name
+        )));
+    }
+    read
 }
 
 const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
@@ -1531,6 +1553,7 @@ fn native_geometry(
 /// property of every `App::VarSet` object.
 fn append_varset_parameters(
     reads: &mut Vec<StoredParameter>,
+    losses: &mut Vec<LossNote>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<(), CodecError> {
@@ -1550,7 +1573,7 @@ fn append_varset_parameters(
                 }
             )
         }) {
-            let Some((value, fallback_text)) = crate::facts::dynamic_scalar(property) else {
+            let Some((value, fallback_text)) = dynamic_value(property, losses) else {
                 continue;
             };
             let (engine, expression) = bound_expression(owned, &property.name, fallback_text);
@@ -4542,8 +4565,14 @@ mod direct_value_tests {
             xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
         };
         let mut reads = Vec::new();
-        super::append_operation_parameters(&mut reads, 0, &object, &[&proxy, &dynamic_length])
-            .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
+        super::append_operation_parameters(
+            &mut reads,
+            &mut Vec::new(),
+            0,
+            &object,
+            &[&proxy, &dynamic_length],
+        )
+        .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].name, "CustomLen");
         assert_eq!(reads[0].expression, "12.5");
