@@ -479,17 +479,9 @@ fn fillet_keeps_readable_edges_and_marks_unreadable_signature_native() {
     let autograph = container
         .stream(&ctx, crate::container::AUTOGRAPH_STREAM)
         .ok()
-        .and_then(|stream| crate::autograph::Autograph::parse(stream.window()));
+        .and_then(crate::autograph::Autograph::parse);
     let mut losses = Vec::new();
-    crate::design::project(
-        &ctx,
-        &mut ir,
-        &history,
-        autograph.as_ref(),
-        &definition,
-        &mut losses,
-    )
-    .unwrap();
+    crate::design::project(&ctx, &mut ir, &history, autograph, &definition, &mut losses).unwrap();
     let FeatureOperation::Fillet(fillet) = operation(&ir, "Fillet3") else {
         panic!("expected fillet");
     };
