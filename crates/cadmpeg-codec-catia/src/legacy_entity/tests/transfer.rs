@@ -305,7 +305,10 @@ fn a_boolean_record_with_another_number_is_a_boolean_without_a_value() {
         .integer_value("Boolean", 0);
     let decoded = decode(&run);
     let closed = parameter(&decoded, "Closed");
-    assert_eq!((&closed.kind, &closed.value), (&ValueKind::Boolean, &None));
+    assert_eq!(
+        (&closed.kind, &closed.value),
+        (&Some(ValueKind::Boolean), &None)
+    );
     assert!(!has_loss(&decoded, "history.legacy-inline-quantity-unread"));
     assert!(has_loss(&decoded, "history.parameter-value-unread"));
 }

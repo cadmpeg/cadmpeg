@@ -55,7 +55,7 @@ impl<'a> Drivers<'a> {
     }
 
     /// Stores `definition` for `output` unless `result` disagrees with the stored value.
-    fn bind(
+    pub(super) fn bind(
         &mut self,
         candidates: &Candidates,
         output: &ParameterId,
