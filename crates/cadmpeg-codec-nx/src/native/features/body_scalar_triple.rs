@@ -72,11 +72,12 @@ impl TryFrom<FeatureOperationBodyScalarTripleWire> for FeatureOperationBodyScala
             PayloadScalarAtom::from_wire(wire.values[i], wire.encodings[i], &wire.raw_values[i])
                 .map_err(|error| format!("scalar[{i}]: {error}"))
         });
-        let scalars = ScalarTriple::new(wire.source_offsets[0], [a?, b?, c?])
-            .ok_or("source_offsets: scalar triple span overflow")?;
-        if scalars.source_offsets() != wire.source_offsets {
-            return Err("source_offsets: inconsistent contiguous scalar positions".into());
-        }
+        let scalars = crate::om::check_wire(
+            ScalarTriple::new(wire.source_offsets[0], [a?, b?, c?]),
+            |s| s.source_offsets() == wire.source_offsets,
+            "source_offsets: scalar triple span overflow",
+            "source_offsets: inconsistent contiguous scalar positions",
+        )?;
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,

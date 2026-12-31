@@ -61,7 +61,7 @@ fn unlimited() -> CanonicalAdmission<'static, 'static> {
 
 fn deep_document() -> Value {
     json!({
-        "ir_version": "12",
+        "ir_version": "11",
         "geometry": {
             "edges": [{"id": "e", "x": nest(MAX_DOCUMENT_DEPTH - 3)}],
             "points": [
@@ -208,7 +208,7 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
                 }
             }
             let mut root = serializer.serialize_struct("Doc", 2)?;
-            root.serialize_field("ir_version", "12")?;
+            root.serialize_field("ir_version", "11")?;
             root.serialize_field("geometry", &Geom(self.0))?;
             root.end()
         }
@@ -245,7 +245,7 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
                 }
             }
             let mut root = serializer.serialize_struct("Doc", 2)?;
-            root.serialize_field("ir_version", "12")?;
+            root.serialize_field("ir_version", "11")?;
             root.serialize_field("geometry", &Geom(self.0))?;
             root.end()
         }
@@ -280,7 +280,7 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
     assert_eq!(parallel.1.outside, serial.1.outside);
 
     let plain = Doc {
-        ir_version: "12",
+        ir_version: "11",
         geometry: Geometry { points: &rows },
     };
     let (measured, _) = walks(unlimited(), Floats::Refused, &plain);

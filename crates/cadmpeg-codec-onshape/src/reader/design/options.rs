@@ -4,10 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::Value;
 
 use super::operation::picks;
@@ -24,7 +22,7 @@ pub(super) fn stored<'a>(rows: impl IntoIterator<Item = &'a Value>) -> NativeOpt
     }
     values
         .into_iter()
-        .filter_map(|(key, values)| Some((name(key)?, list(values)?)))
+        .filter_map(|(key, values)| Some((name(key)?, NativeOption::of_values(values)?)))
         .collect()
 }
 
@@ -46,22 +44,42 @@ pub(super) fn unstated<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<&'a
 
 /// Whether `row` holds a value, or a part of one, that [`value`] leaves out.
 fn drops(row: &Value) -> bool {
-    if let Some(queries) = row.get("queries").and_then(Value::as_array) {
+    if let Some(queries) = row.get("queries").filter(|value| !value.is_null()) {
+        let Some(queries) = queries.as_array() else {
+            return true;
+        };
         return queries.iter().any(|row| {
-            let ids = row.get("deterministicIds").and_then(Value::as_array);
+            let raw_ids = row.get("deterministicIds").filter(|value| !value.is_null());
+            if raw_ids.is_some_and(|value| !value.is_array()) {
+                return true;
+            }
+            let ids = raw_ids.and_then(Value::as_array);
             let empty = ids.is_some_and(Vec::is_empty);
-            ids.is_some_and(|ids| ids.iter().any(|id| !id.is_string()))
-                || (!empty && query(row).is_none())
+            let bad_id = ids.is_some_and(|ids| ids.iter().any(|id| !id.is_string()));
+            let has_query_field = |key| {
+                row.get(key)
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
+            };
+            bad_id
+                || (query(row).is_none()
+                    && (!empty || has_query_field("queryString") || has_query_field("featureId")))
         });
     }
-    if let Some(items) = row.get("items").and_then(Value::as_array) {
+    if let Some(items) = row.get("items").filter(|value| !value.is_null()) {
+        let Some(items) = items.as_array() else {
+            return true;
+        };
         return items.iter().any(|item| {
             item.get("parameters")
                 .and_then(Value::as_array)
                 .is_none_or(|rows| rows.iter().any(drops))
         });
     }
-    value(row).is_none() && row.get("value").is_some_and(|value| !value.is_null())
+    let bad_expression = row
+        .get("expression")
+        .is_some_and(|expr| !expr.is_null() && !expr.is_string());
+    bad_expression
+        || (value(row).is_none() && row.get("value").is_some_and(|value| !value.is_null()))
 }
 
 fn name(key: &str) -> Option<CodecName> {
@@ -71,24 +89,16 @@ fn name(key: &str) -> Option<CodecName> {
     )
 }
 
-fn list(mut values: Vec<NativeOption>) -> Option<NativeOption> {
-    match values.len() {
-        0 => None,
-        1 => values.pop(),
-        _ => Some(NativeOption::List(values)),
-    }
-}
-
 fn value(row: &Value) -> Option<NativeOption> {
     if let Some(queries) = row.get("queries").and_then(Value::as_array) {
-        return list(queries.iter().filter_map(query).collect());
+        return NativeOption::of_values(queries.iter().filter_map(query).collect());
     }
     if let Some(items) = row.get("items").and_then(Value::as_array) {
-        return list(
+        return NativeOption::of_values(
             items
                 .iter()
                 .filter_map(|item| {
-                    list(
+                    NativeOption::of_values(
                         item.get("parameters")?
                             .as_array()?
                             .iter()
@@ -106,23 +116,7 @@ fn value(row: &Value) -> Option<NativeOption> {
     {
         return Some(NativeOption::text(expression));
     }
-    match row.get("value")? {
-        Value::Bool(flag) => Some(NativeOption::Bool(Dimension::Literal(*flag))),
-        Value::String(value) => Some(NativeOption::text(value.as_str())),
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                Some(NativeOption::Integer(Dimension::Literal(integer)))
-            } else if let Some(unsigned) = number.as_u64() {
-                Some(NativeOption::unsigned(unsigned))
-            } else {
-                number
-                    .as_f64()
-                    .and_then(FiniteReal::new)
-                    .map(|real| NativeOption::Real(Dimension::Literal(real)))
-            }
-        }
-        _ => None,
-    }
+    NativeOption::from_json_scalar(row.get("value")?)
 }
 
 fn query(query: &Value) -> Option<NativeOption> {
@@ -152,7 +146,7 @@ fn query(query: &Value) -> Option<NativeOption> {
 
 #[cfg(test)]
 mod tests {
-    use super::{name, stored};
+    use super::{name, stored, unstated};
     use cadmpeg_ir::design::options::NativeOption;
 
     #[test]
@@ -162,6 +156,40 @@ mod tests {
         assert_eq!(
             options.get(&name("count").expect("name")),
             Some(&NativeOption::text("18446744073709551615"))
+        );
+    }
+
+    #[test]
+    fn unstated_reports_unreadable_query_and_non_array_rows() {
+        let bad_query_string = cadmpeg_core::json!({
+            "parameterId": "q1",
+            "queries": [{"deterministicIds": [], "queryString": 42}]
+        });
+        let non_array_queries = cadmpeg_core::json!({
+            "parameterId": "q2",
+            "queries": "bad"
+        });
+        let non_array_items = cadmpeg_core::json!({
+            "parameterId": "q3",
+            "items": "bad"
+        });
+        let non_array_ids = cadmpeg_core::json!({
+            "parameterId": "q4",
+            "queries": [{"deterministicIds": 42}]
+        });
+        let bad_expression = cadmpeg_core::json!({
+            "parameterId": "q5",
+            "expression": 42
+        });
+        assert_eq!(
+            unstated([
+                &bad_query_string,
+                &non_array_queries,
+                &non_array_items,
+                &non_array_ids,
+                &bad_expression
+            ]),
+            vec!["q1", "q2", "q3", "q4", "q5"]
         );
     }
 }

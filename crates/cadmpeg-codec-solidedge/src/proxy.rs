@@ -655,9 +655,7 @@ fn edge_selection_from<O: MemberOrder>(
     count_matches: bool,
 ) -> (Selection<O>, bool) {
     let complete = unread.is_empty() && count_matches;
-    if !picks.is_empty() {
-        picks.append(&mut unread);
-    }
+    picks.append(&mut unread);
     selection(picks, complete)
 }
 

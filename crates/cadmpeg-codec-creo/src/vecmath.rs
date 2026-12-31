@@ -12,6 +12,12 @@ pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
 }
 
+/// The three columns of the row-major matrix of a `local_sys`, then its origin.
+pub(crate) fn local_system_columns(slots: [f64; 12]) -> [[f64; 3]; 4] {
+    let [[ax, ay, az], [bx, by, bz], [cx, cy, cz], origin] = local_system_lanes(slots);
+    [[ax, bx, cx], [ay, by, cy], [az, bz, cz], origin]
+}
+
 /// The map of a `local_sys` whose slots hold a row-major matrix and then the
 /// origin.
 pub(crate) fn local_system_transform(slots: [f64; 12]) -> Option<Transform> {

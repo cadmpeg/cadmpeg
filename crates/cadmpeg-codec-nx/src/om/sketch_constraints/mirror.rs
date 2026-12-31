@@ -10,7 +10,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::{
-    parse_version_tail, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
+    parse_constraint_head, ConstraintHead, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
     ResolvedConstraintOperand,
 };
 
@@ -93,7 +93,7 @@ pub(super) fn parse_mirror_constraint_record(
     object_id: u32,
     source_offset: u64,
 ) -> Option<MirrorConstraintRecord> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }

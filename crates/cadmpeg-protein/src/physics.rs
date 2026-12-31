@@ -50,18 +50,30 @@ pub fn insert_physical_material_def(
     Ok(())
 }
 
+/// Physical materials extracted from decoded Protein records plus any stored
+/// density properties that could not be converted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DecodedPhysicalMaterials {
+    /// Decoded physical material definitions.
+    pub materials: Vec<DecodedPhysicalMaterial>,
+    /// Descriptions of density properties skipped due to unrecognized units or
+    /// non-positive/non-finite values.
+    pub density_issues: Vec<String>,
+}
+
 /// Extracts physical material definitions and densities from decoded Protein
 /// records using `catalog` descriptions as a name fallback.
 #[must_use]
 pub fn physical_materials(
     records: &[DecodedRecord],
     catalog: &DefinitionCatalog,
-) -> Vec<DecodedPhysicalMaterial> {
+) -> DecodedPhysicalMaterials {
     let by_guid = records
         .iter()
         .map(|record| (record.guid.to_ascii_lowercase(), record))
         .collect::<HashMap<_, _>>();
-    let mut out = Vec::new();
+    let mut materials = Vec::new();
+    let mut density_issues = Vec::new();
     for record in records
         .iter()
         .filter(|record| record.schema == "PhysMatSchema")
@@ -81,32 +93,54 @@ pub fn physical_materials(
             .map(str::to_owned);
         let base_name = (!record.base.trim().is_empty()).then(|| record.base.trim().to_owned());
         let name = label.or(description).or(base_name);
-        let density = physical_density_for_aspects(record, &by_guid);
-        out.push(DecodedPhysicalMaterial {
+        let density = physical_density_for_aspects(record, &by_guid, &mut density_issues);
+        materials.push(DecodedPhysicalMaterial {
             guid: record.guid.clone(),
             token: record.base.clone(),
             name,
             density,
         });
     }
-    out
+    DecodedPhysicalMaterials {
+        materials,
+        density_issues,
+    }
 }
 
 fn physical_density_for_aspects(
     physmat: &DecodedRecord,
     by_guid: &HashMap<String, &DecodedRecord>,
+    issues: &mut Vec<String>,
 ) -> Option<PositiveReal> {
     let aspects = physmat
         .properties
         .get("physmat_aspects")
         .map_or(&[][..], DecodedProperty::connections);
-    let read_density =
-        |aspect: &DecodedRecord, key: &str| match aspect.properties.get(key)?.value()? {
-            PropertyValue::UnitFloat { unit, value } if *unit == KILOGRAM_PER_CUBIC_METER_UNIT => {
-                PositiveReal::new(value.get() * KG_PER_M3_TO_KG_PER_MM3)
+    let mut read_density = |aspect: &DecodedRecord, key: &str| match aspect
+        .properties
+        .get(key)?
+        .value()?
+    {
+        PropertyValue::UnitFloat { unit, value } if *unit == KILOGRAM_PER_CUBIC_METER_UNIT => {
+            let scaled = PositiveReal::new(value.get() * KG_PER_M3_TO_KG_PER_MM3);
+            if scaled.is_none() {
+                issues.push(format!(
+                    "Protein physical material {} property {key} has invalid density value {}",
+                    physmat.guid,
+                    value.get()
+                ));
             }
-            _ => None,
-        };
+            scaled
+        }
+        PropertyValue::UnitFloat { unit, .. } => {
+            issues.push(format!(
+                "Protein physical material {} property {key} uses unrecognized density unit {unit:#x}",
+                physmat.guid
+            ));
+            None
+        }
+        _ => None,
+    };
     aspects
         .iter()
         .filter_map(|guid| by_guid.get(&guid.to_ascii_lowercase()).copied())
@@ -224,7 +258,8 @@ mod tests {
                 )]),
             },
         ];
-        let materials = physical_materials(&records, &DefinitionCatalog::default());
+        let decoded = physical_materials(&records, &DefinitionCatalog::default());
+        let materials = decoded.materials;
         assert_eq!(materials.len(), 3);
         assert_eq!(materials[0].name.as_deref(), Some("Alloy Steel"));
         assert!(
@@ -241,6 +276,8 @@ mod tests {
                 < 1e-15
         );
         assert!(materials[2].density.is_none());
+        assert_eq!(decoded.density_issues.len(), 1);
+        assert!(decoded.density_issues[0].contains("0x11002"));
     }
 
     #[test]

@@ -10,7 +10,6 @@ use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::RecordedValue;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use cadmpeg_ir::ids::FaceId;
 
@@ -39,16 +38,7 @@ fn timeline(records: [u64; 2]) -> DesignFeatureTimeline {
 }
 
 fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubentityTag {
-    AsmHistoricalPersistentSubentityTag {
-        entity_kind: AsmHistoricalEntityKind::Face,
-        entity_ref: slot,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: vec![reference].into(),
-        ordinal: 0,
-    }
+    crate::test_support::history::face_name_tag(slot, token, &[reference])
 }
 
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {

@@ -393,16 +393,32 @@ fn project(
             op,
             solid,
         } => {
-            let mut profiles = Vec::new();
-            for section in sections {
-                profiles.push(new::Section::new(new::SectionForm::Profile(
-                    selections::state_profile(Some(section), sketches)?,
-                )));
+            let mut profiles = Vec::with_capacity(sections.len());
+            let mut readable = false;
+            let mut reasons = Vec::new();
+            for (index, section) in sections.iter().enumerate() {
+                let selection = match selections::state_profile(Some(section), sketches) {
+                    Ok(selection) => {
+                        readable = true;
+                        selection
+                    }
+                    Err(reason) => {
+                        reasons.push(format!("section {index}: {reason}"));
+                        selections::absent()
+                    }
+                };
+                profiles.push(new::Section::of(selection));
             }
-            FeatureOperation::Loft(Box::new(new::Loft {
-                sections: profiles,
-                ..new::Loft::new(new::LoftShape::new(), swept::output(*op, Some(*solid)))
-            }))
+            if !readable {
+                return Err("no loft section reads");
+            }
+            return Ok((
+                FeatureOperation::Loft(Box::new(new::Loft {
+                    sections: profiles,
+                    ..new::Loft::new(new::LoftShape::new(), swept::output(*op, Some(*solid)))
+                })),
+                reasons,
+            ));
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
