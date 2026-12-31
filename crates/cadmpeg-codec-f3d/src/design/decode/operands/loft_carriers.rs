@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::construction_groups::take_record_reference;
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
@@ -29,37 +30,27 @@ pub(crate) fn decode_loft_legacy_body_carriers(
     headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignLoftLegacyBodyCarrier>, CodecError> {
     let mut out = Vec::new();
-    for scope in scopes.iter().filter(|scope| {
+    let owners = scopes.iter().filter(|scope| {
         matches!(
                 &scope.payload(),
                 cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Loft(Some(cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction { operation, .. }))
                     if *operation != cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::NewBody
             )
-    }) {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            if ordinal != 0 {
-                continue;
+    });
+    for_each_member_header(
+        scan,
+        headers,
+        owners.map(|scope| {
+            let first = scope.reference_members().values().copied().take(1);
+            (scope.id.as_str(), scope, first)
+        }),
+        |stream, bytes, scope, _, header| {
+            if let Some(carrier) = parse_loft_legacy_body_carrier(bytes, scope, header) {
+                push_loft_legacy_body_carrier(&mut out, carrier, stream, header.byte_offset);
             }
-            let Some(header) = headers.get(&(stream, record_index)) else {
-                continue;
-            };
-            let Some(carrier) = parse_loft_legacy_body_carrier(bytes, scope, header) else {
-                continue;
-            };
-            push_loft_legacy_body_carrier(&mut out, carrier, &entry.name, header.byte_offset);
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|left, right| left.id.cmp(&right.id));
     out.dedup_by(|left, right| left.id == right.id);
     Ok(out)

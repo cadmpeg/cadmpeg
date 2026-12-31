@@ -475,12 +475,42 @@ pub(super) fn indexed_operand_recipes(
     indexed
 }
 
-/// The last header for each stream and record index. An id [`native_stream`]
-/// cannot read is absent.
+/// The header of each stream and record index that one header has. An id
+/// [`native_stream`] cannot read is absent.
 pub(crate) type OperandHeaderIndex<'a> = FastMap<(&'a str, u32), &'a DesignRecordHeader>;
 
 pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> OperandHeaderIndex<'_> {
     crate::design::index_by_stream_record(headers, |header| (&header.id, header.record_index))
+}
+
+/// Visits each member record of each owner that has a header, with the name and
+/// bytes of the stream of the owner and the ordinal of the member.
+pub(super) fn for_each_member_header<'a, O, M: Iterator<Item = u32>>(
+    scan: &ContainerScan,
+    headers: &OperandHeaderIndex,
+    owners: impl IntoIterator<Item = (&'a str, O, M)>,
+    mut visit: impl FnMut(&str, &[u8], &O, u32, &DesignRecordHeader) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for (id, owner, members) in owners {
+        let Some(stream) = native_stream(id) else {
+            continue;
+        };
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        for (ordinal, record_index) in members.enumerate() {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                continue;
+            };
+            let Some(header) = headers.get(&(stream, record_index)) else {
+                continue;
+            };
+            visit(&entry.name, bytes, &owner, ordinal, header)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn referenced_operand_faces(

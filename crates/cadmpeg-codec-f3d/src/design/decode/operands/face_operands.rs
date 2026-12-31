@@ -219,6 +219,28 @@ struct FaceOperandTask<'a> {
     is_surface_trim_tool: bool,
 }
 
+fn recover_face_operand(
+    operand: Result<DesignFaceOperand, CodecError>,
+    losses: &mut Vec<LossNote>,
+    task: &FaceOperandTask<'_>,
+) -> Result<Option<DesignFaceOperand>, CodecError> {
+    let header = task.frame.header;
+    let record =
+        crate::design::decode::record::DesignRecord::entity(task.entry_name, header.record_index);
+    crate::design::decode::record::recover(
+        operand,
+        losses,
+        cadmpeg_ir::unknown::part::Cause::Unreadable,
+        usize::try_from(header.byte_offset)
+            .ok()
+            .map_or(record, |offset| record.at(offset)),
+        format_args!(
+            "Face operand record {} in {}",
+            header.record_index, task.entry_name
+        ),
+    )
+}
+
 pub(crate) fn decode_face_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -299,8 +321,6 @@ pub(crate) fn decode_face_operands(
                 .map(move |member| (stream, group.scope_record_index, member.value))
         })
         .collect::<HashSet<_>>();
-    let mut record_offset_index: HashMap<&str, std::sync::Arc<IndexedRecordOffsets>> =
-        HashMap::new();
     for scope in scope_index.values().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
     }) {
@@ -396,14 +416,7 @@ pub(crate) fn decode_face_operands(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let records = match record_offset_index.get(stream) {
-            Some(cached) => std::sync::Arc::clone(cached),
-            None => {
-                let built = scan.design_record_offsets(&entry.name)?;
-                record_offset_index.insert(stream, std::sync::Arc::clone(&built));
-                built
-            }
-        };
+        let records = scan.design_record_offsets(&entry.name)?;
         let stream_types = is_sweep_profile.then(|| stream_types_index.by_entity(&entry.name));
         for (group_member_index, record_index) in group
             .members()
@@ -528,25 +541,7 @@ pub(crate) fn decode_face_operands(
     };
     for (task, result) in tasks.iter().zip(group_results) {
         if let Some(operand) = result {
-            let Some(operand) = crate::design::decode::record::recover(
-                operand,
-                &mut losses,
-                cadmpeg_ir::unknown::part::Cause::Unreadable,
-                {
-                    let record = crate::design::decode::record::DesignRecord::entity(
-                        task.entry_name,
-                        task.frame.header.record_index,
-                    );
-                    usize::try_from(task.frame.header.byte_offset)
-                        .ok()
-                        .map_or(record, |offset| record.at(offset))
-                },
-                format_args!(
-                    "Face operand record {} in {}",
-                    task.frame.header.record_index, task.entry_name
-                ),
-            )?
-            else {
+            let Some(operand) = recover_face_operand(operand, &mut losses, task)? else {
                 continue;
             };
             if (!task.is_pattern_face_seed
@@ -587,14 +582,7 @@ pub(crate) fn decode_face_operands(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let records = match record_offset_index.get(stream) {
-            Some(cached) => std::sync::Arc::clone(cached),
-            None => {
-                let built = scan.design_record_offsets(&entry.name)?;
-                record_offset_index.insert(stream, std::sync::Arc::clone(&built));
-                built
-            }
-        };
+        let records = scan.design_record_offsets(&entry.name)?;
         let legacy_as_built =
             crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
         let datum_types = matches!(
@@ -709,24 +697,7 @@ pub(crate) fn decode_face_operands(
     };
     for (task, result) in tasks.iter().zip(scope_results) {
         if let Some(operand) = result {
-            if let Some(operand) = crate::design::decode::record::recover(
-                operand,
-                &mut losses,
-                cadmpeg_ir::unknown::part::Cause::Unreadable,
-                {
-                    let record = crate::design::decode::record::DesignRecord::entity(
-                        task.entry_name,
-                        task.frame.header.record_index,
-                    );
-                    usize::try_from(task.frame.header.byte_offset)
-                        .ok()
-                        .map_or(record, |offset| record.at(offset))
-                },
-                format_args!(
-                    "Face operand record {} in {}",
-                    task.frame.header.record_index, task.entry_name
-                ),
-            )? {
+            if let Some(operand) = recover_face_operand(operand, &mut losses, task)? {
                 out.push(operand);
             }
         }

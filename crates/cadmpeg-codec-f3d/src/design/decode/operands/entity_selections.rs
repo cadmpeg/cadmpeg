@@ -2,6 +2,7 @@
 //! Entity selection operands and work point sketch point frames.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
@@ -67,41 +68,30 @@ pub(crate) fn decode_entity_selection_operands(
     headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignEntitySelectionOperand>, CodecError> {
     let mut out = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        let loft_point_group = is_loft_point_group(group, scopes);
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(header) = headers.get(&(stream, record_index)) else {
-                continue;
-            };
+    for_each_member_header(
+        scan,
+        headers,
+        groups.iter().map(|group| {
+            (
+                group.id.as_str(),
+                (group, is_loft_point_group(group, scopes)),
+                group.members().iter().map(|member| member.value),
+            )
+        }),
+        |stream, bytes, &(group, loft_point_group), ordinal, header| {
             if let Some(mut operand) =
                 parse_entity_selection_operand_with(bytes, group, ordinal, header, loft_point_group)
             {
                 operand.id = design_record_id(
-                    &entry.name,
+                    stream,
                     ":design-entity-selection-operand#",
                     header.byte_offset,
                 );
-
                 out.push(operand);
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }

@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::utf16_decimal_u64;
+use super::face_sources::for_each_member_header;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::lost_references::{lost_references, PROFILE_REFERENCE_LOST};
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
@@ -764,58 +765,46 @@ pub(crate) fn decode_profile_curve_selections(
     Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
-    let mut records_by_stream = HashMap::new();
     let mut out = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(header) = headers.get(&(stream, record_index)) else {
-                continue;
-            };
+    for_each_member_header(
+        scan,
+        headers,
+        groups.iter().map(|group| {
+            (
+                group.id.as_str(),
+                group,
+                group.members().iter().map(|member| member.value),
+            )
+        }),
+        |stream, bytes, &group, ordinal, header| {
             let Ok(start) = usize::try_from(header.byte_offset) else {
-                continue;
+                return Ok(());
             };
             let Some(mut reference_end) = start.checked_add(typed_selection::IDENTITY_REFERENCE)
             else {
-                continue;
+                return Ok(());
             };
             if take_reference(bytes, &mut reference_end)
                 .and_then(|reference| reference.local().map(|(target, _)| target))
-                != record_index.checked_add(3).map(u64::from)
+                != header.record_index.checked_add(3).map(u64::from)
             {
-                continue;
+                return Ok(());
             }
-            let records = records_by_stream
-                .entry(stream)
-                .or_insert_with(|| IndexedRecordOffsets::build(bytes));
+            let records = scan.design_record_offsets(stream)?;
             let Some(mut selection) =
-                parse_profile_curve_selection(ctx, bytes, records, group, ordinal, header)?
+                parse_profile_curve_selection(ctx, bytes, &records, group, ordinal, header)?
             else {
-                continue;
+                return Ok(());
             };
             selection.id = design_record_id(
-                &entry.name,
+                stream,
                 ":design-profile-curve-selection#",
                 header.byte_offset,
             );
             out.push(selection);
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }

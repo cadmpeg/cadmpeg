@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::construction_groups::take_record_reference;
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
@@ -34,33 +35,30 @@ pub(crate) fn decode_extrude_selection_groups(
     headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionGroup>, CodecError> {
     let mut out = Vec::new();
-    for scope in scopes.iter().filter(|scope| {
+    let owners = scopes.iter().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
             || scope.emboss_operand_construction().is_some()
-    }) {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
+    });
+    for_each_member_header(
+        scan,
+        headers,
+        owners.map(|scope| {
+            (
+                scope.id.as_str(),
+                scope,
+                scope.reference_members().values().copied(),
+            )
+        }),
+        |stream, bytes, scope, ordinal, header| {
             if scope.emboss_operand_construction().is_some() && ordinal != 8 {
-                continue;
+                return Ok(());
             }
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(header) = headers.get(&(stream, record_index)) else {
-                continue;
-            };
             if let Some(group) = parse_extrude_selection_group(bytes, scope, ordinal, header)? {
-                push_extrude_selection_group(&mut out, group, &entry.name, header.byte_offset);
+                push_extrude_selection_group(&mut out, group, stream, header.byte_offset);
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
@@ -176,42 +174,33 @@ pub(crate) fn decode_extrude_selection_members(
         })
         .collect::<HashSet<_>>();
     let mut out = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        if !extrude_scopes.contains(&(stream, group.scope_record_index)) {
-            continue;
-        }
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(header) = headers.get(&(stream, record_index)) else {
-                continue;
-            };
+    let owners = groups.iter().filter(|group| {
+        native_stream(&group.id)
+            .is_some_and(|stream| extrude_scopes.contains(&(stream, group.scope_record_index)))
+    });
+    for_each_member_header(
+        scan,
+        headers,
+        owners.map(|group| {
+            (
+                group.id.as_str(),
+                group,
+                group.members().iter().map(|member| member.value),
+            )
+        }),
+        |stream, bytes, group, ordinal, header| {
             if let Some(mut member) = parse_extrude_selection_member(bytes, group, ordinal, header)
             {
                 member.id = design_record_id(
-                    &entry.name,
+                    stream,
                     ":design-extrude-selection-member#",
                     header.byte_offset,
                 );
-
                 out.push(member);
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
