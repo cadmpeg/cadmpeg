@@ -491,7 +491,7 @@ fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
         FaceLoops::Unspecified { loops: Vec::new() },
     ));
     let colours = std::collections::HashMap::from([(face, Color::from_rgba8(255, 0, 0, 255))]);
-    let project = |bodies: &[HeldBody], features, mut geometry: Topology| {
+    let project = |bodies: &[HeldBody], features, active, mut geometry: Topology| {
         let mut ir = part(features);
         ir.geometry = shared.clone();
         geometry.bodies.extend(shared.bodies.clone());
@@ -508,7 +508,16 @@ fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
             },
         )]);
         crate::decode::colour_state_faces(&ir.geometry.faces, &mut states, &colours);
-        let losses = project_part(&mut ir, bodies, &states);
+        let (losses, _) = project_with_evidence(
+            &mut ir,
+            Evidence {
+                bodies,
+                active,
+                features: &[],
+                states: &states,
+            },
+            Vec::new(),
+        );
         assert!(losses.is_empty(), "{losses:?}");
         ir
     };
@@ -516,7 +525,11 @@ fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
     // The state at the current position is the current geometry.
     let held = project(
         &[history_body("base", 0, false, 7)],
-        vec![extrude("a", 0), extrude("base", 1)],
+        vec![extrude("a", 0), stored("base", 1)],
+        Some(StateRef {
+            ordinal: 0,
+            state_id: 12,
+        }),
         Topology::default(),
     );
     assert_eq!(history_states(&held), [ids(0).1]);
@@ -525,6 +538,7 @@ fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
     let before = project(
         &[history_body("s", 0, true, 9)],
         vec![extrude("a", 0), sketch("k", 1), split("s", 2)],
+        None,
         Topology {
             bodies: vec![body(9)],
             ..Topology::default()

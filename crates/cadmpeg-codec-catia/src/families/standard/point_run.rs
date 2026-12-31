@@ -531,7 +531,7 @@ fn face_rings(
     // Each edge needs two uses that run opposite ways.
     let opposed = |uses: &Vec<bool>| {
         let pair = disjoint_set::opposed_pair(uses.iter().map(|&along| ((), along)));
-        pair.is_some_and(|(_, _, same)| !same)
+        pair.is_some_and(|((), (), same)| !same)
     };
     if !senses.iter().all(opposed) {
         return None;
