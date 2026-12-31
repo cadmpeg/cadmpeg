@@ -10,10 +10,10 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_ir::design::configuration::Arrangement;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
@@ -76,18 +76,12 @@ impl<'a> Reading<'a> {
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
     pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        match index
-            .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
-            .into_iter()
-            .find_map(|stated| stated.suppressed)
-        {
-            Some(suppressed) => Some(suppressed),
-            None => feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), Dimension::literal),
-        }
+        let states =
+            index
+                .records
+                .feature_overrides(&feature.id, self.configuration, self.arrangement)?;
+        let Ok(stated) = feature.suppressed_under(states, |_| Ok::<_, Infallible>(None));
+        stated.or_else(|| feature.suppressed.is_none().then_some(false))
     }
 }
 

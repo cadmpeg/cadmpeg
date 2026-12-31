@@ -9,7 +9,7 @@ use crate::design::refs::Position;
 use crate::design::state_chain::ArenaChains;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessState};
-use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
+use crate::products::{first_listing, ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
 
 pub type ListedBodies = BTreeSet<(ProductDefinitionId, BodyId)>;
@@ -28,10 +28,10 @@ pub(crate) fn listed_contents(
 }
 
 fn listings(definitions: &[ProductDefinition]) -> HashMap<&BodyId, &ProductDefinitionId> {
-    definitions
-        .iter()
-        .rev()
-        .flat_map(|definition| definition.bodies.iter().map(|body| (body, &definition.id)))
+    let owners: HashMap<_, _> = first_listing(definitions, |definition| &definition.bodies);
+    owners
+        .into_iter()
+        .map(|(body, definition)| (body, &definition.id))
         .collect()
 }
 

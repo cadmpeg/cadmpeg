@@ -389,6 +389,19 @@ pub fn nearest_parameter<'a>(
     levels.into_iter().find_map(|level| level.get(parameter))
 }
 
+/// The expression of the nearest of `levels` whose override of the parameter
+/// states one.
+#[doc(hidden)]
+#[must_use]
+pub fn nearest_expression<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a Expression> {
+    levels
+        .into_iter()
+        .find_map(|level| level.get(parameter)?.expression.as_ref())
+}
+
 /// Where a parameter's cache finds the records it reads.
 #[doc(hidden)]
 pub trait ParameterLookup<'a> {

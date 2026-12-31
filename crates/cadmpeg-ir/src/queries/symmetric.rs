@@ -1002,6 +1002,7 @@ impl<'a> StateSources<'a> {
         )?;
         let (linear_tol, angular_sin_tol) = cap_match_tolerances(self.ir);
         let new_caps = without_renamed(
+            query,
             after.caps_beside(&before, axis, origin_point, angular_sin_tol),
             before.caps_beside(&after, axis, origin_point, angular_sin_tol),
             linear_tol,
@@ -1342,7 +1343,7 @@ fn match_new_caps_against_before<'a>(
         return None;
     }
 
-    let allows_split_faces = matches!(query.extrude.output.boolean, Some(Boolean::Apply { .. }));
+    let splits = allows_split_faces(query);
     let check_candidate = |half_span: f64| -> (bool, Vec<(f64, Option<&'a BodyId>)>) {
         let mut saw_pos = false;
         let mut saw_neg = false;
@@ -1357,7 +1358,7 @@ fn match_new_caps_against_before<'a>(
                 saw_neg = true;
             }
             if !near_pos && !near_neg {
-                if !allows_split_faces {
+                if !splits {
                     return (false, Vec::new());
                 }
                 unmatched.push((d, body_id));
@@ -1395,15 +1396,25 @@ fn match_new_caps_against_before<'a>(
     }
 }
 
+/// Whether the extrude changes bodies that the state before it holds, whose
+/// faces it may split.
+fn allows_split_faces(query: &SymmetricQuery<'_>) -> bool {
+    matches!(query.extrude.output.boolean, Some(Boolean::Apply { .. }))
+}
+
 /// The cap planes of `new`, faces that the state before the extrude does not
-/// hold, less one for each face of `gone`, faces that the state after does not
-/// hold, that lies on the same plane of the same body: a kept face under a new
-/// id (§5.7).
+/// hold. An extrude that splits no face has them less one for each face of
+/// `gone`, faces that the state after does not hold, that lies on the same plane
+/// of the same body: a kept face under a new id (§5.7).
 fn without_renamed<'a>(
+    query: &SymmetricQuery<'_>,
     mut new: Vec<(f64, Option<&'a BodyId>)>,
     gone: Vec<(f64, Option<&'a BodyId>)>,
     linear_tol: f64,
 ) -> Vec<(f64, Option<&'a BodyId>)> {
+    if allows_split_faces(query) {
+        return new;
+    }
     for (offset, body) in gone {
         let renamed = new
             .iter()
@@ -1480,7 +1491,7 @@ fn evaluate_on_incremental<'a>(
         } else {
             rollback(state, undo_slice);
             rolled_back = true;
-            without_renamed(later, caps(state, earlier_only), linear_tol)
+            without_renamed(query, later, caps(state, earlier_only), linear_tol)
         };
         let measured = match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
             if !rolled_back {
@@ -1496,7 +1507,7 @@ fn evaluate_on_incremental<'a>(
     } else {
         let later = caps(state, later_only);
         rollback(state, undo_slice);
-        let new_caps = without_renamed(caps(state, earlier_only), later, linear_tol);
+        let new_caps = without_renamed(query, caps(state, earlier_only), later, linear_tol);
         apply(state, undo_slice);
         match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
             state.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)

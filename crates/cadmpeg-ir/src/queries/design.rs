@@ -27,7 +27,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, FeatureStateOverride, ParameterLookup,
+    Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterLookup,
 };
 use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
@@ -463,7 +463,7 @@ impl<'a> DesignRecords<'a> {
     /// are not known.
     pub fn feature_overrides<'f>(
         &'f self,
-        feature: &FeatureId,
+        feature: &'f FeatureId,
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
     ) -> Option<Vec<&'f FeatureStateOverride>> {
@@ -472,18 +472,11 @@ impl<'a> DesignRecords<'a> {
         }
         let scope = self.scope_of(MemberKey::Feature(feature.as_str()));
         let chain = self.configuration_chain(scope, configuration)?;
-        Some(
-            arrangement
-                .map(|arrangement| &arrangement.overrides)
-                .into_iter()
-                .chain(
-                    chain
-                        .into_iter()
-                        .map(|configuration| &configuration.overrides),
-                )
-                .filter_map(|overrides| overrides.features.get(feature))
-                .collect(),
-        )
+        let levels = arrangement
+            .map(|arrangement| &arrangement.overrides)
+            .into_iter()
+            .chain(chain.iter().map(|configuration| &configuration.overrides));
+        Some(Overrides::feature_states(levels, feature).collect())
     }
 
     pub fn definition_in<'f>(

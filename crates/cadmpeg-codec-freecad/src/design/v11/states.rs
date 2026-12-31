@@ -54,6 +54,7 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::queries::entities::identities;
 use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -905,27 +906,8 @@ fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a st
     out
 }
 
-fn record_count(topology: &Topology) -> usize {
-    let mut count = 0;
-    macro_rules! count {
-        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            count += topology.$arena.len();
-        )*};
-    }
-    with_arenas!(count);
-    count
-}
-
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
-    let mut ids =
-        HashSet::with_capacity_and_hasher(record_count(topology), FastBuildHasher::default());
-    macro_rules! collect {
-        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            ids.extend(topology.$arena.iter().map(|record| record.id.as_str()));
-        )*};
-    }
-    with_arenas!(collect);
-    ids
+    identities(topology).collect()
 }
 
 /// A record of an arena of a `Topology`.
@@ -1209,7 +1191,7 @@ fn missing_carriers(
             .copied()
             .filter(|other| !std::ptr::eq(*other, topology))
     };
-    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(record_count(topology));
+    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(topology.record_count());
     macro_rules! records {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
@@ -1287,7 +1269,7 @@ impl<T: RewriteIdentities> Names for T {
 }
 
 fn append_carriers(topology: &mut Topology, mut extra: Topology) {
-    if record_count(&extra) == 0 {
+    if extra.record_count() == 0 {
         return;
     }
     macro_rules! extend {
@@ -1919,7 +1901,7 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
         }
     }
 
-    let records = record_count(topology);
+    let records = topology.record_count();
     let mut map = IdMap::with_capacity_and_hasher(records, FastBuildHasher::default());
     let mut used = RecordIds::with_capacity_and_hasher(records, FastBuildHasher::default());
 

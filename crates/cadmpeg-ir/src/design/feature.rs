@@ -194,7 +194,8 @@ impl Feature {
     /// configurations and the parameters.
     #[must_use]
     pub fn is_stateless(&self) -> bool {
-        self.is_suppressed() || self.definition.operation.cannot_change_state()
+        self.definition
+            .stateless_where(self.is_suppressed().then_some(true))
     }
 
     /// The definition that applies where `states`, nearest first, are what
@@ -245,11 +246,8 @@ impl Feature {
         states: impl Iterator<Item = &'a FeatureStateOverride> + Clone,
         bound: impl FnOnce(&ParameterId) -> Result<Option<bool>, E>,
     ) -> Result<bool, E> {
-        Ok(self.suppressed_under(states.clone(), bound)? == Some(true)
-            || self
-                .definition_under(states)
-                .operation
-                .cannot_change_state())
+        let suppressed = self.suppressed_under(states.clone(), bound)?;
+        Ok(self.definition_under(states).stateless_where(suppressed))
     }
 }
 
@@ -302,6 +300,16 @@ pub struct FeatureDefinition {
         deserialize_with = "deserialize_fuzzy_tolerance"
     )]
     pub fuzzy_tolerance: Option<FuzzyTolerance>,
+}
+
+impl FeatureDefinition {
+    /// Whether a feature of this definition is stateless (§5.4), where
+    /// `suppressed` is what is known of its suppression: it is suppressed, or
+    /// the operation cannot change a state.
+    #[must_use]
+    pub fn stateless_where(&self, suppressed: Option<bool>) -> bool {
+        suppressed == Some(true) || self.operation.cannot_change_state()
+    }
 }
 
 /// The Boolean tolerance a feature carries.

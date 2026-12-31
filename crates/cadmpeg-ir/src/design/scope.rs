@@ -62,14 +62,18 @@ pub struct DesignScope {
 
 arena_record!(DesignScope, DesignScope, definition);
 
-/// Two current states of a scope stand at one position.
+/// Two states stand at one position, which names none.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SharedPosition;
+pub struct SharedPosition;
 
 /// The one item of `items`, or `None` where there is none.
-pub(crate) fn at_most_one<T>(
-    mut items: impl Iterator<Item = T>,
-) -> Result<Option<T>, SharedPosition> {
+///
+/// # Errors
+///
+/// Returns [`SharedPosition`] where there are two.
+#[doc(hidden)]
+pub fn at_most_one<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, SharedPosition> {
     let first = items.next();
     if items.next().is_some() {
         return Err(SharedPosition);

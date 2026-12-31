@@ -27,10 +27,11 @@ use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride};
+use crate::design::evaluation::Evaluation;
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::parameter::ParameterValue;
-use crate::design::refs::{ConfigurationRef, StateRef};
-use crate::design::scope::DesignScope;
+use crate::design::refs::{ConfigurationRef, Evaluated, StateRef};
+use crate::design::scope::{at_most_one, DesignScope};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, own_display, target_record, DisplayIndex};
 use crate::document::Design;
@@ -340,13 +341,10 @@ impl CadIr {
                 .find(|cloud| cloud.id.as_ref() == id)
                 .map(|cloud| cloud.definition.clone()),
             _ => {
-                let evaluation = target.state.as_ref().and_then(|state| {
-                    self.design.evaluations.iter().find(|evaluation| {
-                        evaluation.configuration == state.configuration
-                            && evaluation.of == state.of
-                            && evaluation.content.is_some()
-                    })
-                });
+                let evaluation = target
+                    .state
+                    .as_ref()
+                    .and_then(|state| self.content_at(state.configuration.as_ref(), &state.of));
                 if let Some(evaluation) = evaluation {
                     let state = self.resolved(&evaluation.id)?;
                     holding_body(&state.records, &target.entity).map(|body| {
@@ -367,6 +365,22 @@ impl CadIr {
         Ok(owner)
     }
 
+    /// The one evaluation of `of` in `configuration` that holds a state.
+    fn content_at(
+        &self,
+        configuration: Option<&ConfigurationId>,
+        of: &Evaluated,
+    ) -> Option<&Evaluation> {
+        let evaluations = self.design.evaluations.iter();
+        at_most_one(evaluations.filter(|evaluation| {
+            evaluation.configuration.as_ref() == configuration
+                && evaluation.of == *of
+                && evaluation.content.is_some()
+        }))
+        .ok()
+        .flatten()
+    }
+
     fn body_owner_in_state(
         &self,
         body: &BodyId,
@@ -375,11 +389,7 @@ impl CadIr {
         let Some(state) = state else {
             return Ok(self.body_owner(body).cloned());
         };
-        let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
-            evaluation.configuration == state.configuration
-                && evaluation.of == state.of
-                && evaluation.content.is_some()
-        }) else {
+        let Some(evaluation) = self.content_at(state.configuration.as_ref(), &state.of) else {
             return Ok(None);
         };
         let resolved = self.resolved(&evaluation.id)?;
@@ -510,13 +520,8 @@ impl CadIr {
         };
         let current_body = holding_body(&self.geometry, &entity);
         for current in &scope.current {
-            let of = crate::design::refs::Evaluated::State(current.at.clone());
-            let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
-                evaluation.scope == scope.definition
-                    && evaluation.configuration == configuration
-                    && evaluation.of == of
-                    && evaluation.content.is_some()
-            }) else {
+            let of = Evaluated::State(current.at.clone());
+            let Some(evaluation) = self.content_at(configuration.as_ref(), &of) else {
                 continue;
             };
             let records = self.resolved(&evaluation.id)?.records;
@@ -540,11 +545,7 @@ impl CadIr {
         let Some(state) = state else {
             return Ok(Cow::Borrowed(&self.geometry));
         };
-        let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
-            evaluation.configuration == state.configuration
-                && evaluation.of == state.of
-                && evaluation.content.is_some()
-        }) else {
+        let Some(evaluation) = self.content_at(state.configuration.as_ref(), &state.of) else {
             return Ok(Cow::Owned(Topology::default()));
         };
         Ok(Cow::Owned(self.resolved(&evaluation.id)?.records))

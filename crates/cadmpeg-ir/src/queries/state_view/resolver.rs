@@ -17,11 +17,13 @@ use crate::design::evaluation::{Evaluation, StateDelta};
 use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
+use crate::design::scope::at_most_one;
 use crate::design::selection::OccurrencePath;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::first_listing;
 use crate::products::ProductDefinition;
-use crate::queries::entities::{apply_map, upsert_records, Records, State};
+use crate::queries::entities::{apply_map, upsert_records, write_record, Records, State};
 use crate::schema::ArenaRecord;
 use crate::topology_arenas;
 use crate::transform::Transform;
@@ -189,16 +191,7 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
     if incoming.is_empty() {
         return;
     }
-    if arena.0.is_empty() {
-        if incoming.len() == 1 {
-            let record = &incoming[0];
-            arena.0 = Arc::new(vec![Arc::new(record.clone())]);
-            if let Some(idx_map) = index.as_mut() {
-                bump_count(hashed, 1_usize);
-                idx_map.insert(Arc::from(record.record_identity()), 0);
-            }
-            return;
-        }
+    if arena.0.is_empty() && incoming.len() > 1 {
         arena.0 = Arc::new(Vec::with_capacity(incoming.len()));
         *index = Some(HashMap::with_capacity_and_hasher(
             incoming.len(),
@@ -208,17 +201,9 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
     if index.is_none() && incoming.len() == 1 && arena.0.len() <= LINEAR_UPSERT_LIMIT {
         let record = &incoming[0];
         let id = record.record_identity();
-        if let Some(slot) = arena
-            .0
-            .iter()
-            .rposition(|existing| existing.record_identity() == id)
-        {
-            if *arena.0[slot] != *record {
-                Arc::make_mut(&mut arena.0)[slot] = Arc::new(record.clone());
-            }
-        } else {
-            Arc::make_mut(&mut arena.0).push(Arc::new(record.clone()));
-        }
+        let mut held = arena.0.iter();
+        let slot = held.rposition(|existing| existing.record_identity() == id);
+        write_record(arena, slot, Cow::Borrowed(record));
         return;
     }
     let at = index.get_or_insert_with(|| {
@@ -234,7 +219,10 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
         map
     });
     bump_count(hashed, incoming.len());
-    upsert_records(arena, at, incoming.iter().map(Cow::Borrowed));
+    let incoming = incoming.iter().map(Cow::Borrowed);
+    upsert_records(arena, at, incoming, &(), |record, ()| {
+        record.record_identity()
+    });
 }
 
 impl<T: Clone> Records<T> for SharedArena<T> {
@@ -942,10 +930,11 @@ impl<'a> EvaluationResolver<'a> {
             Ok(())
         };
         for position in positions {
-            let Some(index) = design.evaluations.iter().position(|evaluation| {
+            let holding = design.evaluations.iter().enumerate();
+            let Ok(Some((index, _))) = at_most_one(holding.filter(|(_, evaluation)| {
                 matches!(&evaluation.of, Evaluated::State(at) if at == position)
                     && evaluation_holds(scope, configuration, evaluation)
-            }) else {
+            })) else {
                 continue;
             };
             let evaluation = &design.evaluations[index];
@@ -1348,16 +1337,17 @@ fn ensure_first_owners<'a, K: Eq + std::hash::Hash>(
     slot: &mut Option<HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher>>,
     ir: &'a CadIr,
     hashed: &mut usize,
-    members: impl Fn(&'a ProductDefinition) -> &'a [K],
+    members: fn(&'a ProductDefinition) -> &'a [K],
 ) {
     slot.get_or_insert_with(|| {
-        let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-        for definition in &ir.model.product_definitions {
-            for member in members(definition) {
-                bump_count(hashed, 1_usize);
-                owners.entry(member).or_insert(&definition.id);
-            }
+        let definitions = &ir.model.product_definitions;
+        for definition in definitions {
+            bump_count(hashed, members(definition).len());
         }
+        let owners: HashMap<_, _, FastBuildHasher> = first_listing(definitions, members);
         owners
+            .into_iter()
+            .map(|(member, definition)| (member, &definition.id))
+            .collect()
     });
 }

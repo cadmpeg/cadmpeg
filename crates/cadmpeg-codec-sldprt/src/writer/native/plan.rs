@@ -468,7 +468,7 @@ impl<'a> Step<'a> {
     }
 
     fn is_stateless(&self, ir: &CadIr) -> bool {
-        self.suppressed(ir) == Some(true) || self.definition().operation.cannot_change_state()
+        self.definition().stateless_where(self.suppressed(ir))
     }
 }
 

@@ -309,7 +309,15 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Result<(), EditError> {
-        let Some(current) = self.current_state(scope, at) else {
+        let Some(held) = self.design.design_scope(scope) else {
+            return Ok(());
+        };
+        let place = held.current_place(at).map_err(|_| {
+            malformed(format_args!(
+                "scope {scope} holds two current states at {at:?}"
+            ))
+        })?;
+        let Some(current) = place.map(|place| &held.current[place]) else {
             return Ok(());
         };
         let extent = self.extent(scope, current)?.delta();

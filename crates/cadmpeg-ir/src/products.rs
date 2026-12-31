@@ -9,7 +9,8 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{BuildHasher, Hash};
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -463,6 +464,37 @@ impl Occurrence {
             }
         }
     }
+}
+
+/// The first of `definitions` that lists each member that `members` gives:
+/// its owner.
+#[doc(hidden)]
+pub fn first_listing<'a, K, S>(
+    definitions: impl IntoIterator<Item = &'a ProductDefinition>,
+    members: fn(&'a ProductDefinition) -> &'a [K],
+) -> HashMap<&'a K, &'a ProductDefinition, S>
+where
+    K: Eq + Hash,
+    S: BuildHasher + Default,
+{
+    let mut owners = HashMap::default();
+    for definition in definitions {
+        for member in members(definition) {
+            owners.entry(member).or_insert(definition);
+        }
+    }
+    owners
+}
+
+/// The definition that lists `body` among the bodies it owns.
+#[doc(hidden)]
+pub fn body_owner<'ir>(
+    definitions: &'ir [ProductDefinition],
+    body: &BodyId,
+) -> Option<&'ir ProductDefinition> {
+    definitions
+        .iter()
+        .find(|definition| definition.bodies.contains(body))
 }
 
 /// The definition that lists `occurrence` among the occurrences it owns.

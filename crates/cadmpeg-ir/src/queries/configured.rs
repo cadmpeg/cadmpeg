@@ -16,10 +16,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::history::History;
 use super::resolve::ParameterRecords;
 use crate::design::configuration::{
-    nearest_parameter, Arrangement, DesignConfiguration, OccurrenceOverride, Overrides,
-    ParameterCaches, ParameterLookup, Stated,
+    nearest_expression, nearest_parameter, Arrangement, DesignConfiguration, OccurrenceOverride,
+    Overrides, ParameterCaches, ParameterLookup, Stated,
 };
 use crate::design::expr::Expression;
+use crate::design::expr_eval::boolean_cache_or_evaluation;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
 use crate::design::nested_override::{NestedOverride, RepresentationRef};
@@ -56,7 +57,7 @@ pub struct ConfiguredParameter {
 pub struct ConfiguredFeature {
     /// Whether the feature is suppressed. `None` where no level and not the
     /// feature states it, and where the parameter it is bound to has no
-    /// Boolean cache.
+    /// Boolean value ([`boolean_parameter_value`]).
     pub suppressed: Option<bool>,
     /// The definition that the nearest override states. `None` where no
     /// override states one and the feature's own definition applies.
@@ -232,9 +233,8 @@ impl CadIr {
             .iter()
             .filter(|record| &record.scope == scope)
             .map(|record| {
-                let expression = parameters
-                    .iter()
-                    .find_map(|level| level.get(&record.id)?.expression.clone())
+                let expression = nearest_expression(parameters.iter().copied(), &record.id)
+                    .cloned()
                     .or_else(|| match &record.definition {
                         ParameterDefinition::Expression(expression) => Some(expression.clone()),
                         _ => None,
@@ -289,20 +289,21 @@ impl CadIr {
         };
         let mut states = BTreeMap::new();
         for (id, record) in features {
-            let entries: Vec<_> = levels
-                .overrides()
-                .filter_map(|level| level.features.get(id))
-                .collect();
-            let suppressed = record.suppressed_under(entries.iter().copied(), |parameter| {
-                let bound = records
-                    .parameter(parameter)
-                    .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
-                Ok::<_, EditError>(match caches.of(bound) {
-                    Some(ParameterValue::Boolean(value)) => Some(*value),
-                    _ => None,
-                })
+            let entries = Overrides::feature_states(levels.overrides(), id);
+            let suppressed = record.suppressed_under(entries.clone(), |bound| {
+                records
+                    .parameter(bound)
+                    .ok_or_else(|| EditError::UnknownParameter(bound.clone()))?;
+                Ok::<_, EditError>(boolean_cache_or_evaluation(
+                    &mut caches,
+                    &stating,
+                    &parameter,
+                    bound,
+                ))
             })?;
-            let definition = entries.iter().find_map(|entry| entry.definition.clone());
+            let definition = entries
+                .into_iter()
+                .find_map(|entry| entry.definition.clone());
             states.insert(
                 id.clone(),
                 ConfiguredFeature {

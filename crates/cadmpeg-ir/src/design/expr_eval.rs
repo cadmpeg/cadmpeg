@@ -973,9 +973,6 @@ pub fn boolean_parameter_value<'a>(
     records: &impl crate::design::configuration::ParameterLookup<'a>,
 ) -> Option<bool> {
     use crate::design::configuration::{nearest_parameter, ParameterCaches, Stated};
-    use crate::design::dimension::RefTarget;
-    use crate::design::expr::{Expression, Neutral};
-    use crate::design::parameter::ParameterDefinition;
     let over = |target: &crate::design::ids::ParameterId| {
         nearest_parameter(
             chain.iter().map(|level| &level.overrides.parameters),
@@ -985,6 +982,24 @@ pub fn boolean_parameter_value<'a>(
     let record = |target: &crate::design::ids::ParameterId| records.parameter(target);
     let program = |program: &crate::design::ids::ParameterProgramId| records.program(program);
     let mut caches = ParameterCaches::new(Stated::of(chain), &over, &record, &program);
+    boolean_cache_or_evaluation(&mut caches, &over, &record, parameter)
+}
+
+/// [`boolean_parameter_value`] with the caches of one reading, where `over`
+/// gives the override in force for a parameter.
+pub(crate) fn boolean_cache_or_evaluation<'a>(
+    caches: &mut crate::design::configuration::ParameterCaches<'a, '_>,
+    over: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::configuration::ParameterOverride>,
+    record: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::parameter::DesignParameter>,
+    parameter: &crate::design::ids::ParameterId,
+) -> Option<bool> {
+    use crate::design::dimension::RefTarget;
+    use crate::design::expr::{Expression, Neutral};
+    use crate::design::parameter::ParameterDefinition;
     let target = record(parameter)?;
     if let Some(value) = caches.of(target) {
         return match value {
