@@ -3,10 +3,9 @@
 
 use super::{PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue};
 use crate::design::dimension::Dimension;
-use crate::design::names::CodecName;
+use crate::design::names::{CodecId, CodecName};
 use crate::design::options::NativeOption;
 use crate::design::parameter::{DeviationPair, Deviations, Tolerance};
-use crate::ids::CodecId;
 
 /// The lower and the upper value that a source states for one dimension.
 #[derive(Debug, Clone, Copy, PartialEq)]

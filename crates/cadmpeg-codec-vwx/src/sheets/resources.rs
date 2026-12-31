@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;

@@ -1,9 +1,7 @@
 //! SWIFT presentation archive: geometric-tolerance displays, their feature
 //! paths, and the semantic annotations they depict.
 
-use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;

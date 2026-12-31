@@ -13,9 +13,7 @@ mod targets;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeName;
-use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;

@@ -7,7 +7,6 @@ use crate::brep::PersistentFaceIdentity;
 use crate::swift::{project, Entity, Reference, ROOT_CLASS};
 use crate::test_support::carchive::declaration;
 use crate::test_support::cstring;
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiTarget,

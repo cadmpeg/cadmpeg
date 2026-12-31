@@ -3,7 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::assert_retains_source;

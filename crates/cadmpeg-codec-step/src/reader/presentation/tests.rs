@@ -3,7 +3,6 @@
 use crate::test_support::assert_retains;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
-use cadmpeg_ir::design::options::NativeOptions;
 
 mod layers;
 mod occurrence_styles;

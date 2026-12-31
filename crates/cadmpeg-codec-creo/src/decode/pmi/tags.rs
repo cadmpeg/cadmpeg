@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::options::NativeOptions;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap};
 
