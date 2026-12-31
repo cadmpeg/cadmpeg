@@ -4,7 +4,7 @@
 
 use super::curve_cells::{curve_body, wide_curve_body, ArcTail, CurveHead, Locus};
 use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
-use crate::sole::sole;
+use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;
 
@@ -1310,6 +1310,14 @@ fn unique_marker_circle_center(
     unique.and_then(|center| GridPoint::from(center).point(quantum))
 }
 
+/// The markers that state a place, each with its coordinates.
+fn placed_markers<'a>(markers: &[&'a SketchInputEntity]) -> Vec<(&'a SketchInputEntity, [f64; 2])> {
+    markers
+        .iter()
+        .filter_map(|marker| Some((*marker, marker.coordinates_m?.get())))
+        .collect()
+}
+
 fn marker_circle_one_to_one(
     markers: &[(&SketchInputEntity, [f64; 2])],
     dimensions: &[(&crate::design_read::parameters::Parameter, f64)],
@@ -1566,16 +1574,11 @@ pub(crate) fn project_marker_dimensioned_circles(
             .rsplit_once('#')
             .map_or(node.id.as_str(), |(_, key)| key);
         let feature_markers = inputs.markers(native_ref);
-        let mut markers = Vec::new();
-        for marker in feature_markers
+        // Each stream is searched by itself: two streams can hold one circle.
+        let streams = feature_markers
             .iter()
-            .flat_map(|group| group.markers.iter().copied())
-        {
-            let Some(coordinates) = marker.coordinates_m else {
-                continue;
-            };
-            markers.push((marker, coordinates.get()));
-        }
+            .map(|group| placed_markers(&group.markers))
+            .collect::<Vec<_>>();
         let feature_transforms: &[super::transforms::MarkerTransform] =
             transforms.get(native_ref).map_or(&[], Vec::as_slice);
         let native_carriers = (entities.iter().filter(|entity| {
@@ -1614,71 +1617,75 @@ pub(crate) fn project_marker_dimensioned_circles(
         if let Some((carrier_id, carrier_ref, radial_index, carrier_construction)) =
             circle_only_carrier
         {
-            let mut roster = markers
-                .iter()
-                .copied()
-                .filter(|(marker, _)| {
-                    matches!(
-                        marker.kind(),
-                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                    )
-                })
-                .collect::<Vec<_>>();
-            roster.sort_unstable_by(|(left, _), (right, _)| {
-                super::endpoints::marker_position_key(left)
-                    .cmp(&super::endpoints::marker_position_key(right))
-            });
-            if let Some(center_index) = roster
-                .len()
-                .checked_sub(radial_dimensions.len())
-                .and_then(|index| index.checked_sub(1))
-            {
+            let found = streams.iter().filter_map(|markers| {
+                let mut roster = markers
+                    .iter()
+                    .copied()
+                    .filter(|(marker, _)| {
+                        matches!(
+                            marker.kind(),
+                            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                roster.sort_unstable_by(|(left, _), (right, _)| {
+                    super::endpoints::marker_position_key(left)
+                        .cmp(&super::endpoints::marker_position_key(right))
+                });
+                let center_index = roster
+                    .len()
+                    .checked_sub(radial_dimensions.len())?
+                    .checked_sub(1)?;
                 let (_, [cu, cv]) = roster[center_index];
-                if center_index.checked_add(1).is_some_and(|next| {
-                    marker_circle_one_to_one(&roster[next..], &radial_dimensions, [cu, cv])
-                }) {
+                let next = center_index.checked_add(1)?;
+                marker_circle_one_to_one(&roster[next..], &radial_dimensions, [cu, cv]).then(|| {
                     let carrier_radius = roster
                         .get(radial_index)
                         .map(|(_, [ru, rv])| (ru - cu).hypot(rv - cv) * NATIVE_TO_IR);
-                    let native_center = native_cell([cu, cv]);
-                    if let Some(center) =
-                        unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
-                    {
-                        let removed = removed_entities(entities, sketch_id, |entity, _| {
-                            entity.id() == carrier_id
-                        });
-                        let circles = radial_dimensions
-                            .iter()
-                            .enumerate()
-                            .map(|(index, &(parameter, radius))| {
-                                let id = format!(
-                                    "sldprt:model:sketch-entity#radial-roster:{feature_key}:{index}"
-                                );
-                                let circle = marker_circle(
-                                    id,
-                                    sketch_id,
-                                    center,
-                                    radius,
-                                    parameter.native_ref.clone(),
-                                )?;
-                                let same_carrier = carrier_radius
-                                    .is_some_and(|carrier| same_dimension_length(carrier, radius));
-                                Some(if same_carrier {
-                                    circle
-                                        .with_native_ref(Some(carrier_ref.to_owned()))
-                                        .with_read_construction(carrier_construction)
-                                } else {
-                                    circle
-                                })
+                    (native_cell([cu, cv]), carrier_radius)
+                })
+            });
+            let agreed = unanimous_by(found, |(center, radius), (other, other_radius)| {
+                center == other && radius.map(f64::to_bits) == other_radius.map(f64::to_bits)
+            });
+            if let Some((native_center, carrier_radius)) = agreed {
+                if let Some(center) =
+                    unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
+                {
+                    let removed = removed_entities(entities, sketch_id, |entity, _| {
+                        entity.id() == carrier_id
+                    });
+                    let circles = radial_dimensions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, &(parameter, radius))| {
+                            let id = format!(
+                                "sldprt:model:sketch-entity#radial-roster:{feature_key}:{index}"
+                            );
+                            let circle = marker_circle(
+                                id,
+                                sketch_id,
+                                center,
+                                radius,
+                                parameter.native_ref.clone(),
+                            )?;
+                            let same_carrier = carrier_radius
+                                .is_some_and(|carrier| same_dimension_length(carrier, radius));
+                            Some(if same_carrier {
+                                circle
+                                    .with_native_ref(Some(carrier_ref.to_owned()))
+                                    .with_read_construction(carrier_construction)
+                            } else {
+                                circle
                             })
-                            .collect::<Option<Vec<_>>>();
-                        if let (Some(circles), Some(sketch)) =
-                            (circles, sketch_at(sketches, &sketch_positions, sketch_id))
-                        {
-                            append_marker_circles(entities, sketch, &removed, circles);
-                        }
-                        continue;
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    if let (Some(circles), Some(sketch)) =
+                        (circles, sketch_at(sketches, &sketch_positions, sketch_id))
+                    {
+                        append_marker_circles(entities, sketch, &removed, circles);
                     }
+                    continue;
                 }
             }
             continue 'feature;
@@ -1833,7 +1840,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     continue;
                 };
                 let mut candidates = Vec::new();
-                for (marker, [cu, cv]) in &markers {
+                for (marker, [cu, cv]) in &placed_markers(&group.markers) {
                     if marker.id() == radial.id() {
                         continue;
                     }
@@ -1937,26 +1944,29 @@ pub(crate) fn project_marker_dimensioned_circles(
                 }
             }
         }
-        let centers = (markers
-            .iter()
-            .copied()
-            .filter(|(marker, _)| marker.kind() == SketchInputKind::LineOrCircle))
-        .collect::<Vec<_>>();
-        let radial = (markers.iter().copied().filter(|(marker, _)| {
-            matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-        }))
-        .collect::<Vec<_>>();
-        let [(center_marker, coordinates)] = centers.as_slice() else {
+        let found = streams.iter().filter_map(|markers| {
+            let centers = markers
+                .iter()
+                .filter(|(marker, _)| marker.kind() == SketchInputKind::LineOrCircle);
+            let (center_marker, [cu, cv]) = *sole(centers)?;
+            let radial = markers
+                .iter()
+                .copied()
+                .filter(|(marker, _)| {
+                    matches!(
+                        marker.kind(),
+                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                    )
+                })
+                .collect::<Vec<_>>();
+            marker_circle_one_to_one(&radial, &radial_dimensions, [cu, cv])
+                .then(|| (center_marker, native_cell([cu, cv])))
+        });
+        let same_center =
+            |(_, center): &(_, GridPoint), (_, other): &(_, GridPoint)| center == other;
+        let Some((center_marker, native_center)) = unanimous_by(found, same_center) else {
             continue;
         };
-        let [cu, cv] = *coordinates;
-        if !marker_circle_one_to_one(&radial, &radial_dimensions, [cu, cv]) {
-            continue;
-        }
-        let native_center = native_cell([cu, cv]);
         let Some(center) = unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
         else {
             continue;
