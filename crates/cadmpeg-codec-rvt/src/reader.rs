@@ -907,11 +907,12 @@ impl Cursor<'_, '_> {
                         "string byte length overflow".into(),
                     )));
                 };
+                let ctx = self.ctx;
                 let raw = match self.take(byte_len) {
                     Ok(v) => v,
                     Err(e) => return Ok(Err(e)),
                 };
-                let text = match self.ctx {
+                let text = match ctx {
                     Some(ctx) => ctx.utf16le_kept(raw),
                     None => utf16le_lossy(raw),
                 };
