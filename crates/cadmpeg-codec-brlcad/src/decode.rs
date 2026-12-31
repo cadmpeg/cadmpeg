@@ -847,13 +847,12 @@ fn decode_v4(
 
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut ir = CadIr::empty();
-    let mut geometry_transferred = false;
 
     if holds_model {
         let unit_system = parsed.unit.unit_symbol().map(UnitSystem::new);
         let budget = WorkBudget::new(MAX_V4_SCAN_WORK);
         let bodies = v4_decode::decode_v4_bodies(root, &budget, &mut losses);
-        let (transferred, pending_count) = v4_decode::lower_v4_model(
+        let pending_count = v4_decode::lower_v4_model(
             ctx,
             &parsed.title,
             unit_system.as_ref(),
@@ -861,8 +860,6 @@ fn decode_v4(
             &mut ir,
             &mut losses,
         )?;
-        geometry_transferred = transferred;
-
         if pending_count > 0 {
             losses.push(BrlcadLossCode::V4BodyPending.note(format!(
                 "BRL-CAD v4 database contains {pending_count} unsupported or unreadable body granule(s); decoding is pending"
@@ -876,7 +873,10 @@ fn decode_v4(
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     if !holds_model && parsed.body_granules > 0 {
         body.source_holds(ArenaClass::Model);
     }

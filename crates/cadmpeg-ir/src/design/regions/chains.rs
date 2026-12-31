@@ -188,33 +188,23 @@ impl Joints {
     }
 
     fn chains(&self, held: &[bool]) -> Vec<Chain> {
-        let mut left = held.to_vec();
-        let mut reached = vec![false; self.at.len()];
+        let uses = (0..held.len())
+            .filter(|curve| held[*curve])
+            .flat_map(|curve| self.of[curve].map(|joint| (curve, joint)));
         let mut found = Vec::new();
-        for first in 0..left.len() {
-            if !std::mem::replace(&mut left[first], false) {
+        for mut part in disjoint_set::groups(&disjoint_set::labels(held.len(), uses)) {
+            // A curve that is not held has no joint, so it is alone.
+            let first = part[0];
+            if !held[first] {
                 continue;
             }
-            let mut part = vec![first];
-            let mut joints = Vec::new();
-            let mut next = 0;
-            while let Some(&curve) = part.get(next) {
-                next += 1;
-                for joint in self.of[curve] {
-                    if !std::mem::replace(&mut reached[joint], true) {
-                        joints.push(joint);
-                        part.extend(
-                            self.at[joint]
-                                .iter()
-                                .filter(|other| std::mem::replace(&mut left[**other], false)),
-                        );
-                    }
-                }
-            }
+            let joints = part
+                .iter()
+                .flat_map(|curve| self.of[*curve])
+                .collect::<Vec<_>>();
             let free = joints.iter().copied().filter(|at| self.at[*at].len() == 1);
             found.push(if joints.iter().any(|at| self.at[*at].len() > 2) {
-                part.sort_unstable();
-                Chain::Branched(part)
+                Chain::Branched(std::mem::take(&mut part))
             } else if let Some(start) = free.min() {
                 Chain::Open(self.walk(self.at[start][0], start, part.len()))
             } else {

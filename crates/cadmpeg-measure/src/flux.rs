@@ -26,8 +26,8 @@ use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec,
-    Target, GK15, GK7, NODES, NODES_GK7, NODE_ORDER,
+    compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7,
+    sample_in_order, RuleSpec, Target, GK15, GK7, NODES, NODES_GK7, NODE_ORDER,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{LoopCut, Region, RegionPart};
@@ -746,20 +746,6 @@ fn revolution_orientation(
         .then_some((value, error))
 }
 
-/// The values at the nodes `xs` of a column that gives no span sample.
-fn sample_each_node<const K: usize>(
-    eval: &Eval<'_, '_>,
-    column: &Column<'_, '_>,
-    xs: &[f64; NODES],
-    density: impl Fn(&Partials) -> [f64; K],
-) -> Measure<[[f64; K]; NODES]> {
-    let mut out = [[0.0; K]; NODES];
-    for node in NODE_ORDER {
-        out[node] = density(&column.partials(eval, xs[node])?);
-    }
-    Ok(out)
-}
-
 fn eval_gk15_flux_panel<const K: usize>(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -778,7 +764,9 @@ fn eval_gk15_flux_panel<const K: usize>(
             eval_density(&partials_buf[node])
         }));
     }
-    sample_each_node(eval, column, &xs, eval_density)
+    sample_in_order(&xs, NODE_ORDER, |x| {
+        Ok(eval_density(&column.partials(eval, x)?))
+    })
 }
 
 fn eval_gk15_orientation_panel(
@@ -792,8 +780,8 @@ fn eval_gk15_orientation_panel(
     if let Some(fluxes) = column.sample_span_orientation_flux::<NODES>(eval, &xs, origin)? {
         return Ok(fluxes);
     }
-    sample_each_node(eval, column, &xs, |partials| {
-        orientation_density(partials, origin)
+    sample_in_order(&xs, NODE_ORDER, |x| {
+        Ok(orientation_density(&column.partials(eval, x)?, origin))
     })
 }
 

@@ -22,8 +22,8 @@ use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
-    NODE_ORDER,
+    gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, sample_in_order, RuleSpec,
+    Target, GK15, GK7, NODE_ORDER,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{polyline_size, LoopCut, LoopIntegral, LoopShape, Region, RegionPart};
@@ -238,11 +238,7 @@ fn eval_normals<const K: usize>(
     if let Some(norms) = column.sample_span_normals_norm::<K>(eval, &xs)? {
         return Ok(norms.map(|n| [n]));
     }
-    let mut out = [[0.0; 1]; K];
-    for idx in order {
-        out[idx] = [column.normal(eval, xs[idx])?.norm()];
-    }
-    Ok(out)
+    sample_in_order(&xs, order, |x| Ok([column.normal(eval, x)?.norm()]))
 }
 
 const COARSE_OUTER_PANELS: usize = 32;

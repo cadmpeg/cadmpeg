@@ -34,11 +34,12 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
 
@@ -1036,41 +1037,14 @@ pub(super) fn resolve_connected_marker_arcs(
             arcs.push(index);
         }
     }
-    let mut arcs_by_endpoint = HashMap::<&str, Vec<usize>>::new();
-    for &index in &arcs {
-        for endpoint in &entities[index].endpoint_refs {
-            arcs_by_endpoint
-                .entry(endpoint.as_str())
-                .or_default()
-                .push(index);
-        }
-    }
-    let mut visited = HashSet::new();
+    let uses = arcs.iter().enumerate().flat_map(|(arc, &index)| {
+        let ends = entities[index].endpoint_refs.iter();
+        ends.map(move |endpoint| (arc, endpoint.as_str()))
+    });
+    let components = disjoint_set::groups(&disjoint_set::labels(arcs.len(), uses));
     let mut arc_components = Vec::new();
-    for first in arcs.iter().copied() {
-        if visited.contains(&first) {
-            continue;
-        }
-        visited.insert(first);
-        let mut component = Vec::new();
-        component.push(first);
-        let mut cursor = 0_usize;
-        while let Some(&current) = component.get(cursor) {
-            let Some(next) = cursor.checked_add(1) else {
-                break;
-            };
-            cursor = next;
-            for endpoint in &entities[current].endpoint_refs {
-                for candidate in arcs_by_endpoint
-                    .remove(endpoint.as_str())
-                    .unwrap_or_default()
-                {
-                    if visited.insert(candidate) {
-                        component.push(candidate);
-                    }
-                }
-            }
-        }
+    for group in components {
+        let component = group.into_iter().map(|arc| arcs[arc]).collect::<Vec<_>>();
         let mut endpoint_refs = Vec::new();
         for index in &component {
             for reference in &entities[*index].endpoint_refs {

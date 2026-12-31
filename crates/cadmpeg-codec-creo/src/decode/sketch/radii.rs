@@ -532,9 +532,8 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
         };
         (values().count() == expected_value_count).then_some(())?;
         let value = values().next()?;
-        let scale = values().map(f64::abs).fold(value.abs().max(1.0), f64::max);
         values()
-            .all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
+            .all(|candidate| approximately_equal(candidate, value))
             .then_some(())?;
         section_axis_aligned_reference_line(fixed_coordinate, value)
     })()

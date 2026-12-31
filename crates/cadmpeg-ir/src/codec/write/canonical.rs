@@ -13,7 +13,8 @@ use super::loss::{ExportLossCode, ListedExportLoss};
 use super::{CadirEncoder, EncoderBackend};
 use crate::arenas::DifferingCopies;
 use crate::arenas::{Arena, Seed};
-use crate::brep::Topology;
+use crate::brep::procedural::ProceduralCarrier;
+use crate::brep::{procedural_carriers, Topology};
 use crate::design::evaluation::StateDelta;
 use crate::document::{ArenaName, CadIr, ScopeViolation};
 use crate::report::loss::LossNote;
@@ -259,32 +260,16 @@ fn shared_constructions(geometry: &mut Topology, place: &str) -> Vec<LossNote> {
         .iter()
         .map(|construction| construction.id.as_str().to_owned())
         .collect();
-    let mut losses: Vec<LossNote> = release_shared(
-        &mut geometry.surfaces,
-        &surfaces,
-        |carrier| {
-            carrier
-                .geometry
-                .procedural_construction()
-                .map(crate::ids::ProceduralSurfaceId::as_str)
-        },
-        |carrier| carrier.geometry.release(true, false),
-    )
+    let mut losses: Vec<LossNote> = release_shared(&mut geometry.surfaces, &surfaces, |carrier| {
+        carrier.geometry.release(true, false)
+    })
     .into_iter()
     .map(|shared| loss("surfaces", "procedural_surfaces", shared))
     .collect();
     losses.extend(
-        release_shared(
-            &mut geometry.curves,
-            &curves,
-            |carrier| {
-                carrier
-                    .geometry
-                    .procedural_construction()
-                    .map(crate::ids::ProceduralCurveId::as_str)
-            },
-            |carrier| carrier.geometry.release(true, false),
-        )
+        release_shared(&mut geometry.curves, &curves, |carrier| {
+            carrier.geometry.release(true, false)
+        })
         .into_iter()
         .map(|shared| loss("curves", "procedural_curves", shared)),
     );
@@ -293,38 +278,33 @@ fn shared_constructions(geometry: &mut Topology, place: &str) -> Vec<LossNote> {
 
 type Shared = (String, String, Vec<String>);
 
-fn release_shared<T: crate::schema::ArenaRecord>(
+fn release_shared<T: crate::schema::ArenaRecord + ProceduralCarrier>(
     carriers: &mut [T],
     held: &BTreeSet<String>,
-    construction: impl Fn(&T) -> Option<&str>,
     release: impl Fn(&mut T),
 ) -> Vec<Shared> {
-    let mut named: std::collections::BTreeMap<String, Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for (slot, carrier) in carriers.iter().enumerate() {
-        if let Some(construction) = construction(carrier) {
-            named.entry(construction.to_owned()).or_default().push(slot);
+    let mut shared: Vec<Shared> = procedural_carriers(carriers)
+        .into_iter()
+        .filter(|(construction, named)| named.len() > 1 && held.contains(*construction))
+        .map(|(construction, named)| {
+            let mut records: Vec<String> = named
+                .iter()
+                .map(|carrier| carrier.record_identity().to_owned())
+                .collect();
+            records.sort();
+            let kept = records.remove(0);
+            (construction.to_owned(), kept, records)
+        })
+        .collect();
+    shared.sort();
+    let released: BTreeSet<&str> = shared
+        .iter()
+        .flat_map(|(_, _, records)| records.iter().map(String::as_str))
+        .collect();
+    for carrier in carriers {
+        if released.contains(carrier.record_identity()) {
+            release(carrier);
         }
-    }
-    let mut shared = Vec::new();
-    for (construction, mut slots) in named {
-        if slots.len() < 2 || !held.contains(&construction) {
-            continue;
-        }
-        slots.sort_by(|left, right| {
-            carriers[*left]
-                .record_identity()
-                .cmp(carriers[*right].record_identity())
-        });
-        let kept = carriers[slots[0]].record_identity().to_owned();
-        let released = slots[1..]
-            .iter()
-            .map(|&slot| {
-                release(&mut carriers[slot]);
-                carriers[slot].record_identity().to_owned()
-            })
-            .collect();
-        shared.push((construction, kept, released));
     }
     shared
 }

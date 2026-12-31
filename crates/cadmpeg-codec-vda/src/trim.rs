@@ -23,8 +23,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3};
-use cadmpeg_ir::topology::shell_volume::ShellVolume;
+use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -1112,6 +1112,45 @@ pub(crate) fn stitch_top_records(
         let root = disjoint_set::root(&mut vtx_parents, i);
         if root != i {
             vtx_canon.insert(v.id.clone(), ir.geometry.vertices[root].id.clone());
+        }
+    }
+
+    // A joined vertex lies at the mean of the corners that it joins, and
+    // states the distance to the farthest one where that exceeds the
+    // tolerance of the document.
+    let point_slots: BTreeMap<&PointId, usize> = ir
+        .geometry
+        .points
+        .iter()
+        .enumerate()
+        .map(|(slot, point)| (&point.id, slot))
+        .collect();
+    let mut corners: BTreeMap<usize, Vec<Point3>> = BTreeMap::new();
+    let mut vertex_slots: BTreeMap<usize, usize> = BTreeMap::new();
+    for (i, vertex) in ir.geometry.vertices.iter().enumerate() {
+        let root = disjoint_set::root(&mut vtx_parents, i);
+        if let Some(&slot) = point_slots.get(&vertex.point) {
+            corners
+                .entry(root)
+                .or_default()
+                .push(ir.geometry.points[slot].position().get());
+            if root == i {
+                vertex_slots.insert(root, slot);
+            }
+        }
+    }
+    drop(point_slots);
+    for (root, joined) in corners.into_iter().filter(|(_, joined)| joined.len() > 1) {
+        let Some((mean, spread)) = mean_and_spread(&joined) else {
+            continue;
+        };
+        if let (Some(&slot), Some(mean)) = (vertex_slots.get(&root), FinitePoint3::new(mean)) {
+            let point = &mut ir.geometry.points[slot];
+            *point = Point::new(point.id.clone(), mean, None);
+        }
+        if spread > ir.tolerances.linear.get() {
+            ir.geometry.vertices[root].tolerance =
+                PositiveReal::new(spread).map(PositiveLength::from_assigned_positive_real);
         }
     }
 

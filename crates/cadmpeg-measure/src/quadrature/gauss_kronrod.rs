@@ -50,6 +50,19 @@ pub(crate) const NODES: usize = 15;
 /// then from the ends inward.
 pub(crate) const NODE_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
 
+/// The values at the nodes `xs`, evaluated one at a time in `order`.
+pub(crate) fn sample_in_order<T: Copy + Default, const N: usize>(
+    xs: &[f64; N],
+    order: [usize; N],
+    mut sample: impl FnMut(f64) -> Measure<T>,
+) -> Measure<[T; N]> {
+    let mut out = [T::default(); N];
+    for node in order {
+        out[node] = sample(xs[node])?;
+    }
+    Ok(out)
+}
+
 pub(crate) const NODES_GK7: usize = 7;
 
 const XGK7: [f64; 4] = [
