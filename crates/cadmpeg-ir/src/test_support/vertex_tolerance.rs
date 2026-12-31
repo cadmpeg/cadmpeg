@@ -5,7 +5,8 @@
 use crate::annotations::Annotations;
 use crate::brep::Topology;
 use crate::codec::vertex_tolerance::widen;
-use crate::math::Point3;
+use crate::ids::ProceduralCurveId;
+use crate::math::{Point2, Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::report::loss::decode::DecodeLossCode;
 use crate::scalar::FinitePoint3;
@@ -120,4 +121,65 @@ pub fn chained_corner_points(ir: &CadIr) -> Vec<crate::topology::Point> {
             Point3::new(10.0, 10.0 - 0.011_718_75, 0.0),
         ),
     ]
+}
+
+/// The unit cube with its first edge made a parameterized tolerant
+/// intersection of its two faces. The edge keeps the interval `[0, 10]` of its
+/// supports, and its curve holds a solved circle of radius 1 as a cache, which
+/// is parameterized from 0 to 2π.
+pub fn tolerant_edge_cube() -> CadIr {
+    use crate::geometry::analytic::CircleCurve;
+    use crate::geometry::intersection_curves::{
+        TolerantIntersectionConstruction, TolerantIntersectionParameterization,
+    };
+    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+    use crate::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+
+    let mut ir = crate::examples::unit_cube().expect("the unit cube");
+    let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)];
+    let supports = [0, 2].map(|face| ir.geometry.surfaces[face].id.clone());
+    let pcurves = [0, 2].map(|face| {
+        let [start, end] = ends.map(|point| {
+            crate::eval::analytic_surface_parameters(&ir.geometry.surfaces[face].geometry, point)
+                .expect("plane parameters")
+                .get()
+        });
+        PcurveGeometry::Line(
+            LinePcurve::try_new(
+                start,
+                Point2::new((end.u - start.u) / 10.0, (end.v - start.v) / 10.0),
+            )
+            .expect("a line pcurve"),
+        )
+    });
+    let curve_id = ir.geometry.curves[0].id.clone();
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("a unit circle"),
+    ));
+    ir.geometry
+        .add_procedural_curve(
+            &curve_id,
+            ProceduralCurve::new(
+                ProceduralCurveId::mint("test:model:procedural-curve#tolerant")
+                    .expect("valid identity"),
+                ProceduralCurveDefinition::TolerantIntersection {
+                    construction: TolerantIntersectionConstruction::try_new(supports, ends, 1.0e-6)
+                        .expect("a construction"),
+                    parameterization: Some(
+                        TolerantIntersectionParameterization::try_new(pcurves, [0.0, 10.0])
+                            .expect("a parameterization"),
+                    ),
+                    cache: None,
+                },
+            ),
+        )
+        .expect("an unattached curve");
+    ir
 }

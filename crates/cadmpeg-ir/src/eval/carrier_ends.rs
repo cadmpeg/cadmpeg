@@ -537,6 +537,9 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             widened,
             domains: BorrowedIdentities::build(|add| {
                 for curve in &ir.geometry.curves {
+                    if crate::eval::curve_parameterized_by_supports(index, curve) {
+                        continue;
+                    }
                     if let Some(domain) = crate::eval::edge_range::bounded_domain(curve) {
                         add(curve.id.as_str(), domain);
                     }
@@ -574,18 +577,15 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         ) else {
             return Ok(None);
         };
-        let (Some(at_start), Some(at_end)) = (
-            measured_point(crate::eval::decode::curve_point(
-                ctx,
-                &curve.geometry,
-                start_t,
-            ))?,
-            measured_point(crate::eval::decode::curve_point(
-                ctx,
-                &curve.geometry,
-                end_t,
-            ))?,
-        ) else {
+        let at = |parameter| {
+            measured_point(crate::eval::edge_curve_point(
+                EvaluationAdmission::Decode(ctx),
+                self.index,
+                curve,
+                parameter,
+            ))
+        };
+        let (Some(at_start), Some(at_end)) = (at(start_t)?, at(end_t)?) else {
             return Ok(None);
         };
         let tolerances = [

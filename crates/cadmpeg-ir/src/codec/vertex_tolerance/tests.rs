@@ -1037,3 +1037,14 @@ fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
         "expected signed distance 0.5 on scaled+shifted plane, got {signed}"
     );
 }
+
+#[test]
+fn a_parameterized_tolerant_edge_is_measured_on_its_supports_not_its_cache() {
+    let mut ir = crate::test_support::vertex_tolerance::tolerant_edge_cube();
+    let mut annotations = Annotations::default();
+
+    let losses = widen(&mut ir, &mut annotations, &DecodePolicy::default());
+
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(ir.geometry.vertices.iter().all(|v| v.tolerance.is_none()));
+}

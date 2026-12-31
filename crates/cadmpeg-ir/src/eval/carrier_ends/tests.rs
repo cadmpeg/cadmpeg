@@ -427,3 +427,19 @@ fn solved_surface_parameter_domains_preserves_session_depth_refusals() {
 
 mod inverse_admission;
 mod parameter_scaling;
+
+#[test]
+fn the_ends_of_a_parameterized_tolerant_edge_come_from_its_supports_not_its_cache() {
+    let ir = crate::test_support::vertex_tolerance::tolerant_edge_cube();
+    let index = crate::index::ModelIndex::build(&ir);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes_at(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        cadmpeg_core::decode::DecodeDemand::everything(),
+    )
+    .unwrap();
+
+    assert_eq!(super::super::edge_curve_misses(&ctx, &index).unwrap(), []);
+}

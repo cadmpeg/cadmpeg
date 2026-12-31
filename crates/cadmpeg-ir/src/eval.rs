@@ -4021,6 +4021,46 @@ fn linear_nurbs_derivative(
     ])
 }
 
+/// Whether the edges of `curve` count in the parameters of its supports and
+/// not in those of its solved geometry: a parameterized tolerant
+/// intersection.
+#[must_use]
+pub fn curve_parameterized_by_supports(
+    index: &crate::index::ModelIndex<'_>,
+    curve: &Curve,
+) -> bool {
+    curve
+        .geometry
+        .procedural_construction()
+        .and_then(|id| index.procedural_curves(id.as_str(), crate::index::StandardIndex))
+        .is_some_and(|construction| {
+            construction
+                .definition()
+                .intersection_parameterization()
+                .is_some()
+        })
+}
+
+/// The point of `curve` at the parameter `parameter` of its edges: from its
+/// supports where [`curve_parameterized_by_supports`], else from its solved
+/// geometry.
+///
+/// # Errors
+///
+/// As [`model_curve_point_by_id`].
+pub fn edge_curve_point(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'_>,
+    curve: &Curve,
+    parameter: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    if curve_parameterized_by_supports(index, curve) {
+        model_curve_point_by_id(admission, index, &curve.id, parameter)
+    } else {
+        decode::curve_point(admission, &curve.geometry, parameter)
+    }
+}
+
 /// Evaluate a curve carrier selected by arena id, including supported
 /// procedural constructions, or report why it has no finite point there.
 pub fn model_curve_point_by_id(

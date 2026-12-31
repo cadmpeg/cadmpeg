@@ -39,6 +39,7 @@
 //! widened tolerance could not be marked derived; it keeps its stored
 //! tolerance, and validation reports its gaps.
 
+use crate::eval::EvaluationFailure;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{
@@ -1099,7 +1100,7 @@ fn measure<'ir>(
                         None => {
                             let measure = match carrier {
                                 ComparedCarrier::Curve(curve) => {
-                                    curve_distance(ctx, curve, position)?
+                                    curve_distance(ctx, index, curve, position)?
                                 }
                                 ComparedCarrier::Surface(_, surface) => {
                                     surface_distance(ctx, surface, position)?
@@ -1262,12 +1263,27 @@ fn is_similarity_transform(transform: crate::transform::Transform) -> bool {
 
 fn curve_distance(
     ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
     curve: &Curve,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
     let range = curve
         .parameter_range
         .map(IncreasingParameterInterval::endpoints);
+    if crate::eval::curve_parameterized_by_supports(index, curve) {
+        // The range counts in support parameters, which the cache does not.
+        let Some(range) = range else {
+            return Ok(None);
+        };
+        return nearest_sampled(range, &[], CARRIER_SAMPLES, point, |parameter| {
+            crate::eval::model_curve_point_by_id(
+                EvaluationAdmission::Decode(ctx),
+                index,
+                &curve.id,
+                parameter,
+            )
+        });
+    }
     let mut solved = curve.geometry.solved();
     let mut local_point = point;
     let mut transformed = false;
@@ -1339,26 +1355,37 @@ fn sampled_curve_distance(
             .closed_traversal_range()
             .map(IncreasingParameterInterval::endpoints)
     });
-    let Some([low, high]) = domain else {
+    let Some(domain) = domain else {
         return Ok(None);
-    };
-    let distance_at = |parameter: f64| -> Result<f64, ResourceLimit> {
-        Ok(
-            finite_or_refusal(curve_point(ctx, &curve.geometry, parameter))?
-                .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
-        )
     };
     let (knots, samples) = match solved {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => (nurbs.knots().as_slice(), CARRIER_SAMPLES / 4),
         _ => (&[][..], CARRIER_SAMPLES),
     };
+    nearest_sampled(domain, knots, samples, point, |parameter| {
+        curve_point(ctx, &curve.geometry, parameter)
+    })
+}
+
+/// The distance from `point` to the nearest sample of the curve `at` over
+/// `domain`, refined beside it.
+fn nearest_sampled(
+    domain: [f64; 2],
+    knots: &[f64],
+    samples: usize,
+    point: Point3,
+    at: impl Fn(f64) -> Result<crate::scalar::FinitePoint3, EvaluationFailure<Point3>>,
+) -> Result<Option<f64>, ResourceLimit> {
     let nearest = minimum::sampled_spans(
-        [low, high],
+        domain,
         knots,
         samples,
         CARRIER_REFINEMENTS,
         f64::NEG_INFINITY,
-        distance_at,
+        |parameter| -> Result<f64, ResourceLimit> {
+            Ok(finite_or_refusal(at(parameter))?
+                .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)))
+        },
     )?;
     Ok(nearest.map(|nearest| nearest.value))
 }

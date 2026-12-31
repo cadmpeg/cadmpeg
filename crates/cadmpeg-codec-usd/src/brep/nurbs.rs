@@ -323,7 +323,6 @@ struct SpanPointCache<'c, const N: usize> {
     curve: &'c Nurbs<N>,
     low: f64,
     high: f64,
-    last: Option<usize>,
     active: Option<ActiveSpan<N>>,
 }
 
@@ -335,19 +334,16 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
             .get(curve.points.len())
             .copied()
             .unwrap_or(f64::NAN);
-        let last = curve.points.len().checked_sub(1);
         Self {
             curve,
             low,
             high,
-            last,
             active: None,
         }
     }
 
     fn point_at(&mut self, t: f64) -> Option<[f64; N]> {
         let degree = self.curve.degree;
-        let last = self.last?;
         if degree > 3 || self.low.is_nan() || self.high.is_nan() {
             return self.curve.point_at(t);
         }

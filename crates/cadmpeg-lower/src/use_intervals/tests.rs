@@ -516,3 +516,39 @@ fn a_line_pcurve_outside_the_knot_rectangle_takes_no_nearest_parameter() {
         .expect("the evaluation completes");
     assert_eq!(parameter, None);
 }
+
+#[test]
+fn the_ends_of_a_parameterized_tolerant_edge_come_from_its_supports_not_its_cache() {
+    let ir = cadmpeg_ir::test_support::vertex_tolerance::tolerant_edge_cube();
+    let model = uses(&ir);
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.edge == ir.geometry.edges[0].id)
+        .expect("a coedge of the first edge");
+    let [start, end] = first_and_last_on_the_face(&ir, coedge);
+    let step = Point2::new((end.u - start.u) / 10.0, (end.v - start.v) / 10.0);
+    let along_the_edge = pcurve(PcurveGeometry::Line(
+        LinePcurve::try_new(start, step).expect("a line pcurve"),
+    ));
+
+    let misses = model
+        .curve_end_misses(coedge, &along_the_edge, [0.0, 10.0])
+        .expect("the evaluation completes")
+        .expect("both ends");
+
+    assert!(misses.along.min(misses.against) < RESOLUTION, "{misses:?}");
+}
+
+fn first_and_last_on_the_face(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
+    let surface = uses(ir).face_surface(coedge).expect("the face surface");
+    [0.0, 10.0].map(|x| {
+        cadmpeg_ir::eval::analytic_surface_parameters(
+            &surface.geometry,
+            cadmpeg_ir::math::Point3::new(x, 0.0, 0.0),
+        )
+        .expect("surface parameters")
+        .get()
+    })
+}

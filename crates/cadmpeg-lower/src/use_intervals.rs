@@ -384,6 +384,8 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         };
         let interval = match &edge.carrier {
             EdgeCarrier::Bounded(_, interval) => Some(interval.endpoints()),
+            // The range of the solved geometry is not in the edge parameters.
+            _ if cadmpeg_ir::eval::curve_parameterized_by_supports(self.index, curve) => None,
             _ => curve
                 .parameter_range
                 .or_else(|| curve.geometry.solved()?.closed_traversal_range())
@@ -392,9 +394,10 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         let Some([first, second]) = interval else {
             return Ok(None);
         };
-        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+        Ok(finite_or_refusal(cadmpeg_ir::eval::edge_curve_point(
             self.admission,
-            &curve.geometry,
+            self.index,
+            curve,
             first + fraction * (second - first),
         ))?
         .map(cadmpeg_ir::scalar::FinitePoint3::get))
