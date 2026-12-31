@@ -6495,7 +6495,8 @@ const FILLET_DIM_OBJECTS: usize = 4;
 /// `moEdgeDim_c`, `moVertDim_c`: a variable fillet's dimension at an edge or
 /// a vertex: objects up to its component (a display dimension before a
 /// vertex's), then zero bytes, u32 `1` and, before another dimension, a zero
-/// byte.
+/// byte. After an edge, the zero bytes and the positions of its two vertices
+/// (`fillet_tail::edge_ends`).
 pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = Vec::new();
     loop {
@@ -6515,6 +6516,14 @@ pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
         if parts.len() >= FILLET_DIM_OBJECTS {
             return Err(bad(format!("fillet dimension: no component at +{}", r.p)));
         }
+    }
+    let on_edge = parts.last().and_then(Ptr::obj_class) == Some("moCompEdge_c");
+    if let Some((len, ends)) = on_edge.then(|| fillet_tail::edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([
+            ("parts", V::from(parts)),
+            ("ends", V::List(ends.into_iter().map(V::from).collect())),
+        ]));
     }
     let Some(z) = (0..=FILLET_DIM_ZEROS).find(|&z| {
         r.zeros(r.p, z)
