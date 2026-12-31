@@ -71,7 +71,7 @@ pub(super) fn read_var_le_u64(bytes: &[u8]) -> Option<u64> {
         return None;
     }
     let mut padded = [0_u8; 8];
-    padded.get_mut(..bytes.len())?.copy_from_slice(bytes);
+    cadmpeg_core::bytes::overwrite(&mut padded, 0, bytes).ok()?;
     Some(assemble_u64_le(padded))
 }
 

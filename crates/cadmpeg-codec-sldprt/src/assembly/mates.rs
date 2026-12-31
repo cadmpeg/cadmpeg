@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
 use crate::declaration::declarations;
-use crate::framed_string::{string_at, text_range, MARKER as STRING_MARKER};
+use crate::framed_string::string_at;
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
@@ -28,6 +28,7 @@ use crate::layout::mate_parameter_value as parameter_value;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 pub(super) mod sides;
 

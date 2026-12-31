@@ -26,6 +26,21 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> usize {
         .count()
 }
 
+/// The record that each loss of `code` names. Each is an annotation of the document.
+fn annotations_named(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<Option<&str>> {
+    let kind = code.kind();
+    let losses = result.report().losses.iter();
+    let named: Vec<_> = losses
+        .filter(|loss| loss.code == kind)
+        .map(|loss| loss.entity.as_deref())
+        .collect();
+    let pmi = &result.ir().model.pmi;
+    for name in named.iter().flatten() {
+        assert!(pmi.iter().any(|item| item.id.as_str() == *name), "{name}");
+    }
+    named
+}
+
 #[test]
 fn an_unresolved_positional_ellipse_flip_retains_the_section_and_charges_its_prefix() {
     let mut section = b"ent_list(conic)\0\xf2\xf7\x0e\xe2\x2b\xe3\x2b\x1e\xe2".to_vec();
@@ -279,12 +294,40 @@ fn a_conflicting_attribute_keeps_the_first_value_and_says_so() {
 }
 
 #[test]
+fn a_loss_names_an_annotation_only_where_the_document_holds_it() {
+    let code = CreoLossCode::PmiFirstAttributeAssumed;
+    let mut rows = composite_rows();
+    rows.push(tolerance_type_row("FLATNESS"));
+    assert!(matches!(
+        annotations_named(&tolerance_part(&rows), code)[..],
+        [Some(_)]
+    ));
+    let valueless = [
+        tolerance_type_row("POSITION"),
+        tolerance_type_row("FLATNESS"),
+    ];
+    assert_eq!(annotations_named(&tolerance_part(&valueless), code), [None]);
+
+    let second_segment_alone = tolerance_part(&[
+        tolerance_type_row("POSITION"),
+        text_row("PTC_GTOL_2_TOL_STRING", b"\xe8\xe2\x8c\x800.3"),
+        text_row("PTC_GTOL_ALLAROUND_SYMBOL", b"a"),
+    ]);
+    assert_eq!(tolerances(&second_segment_alone).len(), 1);
+    let named = annotations_named(&second_segment_alone, CreoLossCode::PmiRecordUnresolved);
+    assert_eq!(named, [None, None]);
+}
+
+#[test]
 fn a_datum_label_outside_the_label_grammar_is_counted_and_forms_no_datum() {
     let mut rows = composite_rows();
     rows.retain(|row| !row.starts_with(b"\xe3PTC_GTOL_1_DTM_PRIM_STRING"));
     rows.push(text_row("PTC_GTOL_1_DTM_PRIM_STRING", b"a"));
     let result = tolerance_part(&rows);
-    assert_eq!(charged(&result, CreoLossCode::PmiDatumLabelUnresolved), 1);
+    assert!(matches!(
+        annotations_named(&result, CreoLossCode::PmiDatumLabelUnresolved)[..],
+        [Some(_)]
+    ));
     assert_eq!(charged(&result, CreoLossCode::PmiDatumIdentityInferred), 0);
     assert!(!result.ir().model.pmi.iter().any(|item| matches!(
         item.definition,
@@ -335,4 +378,42 @@ fn the_tangent_plane_display_assumption_requires_both_conflicting_fields() {
             usize::from(assumed)
         );
     }
+}
+
+#[test]
+fn frame_side_text_and_known_gtol_defaults_transfer_without_modifier_loss() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let mut share_false = b"\xe3PTC_GTOL_COMP_SHARE_DTM_REFS\0\xe2\x35".to_vec();
+    share_false.extend_from_slice(b"\x00\x2a\x03\xe1\xe1\x00");
+    let result = tolerance_part(&[
+        tolerance_type_row("POSITION"),
+        PRIMARY_TOLERANCE_ROW.to_vec(),
+        text_row("PTC_GTOL_1_TOL_STRING", b"1.5"),
+        share_false,
+        text_row("PTC_GTOL_UNITAREA_DISP_TYPE", b"DXD"),
+        text_row("PTC_GTOL_TEXT_ON_LEFT", b"3X"),
+        text_row("PTC_GTOL_TEXT_ON_RIGHT", b"SIM REQT 2"),
+    ]);
+    assert_eq!(charged(&result, CreoLossCode::PmiModifiersUnresolved), 0);
+    let left = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:text-left");
+    let right = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:text-right");
+    let Some(PmiDefinition::Presentation(left)) = left.map(|item| &item.definition) else {
+        panic!("left frame text presentation")
+    };
+    let Some(PmiDefinition::Presentation(right)) = right.map(|item| &item.definition) else {
+        panic!("right frame text presentation")
+    };
+    assert_eq!(left.text.as_deref(), Some("3X"));
+    assert_eq!(right.text.as_deref(), Some("SIM REQT 2"));
 }

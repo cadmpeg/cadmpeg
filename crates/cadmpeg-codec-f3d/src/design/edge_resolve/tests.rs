@@ -11,6 +11,7 @@ use super::resolved_edge_operand;
 use super::surface_patch_grouped_recipe_edges;
 use super::treatment_edges;
 use super::SurfacePatchRecipeEdges;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
@@ -19,7 +20,6 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::EdgeId;
-use std::collections::HashMap;
 
 fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityOperand {
     json::from_value(cadmpeg_core::json!({
@@ -92,32 +92,37 @@ fn fixed_scope() -> DesignParameterScope {
 }
 
 fn group(record_index: u32, member: u32) -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:group-{record_index}"),
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "300",
-        "members": [member],
-        "member_offsets": [0],
-        "frame": {
-            "layout": "counted",
-            "member_count_offset": 0,
-            "identity_record_index": 9,
-            "identity_record_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 1.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
-        "role": 0x10_0000_0000u64,
-        "role_offset": 0,
-        "paired_class_tag": "258",
-        "paired_byte_offset": 0
-    }))
+    json::from_value(crate::test_support::history::operand_group_with(
+        &format!("f3d:test:group-{record_index}"),
+        1,
+        &[member],
+        &cadmpeg_core::json!({
+            "record_index": record_index,
+            "class_tag": "300",
+            "frame": crate::test_support::history::counted_operand_group_frame_wire(),
+            "paired_class_tag": "258",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .expect("construction operand group")
+}
+
+/// The operand group of `record_index` with each member at the offset eleven
+/// times its value.
+fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
+    let mut selection_group = group(record_index, members[0]);
+    selection_group
+        .try_set_members(
+            members
+                .iter()
+                .map(|&value| cadmpeg_f3d_native::records::identity::Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    selection_group
 }
 
 #[test]
@@ -137,7 +142,10 @@ fn a_group_takes_the_edges_that_its_records_show() {
             parameters: &[],
             boundaries: &[],
         },
-        (&[], &HashMap::new()),
+        (
+            &[],
+            &crate::design::scope_histories::HistoryDraft::default(),
+        ),
         &mut Vec::new(),
     )
     .into_groups();
@@ -147,7 +155,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
         &super::group_edges::BindInputs {
             scopes: &scopes,
             histories: &[],
-            scope_histories: &std::collections::HashMap::default(),
+            scope_histories: &ScopeHistories::default(),
             selected: &resolved,
             operands: &[],
             identities: &identities,
@@ -291,27 +299,7 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
         DesignEdgeTreatmentVertexOperand, DesignVertexRecipe,
     };
 
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 12,
-                offset: 22,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 13,
-                offset: 33,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11, 12, 13]);
     let mut first_edge = recipe_edge_operand(11, &[], &[]);
     first_edge.recipe_state_id = Some(7);
     first_edge.resolved_edge_slot = Some(17);
@@ -481,19 +469,7 @@ fn standard_patch_operand(
 
 #[test]
 fn grouped_surface_patch_recipe_projects_historical_edges() {
-    let mut group = group(2, 10);
-    group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let group = group_with_members(2, &[10, 11]);
     let first = standard_patch_operand(10, 1, vec![], vec![recipe_reference(&[17])]);
     let second = standard_patch_operand(11, 1, vec![], vec![recipe_reference(&[18])]);
 
@@ -827,19 +803,7 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
 
 #[test]
 fn compact_identity_group_uses_selected_recipe_context_boundaries() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let first_identity = identity(10, &[(17, 1.0), (18, 1.0)]);
     let mut second_identity = identity(11, &[(17, 1.0), (18, 1.0)]);
     second_identity.group_member_ordinal = 1;
@@ -883,19 +847,7 @@ fn compact_identity_group_uses_selected_recipe_context_boundaries() {
 
 #[test]
 fn lost_references_preserve_a_complete_compact_transition_chain() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let mut selection_group = group_with_members(2, &[10, 11]);
     let first_identity = identity(10, &[(17, 1.0), (18, 1.0)]);
     let mut second_identity = identity(11, &[(17, 1.0), (18, 1.0)]);
     second_identity.group_member_ordinal = 1;
@@ -948,19 +900,7 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
 
 #[test]
 fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            cadmpeg_f3d_native::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11]);
     let first = identity(10, &[(17, 5.0), (19, 5.0)]);
     let mut second = identity(11, &[(17, 5.0), (19, 5.0)]);
     second.group_member_ordinal = 1;

@@ -14,6 +14,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
@@ -24,6 +25,18 @@ pub(crate) fn source_axis(letter: char) -> FrameAxis {
         'Y' => FrameAxis::Y,
         _ => FrameAxis::Z,
     }
+}
+
+/// The step of a frame that slides by `length` millimetres along `axis`.
+pub(crate) fn slid(axis: FrameAxis, length: f64) -> Option<Transform> {
+    let mut rows = Transform::identity().affine_rows();
+    let row = match axis {
+        FrameAxis::X => 0,
+        FrameAxis::Y => 1,
+        FrameAxis::Z => 2,
+    };
+    rows[row][3] = length;
+    Transform::affine(rows)
 }
 
 pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
@@ -64,6 +77,39 @@ pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
     }
 }
 
+/// The travel of a pinion at the place of its rack, in millimetres per radian,
+/// that rounding gives where the two axes meet or are parallel.
+const ON_THE_AXIS: f64 = 1e-3;
+
+/// Where a rack is beside its pinion.
+///
+/// `PhysX` turns the ratio of a rack-and-pinion joint around where the pinion,
+/// at the place of the slide, moves against the axis of the slide.
+pub(crate) struct Beside {
+    /// The travel along the slide of a point of the pinion at the place of the
+    /// slide, in millimetres per radian.
+    pub(crate) travel: f64,
+    /// The direction across both axes in which that travel grows. Its length is
+    /// the sine of the angle between them.
+    pub(crate) across: Vector3,
+}
+
+impl Beside {
+    /// Each line is a point and a direction, that of the hinge first.
+    pub(crate) fn of(hinge: (Point3, Vector3), slide: (Point3, Vector3)) -> Self {
+        let arm = slide.0.vector_from(hinge.0);
+        Self {
+            travel: hinge.1.cross(arm).dot(slide.1),
+            across: slide.1.cross(hinge.1),
+        }
+    }
+
+    /// Whether `PhysX` turns the ratio around.
+    pub(crate) fn turns_back(&self) -> bool {
+        self.travel < -ON_THE_AXIS
+    }
+}
+
 pub(crate) struct Side {
     pub(crate) body: Option<OccurrencePath>,
     pub(crate) frame: Transform,
@@ -73,7 +119,7 @@ fn connector(side: Side) -> JointConnector {
     JointConnector::on_component(side.body, Anchor::Current, side.frame)
 }
 
-fn bounds<Q: PartialOrd>(
+fn bounds<Q: Copy + PartialOrd>(
     values: [Option<f64>; 2],
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {
@@ -89,7 +135,7 @@ pub(crate) struct DriveFactors {
 
 impl DriveFactors {
     pub(crate) fn for_axis(axis: DriveAxis, millimetres: f64, kilograms: f64) -> Self {
-        let radians = std::f64::consts::PI / 180.0;
+        let radians = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
         let [position, response, limit] = match axis {
             DriveAxis::Rotation { .. } => [
                 Quantity::of(0, 0, 1, 0),
@@ -118,7 +164,12 @@ pub(crate) fn real_option_factor(name: &str, millimetres: f64, kilograms: f64) -
         "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => Quantity::of(0, 0, 1, 0),
         _ => return None,
     };
-    Some(quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0))
+    Some(quantity.factor(
+        millimetres,
+        kilograms,
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+        1.0,
+    ))
 }
 
 pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
@@ -129,12 +180,15 @@ pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
 fn axis_limits(freedom: DriveAxis, limits: [Option<f64>; 2], scale: f64) -> Option<AxisLimits> {
     let scaled = |factor: f64| limits.map(|bound| bound.map(|v| v * factor));
     match freedom {
-        DriveAxis::Rotation { axis } => bounds(scaled(std::f64::consts::PI / 180.0), Angle::new)
-            .map(|limits| AxisLimits::Rotation {
-                axis,
-                limits: Some(limits),
-                rest: None,
-            }),
+        DriveAxis::Rotation { axis } => bounds(
+            scaled(cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0),
+            Angle::new,
+        )
+        .map(|limits| AxisLimits::Rotation {
+            axis,
+            limits: Some(limits),
+            rest: None,
+        }),
         DriveAxis::Translation { axis } => {
             bounds(scaled(scale), Length::new).map(|limits| AxisLimits::Translation {
                 axis,
@@ -241,7 +295,7 @@ pub(crate) fn from_source(
                     } else {
                         ratio.to_radians() / scale
                     };
-                    FiniteReal::new(crate::text::value::unsigned_zero(value))
+                    FiniteReal::new(cadmpeg_ir::math::normalize_zero(value))
                 })
                 .map(Dimension::Literal);
             let coupling = if data.kind == JointType::Gear {

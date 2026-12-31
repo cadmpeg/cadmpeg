@@ -27,6 +27,7 @@ use crate::resolved_features::hops;
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::sole::sole;
 use crate::word::CLASS_TAG_BIT;
+use cadmpeg_core::mfc_string;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
@@ -112,7 +113,7 @@ pub(super) fn selected_bodies(
     {
         let part = &bytes[class.content.start()..class.content.end()];
         for (at, marker) in part.windows(3).enumerate() {
-            if marker != framed_string::MARKER {
+            if marker != mfc_string::MARKER {
                 continue;
             }
             if let Some((key, _)) = framed_string::string_at(ctx, part, at)? {
@@ -592,7 +593,7 @@ pub(crate) fn resolve(
                 "moCompSolidBody_c" => 2,
                 "moCompFeature_c" => 3,
                 "moCompFace_c" => 4,
-                name if name.ends_with("SurfIdRep_c") => 4,
+                name if crate::word::is_surf_id_rep_class(name) => 4,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {

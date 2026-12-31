@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Products, quotients and parameter maps that keep the finite range.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::sum;
 use super::FiniteReal;
 use crate::math::portable::Portable;
@@ -199,9 +201,12 @@ pub fn wrap_parameter(parameter: f64, start: f64, end: f64) -> Option<FiniteReal
     }
     let relative = parameter - start;
     let offset = if relative.is_finite() {
-        relative.rem_euclid(period)
+        f64::rem_euclid(relative, period)
     } else {
-        (parameter.rem_euclid(period) - start.rem_euclid(period)).rem_euclid(period)
+        f64::rem_euclid(
+            f64::rem_euclid(parameter, period) - f64::rem_euclid(start, period),
+            period,
+        )
     };
     FiniteReal::new(start + offset).map(|wrapped| {
         if wrapped.get() >= end {
@@ -234,6 +239,15 @@ pub fn reflect_parameter(
     sum.add_product(parameter.get(), -1.0);
     sum.finish()
         .map_or(Some(FiniteReal::ZERO), |value| value.finite().ok())
+}
+
+/// Reverse knots and negate each value (`t -> -t`).
+#[doc(hidden)]
+pub fn reverse_negated_knots(knots: &mut [f64]) {
+    knots.reverse();
+    for knot in knots {
+        *knot = -*knot;
+    }
 }
 
 /// The knots of a spline that is traversed as `start + end - t`: each value

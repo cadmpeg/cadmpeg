@@ -9,17 +9,17 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::numeric::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
+    circle_intersections, circle_touch, line_circle_contacts, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 use super::{
     parameter_points_agree, proved_circle_loop_parameters, vectors_are_parallel, FaceBoundary,
-    NativeCurveEvidence, ProjectedRing,
+    NativeCurveEvidence, ProjectedRing, EPS_PARAMETER_AGREE,
 };
 use crate::decode::analytic::carriers::{
     polygon_strictly_contains, polygon_strictly_contains_polygon,
@@ -130,10 +130,11 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
                 .any(|allowed| parameter_points_agree(point, *allowed))
             && arc_side(arc, point) != PointSide::Outside
     };
-    line_circle_intersections(start, end, center, radius).map_or_else(
-        || line_circle_touch(start, end, center, radius, contact).is_some_and(crosses),
-        |crossings| crossings.into_iter().any(crosses),
-    )
+    match line_circle_contacts(start, end, center, radius, contact) {
+        LineCircleContacts::None => false,
+        LineCircleContacts::Touch(parameter, point) => crosses((parameter, point)),
+        LineCircleContacts::Crossings(crossings) => crossings.into_iter().any(crosses),
+    }
 }
 
 fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
@@ -634,6 +635,37 @@ pub(super) enum PolygonGroupMode {
     MultiRegion,
 }
 
+/// The axis-aligned box of a polygon.
+struct PolygonExtent {
+    lower: [f64; 2],
+    upper: [f64; 2],
+}
+
+impl PolygonExtent {
+    /// `None` when the polygon has no point or a coordinate is not finite.
+    fn of(polygon: &[[f64; 2]]) -> Option<Self> {
+        let finite = polygon.iter().flatten().all(|value| value.is_finite());
+        (finite && !polygon.is_empty()).then(|| {
+            let [lower, upper] = cadmpeg_ir::numeric::planar::bounds(polygon);
+            Self { lower, upper }
+        })
+    }
+
+    /// Polygons whose boxes are farther apart than every tolerance of
+    /// [`group_polygons`] do not touch, cross or contain each other.
+    fn is_apart_from(&self, other: &Self) -> bool {
+        let scale = [self.lower, self.upper, other.lower, other.upper]
+            .into_iter()
+            .flatten()
+            .map(f64::abs)
+            .fold(1.0_f64, f64::max);
+        let gap = 2.0 * scale * EPS_REGION.max(EPS_PARAMETER_AGREE);
+        (0..2).any(|axis| {
+            other.lower[axis] - self.upper[axis] > gap || self.lower[axis] - other.upper[axis] > gap
+        })
+    }
+}
+
 pub(super) fn group_polygons(
     polygons: &[Vec<[f64; 2]>],
     mode: PolygonGroupMode,
@@ -656,9 +688,18 @@ pub(super) fn group_polygons(
     let count = polygons.len();
     let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
     let mut has_containment = false;
+    let extents: Vec<_> = polygons
+        .iter()
+        .map(|polygon| PolygonExtent::of(polygon))
+        .collect();
     for (index, first) in polygons.iter().enumerate() {
         let next_index = index.checked_add(1)?;
         for (other, second) in polygons.iter().enumerate().skip(next_index) {
+            if let (Some(first), Some(second)) = (&extents[index], &extents[other]) {
+                if first.is_apart_from(second) {
+                    continue;
+                }
+            }
             let shared_vertex = first.iter().any(|point| {
                 second
                     .iter()

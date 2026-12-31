@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed identity index over a complete CAD model.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub mod identities;
 pub mod records;
 
@@ -28,7 +30,11 @@ fn identity_text_work(identity: &str) -> usize {
         .take(ORDINAL_DIGITS)
         .take_while(u8::is_ascii_digit)
         .count();
-    identity.len() - ordinal + usize::from(ordinal > 0)
+    identity
+        .len()
+        .checked_sub(ordinal)
+        .and_then(|n| n.checked_add(usize::from(ordinal > 0)))
+        .unwrap_or(identity.len())
 }
 
 #[inline]
@@ -153,16 +159,23 @@ fn shard_of_hash(hash: u64, count: usize) -> usize {
         return 0;
     }
     if count.is_power_of_two() {
-        let mask = cadmpeg_core::decode::u64_from_index(count - 1);
+        let Some(mask_len) = count.checked_sub(1) else {
+            return 0;
+        };
+        let mask = cadmpeg_core::decode::u64_from_index(mask_len);
         return usize::try_from((hash >> 56) & mask).unwrap_or(0);
     }
     let count_u64 = cadmpeg_core::decode::u64_from_index(count);
-    usize::try_from(((hash >> 32) * count_u64) >> 32).unwrap_or(0)
+    let Some(scaled) = (hash >> 32).checked_mul(count_u64) else {
+        return 0;
+    };
+    usize::try_from(scaled >> 32).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, Default)]
 struct IdentityOwner {
     native: bool,
+    staged_native: bool,
     kind: Option<EntityKind>,
 }
 
@@ -170,6 +183,7 @@ impl IdentityOwner {
     fn neutral<T: EntitySchema>(_: &T) -> Self {
         Self {
             native: false,
+            staged_native: false,
             kind: Some(T::KIND),
         }
     }
@@ -390,16 +404,22 @@ macro_rules! define_model_index {
                 if workers <= 1 {
                     return;
                 }
-                let total = self.ir.geometry.faces.len()
-                    + self.ir.geometry.loops.len()
-                    + self.ir.geometry.coedges.len()
-                    + self.ir.geometry.edges.len()
-                    + self.ir.geometry.vertices.len()
-                    + self.ir.geometry.points.len()
-                    + self.ir.geometry.surfaces.len()
-                    + self.ir.geometry.curves.len()
-                    + self.ir.geometry.pcurves.len();
-                if total < 1_024 {
+                let lengths = [
+                    self.ir.geometry.faces.len(),
+                    self.ir.geometry.loops.len(),
+                    self.ir.geometry.coedges.len(),
+                    self.ir.geometry.edges.len(),
+                    self.ir.geometry.vertices.len(),
+                    self.ir.geometry.points.len(),
+                    self.ir.geometry.surfaces.len(),
+                    self.ir.geometry.curves.len(),
+                    self.ir.geometry.pcurves.len(),
+                ];
+                if lengths
+                    .into_iter()
+                    .try_fold(0_usize, usize::checked_add)
+                    .is_some_and(|total| total < 1_024)
+                {
                     return;
                 }
                 cadmpeg_core::parallelism::Schedule::at_once(workers).map(TASKS, |task| {
@@ -534,18 +554,35 @@ macro_rules! define_model_index {
 
             fn identity_slots(&self) -> usize {
                 let mut slots = 0_usize;
-                $(slots += self.ir.$home.$field.len();)*
+                $(if let Some(next) = slots.checked_add(self.ir.$home.$field.len()) {
+                    slots = next;
+                })*
                 if self.include_native {
-                    self.native_view().for_each(|_, _, records| slots += records.len());
-                    slots += self.additional_native_identities.len();
+                    self.native_view().for_each(|_, _, records| {
+                        if let Some(next) = slots.checked_add(records.len()) {
+                            slots = next;
+                        }
+                    });
+                    if let Some(next) = slots.checked_add(self.additional_native_identities.len()) {
+                        slots = next;
+                    }
                 }
                 slots
             }
 
             fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
                 let slots = self.identity_slots();
+                let shard_cap = if slots == 0 || count == 0 {
+                    0
+                } else {
+                    slots
+                        .checked_sub(1)
+                        .and_then(|n| n.checked_div(count))
+                        .and_then(|n| n.checked_add(1))
+                        .unwrap_or(slots)
+                };
                 let build = |shard: usize| {
-                    let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
+                    let mut identities = BorrowedIdentityIndex::with_capacity(shard_cap);
                     $(for entity in &self.ir.$home.$field {
                         let identity = entity.identity();
                         let hash = hash_str(identity);
@@ -570,20 +607,56 @@ macro_rules! define_model_index {
                     for &identity in &self.additional_native_identities {
                         let hash = hash_str(identity);
                         if shard_of_hash(hash, count) == shard {
-                            identities.entry_with_hash(identity, hash, IdentityOwner::default);
+                            identities
+                                .entry_with_hash(identity, hash, IdentityOwner::default)
+                                .staged_native = true;
                         }
                     }
                     (identities, recorded)
                 };
                 let built = cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism())
                     .map(count, build);
-                let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
-                let distinct = self.include_native && recorded == slots - self.additional_native_identities.len();
+                let recorded = built
+                    .iter()
+                    .try_fold(0_usize, |acc, (_, recorded)| acc.checked_add(*recorded));
+                let distinct = self.include_native
+                    && recorded.is_some()
+                    && recorded == slots.checked_sub(self.additional_native_identities.len());
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
             pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
+            }
+
+            /// Whether a native record or staged additional native identity owns `identity`.
+            pub fn contains_native(&self, identity: &str) -> bool {
+                self.identity_universe()
+                    .owner(identity)
+                    .is_some_and(|owner| owner.native || owner.staged_native)
+            }
+
+            /// Whether the arena of `kind` holds `identity`.
+            pub fn contains_kind(&self, identity: &str, kind: EntityKind) -> bool {
+                $(if kind == <$element as EntitySchema>::KIND {
+                    return self.$lookup(identity, StandardIndex).is_some();
+                })*
+                false
+            }
+
+            /// Whether `identity` resolves under `kind`.
+            pub fn contains_reference(
+                &self,
+                identity: &str,
+                kind: crate::schema::rewrite::typed::ReferenceKind,
+            ) -> bool {
+                use crate::schema::rewrite::typed::ReferenceKind;
+                match kind {
+                    ReferenceKind::Arena(arena) => self.contains_kind(identity, arena),
+                    ReferenceKind::Native => self.contains_native(identity),
+                    ReferenceKind::Any => self.contains(identity, StandardIndex),
+                    ReferenceKind::Local => true,
+                }
             }
 
             /// The kind of the model record that owns `identity`; `None` where no

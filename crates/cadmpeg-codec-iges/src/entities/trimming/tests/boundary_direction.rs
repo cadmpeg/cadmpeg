@@ -135,10 +135,8 @@ fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
 
 fn decoded(bytes: Vec<u8>) -> CadIr {
     let result = decode(bytes);
-    assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok());
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
     result.ir().clone()
 }
 

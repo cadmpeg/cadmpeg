@@ -4,11 +4,11 @@
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::{surface_of_face, FacePlanes};
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
-use std::collections::HashMap;
 
 pub(super) fn bind_profile_face_group_cardinality(
     decode: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -16,13 +16,13 @@ pub(super) fn bind_profile_face_group_cardinality(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let scope_groups = ScopeGroups::of(operand_groups);
     let places = OperandPlaces::of(operands);
     for scope in scopes {
-        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         if histories.is_empty() {
             continue;
         }
@@ -104,7 +104,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                 .collect();
             if !withdrawals.admits_pairs(&pairs, &topology, &mut topology_queries) {
                 withdrawals.refuse(
-                    &format!("Extrude profile group {}", group.id),
+                    ("Extrude profile group", &group.id),
                     &format!("faces {faces:?} in stable face-slot member order"),
                     "profile-group carrier rule",
                 );
@@ -116,7 +116,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                         "Extrude profile group {}: its {} unresolved members take the faces {faces:?} in ascending face-slot order without evidence pairing each member to its face.",
                         group.id,
                         indices.len()
-                    )),
+                    )).about(&group.id),
                 );
             }
             for (index, face) in indices.into_iter().zip(faces) {

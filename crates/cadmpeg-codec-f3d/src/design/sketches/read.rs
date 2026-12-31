@@ -199,18 +199,14 @@ pub(crate) fn read(
         .push(&curve.id);
     }
     for (stream, [lines, circular]) in unprojected {
-        if !lines.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &lines,
                 &format!("planar sketch line(s) in {stream} store a unit auxiliary normal and the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !circular.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &circular,
                 &format!("circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
     }
     Ok(out)
 }
@@ -318,6 +314,7 @@ fn constraints(
             let spatial_dim_handle = scope.spawn(|| {
                 crate::design::dimensions::project_spatial_dimension_constraints(
                     &inputs,
+                    sources.presentation_frames,
                     &out.spatial,
                     &out.spatial_entities,
                     sources.linear_tolerance,
@@ -374,6 +371,7 @@ fn constraints(
             ),
             crate::design::dimensions::project_spatial_dimension_constraints(
                 &inputs,
+                sources.presentation_frames,
                 &out.spatial,
                 &out.spatial_entities,
                 sources.linear_tolerance,
@@ -397,6 +395,14 @@ fn constraints(
             first.as_str()
         )));
     }
+    let mut found_by_size = conflicts.found_by_size;
+    found_by_size.extend(spatial_dimensions.conflicts.found_by_size);
+    if let Some(first) = found_by_size.first() {
+        losses.push(crate::loss::F3dLossCode::DimensionOperandsFoundBySize.note(format!(
+            "{} sketch dimension(s), the first {first}, name no operands; their entities were found by the measured size, so equal sizes can bind other entities.",
+            found_by_size.len()
+        )));
+    }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions.constraints);
     let kept = conflicts
@@ -409,7 +415,9 @@ fn constraints(
     replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
-        sources.parameters,
+        &inputs,
+        sources.presentation_frames,
+        sources.linear_tolerance,
     );
     constraints.sort_by(|a, b| a.id.cmp(&b.id));
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
@@ -418,6 +426,7 @@ fn constraints(
     Ok(TypedFrameConflicts {
         kept: kept.into_iter().collect(),
         replaced,
+        found_by_size,
         ..conflicts
     })
 }

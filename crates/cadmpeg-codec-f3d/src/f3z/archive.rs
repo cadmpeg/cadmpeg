@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext};
 use cadmpeg_core::dialect::DialectLayers;
@@ -140,18 +140,20 @@ fn merge_identity_field(
     if conflicts.contains(&key) {
         return;
     }
-    match (stored.as_ref(), incoming) {
-        (Some(previous), Some(value)) if previous != &value => {
-            let name = message_name(path, paths.iter().copied());
-            losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
-                "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
-            )));
-            *stored = None;
-            conflicts.insert(key);
-        }
-        (None, value) => *stored = value,
-        _ => {}
+    if let Err((previous, value)) = crate::xref::merge_identity_value(stored, incoming) {
+        let name = message_name(path, paths.iter().copied());
+        losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+            "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
+        )));
+        *stored = None;
+        conflicts.insert(key);
     }
+}
+
+pub(super) fn estimate_working_bytes(stored_size: Option<u64>, fallback: u64) -> u64 {
+    stored_size
+        .and_then(|size| size.checked_mul(8))
+        .unwrap_or(fallback)
 }
 
 pub(super) struct ArchiveSession {
@@ -181,6 +183,20 @@ pub(super) enum ClassifiedMember {
 }
 
 impl ArchiveSession {
+    /// The Design assets of the documents in the archive, in lowercase, or
+    /// `None` where the asset of a document is not known.
+    pub(super) fn held_assets(&self) -> Option<BTreeSet<String>> {
+        self.members
+            .values()
+            .map(|member| match member {
+                ClassifiedMember::Scanned { asset, .. } => {
+                    asset.as_deref().map(str::to_ascii_lowercase)
+                }
+                ClassifiedMember::Unreadable(_) => None,
+            })
+            .collect()
+    }
+
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
             Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
@@ -208,11 +224,17 @@ impl ArchiveSession {
         let root = cadmpeg_core::decode::View::over_retained(&member_bytes);
         let local = self.member_checkpoint(path)?.resume(&scan_arena);
         local.take_trace();
-        let mut scan = crate::container::scan_member_in_pool(
+        let mut scan = crate::container::scan_with(
             &local,
             root,
-            path,
-            std::sync::Arc::clone(&self.history_pool),
+            crate::container::ScanOptions {
+                member_path: Some(path),
+                pool: Some(std::sync::Arc::clone(&self.history_pool)),
+                ..crate::container::ScanOptions::new(
+                    crate::container::ScanScope::Full,
+                    cadmpeg_core::parallelism(),
+                )
+            },
         )?;
         scan.set_source_image_arc(std::sync::Arc::clone(&member_bytes));
         scan.set_lineage_members(self.lineage.clone());
@@ -231,14 +253,19 @@ impl ArchiveSession {
         let root = outer.member_view(&arena, path)?;
         let local = self.member_checkpoint(path)?.resume(&arena);
         local.take_trace();
-        let mut scan = crate::container::scan_member_history_breps_in_pool(
+        let mut scan = crate::container::scan_with(
             &local,
-            &expand_arena,
             root,
-            path,
-            workers,
-            std::sync::Arc::clone(&self.history_pool),
-            true,
+            crate::container::ScanOptions {
+                member_path: Some(path),
+                expand_arena: Some(&expand_arena),
+                pool: Some(std::sync::Arc::clone(&self.history_pool)),
+                reuse_pooled_raw: true,
+                ..crate::container::ScanOptions::new(
+                    crate::container::ScanScope::HistoryBreps,
+                    workers,
+                )
+            },
         )?;
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
@@ -257,14 +284,19 @@ impl ArchiveSession {
         let expand_arena = DecodeArena::new();
         ctx.with_arena(&arena, |local| {
             let root = outer.open_member(local, path)?;
-            let scan = crate::container::scan_member_history_breps_in_pool(
+            let scan = crate::container::scan_with(
                 local,
-                &expand_arena,
                 root,
-                path,
-                workers,
-                std::sync::Arc::clone(&self.history_pool),
-                false,
+                crate::container::ScanOptions {
+                    member_path: Some(path),
+                    expand_arena: Some(&expand_arena),
+                    pool: Some(std::sync::Arc::clone(&self.history_pool)),
+                    reuse_pooled_raw: false,
+                    ..crate::container::ScanOptions::new(
+                        crate::container::ScanScope::HistoryBreps,
+                        workers,
+                    )
+                },
             )?;
             work(local, &scan)
         })
@@ -312,12 +344,13 @@ fn member_metadata(
                 .map(|reference| reference.relative_path.as_str().to_owned()),
         );
         let selection = crate::design::decode::body::design_model_selection(member_scan)?;
-        crate::xref::is_assembly(
+        let kind = crate::xref::document_kind(
             &metadata_ctx,
             member_scan,
             Some(&table),
             selection.explicitly_empty,
-        )
+        )?;
+        Ok::<_, CodecError>(kind == crate::xref::DocumentKind::Assembly)
     })();
     match result {
         Ok(placement_only) => metadata.placement_only = placement_only,
@@ -381,7 +414,17 @@ pub(super) fn classify_members<'a>(
                     run_ctx.with_arena(&arena, |local| {
                         let mut member_scan =
                             crate::f3z_observer::timed(&mut timing.nested_scan, || {
-                                crate::container::scan_member_metadata(local, view, member_path)
+                                crate::container::scan_with(
+                                    local,
+                                    view,
+                                    crate::container::ScanOptions {
+                                        member_path: Some(member_path),
+                                        ..crate::container::ScanOptions::new(
+                                            crate::container::ScanScope::Metadata,
+                                            1,
+                                        )
+                                    },
+                                )
                             })?;
                         member_scan.set_lineage_members(lineage.clone());
                         let (layers, losses) =
@@ -497,13 +540,7 @@ pub(super) fn classify_members<'a>(
                 max_inflight_weight: Some(CLASSIFY_INFLIGHT_WEIGHT),
             },
             &member_paths,
-            |&path| {
-                stored_sizes
-                    .get(path)
-                    .copied()
-                    .and_then(|size| size.checked_mul(8))
-                    .unwrap_or(1 << 20)
-            },
+            |&path| estimate_working_bytes(stored_sizes.get(path).copied(), 1 << 20),
             |local, &member_path| {
                 let (opened, result) = classify_one(local, member_path);
                 if local.resource_refusal().is_some()

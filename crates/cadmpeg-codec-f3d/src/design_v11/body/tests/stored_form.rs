@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{group, scope, Document, Stated};
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -13,7 +14,6 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{BodyForm, NativeOption};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
 enum Made {
@@ -116,7 +116,7 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
-fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
+fn projected(mut document: Document, scope_histories: &ScopeHistories) -> Document {
     crate::history::feature_outputs::state_inserted_body_kinds(
         &mut document.records.design_parameter_scopes,
         &document.records.histories,
@@ -128,7 +128,7 @@ fn projected(mut document: Document, scope_histories: &HashMap<String, String>) 
 
 fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
     let document = inserting_document(operation, closed, read);
-    let stated = projected(document, &HashMap::new()).stated();
+    let stated = projected(document, &ScopeHistories::default()).stated();
     assert_eq!(
         inferred(&stated).is_some(),
         operation != DesignExtrudeOperation::NewBody
@@ -173,7 +173,8 @@ fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
         second.id = "f3d:asm-history#2".into();
         document.records.histories.push(second);
         let scope = document.records.design_parameter_scopes[0].id.clone();
-        let scope_histories = bound.then_some((scope, first)).into_iter().collect();
+        let scope_histories =
+            crate::test_support::history::settled_histories(bound.then_some((scope, first)));
         projected(document, &scope_histories).stated()
     };
     let bound = form(true);
@@ -223,7 +224,7 @@ fn with_wire_body(mut document: Document, alone: bool) -> Document {
 fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
     let form = |closed, read, alone| {
         let document = inserting_document(DesignExtrudeOperation::NewBody, closed, read);
-        body(&projected(with_wire_body(document, alone), &HashMap::new()).stated())
+        body(&projected(with_wire_body(document, alone), &ScopeHistories::default()).stated())
     };
     assert_eq!(form(true, true, false), Some(BodyForm::Solid));
     assert_eq!(form(false, true, false), Some(BodyForm::Sheet));

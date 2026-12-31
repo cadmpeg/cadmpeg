@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
-use super::sizes::LENGTH;
+use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
 use crate::carchive::reader::{WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
@@ -65,6 +65,18 @@ pub(in crate::design_v11) struct Row {
     pub(in crate::design_v11) size: Option<String>,
 }
 
+impl Row {
+    /// The curve and the piece of its carrier that the row relates, both of the sketch.
+    pub(in crate::design_v11) fn piece(&self) -> Option<[SketchEntityId; 2]> {
+        let [(first, Place::Own(curve)), (second, Place::Own(piece))] = &self.operands[..] else {
+            return None;
+        };
+        let states =
+            self.code == INTERSECTION && states_offset(self.code, [*first, *second].into_iter());
+        states.then(|| [curve.clone(), piece.clone()])
+    }
+}
+
 /// What the rows state.
 #[derive(Debug, Default)]
 pub(in crate::design_v11) struct Stated {
@@ -91,7 +103,8 @@ pub(in crate::design_v11) fn rows(
     let mut stated = Stated::default();
     let geometry_hole_profiles = std::collections::HashMap::new();
     for row in rows {
-        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let feature = context.sketch_feature(features, &row.owner);
+        let at = context.sketch_anchor(&row.owner);
         let Some((feature, record)) =
             feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
         else {
@@ -125,9 +138,7 @@ pub(in crate::design_v11) fn rows(
                         unnamed |= picked.is_none();
                         picked.map_or_else(
                             || stored.clone(),
-                            |picked| {
-                                Operand::Model(Box::new(Selection::one(Anchor::Input, picked)))
-                            },
+                            |picked| Operand::Model(Box::new(Selection::one(at.clone(), picked))),
                         )
                     }
                 };
@@ -186,12 +197,13 @@ pub(super) fn place_operand(
     reader: &Reader<'_>,
     place: &Place,
     read: &RowRelations,
+    at: &Anchor,
 ) -> Option<Operand<Planar>> {
     match place {
         Place::Own(entity) => Some(Operand::Entity(kept(reader.context, entity).clone())),
         Place::Outside(projection) => {
             let picked = reader.projected(projection.as_ref()?, read)?;
-            let pick = Selection::one(Anchor::Input, picked);
+            let pick = Selection::one(at.clone(), picked);
             Some(Operand::Model(Box::new(pick)))
         }
     }
@@ -531,12 +543,16 @@ impl Reader<'_> {
             let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
             Length::new(value).filter(|_| near)
         };
-        let sized = size.and_then(|size| self.named_size(size, &LENGTH, near));
+        let sized = size.and_then(|size| {
+            let Value(value) = self.value(size, &LENGTH, near)?;
+            let negative = value.is_some_and(|value| value.get() < 0.0);
+            Some((self.bind(size, &LENGTH, value)?, negative))
+        });
         let distance = match sized {
-            Some(Dimension::Parameter(parameter)) if distance < 0.0 => {
+            Some((Dimension::Parameter(parameter), negative)) if negative != (distance < 0.0) => {
                 Dimension::Negated(parameter)
             }
-            Some(bound @ Dimension::Parameter(_)) => bound,
+            Some((bound @ Dimension::Parameter(_), _)) => bound,
             _ => Dimension::Literal(Length::new(distance)?),
         };
         Some(SketchOffset {
@@ -622,6 +638,26 @@ mod tests {
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_row_of_two_splines_names_the_piece_second() {
+        let row = |code, kind| Row {
+            relation: mint("sldprt:model:sketch-constraint#test:0"),
+            owner: mint("sldprt:model:feature#test:0"),
+            code,
+            operands: ["curve", "piece"]
+                .map(|name| (kind, Place::Own(entity(name))))
+                .to_vec(),
+            size: None,
+        };
+        let spline = ArrayKind::Spline;
+        assert_eq!(
+            row(INTERSECTION, spline).piece(),
+            Some([entity("curve"), entity("piece")])
+        );
+        assert_eq!(row(9, spline).piece(), None);
+        assert_eq!(row(INTERSECTION, ArrayKind::Point).piece(), None);
     }
 
     #[test]

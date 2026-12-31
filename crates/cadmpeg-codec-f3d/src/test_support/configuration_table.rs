@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -452,6 +453,7 @@ impl Natives {
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
         );
+        let made = super::producers::made_bodies(&native);
         super::zip_fixture::with_scan(&archive, |scan| {
             crate::decode::attach_design(
                 scan,
@@ -459,8 +461,8 @@ impl Natives {
                 &crate::history::owners::AttachInputs {
                     sketches: &crate::design::sketches::Sketches::default(),
                     parameters: &parameters,
-                    scope_histories: &std::collections::HashMap::new(),
-                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    scope_histories: &ScopeHistories::default(),
+                    made: &made,
                     history_owners: &std::collections::HashMap::new(),
                 },
                 &mut ir,

@@ -23,7 +23,6 @@ use cadmpeg_ir::eval::canal::{
 };
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
-use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
@@ -77,13 +76,14 @@ impl<'ir> SupportChart<'ir> {
 #[derive(Debug, Clone)]
 pub(crate) enum CanalSupport<'ir> {
     Surface(Box<SupportChart<'ir>>),
-    Edge(&'ir Curve),
+    Edge(Box<CurveChart<'ir>>),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct CanalChart<'ir> {
     pub(crate) blend: usize,
-    pub(crate) spine: &'ir Curve,
+    /// The chart of the spine, which each user takes a fresh copy of.
+    pub(crate) spine: CurveChart<'ir>,
     pub(crate) supports: [CanalSupport<'ir>; 2],
     pub(crate) radius: f64,
     pub(crate) placement: Placement,
@@ -248,7 +248,9 @@ fn grid_parameter(low: f64, high: f64, index: u32, count: u32) -> f64 {
     } else if index == count {
         high
     } else {
-        (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
+        cadmpeg_ir::scalar::interpolate(low, high, f64::from(index) / f64::from(count))
+            .map_or(low, cadmpeg_ir::scalar::FiniteReal::get)
+            .clamp(low, high)
     }
 }
 
@@ -309,12 +311,12 @@ fn nearest_parameter(
 }
 
 impl<'ir> CanalChart<'ir> {
-    fn spine(&self) -> Measure<CurveChart<'ir>> {
-        CurveChart::new(self.spine, self.placement)
+    fn spine(&self) -> CurveChart<'ir> {
+        self.spine.clone()
     }
 
     pub(crate) fn period(&self) -> Option<f64> {
-        self.spine().ok().and_then(|spine| spine.closed_period())
+        self.spine().closed_period()
     }
 
     fn spine_parameter(spine: &CurveChart<'_>, t: f64) -> f64 {
@@ -342,8 +344,8 @@ impl<'ir> CanalChart<'ir> {
         ]
     }
 
-    pub(crate) fn parameter_resolution(&self) -> Measure<[f64; 2]> {
-        Ok(Self::resolution(&self.spine()?))
+    pub(crate) fn parameter_resolution(&self) -> [f64; 2] {
+        Self::resolution(&self.spine())
     }
 
     pub(crate) fn parameter_uncertainty(
@@ -352,7 +354,7 @@ impl<'ir> CanalChart<'ir> {
         [t, s]: [f64; 2],
         partials: &Partials,
     ) -> Measure<[f64; 2]> {
-        let spine_chart = self.spine()?;
+        let spine_chart = self.spine();
         let anchor = spine_chart.point(eval, Self::spine_parameter(&spine_chart, t))?;
         let speed = partials.dv.norm();
         let r = self.radius;
@@ -400,7 +402,7 @@ impl<'ir> CanalChart<'ir> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
-                let curve = CurveChart::new(curve, self.placement)?;
+                let curve = curve.as_ref().clone();
                 let t = nearest_parameter(eval, &curve, x, seed.map(|[t, _]| t))?;
                 Ok(Foot {
                     point: curve.point(eval, t)?,
@@ -558,7 +560,7 @@ impl<'ir> CanalChart<'ir> {
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
     ) -> Measure<(Frame, FrameCache)> {
-        let spine = self.spine()?;
+        let spine = self.spine();
         let mut support_caches = [RefineCache::default(), RefineCache::default()];
         self.frame_with_spine(eval, &spine, t, seeds, &mut support_caches)
     }
@@ -722,7 +724,7 @@ impl<'ir> CanalChart<'ir> {
     }
 
     pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
-        let spine = self.spine()?;
+        let spine = self.spine();
         let t = match (spine.period(), spine.domain()) {
             (Some(_), Some([low, _])) => low,
             (None, Some([low, high])) => 0.5 * (low + high),
@@ -838,7 +840,7 @@ impl<'ir> CanalChart<'ir> {
     }
 
     fn difference_rates(&self, eval: &Eval<'_, '_>, t: f64, centre: &Frame) -> Measure<Rates> {
-        let spine = self.spine()?;
+        let spine = self.spine();
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
         let breaks = spine.breaks();
         let period = spine.period();
@@ -1015,7 +1017,7 @@ impl<'ir> CanalChart<'ir> {
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
-                let curve = CurveChart::new(curve, self.placement)?;
+                let curve = curve.as_ref().clone();
                 let (point, tangent) = curve.point_and_tangent(eval, seed[0])?;
                 let Some(bend) = unless_skipped(curve.second_derivative(eval, seed[0]))? else {
                     return Ok(None);
@@ -1061,7 +1063,7 @@ impl<'ir> CanalChart<'ir> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
-        let spine = self.spine()?;
+        let spine = self.spine();
         let period = spine.closed_period();
         let domain = spine.domain();
         let along = match (period, domain) {
@@ -1230,7 +1232,7 @@ mod tests {
     use crate::context::Eval;
     use crate::owners::Owners;
     use crate::test_support::builders::{service_context, Builder};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
     #[test]
@@ -1309,7 +1311,12 @@ mod tests {
             .unwrap();
         let canal = CanalChart {
             blend: 1,
-            spine: spine_record,
+            spine: CurveChart::new(
+                &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+                spine_record,
+                Placement::identity(),
+            )
+            .unwrap(),
             supports: [
                 CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
                 CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
@@ -1362,7 +1369,7 @@ mod tests {
             sep_partials.point.x.to_bits()
         );
 
-        let spine_chart = canal.spine().unwrap();
+        let spine_chart = canal.spine();
         let probe = Point3::new(2.0, 5.5, 2.1);
         let t_near = nearest_parameter(&eval, &spine_chart, probe, None).unwrap();
         assert!(t_near.is_finite());
@@ -1539,6 +1546,7 @@ mod tests {
             work: &slice,
         };
         let curve = crate::canonical::curve::CurveChart::new(
+            &owners.index,
             owners.curve(spine_id.as_str()).unwrap(),
             Placement::identity(),
         )
@@ -1650,7 +1658,12 @@ mod tests {
             .unwrap();
         let canal = CanalChart {
             blend: 2,
-            spine: spine_record,
+            spine: CurveChart::new(
+                &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+                spine_record,
+                Placement::identity(),
+            )
+            .unwrap(),
             supports: [
                 CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
                 CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
@@ -1735,7 +1748,12 @@ mod tests {
             .unwrap();
         let canal = CanalChart {
             blend: 3,
-            spine: spine_record,
+            spine: CurveChart::new(
+                &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+                spine_record,
+                Placement::identity(),
+            )
+            .unwrap(),
             supports: [
                 CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
                 CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
@@ -1999,7 +2017,12 @@ mod tests {
         for normal_reversed in [false, true] {
             let canal = CanalChart {
                 blend: 11,
-                spine: spine_record,
+                spine: CurveChart::new(
+                    &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+                    spine_record,
+                    Placement::identity(),
+                )
+                .unwrap(),
                 supports: [
                     CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
                     CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
@@ -2055,5 +2078,12 @@ mod tests {
             assert_vec_bit_eq(r_fast.axis, r_ref.axis);
             assert_eq!(r_fast.beta.to_bits(), r_ref.beta.to_bits());
         }
+    }
+
+    #[test]
+    fn grid_parameter_handles_span_exceeding_f64_max() {
+        let mid = grid_parameter(-1.0e308, 1.0e308, 1, 2);
+        assert!(mid.is_finite(), "mid={mid}");
+        assert!(mid.abs() < 1.0e292, "expected midpoint near 0, got {mid}");
     }
 }

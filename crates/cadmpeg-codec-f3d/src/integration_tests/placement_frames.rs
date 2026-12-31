@@ -151,6 +151,26 @@ fn an_unflipped_joint_origin_states_its_solved_frame() {
     );
 }
 
+#[test]
+fn a_joint_origin_whose_carrier_stores_no_scalar_owner_states_its_solved_frame() {
+    for inputs in 1..=4 {
+        let placement = Placement {
+            owner: Owner::JointOriginWithoutValues,
+            inputs,
+            flip: 0,
+            matrix: AXES,
+        };
+        assert_frame(
+            frame(placement),
+            [20.0, 15.0, 10.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        let expected = (0..inputs).map(|_| vec![2402]).collect::<Vec<_>>();
+        assert_eq!(input_records(placement), expected);
+    }
+}
+
 fn input_records(placement: Placement) -> Vec<Vec<i64>> {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
     let mut frames = result.ir().design.features.iter().filter_map(|feature| {
@@ -208,6 +228,9 @@ fn a_carrier_of_another_form_states_no_frame() {
         (Owner::CoordinateSystem, 1, 1),
         (Owner::JointOrigin, 5, 0),
         (Owner::JointOrigin, 2, 2),
+        (Owner::JointOriginWithoutValues, 0, 0),
+        (Owner::JointOriginWithoutValues, 5, 0),
+        (Owner::JointOriginWithoutValues, 2, 2),
     ] {
         let placement = Placement {
             owner,

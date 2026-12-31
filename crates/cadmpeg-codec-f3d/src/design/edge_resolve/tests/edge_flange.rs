@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `EdgeFlange` members whose recipe prefix stores a nonzero discriminator.
 
-use super::{group, recipe_edge_operand, recipe_reference};
+use super::{group, group_with_members, recipe_edge_operand, recipe_reference};
 use crate::design::edge_resolve::edge_flange_edges;
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection,
 };
@@ -48,24 +48,8 @@ fn member(
     operand
 }
 
-fn group_of(members: &[u32]) -> DesignConstructionOperandGroup {
-    let mut group = group(2, 10);
-    group
-        .try_set_members(
-            members
-                .iter()
-                .map(|&value| Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
-    group
-}
-
 fn two_member_group() -> DesignConstructionOperandGroup {
-    group_of(&[10, 11])
+    group_with_members(2, &[10, 11])
 }
 
 fn bound(
@@ -79,7 +63,7 @@ fn bound(
         &group_edges::BindInputs {
             scopes: &[],
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &selected,
             operands,
             identities: &[],

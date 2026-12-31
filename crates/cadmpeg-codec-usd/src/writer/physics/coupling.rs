@@ -12,20 +12,23 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Coupling, DriveAxis, JointKind};
-use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
-use cadmpeg_ir::queries::followers::{coordinates, followers, Coordinate, Follower};
-use cadmpeg_ir::queries::joint_sides::JointSides;
+use cadmpeg_ir::queries::followers::{self as queries, followers, Coordinate, Coupled, Follower};
+use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::super::physx::joint_placeholder;
-use super::super::text::{real, unsigned_zero, Names};
+use super::super::text::{real, Names};
 use super::super::Writer;
-use super::{finite_float, joint_type, STILL};
+use super::{finite_float, joint_type};
+use crate::joint::Beside;
+use crate::schema::physics::STILL;
+use cadmpeg_ir::math::normalize_zero;
 
 pub(super) const GEAR: &str = "PhysxPhysicsGearJoint";
 pub(super) const RACK: &str = "PhysxPhysicsRackAndPinionJoint";
@@ -35,12 +38,16 @@ const MIMIC: &str = "NewtonMimicAPI";
 /// refuses a range with no width.
 const SLACK: f64 = 1e-6;
 
+/// The travel, in millimetres per radian, of a pinion at the place to which a
+/// slide on its axis moves. `PhysX` compares it with zero, in binary32.
+const LEAST_TRAVEL: f64 = 1.0;
+
 /// A `PhysX` joint that couples two joints, the turning one first.
 #[derive(Debug, Clone)]
 pub(super) struct CouplingPrim {
     pub(super) kind: &'static str,
-    members: [FeatureId; 2],
-    ratio: String,
+    pub(super) members: [FeatureId; 2],
+    ratio: f64,
 }
 
 /// Two joints that Newton couples without a mimic.
@@ -64,19 +71,17 @@ pub(super) struct Couplings {
     /// The coordinate, in radians or millimetres, that is the zero of the prim
     /// of a joint that follows.
     zeros: BTreeMap<FeatureId, f64>,
+    /// How far the frames of a slide move across it, in millimetres of the
+    /// document, so that it is beside the axis of its pinion.
+    asides: BTreeMap<FeatureId, Vector3>,
 }
 
 impl Couplings {
     /// The couplings of `ir` in a layer of `length` millimetres per unit.
     pub(super) fn new(ir: &CadIr, length: f64) -> Self {
+        let coupled = queries::Couplings::new(ir);
         let prims = ir.design.features.iter().filter_map(|feature| {
-            let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-                return None;
-            };
-            let JointKind::Coupling { coupling, joints } = &joint.kind else {
-                return None;
-            };
-            let prim = prim(ir, coupling, joints.as_ref()?, length)?;
+            let prim = prim(feature, &coupled.of(feature)?, length)?;
             Some((feature.id.clone(), prim))
         });
         Self {
@@ -96,6 +101,61 @@ impl Couplings {
     /// The coordinate of a joint that is the zero of its prim.
     pub(super) fn zero(&self, feature: &FeatureId) -> f64 {
         self.zeros.get(feature).copied().unwrap_or(0.0)
+    }
+
+    /// How far the frames of a joint move across its axis, in the document.
+    pub(super) fn aside(&self, feature: &FeatureId) -> Option<Vector3> {
+        self.asides.get(feature).copied()
+    }
+
+    /// Moves the frames of each slide on the axis of its pinion beside it, and
+    /// turns the ratio of each rack around that `PhysX` turns back. `reversed`
+    /// states whether the frames of a joint are written with their axis turned
+    /// back.
+    pub(super) fn put_beside(
+        &mut self,
+        ir: &CadIr,
+        sides: &JointSides<'_>,
+        reversed: impl Fn(&FeatureId) -> bool,
+    ) {
+        let line = |id: &FeatureId, turns: bool| {
+            let feature = ir
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.id == *id)?;
+            let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+                return None;
+            };
+            let JointKind::Motion { motion, .. } = &joint.kind else {
+                return None;
+            };
+            let (at, along) = sides.axis(feature, joint, motion.sole(turns)?)?;
+            Some((at, along.scale(if reversed(id) { -1.0 } else { 1.0 })))
+        };
+        let still = Vector3::new(0.0, 0.0, 0.0);
+        let mut racks = Vec::new();
+        for prim in self.prims.values_mut().filter(|prim| prim.kind == RACK) {
+            let [hinge, slide] = &prim.members;
+            let (Some(hinge), Some((at, along))) = (line(hinge, true), line(slide, false)) else {
+                continue;
+            };
+            let aside = self.asides.get(slide).copied().unwrap_or(still);
+            let Beside { travel, across } = Beside::of(hinge, (at.translated(aside, 1.0), along));
+            let growth = across.dot(across);
+            if growth.sqrt() > ROTATION_TOLERANCE && travel.abs() < LEAST_TRAVEL / 2.0 {
+                let step = across.scale((LEAST_TRAVEL - travel) / growth);
+                self.asides.insert(slide.clone(), aside + step);
+            }
+            racks.push((prim, hinge, (at, along)));
+        }
+        for (prim, hinge, (at, along)) in racks {
+            let aside = self.asides.get(&prim.members[1]).copied();
+            let at = at.translated(aside.unwrap_or(still), 1.0);
+            if Beside::of(hinge, (at, along)).turns_back() {
+                prim.ratio = -prim.ratio;
+            }
+        }
     }
 
     /// Moves the zero of each joint that follows another to where its leader is
@@ -257,39 +317,49 @@ fn moves(feature: &Feature, freedom: DriveAxis) -> bool {
     joint_type(joint) == Some(kind) && motion.leaves(freedom) == Some(true)
 }
 
-fn prim(
-    ir: &CadIr,
-    coupling: &Coupling,
-    joints: &OrderedSelection,
-    length: f64,
-) -> Option<CouplingPrim> {
-    let ends = coordinates(ir, coupling, joints)?;
+fn prim(feature: &Feature, coupled: &Coupled<'_>, length: f64) -> Option<CouplingPrim> {
+    let Coupled { ends, rate } = *coupled;
     if !ends.iter().all(|end| moves(end.feature, end.freedom)) {
         return None;
     }
-    let rate = coupling.rate();
     let [first, second] = ends.map(|end| end.feature.id.clone());
     let (kind, members, ratio) = match ends.map(|end| end.freedom.is_rotation()) {
         [true, true] => (GEAR, [first, second], -rate?),
         [true, false] => {
             // A stated ratio of zero has no travel per turn.
-            let turned = match coupling {
-                Coupling::RackPinion {
-                    ratio: Some(Dimension::Literal(ratio)),
-                    ..
-                } => ratio.get(),
-                _ => 1.0 / rate?,
+            let turned = match rate {
+                Some(rate) => 1.0 / rate,
+                None => rack_ratio(feature)?,
             };
             (RACK, [first, second], (turned * length).to_degrees())
         }
         [false, true] => (RACK, [second, first], (rate? * length).to_degrees()),
         [false, false] => return None,
     };
+    finite_float(ratio)?;
     Some(CouplingPrim {
         kind,
         members,
-        ratio: finite_float(ratio)?,
+        ratio,
     })
+}
+
+/// The ratio that a rack and pinion states.
+fn rack_ratio(feature: &Feature) -> Option<f64> {
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        return None;
+    };
+    match &joint.kind {
+        JointKind::Coupling {
+            coupling:
+                Coupling::RackPinion {
+                    ratio: Some(Dimension::Literal(ratio)),
+                    ..
+                },
+            ..
+        } => Some(ratio.get()),
+        _ => None,
+    }
 }
 
 /// Whether the limits of a joint are finite, without which `PhysX` reads no
@@ -356,15 +426,14 @@ fn mimic(follower: &Follower<'_>) -> Option<SolverSettings> {
     })
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     pub(super) fn coupling_lines(&mut self, prim: &CouplingPrim) {
         let names = if prim.kind == GEAR {
             ["physics:gearRatio", "physics:hinge0", "physics:hinge1"]
         } else {
             ["physics:ratio", "physics:hinge", "physics:prismatic"]
         };
-        self.out
-            .line(&format!("float {} = {}", names[0], prim.ratio));
+        self.emit_joint_float(&format!("float {} = ", names[0]), prim.ratio);
         for (name, member) in names[1..].iter().zip(&prim.members) {
             let key = joint_placeholder(member.as_str());
             self.out.line(&format!("rel {name} = <{key}>"));
@@ -388,7 +457,7 @@ impl Writer<'_, '_> {
                 .line(&format!("rel mjc:path = [<{follower}>, <{leader}>]"));
             self.out.line(&format!(
                 "uniform double[] mjc:path:coef = [1, {}]",
-                real(unsigned_zero(-tendon.rate))
+                real(normalize_zero(-tendon.rate))
             ));
             self.out.line("uniform token mjc:limited = \"true\"");
             for (bound, value) in [

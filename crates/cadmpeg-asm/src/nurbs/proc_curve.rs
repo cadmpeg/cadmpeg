@@ -105,6 +105,22 @@ pub struct EmbeddedBlendSupport {
     pub cross_section: cadmpeg_ir::geometry::blends::BlendCrossSection,
 }
 
+/// Cacheless revision-gated `cyl_spl_sur` extrusion support whose `(u, v)`
+/// chart is settled directly against the directrix parameter and direction.
+#[derive(Clone)]
+pub struct EmbeddedExtrusionSupport {
+    /// Directrix curve of the extrusion.
+    pub directrix: NurbsCurve,
+    /// Parameter interval on the extrusion axis.
+    pub parameter_interval: [f64; 2],
+    /// Extrusion direction vector in document units.
+    pub direction: Vector3,
+    /// Native stored position in document units.
+    pub native_position: Point3,
+    /// Revision-gated metadata carrying the directrix reversal flag.
+    pub revision_form: cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm,
+}
+
 /// Native support presence and its optional standalone geometry cache.
 #[derive(Clone)]
 pub enum SupportSlot {
@@ -124,15 +140,22 @@ pub enum SupportSlot {
     /// A cacheless rolling-ball blend surface whose native `(u, v)` pcurve
     /// coordinates are transposed into neutral `(spine, cross-section)` order.
     Blend(Box<EmbeddedBlendSupport>),
+    /// A cacheless revision-gated extrusion surface whose `(u, v)` chart
+    /// matches the directrix parameter (with optional reversal) and extrusion
+    /// distance directly.
+    Extrusion(Box<EmbeddedExtrusionSupport>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly | Self::Helix(_) | Self::Sum(_) | Self::Blend(_) => {
-                None
-            }
+            Self::Absent
+            | Self::DeclaredOnly
+            | Self::Helix(_)
+            | Self::Sum(_)
+            | Self::Blend(_)
+            | Self::Extrusion(_) => None,
         }
     }
 }
@@ -784,7 +807,8 @@ fn selected_support_pcurve<'a>(
         SupportSlot::Surface(_)
         | SupportSlot::Helix(_)
         | SupportSlot::Sum(_)
-        | SupportSlot::Blend(_) => pcurves.get(slot)?.as_ref(),
+        | SupportSlot::Blend(_)
+        | SupportSlot::Extrusion(_) => pcurves.get(slot)?.as_ref(),
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -810,7 +834,8 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
                 | SupportSlot::Surface(_)
                 | SupportSlot::Helix(_)
                 | SupportSlot::Sum(_)
-                | SupportSlot::Blend(_) => {}
+                | SupportSlot::Blend(_)
+                | SupportSlot::Extrusion(_) => {}
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -1475,7 +1500,11 @@ impl StoredConic {
     }
 
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
+        // A curve whose second semiaxis is the larger one keeps the stored
+        // parameters as a spline: the analytic ellipse starts at its major axis.
         analytic::ellipse(self.center, self.normal, self.major, self.ratio)
+            .filter(|(_, shift)| *shift == 0.0)
+            .map(|(conic, _)| conic)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
             .map(CurveGeometry::Solved)
     }
@@ -2917,6 +2946,25 @@ fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
                 spine,
                 radius_offsets,
                 cross_section,
+            }))
+        }
+        DecodedProceduralSurfaceDefinition::Extrusion {
+            directrix,
+            parameter_interval,
+            direction,
+            native_position,
+            revision_form: Some(revision_form),
+        } if matches!(
+            revision_form.cache,
+            cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(_)
+        ) && revision_form.flags.len() == 1 =>
+        {
+            SupportSlot::Extrusion(Box::new(EmbeddedExtrusionSupport {
+                directrix,
+                parameter_interval,
+                direction,
+                native_position,
+                revision_form,
             }))
         }
         _ => SupportSlot::DeclaredOnly,

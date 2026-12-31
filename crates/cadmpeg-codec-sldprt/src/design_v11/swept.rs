@@ -11,10 +11,11 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SketchRegion};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -37,14 +38,21 @@ pub(super) struct Context<'a> {
     pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     pub(super) sketch_aliases: HashMap<FeatureId, FeatureId>,
+    /// The feature of the timeline that draws in one configuration the sketch of an owner outside
+    /// the timeline.
+    pub(super) drawn_by: HashMap<FeatureId, FeatureId>,
     pub(super) spatial: &'a [super::sketch::spatial::Restated],
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// The ends of each planar curve that states none, as evaluated.
+    pub(super) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
     /// Each point that a record of a planar sketch states, with its helper kind.
     pub(super) point_records:
         &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
+    /// The curves that are pieces of the carrier of another curve of their sketch.
+    pub(super) pieces: HashSet<SketchEntityId>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// The entities that their sketch deleted.
     pub(super) deleted: &'a HashSet<SketchEntityId>,
@@ -65,6 +73,26 @@ pub(super) struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// The feature of `features` whose object holds the sketch of `owner`.
+    pub(super) fn sketch_feature<'f>(
+        &self,
+        features: &'f [Feature],
+        owner: &FeatureId,
+    ) -> Option<&'f Feature> {
+        let owner = self.drawn_by.get(owner).unwrap_or(owner);
+        features.iter().find(|feature| &feature.id == owner)
+    }
+
+    /// The state in which a sketch of `owner` picks what lies outside it: a feature of the timeline
+    /// has an input state, and another has none.
+    pub(super) fn sketch_anchor(&self, owner: &FeatureId) -> Anchor {
+        if self.drawn_by.contains_key(owner) {
+            Anchor::Current
+        } else {
+            Anchor::Input
+        }
+    }
+
     pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
         self.face_by_id.get(face).copied()
     }

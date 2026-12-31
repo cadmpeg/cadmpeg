@@ -55,15 +55,14 @@ pub(crate) fn charge(
             let markers = markers
                 .iter()
                 .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             notes.push(
                 F3dLossCode::FeatureSelectionReferenceLost
                     .note(format!(
                         "feature {}: the status record of its pick {record} names {markers}: the design lost the reference of this selection, and the pick stays native.",
                         feature.id
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }
@@ -72,10 +71,13 @@ pub(crate) fn charge(
 }
 
 fn states_lost_member(losses: &[LossNote], feature: &FeatureId, record: u32) -> bool {
-    let start = format!("Feature {feature} profile member record {record}:");
+    let record = record.to_string();
     losses.iter().any(|loss| {
         loss.code == F3dLossCode::FeatureProfileMemberReferenceLost.kind()
-            && loss.message.starts_with(&start)
+            && loss.is_about(feature)
+            && loss
+                .fields()
+                .is_some_and(|fields| fields.iter().any(|field| **field == *record))
     })
 }
 

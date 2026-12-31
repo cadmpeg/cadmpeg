@@ -4,7 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
@@ -599,7 +600,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut section_arrays =
-        std::collections::BTreeMap::<usize, Option<Vec<std::ops::Range<usize>>>>::new();
+        std::collections::BTreeMap::<usize, Option<std::rc::Rc<[std::ops::Range<usize>]>>>::new();
     let mut candidates = Vec::new();
     for record in &scan.surfaces.prototype_records {
         let Some(directrix_data) = record.tabulated_cylinder_dum_array_directrix() else {

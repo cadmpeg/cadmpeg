@@ -477,6 +477,37 @@ fn pattern_edits_move_and_resize_all_copies_and_survive_reopen() {
 }
 
 #[test]
+fn a_negative_pattern_extent_is_written_as_the_other_direction() {
+    let mut ir = patterned(false);
+    let pattern = ir
+        .design
+        .sketch_constraints
+        .iter_mut()
+        .find_map(|constraint| match &mut constraint.relation {
+            SketchRelation::Pattern(pattern) => Some(pattern),
+            _ => None,
+        })
+        .unwrap();
+    let SketchPatternLayout::Linear { directions } = &mut pattern.layout else {
+        panic!("linear")
+    };
+    let Spacing::Pitch { count, .. } = &directions[0].spacing else {
+        panic!("pitch")
+    };
+    directions[0].spacing = Spacing::Span {
+        count: count.clone(),
+        span: Some(Dimension::Literal(Length::new(-24.0).unwrap())),
+    };
+    directions[0].direction = Some(SketchPatternDirection::Angle(Dimension::Literal(
+        Angle::new(PI).unwrap(),
+    )));
+    let (doc, _) = write(&ir).unwrap();
+    let kind = &doc["features"][0]["sketch"]["patterns"][0]["kind"];
+    assert_eq!(kind["row"]["extent"], "24 mm");
+    assert_eq!(kind["reversed"], true);
+}
+
+#[test]
 fn a_point_pattern_links_the_seed_and_copy_point_ids() {
     let mut ir = patterned(false);
     ir.design.sketch_constraints.remove(0);

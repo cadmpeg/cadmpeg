@@ -36,6 +36,7 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
 
+pub(crate) mod additive_manufacturing;
 mod anchors;
 mod byte_classes;
 mod claims;
@@ -52,6 +53,7 @@ pub(crate) mod harness;
 mod header;
 mod index;
 pub(crate) mod kinematics;
+pub(crate) mod laminate;
 mod locally_refined;
 mod management;
 mod manufacturing;
@@ -387,6 +389,7 @@ fn decode_exchange_mode(
     }
     let (
         derived_csg,
+        computed_tolerances,
         faces_by_source,
         length_unit_record,
         mut locally_refined_records,
@@ -395,13 +398,18 @@ fn decode_exchange_mode(
         config_control_out,
         kinematics_out,
         harness_out,
+        additive_out,
+        laminate_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
         (
             Vec::new(),
             BTreeMap::new(),
+            BTreeMap::new(),
             None,
             Vec::new(),
             None,
+            Vec::new(),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -426,7 +434,11 @@ fn decode_exchange_mode(
 
         let mut topology =
             topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
-        geometry::infer_edge_parameter_ranges(&mut session.ir, session.ctx, &mut geometry.losses)?;
+        let computed_tolerances = geometry::infer_edge_parameter_ranges(
+            &mut session.ir,
+            session.ctx,
+            &mut geometry.losses,
+        )?;
         topology::outer_bounds::settle(
             exchange,
             &topology.value,
@@ -622,6 +634,13 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut harness.losses);
         session.typed_records.append(harness.claims);
+        let mut additive = additive_manufacturing::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut additive.losses);
+        session.typed_records.append(additive.claims);
         if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -694,8 +713,16 @@ fn decode_exchange_mode(
             )?;
         }
         exchange.restore(withheld_records, session.ctx)?;
+        let mut laminate = laminate::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut laminate.losses);
+        session.typed_records.append(laminate.claims);
         (
             csg.value.derived,
+            computed_tolerances,
             topology.value.faces_by_source,
             Some(geometry.value.length_unit_record),
             geometry.value.locally_refined,
@@ -704,6 +731,8 @@ fn decode_exchange_mode(
             config_control.records,
             kinematics.records,
             harness.records,
+            additive.records,
+            laminate.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -743,11 +772,20 @@ fn decode_exchange_mode(
     let mut source_targets = BTreeMap::new();
     let mut opaque_sources = Vec::new();
     let mut source_fidelity = SourceFidelity::new(decode_digest);
-    if !derived_csg.is_empty() {
+    if !derived_csg.is_empty() || !computed_tolerances.is_empty() {
         let mut annotations =
             cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
         for identity in &derived_csg {
             annotations.exactness(identity, cadmpeg_ir::Exactness::Derived);
+        }
+        for edge in &session.ir.geometry.edges {
+            // A larger context uncertainty replaces a computed tolerance.
+            if computed_tolerances
+                .get(&edge.id)
+                .is_some_and(|computed| edge.tolerance == Some(*computed))
+            {
+                annotations.derived_field(&edge.id, cadmpeg_ir::field_name!("tolerance"));
+            }
         }
         source_fidelity.annotations = annotations.build();
     }
@@ -941,6 +979,17 @@ fn decode_exchange_mode(
         }
         if !harness_out.is_empty() {
             harness::store_native(&mut session.ir, token, &harness_out, session.ctx)?;
+        }
+        if !additive_out.is_empty() {
+            additive_manufacturing::store_native(
+                &mut session.ir,
+                token,
+                &additive_out,
+                session.ctx,
+            )?;
+        }
+        if !laminate_out.is_empty() {
+            laminate::store_native(&mut session.ir, token, &laminate_out, session.ctx)?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
@@ -1927,24 +1976,10 @@ fn claim_trivia(
                 format_args!("print control directive at byte {at}"),
             )?;
             at = after_print_control;
-        } else if input
-            .get(at..end)
-            .is_some_and(|rest| rest.starts_with(b"/*") || (draft && rest.starts_with(b"!*")))
-        {
-            let close = if byte == b'/' { b"*/" } else { b"*!" };
-            let body_start = at
-                .checked_add(2)
-                .ok_or_else(|| CodecError::malformed("STEP trivia comment offset overflow"))?;
-            let Some(relative_end) = input
-                .get(body_start..end)
-                .and_then(|rest| rest.windows(2).position(|window| window == close))
-            else {
+        } else if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(input, at, end, draft) {
+            let Ok(comment_end) = comment else {
                 return Ok(());
             };
-            let comment_end = body_start
-                .checked_add(relative_end)
-                .and_then(|pos| pos.checked_add(2))
-                .ok_or_else(|| CodecError::malformed("STEP trivia comment end overflow"))?;
             claim_range(
                 classes,
                 &(at..comment_end),
@@ -1970,9 +2005,26 @@ fn decode_text(
     match string_text(exchange, value, record_id, field) {
         Ok(text) => text,
         Err(message) => {
-            losses.push(code.note(message));
+            let subject = string_subject(exchange, value, record_id, field);
+            losses.push(code.note(message).about(subject));
             None
         }
+    }
+}
+
+/// The one string that `value` is in the record `record_id`, read as `field`.
+/// Two parameters of a record can hold equal text.
+fn string_subject(exchange: &Exchange, value: &Value, record_id: u64, field: &str) -> String {
+    let parameter = exchange.records().get(record_id).and_then(|record| {
+        record
+            .partials
+            .iter()
+            .flat_map(|partial| partial.parameters.iter())
+            .position(|parameter| std::ptr::eq(parameter, value))
+    });
+    match parameter {
+        Some(parameter) => format!("parameter {parameter} of #{record_id} as {field}"),
+        None => format!("#{record_id} as {field}"),
     }
 }
 

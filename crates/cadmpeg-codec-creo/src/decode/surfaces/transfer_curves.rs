@@ -35,8 +35,9 @@ use crate::decode::analytic::vertices::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::points_agree_within;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::{Component, FixedCandidates};
 use super::intersection_resolve::curve_contains_points;
@@ -172,9 +173,7 @@ fn shared_cylinder_generator_line(
         })
         .then_some(())?;
     let displacement: [f64; 3] = std::array::from_fn(|index| points[1][index] - points[0][index]);
-    let off_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(displacement).cross(cadmpeg_ir::math::Vector3::from(axis)),
-    );
+    let off_axis = crate::vecmath::cross(displacement, axis);
     (crate::vecmath::dot(off_axis, off_axis).sqrt() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
         .then_some(())?;
     if paths_supplied
@@ -185,12 +184,7 @@ fn shared_cylinder_generator_line(
         return None;
     }
     let direction = crate::vecmath::normalize(displacement)?;
-    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-        cadmpeg_ir::math::Point3::from(points[0]),
-        cadmpeg_ir::math::Vector3::from(direction),
-    )
-    .ok()
-    .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
+    crate::decode::sweep::generator::shared_generator_line(&faces, points[0], direction, points)
 }
 
 fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {
@@ -866,6 +860,8 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
     let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     let sampled_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let mut settled_paths = BTreeSet::new();
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let geometry = |surface_id| {
             surface_positions
@@ -875,9 +871,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         };
         let resolved = match row.faces {
             [Some(only_face), None] | [None, Some(only_face)] => {
-                let Some(only_row) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, only_face.get())
-                else {
+                let Some(only_row) = unique_rows.get(only_face.get()) else {
                     continue;
                 };
                 let Some(only_geometry) = geometry(only_row.id) else {
@@ -892,14 +886,10 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                 .map(|geometry| (geometry, NurbsBoundaryKind::SampledIsoline))
             }
             [Some(first_face), Some(second_face)] => {
-                let Some(first) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, first_face.get())
-                else {
+                let Some(first) = unique_rows.get(first_face.get()) else {
                     continue;
                 };
-                let Some(second) =
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, second_face.get())
-                else {
+                let Some(second) = unique_rows.get(second_face.get()) else {
                     continue;
                 };
                 let Some(first_geometry) = geometry(first.id) else {
@@ -1042,11 +1032,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             continue;
         }
         if matches!(kind, NurbsBoundaryKind::SampledIsoline) {
-            cadmpeg_ir::report::loss::withdraw(
-                losses,
-                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-                row.id,
-            );
+            settled_paths.insert(row.id.to_string());
         }
         result
             .ids
@@ -1071,6 +1057,11 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             NurbsBoundaryKind::SampledIsoline => {}
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(
+        losses,
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        &settled_paths,
+    );
     Ok(result)
 }
 

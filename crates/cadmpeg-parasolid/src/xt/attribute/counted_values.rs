@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nonempty counted attribute values with finite floating-point lanes.
 
+use crate::pointer;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -156,8 +157,51 @@ impl<'a, T: CountedValue> BorrowedValues<'a, T> {
     }
 }
 
+/// The end of the `count` non-zero encoded references at `at`.
+pub(super) fn nonzero_references_end(bytes: &[u8], at: usize, count: usize) -> Option<usize> {
+    let shortest = at.checked_add(count.checked_mul(2)?)?;
+    bytes.get(at..shortest)?;
+    let mut end = at;
+    for _ in 0..count {
+        (pointer::read_at(bytes, &mut end)? != 0).then_some(())?;
+    }
+    Some(end)
+}
+
+/// A nonempty lane of whole encoded references.
+pub(super) struct ReferenceLane<'a>(View<'a>);
+
+impl<'a> ReferenceLane<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Option<Self> {
+        (!bytes.is_empty()).then_some(())?;
+        let lane = View::over_retained(bytes);
+        let mut view = lane;
+        while view.remaining() > 0 {
+            pointer::read(&mut view)?;
+        }
+        Some(Self(lane))
+    }
+
+    /// The encoded index of each reference; the null index is `1`. A wire zero
+    /// is the null reference of base 11000.
+    pub(super) fn materialize(self) -> Result<CountedValues<u32>, CodecError> {
+        let mut view = self.0;
+        let mut values = Vec::new();
+        while view.remaining() > 0 {
+            let value = pointer::read(&mut view)
+                .ok_or_else(|| CodecError::malformed("invalid admitted reference lane"))?;
+            values.push(value.max(1));
+        }
+        Ok(CountedValues(values))
+    }
+}
+
 impl<'de, T: CountedValue + Deserialize<'de>> Deserialize<'de> for CountedValues<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |values| Self::new(values).ok(),
+            "values must be nonempty and finite",
+        )
     }
 }

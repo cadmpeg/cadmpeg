@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::{
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::molds::WalkedMold;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
@@ -84,13 +85,20 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             Some(Boolean::NewBody)
         }
     });
+    let stored = reader.context.read.faces(reader.record);
+    let picked = (!stored.is_empty())
+        .then(|| reader.faces(&stored))
+        .flatten();
+    let faces = picked
+        .or_else(|| reader.walked_list())
+        .unwrap_or_else(|| reader.unread_picks("the thickened faces"));
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side,
         }),
         boolean,
-        ..Thicken::new(reader.stored_faces("the thickened faces"))
+        ..Thicken::new(faces)
     }))
 }
 
@@ -417,18 +425,18 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
             .iter()
             .filter(|list| list.at > last.end),
     )?;
-    let picks = list
-        .items
-        .iter()
-        .flatten()
-        .map(|item| reader.entity(item.as_ref()?));
-    Some(match picks::named(picks) {
+    let items = list.items.iter().flatten();
+    Some(match reader.joined(items.map(Option::as_ref)) {
         Some(picks) => reader.selection(picks),
         None => reader.unread_picks("the constraint curves of a patch"),
     })
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    if let Some(WalkedMold::ShutOff(loops)) = context.read.mold(reader.record) {
+        return super::mold::shut_off(&mut reader, loops, UNREAD_OUTPUT);
+    }
     let contacts = reader
         .context
         .read
@@ -439,8 +447,7 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
         if condition.is_none() {
             reader.unread("the conditions of a patch at its boundary");
         }
-        let curve = contact.curve.as_ref().map(|curve| reader.entity(curve));
-        let curve = match picks::named(std::iter::once(curve.flatten())) {
+        let curve = match reader.joined([contact.curve.as_ref()]) {
             Some(curve) => reader.selection(curve),
             None => reader.unread_picks("the boundary of a patch"),
         };
@@ -525,18 +532,29 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 /// of its object names, or else all that the object names, in stream order.
 fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let read = reader.context.read;
+    let mut assumed = false;
     let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
-            elements.map(|element| reader.entity(element)).collect()
+            let elements = elements.map(|element| reader.members(element));
+            let elements = elements.collect::<Option<Vec<_>>>()?.concat();
+            elements.into_iter().map(Some).collect()
         }
         lists => {
             let items = match lists {
                 [list] => list.items.as_deref()?,
-                // A second list repeats the members of the first in another order.
+                // A second list repeats the members of the first in another order, or also holds
+                // references to earlier curves.
                 [list, other] => {
                     let (items, others) = (list.items.as_deref()?, other.items.as_deref()?);
-                    same_members(items, others).then_some(items)?
+                    if !same_members(items, others) {
+                        let shared = items.iter().any(|item| others.contains(item));
+                        if !shared || others.len() <= items.len() {
+                            return None;
+                        }
+                        assumed = true;
+                    }
+                    items
                 }
                 _ => return None,
             };
@@ -548,6 +566,9 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     // One curve joins no other.
     if !matches!(&elements, Picks::Named(elements) if elements.as_slice().len() >= 2) {
         return None;
+    }
+    if assumed {
+        reader.out.composite_lists.push(reader.feature.id.clone());
     }
     Some(FeatureOperation::Knit(Box::new(Knit::new(
         reader.selection(elements),

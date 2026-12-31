@@ -152,6 +152,7 @@ fn duplicate_primitive_section_namespace_is_refused() {
     };
 }
 
+mod datum_admission;
 mod parent_features;
 mod unit_selection;
 

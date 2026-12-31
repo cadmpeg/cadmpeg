@@ -18,7 +18,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
-    let section = crate::uniqueness::exactly_one(
+    let section = cadmpeg_core::decode::exactly_one(
         scan.framing
             .sections
             .iter()

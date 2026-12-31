@@ -5,7 +5,7 @@
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
-use crate::metastream::next_indexed_record_offset_with_index;
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -32,7 +32,10 @@ pub(crate) fn decode_canvas_images(
         scan,
         scopes,
         &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
-        |bytes, stream, scope| Ok(parse_canvas_image(bytes, stream, scope)),
+        |bytes, stream, scope| {
+            let offsets = scan.design_record_offsets(stream)?;
+            Ok(parse_canvas_image(bytes, &offsets, stream, scope))
+        },
         |image| image.id.as_str(),
     )
 }
@@ -42,8 +45,10 @@ pub(crate) fn project_canvas_images(
     scan: &ContainerScan,
     scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
+    let mut unresolved = crate::loss::named_records::NamedRecords::default();
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
@@ -52,8 +57,12 @@ pub(crate) fn project_canvas_images(
         }) else {
             continue;
         };
-        let Some(asset) = embedded_image_asset(ctx, scan, image.asset_name())? else {
-            continue;
+        let asset = match embedded_image_asset(ctx, scan, image.asset_name())? {
+            Some(asset) => asset,
+            None => {
+                unresolved.push(&image.id);
+                super::decal::unresolved_image_asset(Some(image.asset_name()), &image.id)?
+            }
         };
         let asset_id = asset.id.clone();
         if !assets
@@ -63,24 +72,25 @@ pub(crate) fn project_canvas_images(
             assets.push(asset);
         }
     }
+    if !unresolved.is_empty() {
+        losses.push(crate::loss::F3dLossCode::CanvasImageUnresolved.note_records(
+            &unresolved,
+            "Canvas feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
+        ));
+    }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
 }
 
 fn parse_canvas_image(
     bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
 ) -> Option<DesignCanvasImage> {
-    let mut matches = DesignCanvasGeometryLayout::ALL
+    DesignCanvasGeometryLayout::ALL
         .into_iter()
-        .filter_map(|layout| parse_canvas_layout(bytes, stream, scope, layout));
-    let image = matches.next();
-    if matches.next().is_none() {
-        image
-    } else {
-        None
-    }
+        .find_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout))
 }
 
 pub(in crate::design::decode) fn typed_canvas_reference(
@@ -122,6 +132,7 @@ fn canvas_reference(
 
 fn parse_canvas_layout(
     bytes: &[u8],
+    record_offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
     layout: DesignCanvasGeometryLayout,
@@ -130,7 +141,7 @@ fn parse_canvas_layout(
     let scope_at = usize::try_from(scope.byte_offset()).ok()?;
     let geometry_reference_at = empty_prologue_end(bytes, scope_at)?;
     let geometry_record_index = marked_reference(bytes, geometry_reference_at)?;
-    let geometry_at = next_indexed_record_offset_with_index(bytes, 0, geometry_record_index)?;
+    let geometry_at = record_offsets.first_at_or_after(0, geometry_record_index)?;
     let (geometry_class_tag, after_geometry_tag) =
         lp_ascii_filtered_view(bytes, geometry_at, 0..=2000, u8::is_ascii_graphic)?;
     let geometry_prologue = DesignCanvasPrologue::from_layout(
@@ -143,11 +154,8 @@ fn parse_canvas_layout(
         return None;
     }
 
-    let paired_at = next_indexed_record_offset_with_index(
-        bytes,
-        geometry_at.checked_add(11)?,
-        geometry_record_index,
-    )?;
+    let paired_at =
+        record_offsets.first_at_or_after(geometry_at.checked_add(11)?, geometry_record_index)?;
     let (paired_geometry_class_tag, after_paired_tag) =
         lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
     let paired_component_at = paired_at.checked_add(19)?;
@@ -303,6 +311,7 @@ fn parse_canvas_layout(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_canvas_image;
+    use crate::metastream::IndexedRecordOffsets;
     use cadmpeg_core::serde_erase::json;
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
         bytes[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
@@ -459,7 +468,13 @@ pub(crate) mod tests {
             }
             let scope =
                 cadmpeg_f3d_native::native::parameter_scope_from_json_value(scope_wire).unwrap();
-            let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
+            let image = parse_canvas_image(
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                "Design/BulkStream.dat",
+                &scope,
+            )
+            .unwrap();
             assert_eq!(image.asset_name(), "a.png");
             assert!(image.geometry().prologue.visible());
             let wire = json::to_value(&image).unwrap();
@@ -495,13 +510,24 @@ pub(crate) mod tests {
                 let mut invalid = bytes.clone();
                 invalid[offset] = 2;
                 assert!(
-                    parse_canvas_image(&invalid, "Design/BulkStream.dat", &scope).is_none(),
+                    parse_canvas_image(
+                        &invalid,
+                        &IndexedRecordOffsets::build(&invalid),
+                        "Design/BulkStream.dat",
+                        &scope
+                    )
+                    .is_none(),
                     "label offset {label}, mutation {offset}"
                 );
             }
             let mut toggled = bytes.clone();
             toggled[state] ^= 1;
-            let toggled_image = parse_canvas_image(&toggled, "Design/BulkStream.dat", &scope);
+            let toggled_image = parse_canvas_image(
+                &toggled,
+                &IndexedRecordOffsets::build(&toggled),
+                "Design/BulkStream.dat",
+                &scope,
+            );
             if label == 210 {
                 assert!(toggled_image.is_none());
             } else {
@@ -518,12 +544,87 @@ pub(crate) mod tests {
             if width == 51 {
                 let mut invalid = bytes.clone();
                 invalid[plane + 13] = b'0';
-                assert!(parse_canvas_image(&invalid, "Design/BulkStream.dat", &scope).is_none());
+                assert!(parse_canvas_image(
+                    &invalid,
+                    &IndexedRecordOffsets::build(&invalid),
+                    "Design/BulkStream.dat",
+                    &scope
+                )
+                .is_none());
             }
             if payload == 81 {
                 bytes[73] = 2;
-                assert!(parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).is_none());
+                assert!(parse_canvas_image(
+                    &bytes,
+                    &IndexedRecordOffsets::build(&bytes),
+                    "Design/BulkStream.dat",
+                    &scope
+                )
+                .is_none());
             }
         }
+    }
+
+    #[test]
+    fn canvas_layouts_are_pairwise_disjoint() {
+        use cadmpeg_f3d_native::records::canvas::geometry_layout::DesignCanvasGeometryLayout as L;
+        // Every pair of the 8 layouts is separated by at least one fixed byte
+        // or `after_label` parity:
+        // - `expanded()` (`bytes[20]` = 1 vs 0) separates {Expanded, ExpandedPlaneless} from the other 6;
+        //   within those two, `bytes[62]` is 1 (ref) vs 0 (planeless).
+        // - `after_label = label + 4 + 2*len` parity separates {Modern, Extra12} (odd) from
+        //   {Legacy, Transitional, TypedLegacy, TypedTransitional} (even).
+        // - Within {Modern, Extra12}, `bytes[73]` is 0 (payload reserved) vs 1 (extension word).
+        // - Within the 4 even layouts, `bytes[21]` is 0 (Legacy/TypedLegacy) vs 1 (Transitional/TypedTransitional).
+        // - Within each typed/untyped pair, `plane+9..11` is `[0, 0]` (untyped) vs `[36, 0]` (typed).
+        let discriminator = |layout: L| {
+            let o = layout.offsets();
+            let expanded = layout.expanded();
+            let parity = o.label % 2;
+            let first_flag = matches!(layout, L::Transitional | L::TypedTransitional);
+            let typed = layout.typed();
+            let extra12 = layout == L::Extra12;
+            let planeless = layout == L::ExpandedPlaneless;
+            (expanded, parity, first_flag, typed, extra12, planeless)
+        };
+        let mut seen = std::collections::HashSet::new();
+        for layout in L::ALL {
+            assert!(seen.insert(discriminator(layout)), "duplicate {layout:?}");
+        }
+        assert_eq!(seen.len(), 8);
+    }
+
+    #[test]
+    fn missing_canvas_image_emits_loss_and_external_asset() {
+        let (bytes, scope) = fixture();
+        let image = parse_canvas_image(
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            "Design/BulkStream.dat",
+            &scope,
+        )
+        .unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        let archive = zip.finish().unwrap().into_inner();
+        let mut losses = Vec::new();
+        let assets = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let policy = cadmpeg_core::decode::DecodePolicy::service();
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy)
+                    .unwrap();
+            super::project_canvas_images(&ctx, scan, &[&scope], &[image], &mut losses).unwrap()
+        });
+        assert_eq!(assets.len(), 1);
+        assert!(matches!(
+            assets[0].content,
+            cadmpeg_ir::assets::AssetContent::External { .. }
+        ));
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&crate::loss::F3dLossCode::CanvasImageUnresolved.kind()]
+        );
     }
 }

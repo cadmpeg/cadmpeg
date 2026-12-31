@@ -129,7 +129,7 @@ fn objects<'a>(
         &[],
         histories,
         lanes,
-        (None, None),
+        (None, None, None),
         witnessed(),
         &mut crate::resolved_features::stream_votes::StreamVotes::default(),
     )
@@ -1545,6 +1545,18 @@ fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
     assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
     assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
     assert_eq!(timeline.features.len(), 5);
+}
+
+#[test]
+fn a_sketch_that_refers_to_the_feature_made_from_it_stays_before_that_feature() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let [profile] = picks(&timeline, "Boss", "Sketch1");
+    let [reference] = picks(&timeline, "Sketch1", "Boss");
+    let boss = [profile.1.clone(), profile.0.clone()];
+    super::order::regeneration_order(&mut timeline, &[profile, reference], [&boss[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
 }
 
 #[test]

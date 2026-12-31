@@ -519,3 +519,131 @@ fn the_references_after_a_weldment_object_are_its_parts() {
         assert_eq!(reader.member_parts, parts);
     }
 }
+
+/// The identifiers of a body follow its component. Its own stands first.
+#[test]
+fn a_body_with_no_face_reference_has_its_identifiers() {
+    let ctx = service_decode_context();
+    for (words, body) in [
+        (
+            vec![2, 187, 182, u32::MAX],
+            WalkedEntity::BodyIds(vec![187, 182]),
+        ),
+        (vec![0, u32::MAX], WalkedEntity::BodyIds(Vec::new())),
+        (vec![2, 187, 182, 0], WalkedEntity::Body(None)),
+        (vec![u32::MAX; 4], WalkedEntity::Body(None)),
+    ] {
+        let bytes = words.into_iter().flat_map(u32::to_le_bytes);
+        let bytes = bytes.collect::<Vec<_>>();
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert_eq!(reader.numbered_body(), body);
+    }
+}
+
+/// A plane at an angle names the plane that the angle is from, and then the line in it.
+#[test]
+fn an_angled_plane_keeps_its_plane_and_its_line() {
+    use crate::carchive::rules::feature::ref_plane::note_angled_plane;
+
+    let line = |at| WalkedLine {
+        at,
+        sketch: 8,
+        slot: 2,
+        held: AxisTail::of([0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+    };
+    for (line_at, axis, known) in [(30, None, true), (12, None, false), (12, Some(9), true)] {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            reader.trace.push(Trace {
+                class: "moRefPlane_c".into(),
+                at: 10,
+                body: 12,
+            });
+            reader.names.insert(10, "Plane1".into());
+            reader.lines.push(line(line_at));
+            reader.p = 50;
+            let axis = axis.map(WalkedEntity::Datum);
+            reader.entity_reads = vec![(28, Some(WalkedEntity::Datum(4))), (40, axis.clone())];
+            note_angled_plane(reader, 20);
+            let Some(plane) = reader.plane_references.first() else {
+                assert!(!known);
+                return;
+            };
+            assert!(known);
+            assert_eq!(plane.name, "Plane1");
+            let [from, along] = &plane.references[..] else {
+                panic!("two references")
+            };
+            assert_eq!(from.entity, Some(WalkedEntity::Datum(4)));
+            assert_eq!(from.relation, Some(PlaneRelation::DimensionAngle));
+            assert_eq!(along.line.is_some(), axis.is_none());
+            assert_eq!(along.entity, axis);
+        });
+    }
+}
+
+#[test]
+fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
+    let ctx = service_decode_context();
+    let owners = |inner: &'static str| {
+        let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+        for (at, class, name) in [(10, "moEdgeFlange_c", "Flange1"), (20, inner, "Child1")] {
+            reader.open.push((class.into(), at));
+            reader.names.insert(at, name.into());
+        }
+        reader.note_flange_edge(0..0);
+        let edges = reader.flange_edges.into_iter();
+        edges.map(|(owner, _)| owner).collect::<Vec<_>>()
+    };
+    assert_eq!(owners("moOneBend_c"), ["Flange1"]);
+    assert_eq!(owners("moEdgeFlange_c"), ["Child1"]);
+    assert!(owners("moExtrusion_c").is_empty());
+}
+
+#[test]
+fn a_flat_pattern_fixes_the_first_of_two_faces() {
+    let face = |list: &[u32]| WalkedEntity::Face(list.to_vec());
+    let fixed = |list: &[u32], differs| {
+        Some(FixedFace {
+            list: list.to_vec(),
+            differs,
+        })
+    };
+    let one = face(&[1, 2]);
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), Some(&one)),
+        fixed(&[1, 2], false)
+    );
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), None),
+        fixed(&[1, 2], false)
+    );
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), Some(&face(&[3]))),
+        fixed(&[1, 2], true)
+    );
+    assert_eq!(FixedFace::of(None, Some(&one)), None);
+    assert_eq!(FixedFace::of(Some(WalkedEntity::Curve(1)), None), None);
+}
+
+#[test]
+fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let hop = |class: &str, id: u8| WalkedFaceHop {
+        class: class.to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![id, 0, 0, 0],
+        wraps: None,
+    };
+    let [first, second] = [1, 2].map(|id| hop("moFromSktEntSurfIdRep_c", id));
+    let edge = hop("moSimpleEdgeIdRep_c", 3);
+    let lists = [&first, &second].map(|face| face.list().expect("a listed face"));
+    reader.edge_sides = vec![
+        (4, vec![first, second, edge.clone()]),
+        (14, vec![edge.clone(), edge]),
+    ];
+    assert_eq!(reader.edge_faces_in(0..10), Some(lists));
+    assert_eq!(reader.edge_faces_in(10..20), None);
+    assert_eq!(reader.edge_faces_in(20..30), None);
+}

@@ -959,7 +959,7 @@ pub(super) fn decode(
     let mut strings = BTreeSet::new();
     losses.retain(|loss| {
         loss.code != StepLossCode::MetadataStringInvalid.kind()
-            || strings.insert(loss.message.clone())
+            || strings.insert(loss.subjects().map(str::to_owned).collect::<Vec<_>>())
     });
     Ok(StageOutcome {
         value: presentations,
@@ -1663,28 +1663,15 @@ fn hidden_presentation_annotation_ids(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeSet<u64>, CodecError> {
-    let mut hidden = BTreeSet::new();
-    for record in exchange.records().values() {
-        let Some(items) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "INVISIBILITY")
-            .and_then(|partial| partial.parameters.first())
-        else {
-            continue;
-        };
-        for target in references(items, ctx) {
-            let target = target?;
-            if exchange
+    Ok(super::presentation::hidden_entity_ids(exchange, ctx)?
+        .into_iter()
+        .filter(|target| {
+            exchange
                 .records()
-                .get(target)
+                .get(*target)
                 .is_some_and(is_supported_invisibility_target)
-            {
-                hidden.insert(target);
-            }
-        }
-    }
-    Ok(hidden)
+        })
+        .collect())
 }
 
 fn introduced<'a>(

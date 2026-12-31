@@ -17,7 +17,6 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SpatialCurve};
 use cadmpeg_ir::design::selection::{
@@ -29,6 +28,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
+use super::ops::picks;
 use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
 use cadmpeg_ir::queries::design::MemberKey;
@@ -291,8 +291,7 @@ fn check_construction(
         );
         match &input.reference {
             Some(InputReference::Picks(selection)) => {
-                if let Picks::Named(picks) = &selection.picks {
-                    let picks = picks.as_slice();
+                if let Some(picks) = picks::named(selection) {
                     if !pick_count_admitted(relation, picks.len()) {
                         error(cadmpeg_ir::rule!(
                             "design.input-reference-holds-picks",
@@ -490,10 +489,10 @@ fn check_ratio_spelling(
     let Some(InputReference::Picks(selection)) = reference else {
         return;
     };
-    let Picks::Named(picks) = &selection.picks else {
+    let Some(picks) = picks::named(selection) else {
         return;
     };
-    for pick in picks.as_slice() {
+    for pick in picks {
         match stated_curve(index, pick) {
             StatedCurve::Endless => error(cadmpeg_ir::rule!("design.ratio-on-endless-line",
                 "a Ratio or ParameterRatio value picks a datum axis, a principal axis, or an infinite line, which has no ends"
@@ -518,11 +517,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
         | PickTarget::Datum {
             part: Some(DatumPart::Principal(entity)),
             ..
-        } if matches!(
-            entity,
-            PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-        ) =>
-        {
+        } if super::ops::picks::is_line(super::ops::picks::Class::Principal(*entity)) => {
             StatedCurve::Endless
         }
         PickTarget::Datum {
@@ -636,9 +631,6 @@ fn picks_datum_or_principal(
 
 fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
-        PickTarget::Entity(name) => {
-            matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve))
-        }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
@@ -655,7 +647,7 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
             datum_element(index, feature.as_str()),
             DatumFeature::Unstated
         ),
-        _ => false,
+        target => target.picks_curve(false),
     }
 }
 
@@ -664,12 +656,7 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         index,
         pick,
         |element| matches!(element, DatumElement::Plane(_)),
-        |entity| {
-            matches!(
-                entity,
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-            )
-        },
+        |entity| super::ops::picks::is_plane(super::ops::picks::Class::Principal(*entity)),
     )
 }
 
@@ -845,10 +832,8 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return None;
     };
-    let Picks::Named(picks) = &selection.picks else {
-        return None;
-    };
-    match picks.as_slice() {
+    let picks = picks::named(selection)?;
+    match picks {
         [Picked {
             target: PickTarget::Principal { entity, container },
             context: None,

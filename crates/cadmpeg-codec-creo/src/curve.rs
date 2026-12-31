@@ -712,8 +712,7 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
         let directions =
             find_in(payload, b"crv_pnt_dir\0", id_end, section_end).and_then(|label| {
                 let value_start = label.checked_add(b"crv_pnt_dir\0".len())?;
-                (payload.get(value_start) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-                let (count, after_count) = compact_int(payload, value_start.checked_add(1)?)?;
+                let (count, after_count) = psb::array_count_at(payload, value_start)?;
                 (count == 2).then_some(())?;
                 let directions = [
                     *payload.get(after_count)?,
@@ -848,20 +847,17 @@ pub(crate) fn expression_records_with_model_name(
                         "Creo expression local system offset overflow",
                     )
                 })?;
-                let extents = compact_int(payload, extents_start).and_then(|(rows, next)| {
-                    let (columns, next) = compact_int(payload, next)?;
-                    (next <= end).then_some((rows, columns, next))
+                let extents = extents_start.checked_sub(1).and_then(|header_start| {
+                    let header =
+                        scalar::dimensioned_scalar_header(payload.get(header_start..end)?)?;
+                    let body_start = header_start.checked_add(header.values_start)?;
+                    Some((header.dimensions, header.count, body_start))
                 });
                 let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
                 };
-                let body_end = cadmpeg_core::bytes::find_byte_in(
-                    payload,
-                    psb::token::NAMED_RECORD,
-                    body_start,
-                    end,
-                )
-                .unwrap_or(end);
+                let body_end =
+                    psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
                 let body = payload
                     .get(body_start..body_end)
                     .ok_or_else(|| {
@@ -888,14 +884,8 @@ pub(crate) fn expression_records_with_model_name(
             .ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Creo expression opener offset overflow")
             })?;
-        if payload.get(opener) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let count_offset = opener.checked_add(1_usize).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("Creo expression count offset overflow")
-        })?;
         let Some((count, mut cursor)) =
-            compact_int(payload, count_offset).filter(|&(_, next)| next <= end)
+            psb::array_count_at(payload, opener).filter(|&(_, next)| next <= end)
         else {
             continue;
         };
@@ -6232,13 +6222,13 @@ pub(crate) fn depdb_cross_section_rows(
     let header = array.checked_add(b"crv_array\0".len()).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("Creo cross-section curve header overflow")
     })?;
-    let header_end = header.checked_add(2_usize).ok_or_else(|| {
+    let opener = header.checked_add(1_usize).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("Creo cross-section curve header end overflow")
     })?;
-    if payload.get(header..header_end) != Some(&[0xf2, psb::token::ARRAY_OPEN]) {
+    if payload.get(header) != Some(&0xf2) {
         return Ok(Vec::new());
     }
-    let Some((count, after_count)) = compact_int(payload, header_end) else {
+    let Some((count, after_count)) = psb::array_count_at(payload, opener) else {
         return Ok(Vec::new());
     };
     let Ok(count) = usize::try_from(count) else {
@@ -6437,10 +6427,9 @@ fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
     if topology_prefix_fields(segment, 0).is_some() {
         return Some(0);
     }
-    let mut offsets =
+    let offsets =
         (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
-    let first = offsets.next()?;
-    offsets.next().is_none().then_some(first)
+    cadmpeg_core::decode::exactly_one(offsets)
 }
 
 fn known_curve_face_ids(
@@ -6467,6 +6456,8 @@ fn known_curve_face_ids(
 /// The bytes that close a curve row, and how many of them belong to the row.
 type RowClose = (&'static [u8], usize);
 
+/// The first byte of every row close.
+const ROW_CLOSE_HEAD: u8 = 0xe1;
 const ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xe3", 2), (b"\xe1\xf5\x05\xf6\xe3", 5)];
 /// The closes of a row whose successor omits the header of its point matrix.
 const MATRIX_ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xf2\xe3", 3), (b"\xe1\xf5\x05\xf6\xf2\xe3", 6)];
@@ -6475,16 +6466,19 @@ const LONG_FIELD_ROW_CLOSE: RowClose = (b"\xe1\xf5\x05\xf6\xe0\x00", 4);
 
 fn next_row_close(
     payload: &[u8],
-    closes: impl IntoIterator<Item = RowClose>,
+    closes: &[RowClose],
     start: usize,
     end: usize,
 ) -> Option<(usize, usize)> {
-    closes
-        .into_iter()
-        .filter_map(|(close, length)| {
-            find_in(payload, close, start, end).map(|offset| (offset, length))
-        })
-        .min_by_key(|(offset, _)| *offset)
+    let mut from = start;
+    while let Some(offset) = find_in(payload, &[ROW_CLOSE_HEAD], from, end) {
+        let row_end = payload.get(offset..end)?;
+        if let Some((_, length)) = closes.iter().find(|(close, _)| row_end.starts_with(close)) {
+            return Some((offset, *length));
+        }
+        from = offset.checked_add(1)?;
+    }
+    None
 }
 
 fn framed_rows_with_losses(
@@ -6529,12 +6523,9 @@ fn framed_rows_with_losses(
         };
         let mut boundary_anchored = false;
         let mut segments = Vec::new();
-        let closes = ROW_CLOSES
-            .into_iter()
-            .chain(MATRIX_ROW_CLOSES)
-            .chain([LONG_FIELD_ROW_CLOSE]);
+        let closes = [&ROW_CLOSES[..], &MATRIX_ROW_CLOSES, &[LONG_FIELD_ROW_CLOSE]].concat();
         while let Some((terminator, length)) =
-            next_row_close(payload, closes.clone(), cursor, namespace_end)
+            next_row_close(payload, &closes, cursor, namespace_end)
         {
             segments.push((cursor, terminator, boundary_anchored));
             let Some(next_cursor) = terminator.checked_add(length) else {
@@ -6829,7 +6820,7 @@ fn named_curve_matrix_shape(
     let close = topology_label.checked_add(b"topol_ref_data\0".len())?;
     (payload.get(close) == Some(&0xe3)).then_some(())?;
     let linkage_start = close.checked_add(1_usize)?;
-    let (entry_end, _) = next_row_close(payload, MATRIX_ROW_CLOSES, linkage_start, namespace_end)?;
+    let (entry_end, _) = next_row_close(payload, &MATRIX_ROW_CLOSES, linkage_start, namespace_end)?;
     let class = curve_parameter_class(payload.get(linkage_start..entry_end)?)?;
     Some(((owner, 8, class), count))
 }
@@ -6886,6 +6877,8 @@ fn declared_bare_curve_frame(
         if prefix.type_byte != 8 || segment.get(prefix.end) == Some(&0xfc) {
             continue;
         }
+        // One matrix end for each row count, whatever the number of closes.
+        let mut matrix_ends = BTreeMap::new();
         for close in prefix.end..segment.len() {
             if segment[close] != 0xe3 {
                 continue;
@@ -6897,7 +6890,10 @@ fn declared_bare_curve_frame(
             let Some(&count) = shapes.get(&(prefix.feature_id, prefix.type_byte, class)) else {
                 continue;
             };
-            let Some(suffix_start) = scalar_matrix_end(segment, prefix.end, count) else {
+            let matrix_end = matrix_ends
+                .entry(count)
+                .or_insert_with(|| scalar_matrix_end(segment, prefix.end, count));
+            let Some(suffix_start) = *matrix_end else {
                 continue;
             };
             let Some(candidates) = topology_suffix_candidates(&segment[row_start..=close]) else {
@@ -7091,10 +7087,7 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         cursor = next;
     }
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let Some(after_open) = cursor.checked_add(1_usize) else {
-            return false;
-        };
-        let Some((count, next)) = compact_int(bytes, after_open) else {
+        let Some((count, next)) = psb::array_count_at(bytes, cursor) else {
             return false;
         };
         let Some(remaining) = bytes.len().checked_sub(next) else {
@@ -7193,10 +7186,12 @@ fn curve_scalar_lane(
                 continue;
             }
         }
-        if body[cursor] == 0x18
-            && next_cursor == body.len()
-            && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
-            && scalars.len() < 8
+        if psb::zero_prefix(body, cursor, |next| {
+            next == body.len()
+                && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
+                && scalars.len() < 8
+        })
+        .is_some()
         {
             let raw = body[cursor..=cursor].to_vec();
             scalars.push(CurveParameterScalar {
@@ -7398,13 +7393,20 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
-fn topology_row_of<'a>(
+pub(crate) fn record_matches_topology_row(
+    record: &CurveParameterRecord,
+    row: &CurveTopologyRow,
+) -> bool {
+    record.curve_id == row.id && record.type_byte == row.type_byte
+}
+
+pub(crate) fn topology_row_of<'a>(
     record: &CurveParameterRecord,
     topology: &UniqueById<'a, CurveTopologyRow>,
 ) -> Option<&'a CurveTopologyRow> {
     topology
         .get(record.curve_id)
-        .filter(|row| row.type_byte == record.type_byte)
+        .filter(|row| record_matches_topology_row(record, row))
 }
 
 pub(crate) fn pcurve_endpoints(
@@ -7472,7 +7474,7 @@ fn two_chart_scalar_run(
         return Some((0.25, 1, cursor.checked_add(1)?));
     }
     if body.get(cursor) == Some(&0xa4) {
-        return scalar::ieee7_dict(body, cursor, 0xbfc0)
+        return scalar::ieee7_dict(body, cursor, scalar::DICT_A4_HEAD)
             .filter(|(value, _)| value.is_finite())
             .map(|(value, end)| (value, 1, end));
     }
@@ -7501,7 +7503,7 @@ fn two_chart_scalar_run(
         TwoChartScalarMode::Legacy => {}
     }
     if slot.is_multiple_of(4) && body.get(cursor) == Some(&0x53) {
-        let (value, end) = scalar::ieee7_with_prefix(body, cursor, 0x3f, 0xc5)?;
+        let (value, end) = scalar::ieee7_dict(body, cursor, scalar::positive_dict_head(0x53)?)?;
         return Some((value, 1, end));
     }
     if slot.is_multiple_of(2) && body.get(cursor) == Some(&0x32) {
@@ -7727,15 +7729,11 @@ fn two_chart_scalar_frames<'a>(
                     prefix.type_byte,
                 ))?;
                 let parse = |candidate: &'_ [u8]| {
-                    let mut candidates = counts
+                    let candidates = counts
                         .iter()
                         .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
-                    let first = candidates.next();
-                    if candidates.next().is_some() {
-                        None
-                    } else {
-                        first.map(|count| (0, count, candidate.len()))
-                    }
+                    cadmpeg_core::decode::exactly_one(candidates)
+                        .map(|count| (0, count, candidate.len()))
                 };
                 parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
             })
@@ -8053,16 +8051,14 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             .ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Creo curve points header offset overflow")
             })?;
-        if payload.get(header) != Some(&psb::token::SCALAR_BODY) {
-            continue;
-        }
-        let count_offset = header.checked_add(1_usize).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("Creo curve points count offset overflow")
-        })?;
-        let Ok((count, next)) = reference_id(payload, count_offset) else {
+        let Some(extents) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+        else {
             continue;
         };
-        let Ok((width, array_start)) = reference_id(payload, next) else {
+        let (count, width) = (extents.dimensions, extents.count);
+        let Some(array_start) = header.checked_add(extents.values_start) else {
             continue;
         };
         if width != 4 {
@@ -8283,17 +8279,7 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     if matches!(prefix, 0xe0..=0xe3 | 0xf7 | 0xf8) || offset.checked_add(7_usize)? > body.len() {
         return None;
     }
-    if let Some(head) = scalar::positive_dict_head(prefix) {
-        return scalar::ieee7_dict(body, offset, head);
-    }
-    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-    let byte_1 = prefix.wrapping_sub(0x8b);
-    scalar::ieee7_with_prefix(
-        body,
-        offset,
-        if byte_1 >= 0x80 { 0x3f } else { 0x40 },
-        byte_1,
-    )
+    scalar::decode_positive_dict_head_or_continuation(body, offset)
 }
 
 /// Returns the widest triangle `(first, second, third)` in `points` along with
@@ -8656,12 +8642,14 @@ pub(crate) fn prototype_pcurve_endpoints(
         let Some(header) = points_label.checked_add(b"crv_pnt_arr\0".len()) else {
             continue;
         };
-        let Some(array_start) = header.checked_add(3_usize) else {
+        let Some(array_start) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+            .filter(|head| (head.dimensions, head.count, head.values_start) == (2, 4, 3))
+            .and_then(|head| header.checked_add(head.values_start))
+        else {
             continue;
         };
-        if payload.get(header..array_start) != Some(&[psb::token::SCALAR_BODY, 0x02, 0x04]) {
-            continue;
-        }
         let frame = body::endpoint_prefix(&payload[array_start..proto.prototype_end], &cache)
             .filter(|(_, end)| {
                 let Some(frame_end) = array_start.checked_add(*end) else {
@@ -8831,8 +8819,8 @@ fn topology_suffix_with_face_ids(
     known_face_ids: Option<&BTreeSet<u32>>,
 ) -> Option<(TopologySuffixCandidate, bool)> {
     let candidates = topology_suffix_candidates(row)?;
-    let mut initial = candidates.iter().flatten().copied();
-    if let (Some(candidate), None) = (initial.next(), initial.next()) {
+    if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.iter().flatten().copied())
+    {
         return Some((candidate, false));
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
@@ -8862,7 +8850,7 @@ fn topology_suffix_by_complete_body(
     candidates: &[Option<TopologySuffixCandidate>],
     cache: &scalar::ScalarCache,
 ) -> Option<TopologySuffixCandidate> {
-    let mut complete = candidates.iter().flatten().copied().filter(|candidate| {
+    let complete = candidates.iter().flatten().copied().filter(|candidate| {
         let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
             return false;
         };
@@ -8871,8 +8859,7 @@ fn topology_suffix_by_complete_body(
                 .get(prefix.end..candidate.start)
                 .is_some_and(|bytes| body::complete_samples(bytes, cache))
     });
-    let candidate = complete.next()?;
-    complete.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(complete)
 }
 
 fn topology_suffix_by_face_ids(
@@ -8899,15 +8886,14 @@ fn topology_suffix_by_face_ids(
         }
     }
     let ids = known_face_ids.filter(|ids| !ids.is_empty())?;
-    let mut role_matches = candidates.iter().flatten().copied().filter(|candidate| {
+    let role_matches = candidates.iter().flatten().copied().filter(|candidate| {
         candidate
             .faces
             .iter()
             .flatten()
             .all(|id| ids.contains(&id.get()))
     });
-    let candidate = role_matches.next()?;
-    role_matches.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(role_matches)
 }
 
 fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCandidate> {
@@ -8921,8 +8907,8 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
         let Some(candidates) = topology_suffix_candidates(&segment[..row_end]) else {
             continue;
         };
-        let mut unique = candidates.into_iter().flatten();
-        if let (Some(candidate), None) = (unique.next(), unique.next()) {
+        if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
+        {
             return Some(candidate);
         }
     }

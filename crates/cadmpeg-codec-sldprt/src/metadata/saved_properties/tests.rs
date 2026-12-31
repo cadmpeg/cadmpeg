@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES};
+use cadmpeg_container::property_set::value::{VT_FILETIME, VT_I2, VT_I4, VT_LPSTR};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
+};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
 const ROOT: Root = Root {
@@ -9,10 +12,7 @@ const ROOT: Root = Root {
 };
 pub(in crate::metadata) const UTF8: u16 = 65001;
 const UTF16: u16 = 1200;
-const VT_I2: u16 = 2;
-const VT_I4: u16 = 3;
 pub(in crate::metadata) const VT_BOOL: u16 = 11;
-const VT_LPSTR: u16 = 30;
 
 fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
     while !bytes.len().is_multiple_of(4) {
@@ -320,4 +320,197 @@ fn saved_utf16_text_is_admitted_before_allocating_the_decoded_string() {
         ),
         Err(CodecError::ResourceLimit(_))
     ));
+}
+
+fn summary_decode(
+    stream_name: &str,
+    payload: &[u8],
+) -> (
+    Vec<SourceAttribute>,
+    Annotations,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    crate::metadata::tests::appended_to(
+        &[],
+        |scan| {
+            scan.compound_streams
+                .push(crate::container::CompoundStream {
+                    path: cadmpeg_ir::StreamName::try_from(stream_name.to_owned()).unwrap(),
+                    directory_id: 19,
+                    start_sector: 0,
+                    payload: payload.to_vec(),
+                    decoded_payload: None,
+                    ps_streams: Vec::new(),
+                    ps_probe_capped: false,
+                    count_mismatch: None,
+                });
+        },
+        |ctx, scan, out, notes, losses, _| {
+            for section in scan.sections() {
+                append_summary(ctx, section, out, notes, losses)?;
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn summary_filetimes_decode_nonzero_values_and_skip_zero_dates() {
+    let created = 133_500_000_000_000_000_u64;
+    let saved = 133_500_000_100_000_000_u64;
+    let edit_duration = 600_000_000_u64;
+    let payload = stream(
+        0,
+        &[(
+            SUMMARY_INFORMATION,
+            property_set(
+                UTF8,
+                &[
+                    (10, typed_value(VT_FILETIME, &edit_duration.to_le_bytes())),
+                    (11, typed_value(VT_FILETIME, &0_u64.to_le_bytes())),
+                    (12, typed_value(VT_FILETIME, &created.to_le_bytes())),
+                    (13, typed_value(VT_FILETIME, &saved.to_le_bytes())),
+                ],
+                &[],
+            ),
+        )],
+    );
+    let (rows, notes, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses, got: {losses:?}");
+    let find = |name: &str| rows.iter().find(|row| row.name == name);
+    assert!(
+        find("last_printed").is_none(),
+        "zero FILETIME must be omitted"
+    );
+    assert_eq!(
+        find("created")
+            .and_then(|row| row.values.first())
+            .and_then(Option::as_ref),
+        Some(&AttributeValue::Integer(i64::try_from(created).unwrap()))
+    );
+    assert_eq!(
+        find("last_saved")
+            .and_then(|row| row.values.first())
+            .and_then(Option::as_ref),
+        Some(&AttributeValue::Integer(i64::try_from(saved).unwrap()))
+    );
+    let edit = find("edit_time").expect("edit_time duration attribute");
+    assert_eq!(
+        edit.values.first().and_then(Option::as_ref),
+        Some(&AttributeValue::Integer(
+            i64::try_from(edit_duration).unwrap()
+        ))
+    );
+    assert_eq!(
+        notes.provenance[edit.id.as_str()].tag.as_deref(),
+        Some("summary_property:duration")
+    );
+}
+
+#[test]
+fn document_summary_user_defined_section_decodes_with_dictionary_names() {
+    let payload = summary_and_user_stream(
+        &[(2, text_value("Acme", UTF8)), (3, i4_value(42))],
+        &[(2, "Customer"), (3, "Revision")],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}DocumentSummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses, got: {losses:?}");
+    let find = |name: &str| {
+        rows.iter()
+            .find(|row| row.name == name)
+            .and_then(|row| row.values.first())
+            .and_then(Option::as_ref)
+    };
+    assert_eq!(
+        find("Customer"),
+        Some(&AttributeValue::String("Acme".into()))
+    );
+    assert_eq!(find("Revision"), Some(&AttributeValue::Integer(42)));
+}
+
+#[test]
+fn summary_unknown_section_emits_metadata_summary_unsupported() {
+    let unknown_fmtid = [0x11_u8; 16];
+    let payload = stream(0, &[(unknown_fmtid, property_set(UTF8, &[], &[]))]);
+    let (rows, _, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(rows.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SldprtLossCode::MetadataSummaryUnsupported.kind()
+    );
+}
+
+#[test]
+fn summary_repeated_pid_is_refused_and_reported() {
+    let payload = stream(
+        0,
+        &[(
+            SUMMARY_INFORMATION,
+            property_set(
+                UTF8,
+                &[
+                    (2, text_value("First Title", UTF8)),
+                    (2, text_value("Second Title", UTF8)),
+                ],
+                &[],
+            ),
+        )],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(
+        rows.iter().all(|row| row.name != "title"),
+        "repeated PID 2 must not emit duplicate AttributeIds: {rows:?}"
+    );
+    assert_eq!(
+        losses.len(),
+        1,
+        "repeated PID 2 must emit one unsupported loss: {losses:?}"
+    );
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SldprtLossCode::MetadataSummaryUnsupported.kind()
+    );
+}
+
+#[test]
+fn doc_summary_pid_16_is_named_links_dirty() {
+    let payload = stream(
+        0,
+        &[(
+            DOCUMENT_SUMMARY_INFORMATION,
+            property_set(
+                UTF8,
+                &[(16, typed_value(VT_BOOL, &(-1_i16).to_le_bytes()))],
+                &[],
+            ),
+        )],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}DocumentSummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses: {losses:?}");
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        vec!["links_dirty"]
+    );
+}
+
+#[test]
+fn summary_pid_10_duration_tag_only_for_filetime() {
+    let payload = stream(
+        0,
+        &[(
+            SUMMARY_INFORMATION,
+            property_set(UTF8, &[(10, i4_value(123))], &[]),
+        )],
+    );
+    let (rows, notes, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses: {losses:?}");
+    let edit = rows
+        .iter()
+        .find(|row| row.name == "edit_time")
+        .expect("edit_time row");
+    assert_eq!(
+        notes.provenance[edit.id.as_str()].tag.as_deref(),
+        Some("summary_property:i4")
+    );
 }

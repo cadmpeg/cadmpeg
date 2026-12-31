@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use super::WorkerPool;
+use super::{current_task, WorkerPool};
 
 const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -96,6 +96,66 @@ fn a_call_that_blocks_every_worker_still_finishes_its_nested_calls() {
     };
     pool.join(2, &task, task);
     assert!(inner_runs.into_inner() >= 3);
+}
+
+/// Three workers: one waits for its helper, one runs that helper, and one is
+/// kept busy outside the permits, so that the copy of the last call can run
+/// only on the waiting worker.
+#[test]
+fn a_task_that_a_waiting_worker_runs_has_its_own_number() {
+    let pool = pool(3);
+    let release_busy = AtomicBool::new(false);
+    let helper_started = AtomicBool::new(false);
+    let foreign_done = AtomicBool::new(false);
+    let waiting = Mutex::new(None);
+    let foreign = Mutex::new(None);
+    let restored = AtomicU64::new(0);
+    let spin = |flag: &AtomicBool| {
+        assert!(wait_until(IDLE_WAIT_TIMEOUT, || flag.load(Ordering::SeqCst)));
+    };
+    let here = || (std::thread::current().id(), current_task());
+    let outer = || {
+        *waiting.lock().unwrap() = Some(here());
+        let inner = || {
+            helper_started.store(true, Ordering::SeqCst);
+            spin(&foreign_done);
+        };
+        pool.join(1, &inner, || spin(&helper_started));
+        restored.store(current_task(), Ordering::SeqCst);
+    };
+    let managed = pool.acquire_pool().expect("the pool starts");
+    let kept = super::ActiveGuard(&pool.shared);
+    let busy_started = Barrier::new(2);
+    let busy = &busy_started;
+    std::thread::scope(|threads| {
+        let release = &release_busy;
+        threads.spawn(|| {
+            managed.rayon.install(|| {
+                busy.wait();
+                spin(release);
+            });
+        });
+        busy.wait();
+        pool.join(1, &outer, || {
+            spin(&helper_started);
+            let copy_ran = AtomicBool::new(false);
+            let copy = || {
+                *foreign.lock().unwrap() = Some(here());
+                copy_ran.store(true, Ordering::SeqCst);
+            };
+            pool.join(1, &copy, || spin(&copy_ran));
+            foreign_done.store(true, Ordering::SeqCst);
+        });
+        release.store(true, Ordering::SeqCst);
+    });
+    drop(kept);
+    let (waiting_thread, waiting_task) = waiting.into_inner().unwrap().expect("the outer copy ran");
+    let (foreign_thread, foreign_task) = foreign.into_inner().unwrap().expect("the last copy ran");
+    assert_eq!(waiting_thread, foreign_thread);
+    assert_ne!(waiting_task, foreign_task);
+    assert_ne!(waiting_task, 0);
+    assert_eq!(restored.into_inner(), waiting_task);
+    assert_eq!(current_task(), 0);
 }
 
 #[test]

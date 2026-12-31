@@ -67,6 +67,7 @@ fn counts<const N: usize>(
     let mut coverage = Coverage::default();
     crate::decode::build::coverage::collect_feature_coverage(
         scan,
+        &cadmpeg_ir::document::CadIr::empty(),
         records,
         0,
         &mut coverage,

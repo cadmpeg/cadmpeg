@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
@@ -116,7 +117,7 @@ fn directed_by(
     let resolution = SketchProfileResolution {
         entities: &[],
         histories: &[],
-        scope_histories: &std::collections::HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1e-6,
         angular_tolerance: 1e-6,
         paths: EntitySelectionPathResolution {
@@ -449,3 +450,54 @@ fn a_full_turn_keeps_the_axis_of_its_record() {
 }
 
 mod stored_lines;
+
+#[test]
+fn a_partly_read_face_profile_gives_its_side_and_no_profile() {
+    let mut scope = scope(
+        DesignExtrudeOperation::NewBody,
+        PositiveAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+    );
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(6);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayload::Revolve(Some(stored)) = scope.payload() else {
+        panic!("expected a revolve")
+    };
+    let profile = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    let groups = [group(12, 100, &[101, 102], profile)];
+    let face = |record: u32, ordinal: u32, slots: &[i64]| {
+        crate::design::test_support::bounded_face_operand_with(
+            &format!("f3d:Design/BulkStream.dat:face-operand#{record}"),
+            12,
+            100,
+            record,
+            ordinal,
+            "f3d:Design/BulkStream.dat:recipe#109",
+            &cadmpeg_core::json!({ "resolved_face_slots": slots }),
+        )
+    };
+    let mut revolutions = [Revolution {
+        scope: &scope,
+        stored,
+        group: groups[0].id.clone(),
+        profile: None,
+        inferred: false,
+        axis_stored: false,
+        axis: None,
+        axis_sense: None,
+        face_against: None,
+        side_faces: None,
+        elsewhere: false,
+    }];
+    bind_face_profiles(
+        &mut revolutions,
+        &groups,
+        &[face(101, 0, &[7]), face(102, 1, &[])],
+    );
+    let [revolution] = &revolutions;
+    assert_eq!(revolution.side_faces, Some((6, vec![7])));
+    assert_eq!(revolution.profile, None);
+}

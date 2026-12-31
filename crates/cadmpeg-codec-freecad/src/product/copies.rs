@@ -220,12 +220,12 @@ pub(crate) fn transfer(
         match object_placement(owned, losses, &mut nodes.deferred)? {
             Placed::Unstated => {}
             Placed::At(property, frame) => {
-                link.placement_property = Some(property.id.clone());
-                if link.local_transform.is_none() {
-                    link.local_transform = Some(frame);
+                link.container.placement_property = Some(property.id.clone());
+                if link.container.local_transform.is_none() {
+                    link.container.local_transform = Some(frame);
                 }
             }
-            Placed::Unknown if link.local_transform.is_none() => {
+            Placed::Unknown if link.container.local_transform.is_none() => {
                 nodes.unplaced.insert(record.object.clone());
             }
             Placed::Unknown => {}
@@ -390,11 +390,13 @@ fn array(
     }))?
     .unwrap_or_default();
     Ok(LinkOccurrence {
-        members: Vec::new(),
+        container: crate::native::ContainerNode {
+            members: Vec::new(),
+            local_transform: root,
+            placement_property: None,
+        },
         prototype: Some(base.to_owned()),
         external_document: None,
-        local_transform: root,
-        placement_property: None,
         array: LinkArray::new(Some(count), copies, scales, visibility, Vec::new()),
         link_transform: Some(flag(owned, "LinkTransform")? && lists),
         linked_subelements: Vec::new(),
@@ -411,7 +413,7 @@ fn array_base(owned: &[&PropertyRecord], path_array: bool) -> Result<Option<Link
         } else {
             "App::PropertyLink"
         };
-        Ok(single_link(property, expected, "Link", "Base")?.cloned())
+        Ok(single_link(property, expected, "Base")?.cloned())
     }))
     .map(Option::flatten)
 }
@@ -513,19 +515,13 @@ fn flag(owned: &[&PropertyRecord], name: &str) -> Result<bool, Refusal> {
 }
 
 fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
-    single_parsed_value(
-        property,
-        "App::PropertyInteger",
-        "Count",
-        "Integer",
-        |value| {
-            value
-                .parse::<usize>()
-                .ok()
-                .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
-                .map(u64_from_index)
-        },
-    )
+    single_parsed_value(property, "App::PropertyInteger", "Count", |value| {
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
+            .map(u64_from_index)
+    })
     .map_err(|_| malformed("Count is no admitted number of copies"))
 }
 
@@ -660,11 +656,13 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
     ])
     .ok()?;
     let link = LinkOccurrence {
-        members: Vec::new(),
+        container: crate::native::ContainerNode {
+            members: Vec::new(),
+            local_transform: Some(placement),
+            placement_property: property("Placement").map(|placement| placement.id.clone()),
+        },
         prototype: Some(source.to_owned()),
         external_document: None,
-        local_transform: Some(placement),
-        placement_property: property("Placement").map(|placement| placement.id.clone()),
         array: LinkArray::new(
             Some(1),
             vec![half_turn],
@@ -693,12 +691,6 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     if !crate::property_type::is_vector_type(&property.type_name) {
         return None;
     }
-    let [value] = property.values() else {
-        return None;
-    };
-    let [x, y, z] = (value.tag == "PropertyVector")
-        .then(|| crate::facts::vector_value(value))
-        .flatten()?
-        .get();
+    let [x, y, z] = crate::facts::sole_vector(property)?.get();
     Some(Vector3::new(x, y, z))
 }

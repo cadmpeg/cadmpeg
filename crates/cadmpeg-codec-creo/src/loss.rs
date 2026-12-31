@@ -192,6 +192,11 @@ pub(crate) enum CreoLossCode {
     FeatureNeutralSemanticsIncomplete => ("feature.neutral-semantics-incomplete", Warning, FeatureHistoryRetained),
     FeatureSweepIncomplete => ("feature.sweep-incomplete", Warning, FeatureHistoryRetained),
     FeatureDatumPlaneUnplaced => ("feature.datum-plane-unplaced", Warning, FeatureHistoryRetained),
+    DatumRecordUnread => ("feature.datum-record-unread", Warning, FeatureHistoryRetained),
+    DatumRecordBoundaryAssumed => ("feature.datum-record-boundary-assumed", Warning, FeatureHistoryRetained),
+    FeatureDatumDefinitionUnread => ("feature.datum-definition-unread", Warning, FeatureHistoryRetained),
+    FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
+    FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
     ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeExtentUnresolved => ("feature.extrude-extent-unresolved", Warning, FeatureHistoryRetained),
@@ -221,6 +226,7 @@ pub(crate) enum CreoLossCode {
     FeatureWallOperandsUnresolved => ("feature.wall-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureClassOperandsUnresolved => ("feature.class-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureDivideToolInferred => ("feature.divide-tool-inferred", Warning, FeatureHistoryRetained),
+    FeatureFirstBodyAssumed => ("feature.first-body-assumed", Warning, FeatureHistoryRetained),
     FeatureThreadFacesInferred => ("feature.thread-faces-inferred", Warning, FeatureHistoryRetained),
     FeatureFlangeOperandsUnresolved => ("feature.flange-operands-unresolved", Warning, FeatureHistoryRetained),
     /// An owner-bound type-10 dimension supplies the assumed flange sweep.
@@ -304,8 +310,21 @@ impl CreoLossCode {
         losses.push(self.note(message.to_string()));
     }
 
-    /// The notes that say `text` of `names` and name each of them, eight in
-    /// one note.
+    /// One note for each of `records`, the ids of records of the document, that
+    /// says `text` of that record.
+    pub(crate) fn notes_about<'a>(
+        self,
+        text: &'a str,
+        records: &'a [String],
+    ) -> impl Iterator<Item = LossNote> + 'a {
+        records.iter().map(move |record| {
+            self.note(format!("{text}: {record}"))
+                .with_entity(record.as_str())
+        })
+    }
+
+    /// The notes that say `text` of `names`, which are not records of the
+    /// document, and name each of them, eight in one note.
     pub(crate) fn notes_naming<'a>(
         self,
         text: &'a str,
@@ -320,6 +339,18 @@ impl CreoLossCode {
 #[cfg(test)]
 mod tests {
     use super::CreoLossCode;
+
+    #[test]
+    fn each_record_of_a_list_has_its_own_note() {
+        let records = ["creo:model:feature#1", "creo:model:feature#2"].map(str::to_owned);
+        let notes = CreoLossCode::FeatureHoleDirectionAssumed
+            .notes_about("The direction is assumed", &records)
+            .collect::<Vec<_>>();
+        assert!(notes
+            .iter()
+            .map(|note| note.entity.as_deref())
+            .eq(records.iter().map(|record| Some(record.as_str()))));
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -483,6 +514,11 @@ mod tests {
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
                 "feature.datum-plane-unplaced",
+                "feature.datum-record-unread",
+                "feature.datum-record-boundary-assumed",
+                "feature.datum-definition-unread",
+                "feature.datum-sources-differ",
+                "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
                 "feature.extrude-extent-unresolved",
@@ -512,6 +548,7 @@ mod tests {
                 "feature.wall-operands-unresolved",
                 "feature.class-operands-unresolved",
                 "feature.divide-tool-inferred",
+                "feature.first-body-assumed",
                 "feature.thread-faces-inferred",
                 "feature.flange-operands-unresolved",
                 "feature.flange-angle-assumed",

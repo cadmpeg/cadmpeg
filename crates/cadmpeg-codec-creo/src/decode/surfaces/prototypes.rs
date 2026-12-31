@@ -7,6 +7,7 @@ use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::uniqueness::UniqueById;
 
@@ -24,7 +25,7 @@ use crate::surface::revolution::complete_rows;
 use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{cross, dot, local_system_lanes};
+use crate::vecmath::{cross, dot, local_system_columns, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
 
@@ -135,7 +136,7 @@ fn prototype_local_frame(
         record.family,
         crate::surface::SurfacePrototypeFamily::Torus(_)
     );
-    let mut second_candidates =
+    let second_candidates =
         [(middle, torus), (third, true)]
             .into_iter()
             .filter_map(|(candidate, eligible)| {
@@ -151,8 +152,7 @@ fn prototype_local_frame(
                     })
                     .and_then(|()| normalize(candidate))
             });
-    let second = second_candidates.next()?;
-    second_candidates.next().is_none().then_some(())?;
+    let second = cadmpeg_core::decode::exactly_one(second_candidates)?;
     let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }
@@ -187,10 +187,8 @@ fn prototype_analytic_local_frame(
                 )));
                 return Ok(None);
             }
-            let slots = values.get();
-            let reference = [slots[0], slots[3], slots[6]];
-            let axis = [slots[2], slots[5], slots[8]];
-            return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+            let [reference, _, axis, origin] = local_system_columns(values.get());
+            return Ok(Some((origin, axis, reference)));
         }
         if matches!(
             record.family,
@@ -202,10 +200,8 @@ fn prototype_analytic_local_frame(
                 if (end == body.len() || body.get(end..) == Some(&[0xe1]))
                     && crate::scalar::rotation_plane_axes(values.as_raw()).is_some()
                 {
-                    let slots = values.get();
-                    let reference = [slots[0], slots[3], slots[6]];
-                    let axis = [slots[2], slots[5], slots[8]];
-                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                    let [reference, _, axis, origin] = local_system_columns(values.get());
+                    return Ok(Some((origin, axis, reference)));
                 }
             }
         }
@@ -220,8 +216,8 @@ fn prototype_analytic_local_frame(
             if end == body.len() || body.get(end..) == Some(&[0xe1]) {
                 if let Some((reference, axis)) = crate::scalar::rotation_plane_axes(values.as_raw())
                 {
-                    let slots = values.get();
-                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                    let [.., origin] = local_system_lanes(values.get());
+                    return Ok(Some((origin, axis, reference)));
                 }
             }
         }
@@ -260,7 +256,7 @@ fn prototype_analytic_local_frame(
 pub(super) fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
-) -> Result<Option<Vec<Range<usize>>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Rc<[Range<usize>]>>, cadmpeg_core::CodecError> {
     if scan.framing.data.is_empty() {
         return Ok(None);
     }
@@ -273,7 +269,7 @@ pub(super) fn section_complete_surface_arrays(
             scan.framing.data.len(),
         )));
     };
-    Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
+    Ok(Some(scan.surface_arrays.of(section.offset(), payload)))
 }
 
 pub(super) fn surface_prototype_frame_bounds(
@@ -344,7 +340,7 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
     let mut associations = Vec::new();
-    let mut section_arrays = BTreeMap::<usize, Option<Vec<Range<usize>>>>::new();
+    let mut section_arrays = BTreeMap::<usize, Option<Rc<[Range<usize>]>>>::new();
     for record in &scan.surfaces.prototype_records {
         let (prototype, row_kind) = match record.family {
             crate::surface::SurfacePrototypeFamily::Plane => (
@@ -469,7 +465,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         let Some(relative) = record.offset.checked_sub(section.offset()) else {
             continue;
         };
-        let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
+        let owners = complete.iter().enumerate().filter(|(index, (row, end))| {
             let next = index
                 .checked_add(1)
                 .and_then(|next_index| complete.get(next_index))
@@ -477,12 +473,9 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
                 .map_or(*end, |(next, _)| next.offset);
             row.offset < relative && relative < next
         });
-        let Some((_, (local_row, _))) = owners.next() else {
+        let Some((_, (local_row, _))) = cadmpeg_core::decode::exactly_one(owners) else {
             continue;
         };
-        if owners.next().is_some() {
-            continue;
-        }
         let Some(offset) = section.offset().checked_add(local_row.offset) else {
             continue;
         };
@@ -846,27 +839,23 @@ pub(in super::super) fn transfer_positional_spline_replays(
     }
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for parameter in &scan.surfaces.parameters {
-        let Some(row) =
-            crate::surface::unique_surface_row(&scan.surfaces.rows, parameter.surface_id)
-        else {
+        let Some(row) = unique_rows.get(parameter.surface_id) else {
             continue;
         };
         if row.kind != crate::surface::SurfaceKind::Spline || row.offset != parameter.offset {
             continue;
         }
-        let mut sections = scan
+        let sections = scan
             .framing
             .sections
             .iter()
             .enumerate()
             .filter(|(_, section)| section.contains(row.offset));
-        let Some((section_index, section)) = sections.next() else {
+        let Some((section_index, section)) = cadmpeg_core::decode::exactly_one(sections) else {
             continue;
         };
-        if sections.next().is_some() {
-            continue;
-        }
         let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {
             continue;
         };
@@ -949,7 +938,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             CarrierRecord {
                 section: section.name(),
@@ -963,7 +952,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if inherited_extents {
             losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
                 "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
-            )));
+            )).with_entity(id.as_str()));
         }
         add_transferred(&mut transferred, 1)?;
     }

@@ -2,11 +2,12 @@
 //! The operations of bodies and faces: combines, splits, deletions, moves,
 //! scales, replacements and deformations.
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::kinds;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Heal, Kept, MoveFaces, PieceForm,
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
@@ -38,7 +39,7 @@ use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::history::project::modify::body_retention_mode;
 use crate::records::classify;
-use crate::records::{self, BodyRetention, FeatureInputBodySelection};
+use crate::records::{self, BodyRetention, FeatureContent, FeatureInputBodySelection};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
@@ -46,20 +47,8 @@ use crate::stored::NATIVE_TO_IR;
 impl Reader<'_> {
     /// The tools that `picks` name: a sole reference plane, or geometry.
     fn split_tool(&mut self, picks: Vec<Picked>) -> Option<SplitTool> {
-        let plane = matches!(
-            picks.as_slice(),
-            [pick] if matches!(pick.target, PickTarget::Datum { .. } | PickTarget::Principal { .. })
-        );
-        if plane {
-            let picks = named(picks.into_iter().map(Some))?;
-            let plane = coincident(self.selection(picks));
-            return Some(SplitTool::Plane(Box::new(plane)));
-        }
         let picks = named(picks.into_iter().map(Some))?;
-        Some(SplitTool::Geometry {
-            tools: self.selection(picks),
-            extend: None,
-        })
+        Some(SplitTool::of(self.selection(picks), None))
     }
 
     /// The pieces of `targets` that the feature keeps, each by the body that
@@ -215,10 +204,19 @@ fn piece_owners(
         faces.max().unwrap_or(0)
     };
     let named = |piece: &PieceBox| {
-        let whole = |(place, list): (usize, &&[i64])| {
-            (!list.is_empty() && shared(piece, list) == list.len()).then_some(place)
+        let faces = piece.identities.iter().map(super::picks::identity_text);
+        let faces = faces.collect::<Vec<_>>();
+        let whole = |(place, (target, list)): (usize, (&Picked, &&[i64]))| {
+            let whole = match &target.native {
+                Some(NativeName {
+                    value: NativeNameValue::Text(text),
+                    ..
+                }) => faces.iter().any(|face| face == text.as_str()),
+                _ => !list.is_empty() && shared(piece, list) == list.len(),
+            };
+            whole.then_some(place)
         };
-        crate::sole::sole(lists.iter().enumerate().filter_map(whole))
+        crate::sole::sole(targets.iter().zip(&lists).enumerate().filter_map(whole))
     };
     let nearest = |piece: &PieceBox| {
         let shared = lists.iter().map(|list| shared(piece, list));
@@ -354,7 +352,10 @@ fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
     let cut = read.held(reader.record, ExactProfiles::surface_cut);
     let targets = cut.and_then(|cut| {
         let targets = cut.targets.as_deref()?;
-        let targets = named(targets.iter().map(|target| reader.entity(target.as_ref()?)))?;
+        // A component with no face reference and no identifier names no body.
+        let absent = Some(WalkedEntity::BodyIds(Vec::new()));
+        let targets = targets.iter().filter(|target| **target != absent);
+        let targets = named(targets.map(|target| reader.entity(target.as_ref()?)))?;
         Some(reader.selection(targets))
     });
     let tool = cut.and_then(|cut| {
@@ -416,13 +417,19 @@ impl<'a> BodySplit<'a> {
         };
         let targets = targets.items.as_deref()?;
         let body = |item: &Option<WalkedEntity>| {
-            matches!(item, Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_)))
+            matches!(
+                item,
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) | WalkedEntity::BodyIds(_))
+            )
         };
         let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
         let tools = tools.items.as_deref()?;
         shaped.then_some(Self { tools, targets })
     }
 }
+
+/// The dimension that a projected split line can have beside those of its sketch.
+const PROJECTION_LENGTH: &str = "D1";
 
 /// A split line: the faces that its object names, divided by its sketch, which
 /// is projected along its normal, or by the tools that cross them.
@@ -439,18 +446,9 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
     };
     let faces = walked.and_then(|line| picked(&line.faces));
     let crossed = walked.is_some_and(|line| line.form == WalkedSplitForm::Intersection);
-    let geometry = |tools| SplitTool::Geometry {
-        tools,
-        extend: None,
-    };
     let (tools, method) = if crossed {
         let tools = walked.map_or(&[][..], |line| &line.tools);
-        let tool = if let [Some(plane @ WalkedEntity::Datum(_))] = tools {
-            named(std::iter::once(reader.entity(plane)))
-                .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks)))))
-        } else {
-            picked(tools).map(geometry)
-        };
+        let tool = picked(tools).map(|tools| SplitTool::of(tools, None));
         (tool, Some(SplitMethod::Intersect))
     } else {
         let tool = read.objects.split_lines.get(&reader.record.id);
@@ -494,6 +492,26 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             }
             _ => reader.unread("the direction of a split line"),
         }
+        let read = reader.context.read;
+        // The record lists its own dimension and that of its sketch under one name.
+        let listed = reader.record.content.iter().filter(|content| {
+            matches!(content, FeatureContent::Dimension(name) if name.as_str() == PROJECTION_LENGTH)
+        });
+        let own =
+            listed.count() > 1 && !read.shows_sketch_dimension(reader.record, PROJECTION_LENGTH);
+        let length = own
+            .then(|| reader.named_size(PROJECTION_LENGTH, &LENGTH, Length::new))
+            .flatten();
+        if let Some(length) = length {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:projection_length"),
+                NativeOption::Length(length),
+            );
+            reader
+                .out
+                .split_line_lengths
+                .push(reader.feature.id.clone());
+        }
         let method = sketch.is_some().then(|| {
             let direction = ProjectionDirection::SketchNormal;
             SplitMethod::Project(Box::new(direction))
@@ -506,9 +524,13 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
                 .is_some()
                 .then(|| SplitMethod::Project(Box::new(direction)))
         });
-        (sketch.or(spatial).map(geometry), method)
+        (
+            sketch.or(spatial).map(|tools| SplitTool::of(tools, None)),
+            method,
+        )
     };
-    let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
+    let tools = tools
+        .unwrap_or_else(|| SplitTool::of(reader.unread_picks("the tool of a split line"), None));
     let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));
     SplitMode::ByTools {
         targets: Some(faces),
@@ -516,6 +538,68 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
         method,
         kept: Some(Kept::All { form: None }),
     }
+}
+
+/// The pieces that a body split names, in their order: the center of the box, the number of the
+/// body, and the faces beside the edges of each. The split itself makes some of these faces, so a
+/// face that no earlier feature names stands as its stored identity in a list of its own. CADIR gives a list of pieces only to a split that
+/// removes the others.
+fn split_pieces(reader: &mut Reader<'_>) -> Option<(CodecName, NativeOption)> {
+    let mut complete = reader
+        .record
+        .properties
+        .contains_key("SplitSurfaceReferenceCount");
+    let pieces = reader.context.read.split_pieces(reader.record);
+    let pieces = pieces.and_then(|pieces| {
+        let pieces = pieces.iter().map(|piece| {
+            let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
+            let center = FinitePoint3::new(Point3::new(x, y, z)).map(NativeOption::Point)?;
+            let number = NativeOption::Integer(Dimension::Literal(piece.number.into()));
+            let mut faces = Vec::new();
+            let mut unnamed = Vec::new();
+            let mut keep = |stored: Option<NativeOption>| {
+                unnamed.extend(stored.filter(|stored| !unnamed.contains(stored)));
+            };
+            for list in piece.faces.iter().filter(|list| !list.is_empty()) {
+                match reader.named_face(list) {
+                    Some(face) => faces.push(Some(face)),
+                    None => {
+                        let words = list.iter().map(|word| {
+                            NativeOption::Integer(Dimension::Literal(i64::from(*word)))
+                        });
+                        keep(Some(NativeOption::List(words.collect())));
+                    }
+                }
+            }
+            for hop in &piece.identities {
+                match reader.entity(&WalkedEntity::Identity(Box::new(hop.clone()))) {
+                    Some(face) => faces.push(Some(face)),
+                    None => {
+                        let text = NonBlankString::new(super::picks::identity_text(hop));
+                        keep(text.map(|text| NativeOption::Text(Dimension::Literal(text))));
+                    }
+                }
+            }
+            complete &= !(faces.is_empty() && unnamed.is_empty());
+            let faces = (!faces.is_empty())
+                .then(|| named(faces.into_iter()))
+                .flatten();
+            let faces = faces.map(|faces| NativeOption::Selection(reader.selection(faces)));
+            let unnamed = (!unnamed.is_empty()).then_some(NativeOption::List(unnamed));
+            let values = [Some(center), Some(number), faces, unnamed];
+            Some(NativeOption::List(values.into_iter().flatten().collect()))
+        });
+        pieces.collect::<Option<Vec<_>>>()
+    });
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "split_pieces");
+    let option = name.zip(pieces.map(NativeOption::List));
+    if option.is_none() || !complete {
+        reader
+            .out
+            .split_pieces_unread
+            .push(reader.feature.id.clone());
+    }
+    option
 }
 
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
@@ -541,6 +625,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                     tools: reader.unread_picks("the tools of a body split"),
                     extend: None,
                 });
+            native_options.extend(split_pieces(&mut reader));
             let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
             let targets = match targets {
                 Some(picks) => reader.selection(picks),
@@ -664,11 +749,32 @@ pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A face replacement. Its object names the replaced faces and then the surface
+/// bodies that replace them.
 pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
-    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(
-        reader.unread_picks("the replaced faces"),
-        reader.unread_picks("the replacing faces"),
-    )))
+    let entities = reader.context.read.walked_entities(reader.record);
+    let entities = entities.unwrap_or_default();
+    let count = entities
+        .iter()
+        .take_while(|entity| entity.names_face())
+        .count();
+    let (faces, surfaces) = entities.split_at(count);
+    let faces = faces.iter().map(|face| reader.entity(face));
+    let faces = named(faces).filter(|_| count != 0);
+    let bodies = surfaces.iter().map(|surface| match surface {
+        WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) => reader.reached(surface),
+        _ => None,
+    });
+    let bodies = named(bodies).filter(|_| !surfaces.is_empty());
+    let (faces, replacement) = if let (Some(faces), Some(bodies)) = (faces, bodies) {
+        (reader.selection(faces), reader.selection(bodies))
+    } else {
+        (
+            reader.unread_picks("the replaced faces"),
+            reader.unread_picks("the replacing faces"),
+        )
+    };
+    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(faces, replacement)))
 }
 
 /// The offset of faces in place that a face move of the kind states: along the
@@ -941,6 +1047,9 @@ pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
 mod tests {
     use super::super::super::names::native;
     use super::{piece_owners, PieceBox, PieceNumbers};
+    use crate::carchive::reader::WalkedFaceHop;
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,
@@ -963,6 +1072,7 @@ mod tests {
             at: 0,
             center_m: [0.0; 3],
             faces: faces.iter().map(|face| face.to_vec()).collect(),
+            identities: Vec::new(),
             number: *number,
             count: None,
         });
@@ -971,6 +1081,44 @@ mod tests {
             &boxes.collect::<Vec<_>>(),
             numbers,
         )
+    }
+
+    #[test]
+    fn a_piece_is_part_of_the_body_that_the_identity_of_its_face_names() {
+        let hop = |fid| WalkedFaceHop {
+            class: "moPLineSurfIdRep_c".into(),
+            fid,
+            ts: 34,
+            own: vec![1, 0, 0, 0],
+            wraps: None,
+        };
+        let target = |fid| {
+            let mut target = Picked::new(PickTarget::Native { within: None });
+            target.native = Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("sldprt"),
+                value: NativeNameValue::Text(
+                    NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
+                ),
+            });
+            target
+        };
+        let mut listed = Picked::new(PickTarget::Native { within: None });
+        listed.native = Some(native(FIRST));
+        let targets = [listed, target(7), target(8)];
+        let owners = |identities| {
+            let piece = PieceBox {
+                at: 0,
+                center_m: [0.0; 3],
+                faces: Vec::new(),
+                identities,
+                number: 1,
+                count: Some(1),
+            };
+            piece_owners(&targets, &[piece], PieceNumbers::OfTheJoinedBody)
+        };
+        assert_eq!(owners(vec![hop(8), hop(9), hop(8)]), Some(vec![2]));
+        assert_eq!(owners(vec![hop(7), hop(8)]), None);
+        assert_eq!(owners(vec![hop(9)]), None);
     }
 
     const FIRST: &[u32] = &[74, 5, 100, 0, 1];

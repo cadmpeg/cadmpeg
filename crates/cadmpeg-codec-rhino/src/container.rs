@@ -22,9 +22,9 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
-    chunk_at, direct_checksum_ranges, long_chunk_at, parse_header, validate_eof, verify_checksum,
-    verify_checksum_ranges, visit_children_through_class_end, ArchiveVersion, BoundedReader,
-    ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE,
+    checksum_note, checksum_note_ranges, chunk_at, long_chunk_at, parse_header, require_long,
+    require_short_zero, validate_eof, visit_children_through_class_end, ArchiveVersion,
+    BoundedReader, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE,
     TCODE_SHORT,
 };
 use crate::instances::{parse_definitions, DefinitionScan};
@@ -297,16 +297,12 @@ fn checksum_warning(
     let direct = |children: Result<Vec<std::ops::Range<usize>>, FramingError>| {
         let children = match crate::loss::admit_non_resource(children)? {
             Ok(children) => children,
-            Err(error) => return Ok(Err(checksum_children_warning(typecode, offset, &error))),
+            Err(error) => return Ok(Some(checksum_children_warning(typecode, offset, &error))),
         };
-        let direct = direct_checksum_ranges(&chunk.body(), &children)?;
-        verify_checksum_ranges(data, &chunk, &direct).map(Ok)
+        checksum_note(data, &chunk, &children)
     };
-    let whole = || {
-        let children = std::iter::empty::<std::ops::Range<usize>>();
-        verify_checksum_ranges(data, &chunk, children).map(Ok)
-    };
-    let status = match typecode {
+    let whole = || checksum_note_ranges(data, &chunk, std::iter::empty::<std::ops::Range<usize>>());
+    match typecode {
         _ if typecode & TCODE_TABLE != 0 => whole(),
         TCODE_OBJECT_RECORD
         | TCODE_BITMAP_RECORD
@@ -345,16 +341,9 @@ fn checksum_warning(
             direct(compressed_preview_checksum_children(data, &chunk, archive))
         }
         TCODE_USER_TABLE_UUID => direct(user_table_uuid_checksum_children(data, &chunk, archive)),
-        _ => verify_checksum(data, &chunk).map(Ok),
+        _ => checksum_note(data, &chunk, &[]),
     }
-    .map_err(framing_error)?;
-    match status {
-        Err(unverified) => Ok(Some(unverified)),
-        Ok(ChecksumStatus::Mismatch { expected, actual }) => Ok(Some(format!(
-            "CRC mismatch at offset {offset} for typecode {typecode:#x}: expected {expected:#x}, got {actual:#x}"
-        ))),
-        Ok(_) => Ok(None),
-    }
+    .map_err(framing_error)
 }
 
 /// Returns the nested SubD-display chunk in a version 1.5-or-newer mesh
@@ -631,12 +620,7 @@ fn user_table_uuid_checksum_children(
 
     let start = reader.position();
     let child = chunk_at(data, start, reader.end(), archive, false)?;
-    if child.short() {
-        return Err(FramingError::structural(
-            start,
-            "user-table record header must be a long chunk",
-        ));
-    }
+    require_long(&child, child.typecode)?;
     Ok(vec![child.range()])
 }
 
@@ -831,7 +815,7 @@ fn known_record(record: u32) -> bool {
 
 /// Scan a V3/V4 or V5–V8 Rhino container.
 pub(crate) fn scan<'a>(ctx: &DecodeContext<'_>, data: &'a [u8]) -> Result<Scan<'a>, CodecError> {
-    scan_with_record_limit(ctx, data, TABLE_RECORD_CAP)
+    scan_with_record_limit(ctx, data, ctx.policy().limits.max_entities)
 }
 
 fn count_object_typecode(
@@ -862,11 +846,7 @@ fn first_writer_version(
             return Ok(None);
         }
         if table_base(chunk.typecode) == TCODE_PROPERTIES {
-            if chunk.short() {
-                return Err(CodecError::malformed(
-                    "properties table must use long framing",
-                ));
-            }
+            require_long(&chunk, chunk.typecode).map_err(framing_error)?;
             let mut value = None;
             let mut child_offset = chunk.body().start;
             while child_offset < chunk.body().end {
@@ -890,7 +870,7 @@ fn first_writer_version(
 fn scan_with_record_limit<'a>(
     ctx: &DecodeContext<'_>,
     data: &'a [u8],
-    record_limit: usize,
+    record_limit: u64,
 ) -> Result<Scan<'a>, CodecError> {
     let header = parse_header(data).map_err(framing_error)?;
     let archive = header.archive_version;
@@ -980,11 +960,7 @@ fn scan_with_record_limit<'a>(
             TCODE_OBJECTS => saw_objects = true,
             _ => {}
         }
-        if chunk.short() {
-            return Err(CodecError::Malformed(
-                "table chunks must use long framing".to_string(),
-            ));
-        }
+        require_long(&chunk, chunk.typecode).map_err(framing_error)?;
         if matches!(
             table_base(chunk.typecode),
             TCODE_PROPERTIES | TCODE_SETTINGS
@@ -1035,11 +1011,11 @@ fn scan_with_record_limit<'a>(
                 }
             };
             if child.typecode == TCODE_ENDOFTABLE {
-                if !child.short() || child.value().map_err(framing_error)? != 0 {
-                    return Err(CodecError::Malformed(
+                require_short_zero(&child, TCODE_ENDOFTABLE).map_err(|_| {
+                    CodecError::Malformed(
                         "end-of-table marker must be short with value zero".to_string(),
-                    ));
-                }
+                    )
+                })?;
                 if child.next_offset() != chunk.body().end {
                     return Err(CodecError::Malformed(
                         "end-of-table marker is not the final table child".to_string(),
@@ -1050,10 +1026,14 @@ fn scan_with_record_limit<'a>(
             }
             record_count = record_count
                 .checked_add(1)
-                .filter(|count| *count <= record_limit)
+                .filter(|count| cadmpeg_core::decode::u64_from_index(*count) <= record_limit)
                 .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "document table record budget of {record_limit} exceeded"
+                    CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                        cadmpeg_core::decode::ResourceDimension::Entities,
+                        record_limit,
+                        cadmpeg_core::decode::u64_from_index(record_count),
+                        1,
+                        "document table record budget",
                     ))
                 })?;
             // This table's count is at most `record_count`, so the check above
@@ -1240,13 +1220,13 @@ pub(crate) fn scan_owned(data: Vec<u8>) -> Result<Scan<'static>, CodecError> {
         &arena,
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )?;
-    scan_with_record_limit(&ctx, data, TABLE_RECORD_CAP)
+    scan_with_record_limit(&ctx, data, ctx.policy().limits.max_entities)
 }
 
 #[cfg(test)]
 fn scan_with_test_record_limit(
     data: Vec<u8>,
-    record_limit: usize,
+    record_limit: u64,
 ) -> Result<Scan<'static>, CodecError> {
     let data = Box::leak(data.into_boxed_slice());
     let arena = cadmpeg_core::decode::DecodeArena::new();

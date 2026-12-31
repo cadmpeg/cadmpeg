@@ -801,12 +801,6 @@ pub(crate) trait DirectoryMap {
     fn entry(&self, sequence: u32) -> Option<&DirectoryEntry>;
 }
 
-impl DirectoryMap for BTreeMap<u32, &DirectoryEntry> {
-    fn entry(&self, sequence: u32) -> Option<&DirectoryEntry> {
-        self.get(&sequence).copied()
-    }
-}
-
 impl DirectoryMap for SeqIndex<&DirectoryEntry> {
     fn entry(&self, sequence: u32) -> Option<&DirectoryEntry> {
         self.get(sequence).copied()
@@ -982,11 +976,38 @@ impl TokenCursor<'_> {
     }
 
     pub(crate) fn take(&mut self, len: usize) -> Option<Range<usize>> {
+        self.take_or_report(len, &mut |_, _| {})
+    }
+
+    pub(crate) fn take_or_report(
+        &mut self,
+        len: usize,
+        on_short: &mut impl FnMut(usize, usize),
+    ) -> Option<Range<usize>> {
+        self.take_items_or_report(len, 1, on_short)
+    }
+
+    pub(crate) fn take_items_or_report(
+        &mut self,
+        count: usize,
+        stride: usize,
+        on_short: &mut impl FnMut(usize, usize),
+    ) -> Option<Range<usize>> {
         let start = self.pos;
-        let end = start.checked_add(len)?;
-        if end > self.limit {
+        let end = count
+            .checked_mul(stride)
+            .and_then(|len| start.checked_add(len));
+        if end.is_none_or(|end| end > self.limit) {
+            if let Some(present) = self
+                .limit
+                .checked_sub(start)
+                .and_then(|available| available.checked_div(stride))
+            {
+                on_short(count, present);
+            }
             return None;
         }
+        let end = end?;
         self.pos = end;
         Some(start..end)
     }
@@ -1108,7 +1129,10 @@ fn property_list_end(record: &ParameterRecord, end: usize) -> usize {
     }
 }
 
-pub(crate) fn signal_string_layout(record: &ParameterRecord) -> Option<SignalStringLayout> {
+pub(crate) fn signal_string_layout(
+    record: &ParameterRecord,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<SignalStringLayout> {
     let mut cursor = record.cursor_within(1, record.parameter_end());
     let counts = [
         cursor.count()?,
@@ -1117,44 +1141,53 @@ pub(crate) fn signal_string_layout(record: &ParameterRecord) -> Option<SignalStr
         cursor.count()?,
     ];
     Some(SignalStringLayout {
-        signal_names: cursor.take(counts[0])?,
-        connections: cursor.take(counts[1])?,
-        schematic: cursor.take(counts[2])?,
-        physical: cursor.take(counts[3])?,
+        signal_names: cursor.take_or_report(counts[0], on_short)?,
+        connections: cursor.take_or_report(counts[1], on_short)?,
+        schematic: cursor.take_or_report(counts[2], on_short)?,
+        physical: cursor.take_or_report(counts[3], on_short)?,
     })
 }
 
-pub(crate) fn text_node_layout(record: &ParameterRecord) -> Option<TextNodeLayout> {
+pub(crate) fn text_node_layout(
+    record: &ParameterRecord,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<TextNodeLayout> {
     let mut cursor = record.cursor_within(1, record.parameter_end());
     let geometry_count = cursor.count()?;
     let text_description_count = cursor.count()?;
     if text_description_count != 1 {
         return None;
     }
-    let geometry = cursor.take(geometry_count)?;
+    let geometry = cursor.take_or_report(geometry_count, on_short)?;
     cursor.skip(7)?;
     Some(TextNodeLayout { geometry })
 }
 
-pub(crate) fn connect_node_layout(record: &ParameterRecord) -> Option<ConnectNodeLayout> {
+pub(crate) fn connect_node_layout(
+    record: &ParameterRecord,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<ConnectNodeLayout> {
     let mut cursor = record.cursor_within(1, record.parameter_end());
     let point_count = cursor.count()?;
     let data_count = cursor.count()?;
-    let points = cursor.take(point_count)?;
-    let data = cursor.take(data_count)?;
+    let points = cursor.take_or_report(point_count, on_short)?;
+    let data = cursor.take_or_report(data_count, on_short)?;
     Some(ConnectNodeLayout { points, data })
 }
 
 fn signal_string_primary_end(record: &ParameterRecord) -> usize {
-    signal_string_layout(record).map_or(record.tokens.len(), |layout| layout.primary_end())
+    signal_string_layout(record, &mut |_, _| {})
+        .map_or(record.tokens.len(), |layout| layout.primary_end())
 }
 
 fn text_node_primary_end(record: &ParameterRecord) -> usize {
-    text_node_layout(record).map_or(record.tokens.len(), |layout| layout.primary_end())
+    text_node_layout(record, &mut |_, _| {})
+        .map_or(record.tokens.len(), |layout| layout.primary_end())
 }
 
 fn connect_node_primary_end(record: &ParameterRecord) -> usize {
-    connect_node_layout(record).map_or(record.tokens.len(), |layout| layout.primary_end())
+    connect_node_layout(record, &mut |_, _| {})
+        .map_or(record.tokens.len(), |layout| layout.primary_end())
 }
 
 /// Returns `NV + 1`, the token index where trailing pointer groups start, for
@@ -1332,10 +1365,7 @@ fn entity_primary_end_for_global_table_in(
 }
 
 #[cfg(test)]
-fn entity_primary_end(
-    record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-) -> Option<usize> {
+fn entity_primary_end(record: &ParameterRecord, directory: &impl DirectoryMap) -> Option<usize> {
     entity_primary_end_for_global_table(record, directory, GlobalTable::V5Later)
 }
 
@@ -1357,7 +1387,7 @@ fn entity_primary_end_with_records_for_global_table_in(
 #[cfg(test)]
 fn entity_primary_end_with_records_for_global_table(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> Option<usize> {
@@ -1367,7 +1397,7 @@ fn entity_primary_end_with_records_for_global_table(
 #[cfg(test)]
 fn entity_primary_end_with_records(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Option<usize> {
     entity_primary_end_with_records_for_global_table(
@@ -1404,42 +1434,112 @@ fn fixed_primary_end(record: &ParameterRecord, end: usize) -> usize {
     }
 }
 
+pub(crate) enum ElementItemStop {
+    Truncated,
+    Unreadable,
+}
+
+pub(crate) fn nodal_displacement_layout(
+    record: &ParameterRecord,
+    limit: usize,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let mut cursor = record.cursor_within(1, limit);
+    let case_count = cursor.count()?;
+    cursor.take_or_report(case_count, on_short)?;
+    let node_count = cursor.count()?;
+    let start = cursor.pos();
+    let stride = case_count.checked_mul(6)?.checked_add(2)?;
+    cursor.take_items_or_report(node_count, stride, on_short)?;
+    Some((case_count, node_count, start, stride))
+}
+
+pub(crate) fn nodal_results_layout(
+    record: &ParameterRecord,
+    limit: usize,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let value_count = declared_count(record, 4)?;
+    let mut cursor = record.cursor_within(5, limit);
+    let node_count = cursor.count()?;
+    let start = cursor.pos();
+    let stride = value_count.checked_add(2)?;
+    cursor.take_items_or_report(node_count, stride, on_short)?;
+    Some((value_count, node_count, start, stride))
+}
+
+pub(crate) fn element_result_item_layout(
+    record: &ParameterRecord,
+    start: usize,
+    limit: usize,
+) -> Result<(usize, usize, usize, usize, usize), ElementItemStop> {
+    let mut cursor = record.cursor_within(start, limit);
+    cursor.skip(5).ok_or(ElementItemStop::Truncated)?;
+    let report_location_count = if cursor.pos() >= limit {
+        return Err(ElementItemStop::Truncated);
+    } else {
+        cursor.count().ok_or(ElementItemStop::Unreadable)?
+    };
+    let report = cursor
+        .take(report_location_count)
+        .ok_or(ElementItemStop::Truncated)?;
+    let value_count_index = cursor.pos();
+    let result_count = if cursor.pos() >= limit {
+        return Err(ElementItemStop::Truncated);
+    } else {
+        cursor.count().ok_or(ElementItemStop::Unreadable)?
+    };
+    cursor
+        .skip(result_count)
+        .ok_or(ElementItemStop::Truncated)?;
+    Ok((
+        report_location_count,
+        report.start,
+        value_count_index,
+        result_count,
+        cursor.pos(),
+    ))
+}
+
+pub(crate) fn element_results_layout(
+    record: &ParameterRecord,
+    limit: usize,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<(usize, usize, usize, usize)> {
+    let value_count = declared_count(record, 4)?;
+    let element_count = declared_count(record, 6)?;
+    let mut cursor = 7_usize;
+    for completed in 0..element_count {
+        match element_result_item_layout(record, cursor, limit) {
+            Ok((_, _, _, _, next)) => cursor = next,
+            Err(ElementItemStop::Truncated) => {
+                on_short(element_count, completed);
+                return None;
+            }
+            Err(ElementItemStop::Unreadable) => return None,
+        }
+    }
+    (cursor <= limit).then_some((value_count, element_count, 7, cursor))
+}
+
 fn nodal_displacement_primary_end(record: &ParameterRecord) -> usize {
-    bounded_end(record, || {
-        let case_count = declared_count(record, 1)?;
-        let node_count_index = 2usize.checked_add(case_count)?;
-        let node_count = declared_count(record, node_count_index)?;
-        let start = node_count_index.checked_add(1)?;
-        let stride = case_count.checked_mul(6)?.checked_add(2)?;
-        node_count.checked_mul(stride)?.checked_add(start)
-    })
+    nodal_displacement_layout(record, record.tokens.len(), &mut |_, _| {})
+        .and_then(|(_, node_count, start, stride)| {
+            node_count.checked_mul(stride)?.checked_add(start)
+        })
+        .unwrap_or(record.tokens.len())
 }
 
 fn fem_result_primary_end(record: &ParameterRecord, entity_type: i64) -> usize {
-    let (value_count_index, item_count_index, item_start): (usize, usize, usize) =
-        if entity_type == 146 {
-            (4, 5, 6)
-        } else {
-            (4, 6, 7)
-        };
-    let (Some(value_count), Some(item_count)) = (
-        declared_count(record, value_count_index),
-        declared_count(record, item_count_index),
-    ) else {
-        return record.tokens.len();
+    let end = if entity_type == 146 {
+        nodal_results_layout(record, record.tokens.len(), &mut |_, _| {}).and_then(
+            |(_, node_count, start, stride)| node_count.checked_mul(stride)?.checked_add(start),
+        )
+    } else {
+        element_results_layout(record, record.tokens.len(), &mut |_, _| {})
+            .map(|(_, _, _, end)| end)
     };
-    if entity_type == 146 {
-        return bounded_end(record, || {
-            let stride = value_count.checked_add(2)?;
-            item_start.checked_add(item_count.checked_mul(stride)?)
-        });
-    }
-    walked_end(record, item_start, item_count, |cursor| {
-        let report_location_count = declared_count(record, cursor.checked_add(5)?)?;
-        let value_count_index = cursor.checked_add(6)?.checked_add(report_location_count)?;
-        let result_count = declared_count(record, value_count_index)?;
-        value_count_index.checked_add(1)?.checked_add(result_count)
-    })
+    end.unwrap_or(record.tokens.len())
 }
 
 fn text_font_primary_end(record: &ParameterRecord) -> usize {
@@ -1592,12 +1692,35 @@ fn text_score_primary_end(record: &ParameterRecord) -> usize {
 }
 
 fn single_parent_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    positive_count(record, 2)
-        .and_then(|count| count.checked_add(4))
-        .unwrap_or(record.tokens.len())
+    guarded_list_end(record, 1, 2, true, 4, 1)
+}
+
+/// Offsets of two sequential counted lists in a Parameter Data record.
+pub(crate) fn two_list_counts(
+    record: &ParameterRecord,
+    first_count_index: usize,
+    first_positive: bool,
+    gap_after_first: usize,
+    second_positive: bool,
+    limit: usize,
+    on_short: &mut impl FnMut(usize, usize),
+) -> Option<(usize, usize, Option<usize>, usize)> {
+    let mut cursor = record.cursor_within(first_count_index, limit);
+    let first = if first_positive {
+        cursor.positive_count()?
+    } else {
+        cursor.count()?
+    };
+    cursor.take_or_report(first, on_short)?;
+    cursor.skip(gap_after_first)?;
+    let second_count_index = cursor.pos();
+    let second = if second_positive {
+        cursor.positive_count()
+    } else {
+        cursor.count()
+    };
+    let second = second.filter(|&count| cursor.take_or_report(count, on_short).is_some());
+    Some((first, second_count_index, second, cursor.pos()))
 }
 
 fn two_list_primary_end(
@@ -1607,24 +1730,17 @@ fn two_list_primary_end(
     gap_after_first: usize,
     second_positive: bool,
 ) -> usize {
-    let mut cursor = record.cursor_within(first_count_index, record.tokens.len());
-    let end = (|| {
-        let first = if first_positive {
-            cursor.positive_count()?
-        } else {
-            cursor.count()?
-        };
-        cursor.skip(gap_after_first)?;
-        cursor.skip(first)?;
-        let second = if second_positive {
-            cursor.positive_count()?
-        } else {
-            cursor.count()?
-        };
-        cursor.skip(second)?;
-        Some(cursor.pos())
-    })();
-    end.unwrap_or(record.tokens.len())
+    two_list_counts(
+        record,
+        first_count_index,
+        first_positive,
+        gap_after_first,
+        second_positive,
+        record.tokens.len(),
+        &mut |_, _| {},
+    )
+    .and_then(|(_, _, second, end)| second.map(|_| end))
+    .unwrap_or(record.tokens.len())
 }
 
 fn associativity_definition_primary_end(record: &ParameterRecord) -> usize {

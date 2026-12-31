@@ -83,10 +83,7 @@ fn a_line_carrying_two_cards_divides_into_cards_with_one_framing_loss() {
     let result = decode(bytes);
 
     assert_eq!(decoded_position(&result), COORDINATES);
-    assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
-        4
-    );
+    assert_eq!(crate::test_support::iges_arena(&result, "cards").len(), 4);
     assert_eq!(framing_losses(result.report()), 1);
     assert_eq!(result.report().losses.len(), 1);
 }

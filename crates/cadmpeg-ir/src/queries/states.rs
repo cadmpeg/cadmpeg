@@ -2,6 +2,7 @@
 //! Resolved states (§5.4, §5.5): an evaluation with content is its chain of
 //! bases with each delta applied, down to `Empty` or to the extent of a
 //! current state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -13,6 +14,7 @@ use cadmpeg_core::CodecError;
 use crate::brep::Topology;
 use crate::design::names::{NameEntry, NameKind};
 use crate::design::refs::{EntityRef, RecordRef};
+use crate::design::scope::at_most_one;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::index::identities::IdentitySet;
@@ -218,7 +220,7 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.record_count()
+            geom.entity_count()
         } else {
             0
         };
@@ -226,7 +228,9 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             std::iter::repeat_n(None, graph.record_count()).collect();
         if let Ok(geom_len_u32) = u32::try_from(geom_len) {
             for offset in 0..geom_len_u32 {
-                let slot = geom_first + offset;
+                let Some(slot) = geom_first.checked_add(offset) else {
+                    break;
+                };
                 let own = index_from_u32(graph.own(slot));
                 if let Some(entry) = geom_slot_by_id.get_mut(own) {
                     if entry.is_none() {
@@ -309,10 +313,10 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
             return Ok(Some(State::empty(self.graph)));
         };
         let Some(current) = self.index.scopes.get(scope).and_then(|scope| {
-            scope
-                .current
-                .iter()
-                .find(|current| PositionKey::of(&current.at) == position)
+            let states = scope.current.iter();
+            at_most_one(states.filter(|current| PositionKey::of(&current.at) == position))
+                .ok()
+                .flatten()
         }) else {
             return Ok(None);
         };

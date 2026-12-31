@@ -43,7 +43,7 @@ mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -60,8 +60,9 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
 use super::ResolvedProfileSelection;
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::{
-    atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
+    atomic_regions_with, atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
     profile_loop_contains_points, signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork,
     RegionSample,
 };
@@ -74,6 +75,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,
 };
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 const ARC_SEGMENTS: u32 = 64;
 const SAMPLE_GRID: u32 = 24;
@@ -719,6 +721,47 @@ pub(super) fn after_state_cap_offsets(
     }
 }
 
+/// Whether `face` lies on an end plane of the travel and looks to the side
+/// that no cap of `operation` looks to. A Cut leaves caps that look into the
+/// swept volume. Every other operation leaves caps that look out of it.
+/// `false` when the travel does not have two end planes, or when the state
+/// does not store the outward normal of the face.
+fn bounds_other_material(
+    frame: &PlaneFrame,
+    (topology, index): (&AsmHistoricalTopology, &HistoricalTopologyIndex<'_>),
+    face: i64,
+    offsets: &[f64],
+    operation: DesignExtrudeOperation,
+    tolerance: f64,
+) -> bool {
+    let &[first, second] = offsets else {
+        return false;
+    };
+    let (low, high) = (first.min(second), first.max(second));
+    if high - low <= tolerance {
+        return false;
+    }
+    let ParallelPlane::At(origin) = parallel_plane(index, face, frame.normal) else {
+        return false;
+    };
+    let height = frame.height(origin);
+    let out_of_volume = if (height - low).abs() <= tolerance {
+        -1.0
+    } else if (height - high).abs() <= tolerance {
+        1.0
+    } else {
+        return false;
+    };
+    let cap_side = if operation == DesignExtrudeOperation::Cut {
+        -out_of_volume
+    } else {
+        out_of_volume
+    };
+    topology
+        .outward_normal(face)
+        .is_some_and(|outward| outward.dot(frame.normal) * cap_side < 0.0)
+}
+
 /// The boundary that the union of some regions leaves.
 struct NetOutline<'a> {
     uses: Vec<&'a SketchProfileBoundaryUse>,
@@ -819,18 +862,21 @@ pub(super) fn after_state_selection(
     offsets: &[f64],
     required: &HashSet<SketchEntityId>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
+    after_state_selection_with_fallback(
+        sketch, resolution, state_id, offsets, None, required, false,
+    )
 }
 
 fn refined_samples<'a>(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    regions: &'a [AtomicSketchRegion],
+    (regions, arcs): (&'a [AtomicSketchRegion], EllipticalArcs),
 ) -> Vec<Sampled<'a>> {
     let tolerance = resolution.linear_tolerance;
     let refined = resolution.profile_work.refined_region_samples(
         sketch,
         resolution.entities,
+        arcs,
         tolerance,
         || {
             let mut sampled = sample_regions(regions, tolerance, resolution.profile_work);
@@ -871,18 +917,68 @@ struct CapEval {
     ambiguous: bool,
 }
 
+/// What the caps of a state show in one arrangement of a Sketch.
+enum CapSelection {
+    Shown(ResolvedProfileSelection),
+    Nothing,
+    /// Two caps show different regions.
+    Ambiguous,
+}
+
+/// The regions whose outline the planar faces at `offsets` repeat, or else the
+/// other faces parallel to the Sketch when `fallback_other_parallel` is set.
+/// With an `operation`, a face that [`bounds_other_material`] is no cap.
+///
+/// A region beside an elliptical arc has no line or circle carrier for each
+/// edge, so no cap selects it. When no cap shows a region with the arcs as
+/// edges, the arrangement without them is read.
 pub(super) fn after_state_selection_with_fallback(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     offsets: &[f64],
+    operation: Option<DesignExtrudeOperation>,
     required: &HashSet<SketchEntityId>,
     fallback_other_parallel: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    let select = |arcs| {
+        after_state_caps(
+            sketch,
+            resolution,
+            arcs,
+            (state_id, offsets),
+            operation,
+            required,
+            fallback_other_parallel,
+        )
+    };
+    let outside =
+        EllipticalArcs::Outside.within(sketch, resolution.entities, resolution.profile_work);
+    let selection = match select(EllipticalArcs::Edges)? {
+        CapSelection::Nothing if outside == EllipticalArcs::Outside => select(outside)?,
+        selection => selection,
+    };
+    Ok(match selection {
+        CapSelection::Shown(selection) => Some(selection),
+        CapSelection::Nothing | CapSelection::Ambiguous => None,
+    })
+}
+
+/// As [`after_state_selection_with_fallback`], in the arrangement that `arcs`
+/// states.
+fn after_state_caps(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    arcs: EllipticalArcs,
+    (state_id, offsets): (i64, &[f64]),
+    operation: Option<DesignExtrudeOperation>,
+    required: &HashSet<SketchEntityId>,
+    fallback_other_parallel: bool,
+) -> Result<CapSelection, CodecError> {
     let Some(topology) = unique_history_state(resolution.histories, state_id)
         .and_then(|(history, state)| history.topology(state))
     else {
-        return Ok(None);
+        return Ok(CapSelection::Nothing);
     };
     let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
@@ -904,19 +1000,20 @@ pub(super) fn after_state_selection_with_fallback(
         }
     }
     if at_offsets.is_empty() && other_parallel.is_empty() {
-        return Ok(None);
+        return Ok(CapSelection::Nothing);
     }
-    let Some(regions) = atomic_sketch_regions(
+    let Some(regions) = atomic_regions_with(
         sketch,
         resolution.entities,
+        arcs,
         tolerance,
         resolution.profile_work,
         resolution.ctx,
     )?
     else {
-        return Ok(None);
+        return Ok(CapSelection::Nothing);
     };
-    let sampled = refined_samples(sketch, resolution, &regions);
+    let sampled = refined_samples(sketch, resolution, (&regions[..], arcs));
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {
@@ -971,6 +1068,12 @@ pub(super) fn after_state_selection_with_fallback(
             if !exact && !sampled_cap_outline_agrees(&cap, &net, entities, work, tolerance, ctx)? {
                 continue;
             }
+            let state = (&*topology, &index);
+            if operation.is_some_and(|operation| {
+                bounds_other_material(&frame, state, face_entity, offsets, operation, tolerance)
+            }) {
+                continue;
+            }
             if chosen
                 .as_ref()
                 .is_some_and(|previous| *previous != selected)
@@ -998,6 +1101,9 @@ pub(super) fn after_state_selection_with_fallback(
     if eval.chosen.is_none() && !eval.ambiguous && fallback_other_parallel && !offsets.is_empty() {
         eval = evaluate_faces(&other_parallel)?;
     }
+    if eval.ambiguous {
+        return Ok(CapSelection::Ambiguous);
+    }
     let CapEval {
         chosen,
         carrier_assumed,
@@ -1012,7 +1118,158 @@ pub(super) fn after_state_selection_with_fallback(
     if result.is_some() && outline_assumed {
         resolution.profile_work.note(ProfileNotes::CAP_OUTLINE);
     }
-    Ok(result)
+    Ok(result.map_or(CapSelection::Nothing, CapSelection::Shown))
+}
+
+/// The curves that the stored boundary loops of a region selection name.
+pub(super) struct StoredLoops {
+    /// The curves of each loop that the Sketch still holds.
+    pub(super) named: Vec<HashSet<SketchEntityId>>,
+    /// The curves that the Sketch gained after the selection was stored.
+    pub(super) later: HashSet<SketchEntityId>,
+}
+
+impl StoredLoops {
+    fn names(&self, entity: &SketchEntityId) -> bool {
+        self.named.iter().any(|ring| ring.contains(entity))
+    }
+}
+
+/// The regions that the caps on one travel plane together cover, when the
+/// loops of `stored` no longer bound a region of the Sketch.
+///
+/// A cap counts when its carriers are proven, the outline of the regions
+/// inside it equals its boundary, and that outline holds only named and later
+/// curves. The caps of one plane show the selection when every named curve is
+/// on their outlines: a named curve that the Sketch still holds and no cap
+/// shows tells that the caps are not the picked area. Planes that show
+/// different selections, or no plane that shows every named curve, give `None`. A Join or a Cut also leaves the
+/// face beside the picked area, which the curves of the profile bound too. For
+/// these, each cap needs a stored outward normal and the travel needs two end
+/// planes, since [`bounds_other_material`] tells the two apart only then.
+pub(super) fn stored_loop_selection(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    state_id: i64,
+    (offsets, operation): (&[f64], DesignExtrudeOperation),
+    stored: &StoredLoops,
+) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    let leaves_face_beside = matches!(
+        operation,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
+    );
+    if stored.named.is_empty()
+        || stored.named.iter().any(HashSet::is_empty)
+        || (leaves_face_beside && offsets.len() < 2)
+    {
+        return Ok(None);
+    }
+    let Some(topology) = unique_history_state(resolution.histories, state_id)
+        .and_then(|(history, state)| history.topology(state))
+    else {
+        return Ok(None);
+    };
+    let entities = resolution.entities;
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let ctx = resolution.ctx;
+    let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
+        return Ok(None);
+    };
+    let sampled = refined_samples(sketch, resolution, (&regions[..], EllipticalArcs::Edges));
+    let frame = PlaneFrame::of_sketch(sketch);
+    let index = HistoricalTopologyIndex::new(&topology);
+    let mut chosen: Option<Vec<usize>> = None;
+    for offset in offsets {
+        let mut plane = BTreeSet::new();
+        let mut on_outline = HashSet::new();
+        for face in &topology.face_surfaces {
+            let face = face.entity;
+            let ParallelPlane::At(origin) = parallel_plane(&index, face, frame.normal) else {
+                continue;
+            };
+            let state = (&*topology, &index);
+            if (frame.height(origin) - offset).abs() > tolerance
+                || bounds_other_material(&frame, state, face, offsets, operation, tolerance)
+                || (leaves_face_beside && topology.outward_normal(face).is_none())
+            {
+                continue;
+            }
+            let Some(cap) =
+                face_cap_reading(&frame, &index, face, tolerance).filter(|cap| !cap.assumed())
+            else {
+                continue;
+            };
+            if let Some((inside, outline)) = stored_loop_cap(&cap, &sampled, stored, resolution)? {
+                plane.extend(inside);
+                on_outline.extend(outline);
+            }
+        }
+        let shows_every_curve = stored
+            .named
+            .iter()
+            .flatten()
+            .all(|entity| on_outline.contains(entity));
+        if !shows_every_curve {
+            continue;
+        }
+        let plane = plane.into_iter().collect::<Vec<_>>();
+        if chosen.as_ref().is_some_and(|previous| *previous != plane) {
+            return Ok(None);
+        }
+        chosen = Some(plane);
+    }
+    Ok(chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work)))
+}
+
+/// The indices of regions and the curves on their common outline.
+type OutlinedRegions<'a> = (Vec<usize>, Vec<&'a SketchEntityId>);
+
+/// The regions inside `cap` and the curves on their outline, when this outline
+/// equals the boundary of the cap and holds only curves of `stored`.
+fn stored_loop_cap<'a>(
+    cap: &Cap,
+    sampled: &'a [Sampled<'_>],
+    stored: &StoredLoops,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<OutlinedRegions<'a>>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let entities = resolution.entities;
+    let ctx = resolution.ctx;
+    let selected = regions_where(sampled, |point| cap.contains_carriers(point, tolerance));
+    if selected
+        .iter()
+        .any(|index| nested_regions_share_an_edge(sampled, *index))
+    {
+        return Ok(None);
+    }
+    let net = NetOutline::of(sampled, &selected, entities, work, tolerance);
+    let outline = net
+        .uses
+        .iter()
+        .map(|usage| &usage.entity)
+        .collect::<Vec<_>>();
+    let is_stored = outline.iter().any(|entity| stored.names(entity))
+        && outline
+            .iter()
+            .all(|entity| stored.names(entity) || stored.later.contains(*entity));
+    if !is_stored || outlines_agree(cap, &net, entities, work, tolerance, ctx)? != Agreement::Exact
+    {
+        return Ok(None);
+    }
+    Ok(Some((selected, outline)))
+}
+
+/// Whether two regions nested in `outer` have a common edge, so that their
+/// boundaries are not the holes of `outer`.
+fn nested_regions_share_an_edge(sampled: &[Sampled<'_>], outer: usize) -> bool {
+    let mut edges = HashSet::new();
+    sampled[outer]
+        .nested
+        .iter()
+        .flat_map(|nested| &sampled[*nested].region.boundary)
+        .any(|usage| !edges.insert(usage.sorted_interval_key()))
 }
 
 struct PlaneSides {
@@ -1069,7 +1326,23 @@ fn changed_planes(
     faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
 ) -> Option<Vec<PlaneSides>> {
-    changed_planes_with_gaps(sketch, topologies, faces, tolerance).map(|(planes, _)| planes)
+    changed_planes_with_gaps(sketch, topologies, faces, tolerance)
+        .map(|(planes, gaps)| complete_planes(planes, &gaps, tolerance))
+}
+
+/// The planes on which every changed face has a proven cap. A plane with a gap
+/// does not show what a transition made of a point on it.
+fn complete_planes(
+    mut planes: Vec<PlaneSides>,
+    gaps: &[(f64, bool)],
+    tolerance: f64,
+) -> Vec<PlaneSides> {
+    planes.retain(|plane| {
+        !gaps
+            .iter()
+            .any(|&(offset, _)| (plane.offset - offset).abs() <= tolerance)
+    });
+    planes
 }
 
 type ChangedPlanes = (Vec<PlaneSides>, Vec<(f64, bool)>);
@@ -1122,11 +1395,6 @@ fn changed_planes_with_gaps(
             }
         }
     }
-    planes.retain(|plane| {
-        !incomplete
-            .iter()
-            .any(|&(offset, _)| (plane.offset - offset).abs() <= tolerance)
-    });
     Some((planes, incomplete))
 }
 
@@ -1193,6 +1461,7 @@ pub(super) fn removed_regions(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
+    let planes = complete_planes(planes, &gaps, tolerance);
     if planes.is_empty() {
         return Ok(None);
     }

@@ -12,8 +12,11 @@
 //! between the wall and the flange, and the final B-rep holds the flange's
 //! two bend faces over the whole edge, or over a part of it as wide as the
 //! rectangle of the flange's outline sketch.
+//!
+//! A flange that this proof does not reach, such as one on several edges or on
+//! the edge of another flange, picks the edges that its edge records name.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -51,6 +54,9 @@ use crate::stored::NATIVE_TO_IR;
 mod sheet;
 
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
+const EPS_FLANGE_ANGLE: f64 = 1e-6;
+/// The flange's own angle is a text of a few decimals of a degree.
+const EPS_OWN_ANGLE: f64 = 1e-4;
 
 #[derive(Default)]
 pub(super) struct EdgeFlanges {
@@ -94,6 +100,8 @@ fn producer(
 struct Built {
     flange: Flange,
     unclassed: Vec<FeatureId>,
+    /// Whether the flange has a bend position that the design has no form for.
+    unplaced: bool,
 }
 
 pub(super) fn name(
@@ -123,6 +131,7 @@ pub(super) fn name(
 
 pub(super) struct Inputs<'a> {
     pub(super) edge_flanges: &'a [EdgeFlange],
+    pub(super) edges: &'a BTreeMap<FeatureId, Vec<Picked>>,
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) templates: &'a [TemplateDimensions],
     pub(super) parameters: &'a [DesignParameter],
@@ -142,30 +151,60 @@ pub(super) fn project(
         let Some(at) = native_position(features, &flange.feature) else {
             continue;
         };
-        match build(features, at, brep, flange, inputs) {
+        let built = build(features, at, brep, flange, inputs).or_else(|reason| {
+            let edges = inputs.edges.get(&features[at].id).ok_or(reason)?;
+            build_named(features, flange, edges, inputs)
+        });
+        match built {
             Ok(built) => {
-                out.notes
-                    .push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
-                        "{}: flange relief settings remain unread in the native record",
-                        features[at].id
-                    )));
+                out.notes.push(
+                    SldprtLossCode::DesignSheetFlangeReliefUnread
+                        .note(format!(
+                            "{}: flange relief settings remain unread in the native record",
+                            features[at].id
+                        ))
+                        .with_entity(features[at].id.as_str()),
+                );
                 if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
-                            "{}: the stored extent option of the flange along its edge is not \
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeExtentAssumed
+                            .note(format!(
+                                "{}: the stored extent option of the flange along its edge is not \
                              read; its distances from the two ends of the edge are those of its \
                              bend in the final body",
-                            features[at].id
-                        )));
+                                features[at].id
+                            ))
+                            .with_entity(features[at].id.as_str()),
+                    );
+                }
+                if built.flange.width.is_none() {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeExtentUnread.note_about(
+                            &features[at].id,
+                            "the extent of the flange along its edges is not read",
+                        ));
+                }
+                if built.unplaced {
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangePositionUnstated.note_about(
+                            &features[at].id,
+                            "the outer faces of the sheet and the flange meet at the picked \
+                             edge, and the flange angle is not 90 degrees; the design states no \
+                             bend position",
+                        ),
+                    );
                 }
                 if !built.unclassed.is_empty() {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeSheetAssumed.note(format!(
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeSheetAssumed
+                            .note(format!(
                             "{}: the records between the wall and the flange that state no class \
                              are read as records that do not change the sheet: {}",
                             features[at].id,
                             NamedCount::of(&built.unclassed),
-                        )));
+                        ))
+                            .with_entity(features[at].id.as_str()),
+                    );
                 }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(
@@ -428,6 +467,175 @@ fn picked_edge(
     found.ok_or("no edge of a base flange's sheet holds the flange's pick points")
 }
 
+/// The dimensions of a bend child that size its flange.
+struct Sizes<'a> {
+    height: &'a ParameterId,
+    height_mm: f64,
+    angle: &'a ParameterId,
+    angle_rad: f64,
+    radius: Option<&'a ParameterId>,
+    radius_mm: Option<f64>,
+}
+
+impl<'a> Sizes<'a> {
+    fn of(
+        features: &[Feature],
+        flange: &EdgeFlange,
+        bend_record: &str,
+        inputs: &Inputs<'a>,
+    ) -> Result<Self, &'static str> {
+        let parameters = inputs.parameters;
+        let of_record = |record: &str| {
+            features.iter().find(|candidate| {
+                candidate
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            })
+        };
+        let bend =
+            of_record(bend_record).ok_or("the flange's bend child is no member of the timeline")?;
+        let height = inputs
+            .entries
+            .owned(&bend.id, "D7")
+            .ok_or("the bend child states no flange length")?;
+        let turn = |id: &ParameterId| {
+            angle_of(parameters, id).filter(|value| *value > 0.0 && *value <= ANGLE_CEILING)
+        };
+        let (angle, angle_rad) = inputs
+            .entries
+            .owned(&bend.id, "D4")
+            .and_then(|id| Some((id, turn(id)?)))
+            .or_else(|| {
+                let id = inputs
+                    .entries
+                    .owned(&of_record(&flange.feature)?.id, "D4")?;
+                let value = turn(id)?;
+                ((value - flange.form?.turn).abs() <= EPS_OWN_ANGLE).then_some((id, value))
+            })
+            .ok_or("the flange angle is not a stored angle in (0, 180] degrees")?;
+        // A profile feature that stands for the bend child can have a `D1` of its own, an angle.
+        let is_length = |id: &&ParameterId| length_of(parameters, id).is_some();
+        let radius = inputs.entries.owned(&bend.id, "D1");
+        let radius = radius.filter(is_length).or_else(|| {
+            radius?;
+            let own = &of_record(&flange.feature)?.id;
+            inputs.entries.owned(own, "D1").filter(is_length)
+        });
+        Ok(Self {
+            height,
+            height_mm: length_of(parameters, height)
+                .filter(|value| *value > 0.0)
+                .ok_or("the flange length is not a stored positive length")?,
+            angle,
+            angle_rad,
+            radius,
+            radius_mm: radius.and_then(|id| length_of(parameters, id)),
+        })
+    }
+
+    fn agrees(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64, tolerance: f64| (a - b).abs() <= tolerance;
+        near(self.height_mm, other.height_mm, sheet::PICK_TOLERANCE)
+            && near(self.angle_rad, other.angle_rad, EPS_FLANGE_ANGLE)
+            && match (self.radius_mm, other.radius_mm) {
+                (Some(a), Some(b)) => near(a, b, sheet::PICK_TOLERANCE),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+    }
+}
+
+/// The bend position and the height datum that the bend block states. The position is absent for a
+/// flange whose outer sharp lies at its edge and whose angle is not 90 degrees.
+fn placement(
+    flange: &EdgeFlange,
+    sizes: &Sizes<'_>,
+) -> Result<(Option<BendPosition>, HeightDatum), &'static str> {
+    let form = flange.form.ok_or("the flange's bend block is not read")?;
+    let position = match form
+        .position
+        .ok_or("the bend block states no bend position the decoder reads")?
+    {
+        Position::MaterialInside => Some(BendPosition::MaterialInside),
+        Position::MaterialOutside => Some(BendPosition::MaterialOutside),
+        Position::AtEdge => Some(BendPosition::AtEdge),
+        Position::OuterSharp => ((sizes.angle_rad - std::f64::consts::FRAC_PI_2).abs()
+            <= EPS_FLANGE_ANGLE)
+            .then_some(BendPosition::MaterialInside),
+    };
+    let datum = match form
+        .datum
+        .ok_or("the bend block states no height datum the decoder reads")?
+    {
+        Datum::OuterSharp => HeightDatum::OuterSharp,
+        Datum::InnerSharp => HeightDatum::InnerSharp,
+    };
+    Ok((position, datum))
+}
+
+/// The flange on the edges that its edge records name, one for each bend child. The children agree
+/// on the length, the angle and the radius.
+fn build_named(
+    features: &[Feature],
+    flange: &EdgeFlange,
+    edges: &[Picked],
+    inputs: &Inputs<'_>,
+) -> Result<Built, &'static str> {
+    if flange.children_disagree {
+        return Err("the lanes name different bend children of the flange");
+    }
+    if flange.bends.len() != edges.len() {
+        return Err("the flange has not one edge record for each bend child");
+    }
+    let bends = flange.bends.iter();
+    let sizes = bends
+        .map(|bend| Sizes::of(features, flange, bend, inputs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (first, rest) = sizes.split_first().ok_or("the flange has no bend child")?;
+    if !rest.iter().all(|other| first.agrees(other)) {
+        return Err("the bend children of the flange differ in length, angle or radius");
+    }
+    let (position, datum) = placement(flange, first)?;
+    let rule = sole(inputs.rules);
+    let radius = match first.radius {
+        Some(id) => Some(Dimension::Parameter(id.clone())),
+        None => rule.and_then(|rule| rule.bend.radius.clone()),
+    }
+    .ok_or("the flange's bend radius has no parameter")?;
+    if first.radius_mm.is_some_and(|value| value <= 0.0) {
+        return Err("the flange's bend radius is not a stored positive length");
+    }
+    if edges
+        .iter()
+        .enumerate()
+        .any(|(place, edge)| edges[..place].contains(edge))
+    {
+        return Err("two edge records of the flange name one edge");
+    }
+    Ok(Built {
+        unclassed: Vec::new(),
+        unplaced: position.is_none(),
+        flange: Flange {
+            height: Some(FlangeHeight::Distance(Dimension::Parameter(
+                first.height.clone(),
+            ))),
+            angle: Some(Dimension::Parameter(first.angle.clone())),
+            rule: rule.map(|rule| rule.id.clone()),
+            height_datum: Some(datum),
+            position,
+            ..Flange::new(
+                selection(edges.to_vec())?,
+                BendSpec {
+                    radius: Some(radius),
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
+        },
+    })
+}
+
 fn build(
     features: &[Feature],
     at: usize,
@@ -437,51 +645,14 @@ fn build(
 ) -> Result<Built, &'static str> {
     let parameters = inputs.parameters;
     let feature = &features[at];
-    let form = flange.form.ok_or("the flange's bend block is not read")?;
-    let position = match form
-        .position
-        .ok_or("the bend block states no bend position the decoder reads")?
-    {
-        Position::MaterialInside => BendPosition::MaterialInside,
-        Position::MaterialOutside => BendPosition::MaterialOutside,
-    };
-    let datum = match form
-        .datum
-        .ok_or("the bend block states no height datum the decoder reads")?
-    {
-        Datum::OuterSharp => HeightDatum::OuterSharp,
-        Datum::InnerSharp => HeightDatum::InnerSharp,
-    };
-    let bend_record = flange
+    let bend = flange
         .bend
         .as_deref()
         .ok_or("the flange has no single bend child")?;
-    let bend = features
-        .iter()
-        .find(|candidate| {
-            candidate
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(bend_record)
-        })
-        .ok_or("the flange's bend child is no member of the timeline")?;
-    let height = inputs
-        .entries
-        .owned(&bend.id, "D7")
-        .ok_or("the bend child states no flange length")?;
-    let angle = inputs
-        .entries
-        .owned(&bend.id, "D4")
-        .ok_or("the bend child states no flange angle")?;
-    if !length_of(parameters, height).is_some_and(|value| value > 0.0) {
-        return Err("the flange length is not a stored positive length");
-    }
-    if !angle_of(parameters, angle).is_some_and(|value| value > 0.0 && value <= ANGLE_CEILING) {
-        return Err("the flange angle is not a stored angle in (0, 180] degrees");
-    }
+    let sizes = Sizes::of(features, flange, bend, inputs)?;
+    let (position, datum) = placement(flange, &sizes)?;
     let picked = picked_edge(features, flange, inputs)?;
-    let own_radius = inputs.entries.owned(&bend.id, "D1");
+    let own_radius = sizes.radius;
     let template_radius = inputs
         .templates
         .iter()
@@ -519,13 +690,16 @@ fn build(
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
         unclassed: picked.unclassed,
+        unplaced: position.is_none(),
         flange: Flange {
-            height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
-            angle: Some(Dimension::Parameter(angle.clone())),
+            height: Some(FlangeHeight::Distance(Dimension::Parameter(
+                sizes.height.clone(),
+            ))),
+            angle: Some(Dimension::Parameter(sizes.angle.clone())),
             width: Some(width),
             rule: Some(picked.rule.id),
             height_datum: Some(datum),
-            position: Some(position),
+            position,
             ..Flange::new(
                 edges,
                 BendSpec {

@@ -43,9 +43,8 @@ fn input_edges(
                 .chain(&curves.nonvisible_topology_rows)
                 .filter(|row| row.id == *id)
                 .map(|row| Some(row.feature_id));
-            let mut generators = labelled.chain(positional);
-            let generator = generators.next()??;
-            generators.next().is_none().then_some(())?;
+            let generators = labelled.chain(positional);
+            let generator = cadmpeg_core::decode::exactly_one(generators)??;
             let owner = FeatureId::mint(format!("{FEATURE}{generator}")).ok()?;
             (order.get(&owner)? < place).then_some((owner, *id))
         })
@@ -56,13 +55,12 @@ fn input_edges(
 type EdgeSources = (Option<Vec<u32>>, Option<Vec<u32>>);
 
 fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
-    let mut rows = scan
+    let rows = scan
         .features
         .rows
         .iter()
         .filter(|row| row.feature_id == feature);
-    let row = rows.next()?;
-    rows.next().is_none().then_some(())?;
+    let row = cadmpeg_core::decode::exactly_one(rows)?;
     let section =
         scan.framing.sections.iter().find(|section| {
             section.name() == "AllFeatur" && section.offset() == row.stream_offset
@@ -114,7 +112,7 @@ pub(in crate::decode::build) fn settle(
                     RoundDimensionRadius::Constant(_) if distance.is_some() => {
                         losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
                             "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
-                        )));
+                        )).with_entity(record.id.as_str()));
                     }
                     RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
                 }
@@ -174,7 +172,7 @@ fn settle_edges(
             if inferred {
                 losses.push(CreoLossCode::FeatureBlendEdgesInferred.note(format!(
                     "Blend {holder} assumes replaced edges {ids:?} from removed boundaries on two distinct faces, no inserted use, and no new edge shared by those faces"
-                )));
+                )).with_entity(holder.as_str()));
             }
             selection
         }

@@ -40,6 +40,7 @@ fn numerical_0922_extension_requires_incidence() {
             &[candidate],
             &[line, endpoint, detached],
             &SketchId::mint("f3d:test:sketch#1").unwrap(),
+            0.0,
         );
         println!(
             "Fusion short-line detached point 100 chord lengths off carrier selected={}",

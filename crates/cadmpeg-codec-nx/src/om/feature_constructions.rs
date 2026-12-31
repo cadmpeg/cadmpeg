@@ -214,13 +214,15 @@ pub(super) fn resolve_unique_expression<'a, T>(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'a>],
-    mut decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
+    decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
 ) -> Option<T> {
     let link = ext_links.get(ref_index)?;
-    super::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
-        decode(table, idx)
-    }))
+    super::model_objects::resolve_unique_oid(
+        exp_tables,
+        link.object_id,
+        ExpressionObjectTable::index_by_oid,
+        decode,
+    )
 }
 
 fn resolve_expression_name<'a>(
@@ -874,12 +876,11 @@ pub(crate) fn parse_chamfer_construction(
     for _ in 0..15 {
         read_om_scalar(payload, &mut at)?;
     }
-    let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t0.raw().len())?;
-    let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t1.raw().len())?;
-    let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t2.raw().len())?;
+    let [t0, t1, t2]: [PayloadIndexToken; 3] =
+        super::read_fixed_array(payload, &mut at, |bytes, offset| {
+            let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+            Some((tok, tok.raw().len()))
+        })?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }
@@ -1106,12 +1107,7 @@ fn parse_inline_mirror_plane(
         half_dist * n.y,
         half_dist * n.z,
     ))?;
-    let reference = if n.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let x_axis = normal.perpendicular_direction(reference)?;
+    let x_axis = cadmpeg_ir::scalar::reference::ReferenceRule::NX_DATUM.direction(normal);
     let plane = PlaneValue {
         origin,
         normal,
@@ -1134,29 +1130,14 @@ pub(crate) fn parse_cylinder_construction(
     // 6 unnamed constant scalars (ox, oy, oz, dx, dy, dz) + 2 named expressions (diameter, height).
     for start in 5..payload.len().min(32) {
         let mut at = start;
-        let mut tokens = [None; 8];
-        let mut ok = true;
-        for slot in &mut tokens {
-            let Some(tok) = PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])) else {
-                ok = false;
-                break;
-            };
-            *slot = Some(tok);
-            let Some(next) = at.checked_add(tok.raw().len()) else {
-                ok = false;
-                break;
-            };
-            at = next;
-        }
-        if !ok {
-            continue;
-        }
-        let [Some(t0), Some(t1), Some(t2), Some(t3), Some(t4), Some(t5), Some(t6), Some(t7)] =
-            tokens
+        let Some(tokens): Option<[PayloadIndexToken; 8]> =
+            super::read_fixed_array(payload, &mut at, |bytes, offset| {
+                let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+                Some((tok, tok.raw().len()))
+            })
         else {
             continue;
         };
-        let tokens = [t0, t1, t2, t3, t4, t5, t6, t7];
         let mut scalars = [0.0; 6];
         let mut all_scalars = true;
         for (dst, tok) in scalars.iter_mut().zip(&tokens[..6]) {
@@ -1203,12 +1184,11 @@ pub(crate) fn parse_sphere_construction(
         return None;
     }
     let mut at = 12_usize;
-    let mut coords = [0.0; 3];
-    for dst in &mut coords {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
-        *dst = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
-    }
+    let coords: [f64; 3] = super::read_fixed_array(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        let val = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
+        Some((val, tok.raw().len()))
+    })?;
     let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
     at = at.checked_add(dia_tok.raw().len())?;
     if payload.get(at) != Some(&0xff) {
@@ -1250,10 +1230,12 @@ pub(crate) fn parse_block_construction(
         read_const(&mut at)?,
         read_const(&mut at)?,
     ];
+    let size_tokens = super::read_fixed_array::<_, 3>(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        Some((tok, tok.raw().len()))
+    })?;
     let mut size_exps = Vec::with_capacity(3);
-    for _ in 0..3 {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
+    for tok in size_tokens {
         size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
     }
     for _ in 0..6 {

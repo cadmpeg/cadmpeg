@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::approximation;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -262,8 +262,12 @@ impl<'a> ModelTables<'a> {
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
         let mut arcs = Vec::new();
-        let section_angle =
-            |local: Vector3| (local.dot(transverse) / ratio).portable_atan2(local.dot(reference));
+        let section_angle = |local: Vector3| {
+            cadmpeg_ir::numeric::planar::planar_angle(
+                local.dot(reference),
+                local.dot(transverse) / ratio,
+            )
+        };
         // The points past `low` and `high` that an edge or an offset can reach.
         let (mut below, mut above) = (f64::INFINITY, f64::NEG_INFINITY);
         for use_ in self.faces_over(surface_id) {
@@ -511,14 +515,35 @@ impl<'a> ModelTables<'a> {
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
         };
-        let along_edge = match EndMisses::new([at_first, at_second], [start, end]).nearer() {
-            Some(sense) => Some(sense),
-            None => {
-                let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
-                match (inside, self.edge_probes(context, edge)?) {
-                    (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
-                    _ => None,
-                }
+        let misses = EndMisses::new([at_first, at_second], [start, end]);
+        let vertex_tolerance = |vertex: &cadmpeg_ir::ids::VertexId| {
+            self.vertices
+                .get(vertex.as_str())
+                .and_then(|vertex| vertex.tolerance)
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+        };
+        let allowance = edge
+            .tolerance
+            .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+            .max(
+                edge.start()
+                    .map_or(0.0, vertex_tolerance)
+                    .max(edge.end().map_or(0.0, vertex_tolerance)),
+            )
+            .max(self.ir.tolerances.linear.get());
+        let probe_inside = || -> Result<Option<Sense>, ResourceLimit> {
+            let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
+            Ok(match (inside, self.edge_probes(context, edge)?) {
+                (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
+                _ => None,
+            })
+        };
+        let along_edge = if misses.within(allowance) == Some(EndOrder::Either) {
+            probe_inside()?.or_else(|| misses.nearer())
+        } else {
+            match misses.nearer() {
+                Some(sense) => Some(sense),
+                None => probe_inside()?,
             }
         };
         Ok(match along_edge {
@@ -831,21 +856,51 @@ impl<'a> ModelTables<'a> {
         &self,
         lp: &Loop,
     ) -> Option<(&'a cadmpeg_ir::ids::VertexId, Vec<&'a str>)> {
+        for coedge_id in lp.coedges() {
+            let coedge = self.coedges.get(coedge_id.as_str()).copied()?;
+            if !coedge.pcurves.is_empty()
+                || self
+                    .edges
+                    .get(coedge.edge.as_str())
+                    .copied()?
+                    .curve()
+                    .is_none()
+            {
+                return None;
+            }
+        }
+        self.collapsed_ring(lp)
+    }
+
+    pub(super) fn collapsed_ring(
+        &self,
+        lp: &Loop,
+    ) -> Option<(&'a cadmpeg_ir::ids::VertexId, Vec<&'a str>)> {
         let mut vertex = None;
         let mut curves = Vec::new();
         for coedge_id in lp.coedges() {
             let coedge = self.coedges.get(coedge_id.as_str()).copied()?;
-            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
+            if coedge.use_curve.is_some() {
                 return None;
             }
             let edge = self.edges.get(coedge.edge.as_str()).copied()?;
-            let curve = self.curves.get(edge.curve()?.as_str()).copied()?;
             let start = single_vertex(edge)?;
-            if !is_point(curve) || vertex.is_some_and(|vertex| vertex != start) {
+            if vertex.is_some_and(|vertex| vertex != start) {
                 return None;
             }
             vertex = Some(start);
-            curves.push(curve.id.as_str());
+            if let Some(curve) = edge.curve() {
+                let curve = self.curves.get(curve.as_str()).copied()?;
+                if !is_point(curve) {
+                    return None;
+                }
+                curves.push(curve.id.as_str());
+            } else if !self
+                .collapsed_curveless_coedges
+                .contains(coedge_id.as_str())
+            {
+                return None;
+            }
         }
         Some((vertex?, curves))
     }
@@ -1569,7 +1624,31 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     }
 
     let face_loops = face.loops.boundary()?;
-    let loop_ids: Vec<&'a LoopId> = face_loops.iter().collect();
+    let mut loop_ids: Vec<&'a LoopId> = face_loops.iter().collect();
+    let whole = matches!(outer_bound, Some(OuterBound::Closed(_)));
+    if let Some(OuterBound::Closed(bound)) = &outer_bound {
+        if matches!(bound.as_ref(), closed_surfaces::ClosedBound::Seams(_)) {
+            for loop_id in std::mem::take(&mut loop_ids) {
+                let tables = s.tables();
+                let ring = tables
+                    .loops
+                    .get(loop_id.as_str())
+                    .copied()
+                    .and_then(|lp| tables.collapsed_ring(lp));
+                let Some((vertex, curves)) = ring else {
+                    loop_ids.push(loop_id);
+                    continue;
+                };
+                let point = tables.vertices.get(vertex.as_str()).copied();
+                for curve in curves {
+                    s.record_point_loop_curve(curve);
+                }
+                if let Some(vertex) = point {
+                    s.record_point_loop_point(vertex.point.as_str());
+                }
+            }
+        }
+    }
     let seam_ring: Vec<bool> = loop_ids
         .iter()
         .map(|loop_id| s.tables().seam_rings.contains_key(loop_id.as_str()))
@@ -1583,7 +1662,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         let loop_id = loop_ids[index];
         let lid = loop_id.as_str();
         let beside_a_bound = !bound_refs.is_empty() || face_bounds.iter().any(Option::is_some);
-        if let Some(loop_ref) = emit_loop_with(s, lid, beside_a_bound) {
+        if let Some(loop_ref) = emit_loop_with(s, lid, beside_a_bound, whole) {
             let kind = if face.loop_role(loop_id) == LoopBoundaryRole::Outer {
                 "FACE_OUTER_BOUND"
             } else {
@@ -1702,6 +1781,7 @@ fn emit_loop_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     loop_id: &'a str,
     beside_a_bound: bool,
+    whole: bool,
 ) -> Option<Ref> {
     let Some(lp) = s.tables().loops.get(loop_id).copied() else {
         s.topology_relation_loss(
@@ -1716,6 +1796,7 @@ fn emit_loop_with<'a, S: EmitStore<'a>>(
         LoopBoundary::Ring(_) => s
             .tables()
             .point_loop(lp)
+            .or_else(|| whole.then(|| s.tables().collapsed_ring(lp)).flatten())
             .map(|(vertex, curves)| (vertex, curves, Vec::new()))
             .or_else(|| {
                 beside_a_bound

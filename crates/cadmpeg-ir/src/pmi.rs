@@ -198,6 +198,10 @@ pub struct PmiValue {
 
 crate::units::named_field!(deserialize_pmi_value, crate::scalar::FiniteReal, "value");
 
+impl crate::design::dimension::DimensionStructName for PmiValue {
+    const DIMENSION_STRUCT: &'static str = "Dimension";
+}
+
 impl PmiValue {
     /// Build a semantic quantity from an admitted finite value.
     #[must_use]
@@ -245,8 +249,11 @@ impl PmiMagnitude {
 
 impl<'de> Deserialize<'de> for PmiMagnitude {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(crate::units::deserialize_named(deserializer, "magnitude")?)
-            .ok_or_else(|| serde::de::Error::custom("magnitude must be nonnegative"))
+        Self::new(cadmpeg_core::absent_key::named_field(
+            deserializer,
+            "magnitude",
+        )?)
+        .ok_or_else(|| serde::de::Error::custom("magnitude must be nonnegative"))
     }
 }
 
@@ -1085,16 +1092,16 @@ struct TextStyleWire {
 
 impl<'de> Deserialize<'de> for TextStyle {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = TextStyleWire::deserialize(deserializer)?;
-        if wire.height.is_none() && wire.font_family.is_none() {
-            return Err(serde::de::Error::custom(
-                "text style states neither a height nor a font",
-            ));
-        }
-        Ok(Self {
-            height: wire.height,
-            font_family: wire.font_family,
-        })
+        cadmpeg_core::absent_key::deserialize_validated::<_, TextStyleWire, _>(
+            deserializer,
+            |wire| {
+                (wire.height.is_some() || wire.font_family.is_some()).then_some(Self {
+                    height: wire.height,
+                    font_family: wire.font_family,
+                })
+            },
+            "text style states neither a height nor a font",
+        )
     }
 }
 

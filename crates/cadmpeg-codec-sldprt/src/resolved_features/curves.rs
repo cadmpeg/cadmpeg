@@ -16,8 +16,8 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
-    marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
+    compact_legacy_marker_body, has_prefix, marker_head, marker_native_code, sketch_marker_follows,
+    sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
@@ -30,13 +30,13 @@ use crate::design_read::sketches::{
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole::{same_ends, sole};
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::circle;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -387,12 +387,11 @@ pub(super) fn compact_bounded_curve_tangent(payload: &[u8], offset: usize) -> Op
             .zip(base.checked_add(end))
             .and_then(|(s, e)| payload.get(s..e))
     };
-    if !sketch_marker_prefix_at(payload, detail)
+    if !super::markers::has_sketch_marker_head(payload, detail)
         || slice(detail, 5, 13) != Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
-        || slice(detail, 13, 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
         || slice(detail, 23, 27) != slice(offset, 23, 27)
         || marker_profile_curve_role(payload, detail) != Some(2)
-        || slice(detail, 31, 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        || slice(detail, 31, 35) != Some(&super::markers::NEG_ONE_F32)
         || slice(detail, 35, 39) != Some(&[0x00, 0x00, 0x0c, 0x00])
         || View::f64_le_at(payload, detail.checked_add(48)?)? != 1.0
     {
@@ -562,7 +561,7 @@ pub(super) fn resolve_slot_marker_arcs(
             curves.push(*marker);
         }
     }
-    curves.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut curves);
     if curves.len() != 4 {
         return;
     }
@@ -590,7 +589,7 @@ pub(super) fn resolve_slot_marker_arcs(
             points.push(*marker);
         }
     }
-    points.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut points);
     let [Some(first_center), Some(second_center)] =
         center_indices.map(|index| points.get(index).map(|point| point.id()))
     else {
@@ -947,7 +946,10 @@ fn closed_cycle_marker_arc_geometry(
     }))
 }
 
-pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
+pub(super) fn resolve_connected_marker_arcs(
+    entities: &mut [SketchEntity],
+    tolerance: f64,
+) -> usize {
     let mut points = HashMap::new();
     let mut point_records = HashMap::<&SketchId, Vec<(&str, Point2)>>::new();
     for entity in entities.iter() {
@@ -1044,7 +1046,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         }
     }
     let mut visited = HashSet::new();
-    let mut replacements = Vec::new();
+    let mut arc_components = Vec::new();
     for first in arcs.iter().copied() {
         if visited.contains(&first) {
             continue;
@@ -1111,10 +1113,26 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             component_replacements.push((index, geometry));
         }
         if component_replacements.len() >= 2 {
-            replacements.extend(component_replacements);
+            let mut distinct_positions = Vec::<Point2>::new();
+            for &point in &component_points {
+                if !distinct_positions
+                    .iter()
+                    .any(|&seen| (seen.u - point.u).hypot(seen.v - point.v) <= tolerance)
+                {
+                    distinct_positions.push(point);
+                }
+            }
+            arc_components.push((distinct_positions.len() < 4, component_replacements));
         }
     }
-    for (index, geometry) in replacements {
+    let assumed_three_point = arc_components
+        .iter()
+        .filter(|(three_point, _)| *three_point)
+        .count();
+    for (index, geometry) in arc_components
+        .into_iter()
+        .flat_map(|(_, replacements)| replacements)
+    {
         entities[index].geometry = geometry;
     }
     for entity in entities {
@@ -1135,22 +1153,51 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             entity.endpoint_refs.reverse();
         }
     }
+    assumed_three_point
+}
+
+/// The computed ends of the splines of `entities` whose knots state none, by
+/// entity. A periodic spline has no ends.
+pub(super) fn spline_ends<'e>(
+    ctx: &DecodeContext<'_>,
+    entities: impl IntoIterator<Item = &'e SketchEntity>,
+) -> Result<HashMap<SketchEntityId, [Point2; 2]>, ResourceLimit> {
+    let mut found = HashMap::new();
+    for entity in entities {
+        if !matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Nurbs { .. }
+        ) || entity.geometry.ends().is_some()
+        {
+            continue;
+        }
+        let Some(curve) = entity.geometry.planar_curve() else {
+            continue;
+        };
+        if let Some(ends) = curve.evaluated_ends(ctx)? {
+            found.insert(entity.id().clone(), ends.map(FinitePoint2::get));
+        }
+    }
+    Ok(found)
 }
 
 pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, true)
+    closed_marker_profiles_with_policy(entities, spline_ends, true)
 }
 
 pub(super) fn closed_marker_profiles_allowing_shared_endpoints<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, false)
+    closed_marker_profiles_with_policy(entities, spline_ends, false)
 }
 
 fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
     reject_branching_components: bool,
 ) -> Vec<Vec<SketchEntityUse>> {
     let drawn = entities
@@ -1227,7 +1274,7 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
                 reversed: link.reversed,
             })
             .collect::<Vec<_>>();
-        orient_profile_curves_by_geometry(&mut profile, entities);
+        orient_profile_curves_by_geometry(&mut profile, entities, spline_ends);
         profiles.push(profile);
     }
     profiles
@@ -1273,6 +1320,7 @@ const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
 fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
     profile: &mut [SketchEntityUse],
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) {
     let by_id = entities
         .iter()
@@ -1280,7 +1328,8 @@ fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let [start, end] = entity.geometry.ends()?;
+        let [start, end] =
+            (entity.geometry.ends()).or_else(|| spline_ends.get(&use_.entity).copied())?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
@@ -1452,22 +1501,34 @@ pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPla
     frames
 }
 
+fn sketch_plane_frame_table(
+    nodes: &[Node],
+    histories: &[crate::records::FeatureHistory],
+) -> HashMap<u32, Option<SketchPlaneFrame>> {
+    let by_record = nodes_by_record(nodes);
+    let frames = node_plane_frames(nodes);
+    let mut by_source = HashMap::<u32, Option<SketchPlaneFrame>>::new();
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let Some(source) = feature.source_value() else {
+            continue;
+        };
+        let frame = by_record
+            .get(feature.id.as_str())
+            .and_then(|node| frames.get(&node.id).copied());
+        cadmpeg_core::decode::insert_unique_with(&mut by_source, source, || frame);
+    }
+    by_source
+}
+
+#[cfg(test)]
 pub(super) fn sketch_plane_frames(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let by_record = nodes_by_record(nodes);
-    let frames = node_plane_frames(nodes);
-    let mut by_source = HashMap::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        if let Some((source, frame)) = by_record
-            .get(feature.id.as_str())
-            .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
-        {
-            by_source.entry(source).or_insert(frame);
-        }
-    }
-    by_source
+    sketch_plane_frame_table(nodes, histories)
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(crate) fn lane_sketch_plane_frames(
@@ -1475,7 +1536,7 @@ pub(crate) fn lane_sketch_plane_frames(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let mut frames = sketch_plane_frames(nodes, histories);
+    let mut table = sketch_plane_frame_table(nodes, histories);
     let by_record = nodes_by_record(nodes);
     let mut lane_candidates = HashMap::<u32, Vec<SketchPlaneFrame>>::new();
     let names = FeatureObjectNames::new(&lane.names);
@@ -1508,45 +1569,51 @@ pub(crate) fn lane_sketch_plane_frames(
         });
         candidates.dedup_by_key(|frame| reference_plane_frame_key(&frame.as_tuple()));
         if let [frame] = candidates.as_slice() {
-            frames.entry(source).or_insert(*frame);
+            table.entry(source).or_insert(Some(*frame));
         }
     }
-    frames
+    table
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> {
     ordered_corners(points, |left, right| left == right)
 }
 
+fn product_corners<T: Copy>(u: [T; 2], v: [T; 2]) -> [(T, T); 4] {
+    [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
+}
+
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
-    let [_, _, _, _] = points else {
+    if !matches!(points.len(), 3 | 4) {
         return None;
-    };
+    }
     let mut u = points.iter().map(|point| point.u).collect::<Vec<_>>();
     u.sort_by(f64::total_cmp);
     u.dedup_by(|left, right| same(*left, *right));
     let mut v = points.iter().map(|point| point.v).collect::<Vec<_>>();
     v.sort_by(f64::total_cmp);
     v.dedup_by(|left, right| same(*left, *right));
-    let ([u0, u1], [v0, v1]) = (u.as_slice(), v.as_slice()) else {
+    let (&[u0, u1], &[v0, v1]) = (u.as_slice(), v.as_slice()) else {
         return None;
     };
-    let corners = [
-        Point2::new(*u0, *v0),
-        Point2::new(*u1, *v0),
-        Point2::new(*u1, *v1),
-        Point2::new(*u0, *v1),
-    ];
-    corners
-        .iter()
-        .all(|corner| {
-            points
+    let corners = product_corners([u0, u1], [v0, v1]).map(|(u, v)| Point2::new(u, v));
+    let mut occupied = [false; 4];
+    for point in points {
+        let (index, _) = sole(
+            corners
                 .iter()
-                .filter(|point| same(point.u, corner.u) && same(point.v, corner.v))
-                .count()
-                == 1
-        })
-        .then_some(corners)
+                .enumerate()
+                .filter(|(_, corner)| same(point.u, corner.u) && same(point.v, corner.v)),
+        )?;
+        if occupied[index] {
+            return None;
+        }
+        occupied[index] = true;
+    }
+    Some(corners)
 }
 
 pub(super) fn indexed_rectangle_from_line_cycle(
@@ -1582,7 +1649,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
 
     let mut roster = Vec::new();
     roster.extend_from_slice(markers);
-    roster.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut roster);
     let mut records = Vec::new();
     for marker in markers {
         let record = (|| {
@@ -1785,52 +1852,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
                 Point2::new(*second_u, *second_v),
             ]
         }
-        [_, _, _] => {
-            let mut u = [0.0; 3];
-            let mut v = [0.0; 3];
-            let mut u_len = 0_usize;
-            let mut v_len = 0_usize;
-            for (_, [point_u, point_v]) in known {
-                if u[..u_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_u))
-                {
-                    u[u_len] = *point_u;
-                    u_len = u_len.checked_add(1)?;
-                }
-                if v[..v_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_v))
-                {
-                    v[v_len] = *point_v;
-                    v_len = v_len.checked_add(1)?;
-                }
-            }
-            u[..u_len].sort_by(f64::total_cmp);
-            v[..v_len].sort_by(f64::total_cmp);
-            let ([u0, u1], [v0, v1]) = (&u[..u_len], &v[..v_len]) else {
-                return None;
-            };
-            let products = [
-                Point2::new(*u0, *v0),
-                Point2::new(*u1, *v0),
-                Point2::new(*u1, *v1),
-                Point2::new(*u0, *v1),
-            ];
-            let mut occupied = [false; 4];
-            for (_, [point_u, point_v]) in known {
-                let matches = products.iter().enumerate().filter(|(_, product)| {
-                    same_dimension_length(product.u, *point_u)
-                        && same_dimension_length(product.v, *point_v)
-                });
-                let (index, _) = sole(matches)?;
-                if occupied[index] {
-                    return None;
-                }
-                occupied[index] = true;
-            }
-            products
-        }
+        [(_, a), (_, b), (_, c)] => ordered_corners(
+            &[
+                Point2::new(a[0], a[1]),
+                Point2::new(b[0], b[1]),
+                Point2::new(c[0], c[1]),
+            ],
+            same_dimension_length,
+        )?,
         [(_, first), (_, second), (_, third), (_, fourth)] => [
             Point2::new(first[0], first[1]),
             Point2::new(second[0], second[1]),
@@ -1972,10 +2001,10 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice(56, 58) != Some(&[0x1e, 0x00])
     {
         return None;
     }
+    let point = super::markers::tagged_point_body(payload, offset, false)?;
     let (first, second, tail_valid) = if slice(74, 78) == Some(&[0x00, 0x00, 0x03, 0x00]) {
         let identity_end = slice(100, 136) == Some(&[0; 36])
             && slice(136, 140) == Some(&1u32.to_le_bytes())
@@ -2008,7 +2037,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset.checked_add(58)?)
+    Some(point)
 }
 
 pub(super) fn unique_dimensioned_rectangle_markers<'a>(
@@ -2088,7 +2117,7 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
                     if !distinct_pair(&u_dimensions, &dimensions_of(v_cells)) {
                         continue;
                     }
-                    let rectangle = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                    let rectangle = product_corners([u0, u1], [v0, v1])
                         .map(|corner| corners.get(&corner).copied());
                     let [Some(first), Some(second), Some(third), Some(fourth)] = rectangle else {
                         continue;
@@ -2221,19 +2250,28 @@ pub(super) fn compact_line_region_addresses(
         *slot = address;
     }
     let mut seen = ctx.alloc_filled(count, false, "validate SLDPRT compact region addresses")?;
-    for address in &addresses {
-        let Some(index) = usize::from(*address)
+    Ok(is_one_based_order(&addresses, &mut seen).then_some(addresses))
+}
+
+fn is_one_based_order(addresses: &[u16], seen: &mut [bool]) -> bool {
+    let count = addresses.len();
+    let Some(seen) = seen.get_mut(..count) else {
+        return false;
+    };
+    seen.fill(false);
+    for &address in addresses {
+        let Some(index) = usize::from(address)
             .checked_sub(1)
             .filter(|index| *index < count)
         else {
-            return Ok(None);
+            return false;
         };
         if seen[index] {
-            return Ok(None);
+            return false;
         }
         seen[index] = true;
     }
-    Ok(Some(addresses))
+    true
 }
 
 pub(super) fn compact_line_chain_addresses(
@@ -2274,30 +2312,18 @@ pub(super) fn compact_line_chain_addresses(
         let mut seen = [false; 64];
         let mut valid = true;
         for (index, address) in addresses.iter_mut().enumerate() {
-            let parsed = index
+            let Some(parsed) = index
                 .checked_mul(4)
                 .and_then(|offset| 2_usize.checked_add(offset))
                 .and_then(|at| View::u32_le_at(bytes, at))
-                .and_then(|value| u16::try_from(value).ok());
-            let Some(parsed) = parsed else {
-                valid = false;
-                break;
-            };
-            let Some(position) = usize::from(parsed)
-                .checked_sub(1)
-                .filter(|value| *value < count)
+                .and_then(|value| u16::try_from(value).ok())
             else {
                 valid = false;
                 break;
             };
-            if seen[position] {
-                valid = false;
-                break;
-            }
-            seen[position] = true;
             *address = parsed;
         }
-        if !valid {
+        if !valid || !is_one_based_order(&addresses, &mut seen) {
             continue;
         }
         match selected.as_ref() {

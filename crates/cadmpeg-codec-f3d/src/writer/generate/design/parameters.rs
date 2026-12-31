@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::ListedExportLoss;
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
+use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::expr_eval::{cache_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -95,16 +95,14 @@ pub(super) struct RecordLiteral {
 
 impl RecordLiteral {
     fn of(parameter: &DesignParameter, form: Form) -> Option<Self> {
-        let Some(NativeOption::Text(Dimension::Literal(text))) = parameter
+        let text = parameter
             .source_settings
             .get(crate::design_v11::parameters::LITERAL)
-        else {
-            return None;
-        };
-        let node = crate::design_v11::parameters::literal(text.as_str(), parameter.kind.as_ref())?;
+            .and_then(NativeOption::literal_text)?;
+        let node = crate::design_v11::parameters::literal(text, parameter.kind.as_ref())?;
         let canonical = expression::evaluate(&node, &|_| None).filter(|value| value.is_finite())?;
         Some(Self {
-            text: text.as_str().to_owned(),
+            text: text.to_owned(),
             value: form.database(canonical),
         })
     }
@@ -209,6 +207,18 @@ pub(in crate::writer::generate) struct NativeParameters {
     losses: Vec<LossNote>,
 }
 
+impl<'a> DestinationParameter<'a> {
+    fn unowned(index: u32, name: &'a str, expression: &'a str, evaluated: f64) -> Self {
+        Self {
+            index,
+            owner: None,
+            name,
+            expression,
+            evaluated,
+        }
+    }
+}
+
 impl NativeParameters {
     pub(in crate::writer::generate) fn destinations(&self) -> DestinationParameters<'_> {
         self.placed
@@ -216,13 +226,12 @@ impl NativeParameters {
             .map(|(id, placed)| {
                 (
                     id.clone(),
-                    DestinationParameter {
-                        index: placed.index,
-                        owner: None,
-                        name: &placed.name,
-                        expression: &placed.expression,
-                        evaluated: placed.evaluated,
-                    },
+                    DestinationParameter::unowned(
+                        placed.index,
+                        &placed.name,
+                        &placed.expression,
+                        placed.evaluated,
+                    ),
                 )
             })
             .chain(self.appended.destinations(&self.indices))
@@ -289,14 +298,14 @@ impl Form {
     /// centimetres, angles in radians).
     fn database(self, canonical: f64) -> f64 {
         match self {
-            Self::Length => canonical / 10.0,
+            Self::Length => canonical / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => canonical,
         }
     }
 
     fn canonical(self, database: f64) -> f64 {
         match self {
-            Self::Length => database * 10.0,
+            Self::Length => database * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => database,
         }
     }
@@ -1003,13 +1012,12 @@ impl ParameterPlan {
             .map(|(parameter, &index)| {
                 (
                     parameter.source.clone(),
-                    DestinationParameter {
+                    DestinationParameter::unowned(
                         index,
-                        owner: None,
-                        name: &parameter.name,
-                        expression: &parameter.expression,
-                        evaluated: parameter.evaluated,
-                    },
+                        &parameter.name,
+                        &parameter.expression,
+                        parameter.evaluated,
+                    ),
                 )
             })
             .collect()

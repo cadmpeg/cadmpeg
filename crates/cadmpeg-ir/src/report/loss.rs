@@ -2,6 +2,7 @@
 //! Transfer-loss vocabulary and attributable loss notes.
 
 use crate::ids::Identity;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::provenance::SourceProvenance;
@@ -779,16 +780,22 @@ pub struct LossNote {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) give_up: Option<Box<crate::report::loss::GiveUpIds>>,
-    /// What the note is about, in the words of the codec that charges it, so
-    /// that [`withdraw`] finds it. The wire form leaves it out.
+    /// What the note is about beside [`Self::entity`], in the words of the
+    /// codec that charges it, so that [`withdraw`] finds it. The wire form
+    /// leaves it out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
-    subject: Option<Box<str>>,
+    subjects: Vec<Box<str>>,
     /// The field names this note reports, when a later step narrows them
     /// without parsing [`Self::message`]. The wire form leaves them out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     fields: Option<Box<[Box<str>]>>,
+    /// The number that [`Self::message`] states, when a later step lowers it.
+    /// The wire form leaves it out; [`Self::count`] is the number it carries.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    tally: Option<usize>,
 }
 
 impl LossNote {
@@ -803,8 +810,9 @@ impl LossNote {
             count: None,
             entity: None,
             give_up: None,
-            subject: None,
+            subjects: Vec::new(),
             fields: None,
+            tally: None,
         }
     }
 
@@ -829,25 +837,69 @@ impl LossNote {
         self
     }
 
-    /// Names the document entity this note is about by its id.
+    /// Names the document entity this note is about by its id. The note is
+    /// [about](Self::is_about) that entity.
     #[must_use]
     pub fn with_entity(mut self, entity: impl Into<String>) -> Self {
         self.entity = Some(entity.into());
         self
     }
 
-    /// Names what this note is about for a later [`withdraw`].
+    /// Names one more thing this note is about beside its
+    /// [entity](Self::with_entity), for a later [`withdraw`]. A reader of the
+    /// report does not get it.
     #[must_use]
     pub fn about(mut self, subject: impl fmt::Display) -> Self {
-        self.subject = Some(subject.to_string().into());
+        self.subjects.push(subject.to_string().into());
         self
     }
 
-    /// Returns whether this note is [about](Self::about) `subject`.
+    /// Returns whether `subject` is one of the [subjects](Self::subjects) of
+    /// this note.
     #[must_use]
     pub fn is_about(&self, subject: impl fmt::Display) -> bool {
         let subject = subject.to_string();
-        self.subject.as_deref() == Some(subject.as_str())
+        self.subjects().any(|held| held == subject)
+    }
+
+    /// What this note is about: its [entity](Self::with_entity), and each thing
+    /// named with [`Self::about`].
+    pub fn subjects(&self) -> impl Iterator<Item = &str> {
+        self.entity
+            .as_deref()
+            .into_iter()
+            .chain(self.subjects.iter().map(AsRef::as_ref))
+    }
+
+    /// Replaces each of the [subjects](Self::subjects) of this note, its entity
+    /// included, by what `map` gives for it, where the records it names take
+    /// other ids.
+    pub fn map_subjects(&mut self, map: impl Fn(&str) -> String) {
+        if let Some(entity) = &mut self.entity {
+            *entity = map(entity);
+        }
+        for subject in &mut self.subjects {
+            *subject = map(subject).into();
+        }
+    }
+
+    /// States the number that [`Self::message`] gives, so that a later step can
+    /// lower it without parsing the text.
+    #[must_use]
+    pub const fn with_tally(mut self, tally: usize) -> Self {
+        self.tally = Some(tally);
+        self
+    }
+
+    /// Returns the number stated with [`Self::with_tally`].
+    #[must_use]
+    pub const fn tally(&self) -> Option<usize> {
+        self.tally
+    }
+
+    /// Replaces the number stated with [`Self::with_tally`].
+    pub const fn set_tally(&mut self, tally: usize) {
+        self.tally = Some(tally);
     }
 
     /// Attaches the field names this note reports so a later step can narrow
@@ -870,11 +922,32 @@ impl LossNote {
     }
 }
 
-/// Takes back each note of kind `code` that is [about](LossNote::about)
+/// Takes back each note of kind `code` that is [about](LossNote::is_about)
 /// `subject`, because a later step settled the loss.
 pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
-    losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
+    losses.retain(|loss| loss.code != *code || !loss.subjects().any(|held| held == subject));
+}
+
+/// The [subjects](LossNote::subjects) of the notes of kind `code`.
+pub fn subjects(losses: &[LossNote], code: &LossKind) -> BTreeSet<String> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == *code)
+        .flat_map(LossNote::subjects)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// [Withdraws](withdraw) the notes of kind `code` that are about any of
+/// `subjects`, in one pass.
+pub fn withdraw_all(losses: &mut Vec<LossNote>, code: &LossKind, subjects: &BTreeSet<String>) {
+    if subjects.is_empty() {
+        return;
+    }
+    losses.retain(|loss| {
+        loss.code != *code || !loss.subjects().any(|subject| subjects.contains(subject))
+    });
 }
 
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");

@@ -2,7 +2,7 @@
 //! Links from a design record to a sketch curve, and the persistent design-link table.
 
 use cadmpeg_ir::attributes::AttributeTarget;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 cadmpeg_core::named_optional_field!(deserialize_sense, SketchLinkSense, "sense");
@@ -193,7 +193,8 @@ pub struct PersistentSubentityTag {
     pub discriminator: u32,
     /// Ordered signed Design-stream references carried by this group.
     pub design_references: Vec<i64>,
-    /// Position of this group in the owning attribute record.
+    /// Position of this group among the groups with a token in the owning
+    /// attribute record.
     pub ordinal: u32,
 }
 
@@ -215,12 +216,12 @@ pub fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str
         .collect()
 }
 
-fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<cadmpeg_core::text::NonBlankString, D::Error> {
-    cadmpeg_core::text::NonBlankString::new(String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_persistent_tag_token,
+    String => cadmpeg_core::text::NonBlankString,
+    cadmpeg_core::text::NonBlankString::new,
+    "token must not be empty"
+);
 
 const TAG_FAMILY: &str = "persistent-subentity-tag#";
 const PAST_TAG_FAMILY: &str = "past-subentity-tag#";

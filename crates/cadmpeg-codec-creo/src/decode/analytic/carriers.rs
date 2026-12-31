@@ -42,7 +42,8 @@ use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -304,6 +305,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut transferred = 0_usize;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
@@ -364,11 +366,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             face_id,
         )?;
         let reversed = if replace_unknown {
-            let Some(row) =
-                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
-                    .into_iter()
-                    .find(|row| row.id == face_id)
-            else {
+            let Some(row) = unique_rows.get(face_id) else {
                 continue;
             };
             source_carriers.replace_surface_geometry(
@@ -575,7 +573,7 @@ fn topology_bound_cylinder_frame(
             } else {
                 chart = Some(candidate);
             }
-            let transverse = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(reference)));
+            let transverse = crate::vecmath::cross(axis, reference);
             let predicted: [f64; 3] = std::array::from_fn(|index| {
                 reference[index] * first[0].cos() + transverse[index] * first[0].sin()
             });
@@ -1181,12 +1179,15 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    let near = outer_edges_near(outer, inner);
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
         && inner
             .iter()
             .copied()
+            // No outer edge near the inner polygon leaves all its points on one side.
+            .take(if near.is_empty() { 1 } else { usize::MAX })
             .all(|point| polygon_strictly_contains(outer, point))
         && inner
             .iter()
@@ -1194,14 +1195,44 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
             .zip(inner.iter().copied().skip(1).chain(inner.first().copied()))
             .all(|(inner_start, inner_end)| {
                 let inner_edge = [inner_start, inner_end];
-                outer
-                    .iter()
-                    .copied()
-                    .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
-                    .all(|(outer_start, outer_end)| {
-                        !segments_intersect(inner_edge, [outer_start, outer_end])
-                    })
+                near.iter()
+                    .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
             })
+}
+
+/// The edges of `outer` whose box comes within the contact tolerances of the
+/// box of `inner`. Every edge is near when a coordinate is not finite.
+fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let span = |points: &[[f64; 2]], axis: usize| {
+        points.iter().map(|point| point[axis]).fold(
+            [f64::INFINITY, f64::NEG_INFINITY],
+            |[lower, upper], value| [lower.min(value), upper.max(value)],
+        )
+    };
+    let finite = outer
+        .iter()
+        .chain(inner)
+        .flatten()
+        .all(|value| value.is_finite());
+    let bounds = [span(inner, 0), span(inner, 1)];
+    let reach: f64 = (0..2)
+        .flat_map(|axis| [span(outer, axis), bounds[axis]])
+        .map(|[lower, upper]| upper - lower)
+        .sum();
+    let margin = 2.0 * EPS_AGREE * reach;
+    outer
+        .iter()
+        .copied()
+        .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
+        .map(|(start, end)| [start, end])
+        .filter(|edge| {
+            !finite
+                || (0..2).all(|axis| {
+                    let [lower, upper] = span(edge, axis);
+                    lower <= bounds[axis][1] + margin && upper >= bounds[axis][0] - margin
+                })
+        })
+        .collect()
 }
 
 pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
@@ -1513,9 +1544,8 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     candidates
         .into_iter()
         .filter_map(|(twin, partners)| {
-            let mut partners = partners.into_iter();
-            let partner = partners.next()?;
-            partners.next().is_none().then_some((twin, partner))
+            let partners = partners.into_iter();
+            cadmpeg_core::decode::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

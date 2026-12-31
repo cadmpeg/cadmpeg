@@ -23,18 +23,20 @@ impl ExtrudeProfileReferenceField {
     }
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let width: u64 = self
-            .references
-            .as_slice()
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        self.primary_offset = base.checked_add(self.primary_offset)?;
-        self.primary_offset.checked_add(width)?.checked_add(3_u64)?;
+        let tokens = self.references.as_slice();
+        self.primary_offset = super::reference_index::relocate_token_field(
+            self.primary_offset,
+            base,
+            3_u64,
+            tokens.iter().map(Some),
+        )?;
         if let Some(offset) = self.witness_offset {
-            let offset = base.checked_add(offset)?;
-            offset.checked_add(width)?.checked_add(2_u64)?;
-            self.witness_offset = Some(offset);
+            self.witness_offset = Some(super::reference_index::relocate_token_field(
+                offset,
+                base,
+                2_u64,
+                tokens.iter().map(Some),
+            )?);
         }
         Some(self)
     }
@@ -42,20 +44,17 @@ impl ExtrudeProfileReferenceField {
     pub(crate) fn references(
         &self,
     ) -> impl Iterator<Item = (PayloadIndexToken, u64, Option<u64>)> + '_ {
-        self.references
-            .as_slice()
-            .iter()
-            .scan(0_u64, move |relative, token| {
-                let position = *relative;
-                *relative = relative
-                    .checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
-                let primary = self.primary_offset.checked_add(position)?;
-                let witness = match self.witness_offset {
-                    Some(offset) => Some(offset.checked_add(position)?),
-                    None => None,
-                };
-                Some((*token, primary, witness))
-            })
+        let primary = self.primary_offset;
+        super::reference_index::token_offsets(self.references.as_slice(), primary, |token| {
+            token.raw().len()
+        })
+        .zip(self.references.as_slice())
+        .map(move |(offset, token)| {
+            let witness = self
+                .witness_offset
+                .and_then(|start| start.checked_add(offset.checked_sub(primary)?));
+            (*token, offset, witness)
+        })
     }
 }
 
@@ -65,7 +64,7 @@ pub(crate) fn extrude_profile_references(
     if record.name() != "EXTRUDE" {
         return None;
     }
-    let shape = unique_candidate(
+    let (start, references, references_start, witness_start) = unique_candidate(
         record
             .payload()
             .len()
@@ -86,20 +85,7 @@ pub(crate) fn extrude_profile_references(
                 }
                 extrude_profile_reference_shape(record, start)
             }),
-    );
-    let (start, count, references_start, witness_start) = shape?;
-    let count = usize::from(count.checked_sub(1_u8)?);
-
-    let mut references = Vec::new();
-    let mut at = references_start;
-    for _ in 0..count {
-        let token = record
-            .payload()
-            .get(at..)
-            .and_then(PayloadIndexToken::read)?;
-        at = at.checked_add(token.raw().len())?;
-        references.push(token);
-    }
+    )?;
     let primary_offset = record.payload_offset().checked_add(references_start)?;
     let witness_offset = witness_start.and_then(|start| {
         record
@@ -108,36 +94,27 @@ pub(crate) fn extrude_profile_references(
             .checked_add(2_usize)
     });
     let field_tag = *record.payload().get(start.checked_add(2_usize)?)?;
-    BranchItems::new(references)
-        .ok()
-        .map(|references| ExtrudeProfileReferenceField {
-            field_tag,
-            references,
-            primary_offset: u64_from_index(primary_offset),
-            witness_offset: witness_offset.map(u64_from_index),
-        })
+    Some(ExtrudeProfileReferenceField {
+        field_tag,
+        references,
+        primary_offset: u64_from_index(primary_offset),
+        witness_offset: witness_offset.map(u64_from_index),
+    })
 }
 
 fn extrude_profile_reference_shape(
     record: OperationPayload<'_>,
     start: usize,
-) -> Option<(usize, u8, usize, Option<usize>)> {
-    let count = *record.payload().get(start.checked_add(4_usize)?)?;
-    if count < 2 {
+) -> Option<(usize, BranchItems<PayloadIndexToken>, usize, Option<usize>)> {
+    let payload = record.payload();
+    let (references, at) = BranchItems::read(payload, start.checked_add(3_usize)?)?;
+    if payload.get(at..at.checked_add(3_usize)?) != Some(&[0x01, 0x03, 0x79]) {
         return None;
     }
     let references_start = start.checked_add(5_usize)?;
-    let mut at = references_start;
-    for _ in 1..count {
-        let token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        at = at.checked_add(token.raw().len())?;
-    }
-    if record.payload().get(at..at.checked_add(3_usize)?) != Some(&[0x01, 0x03, 0x79]) {
-        return None;
-    }
     record.payload_offset().checked_add(references_start)?;
-    let encoded_references = record.payload().get(references_start..at)?;
-    let payload = record.payload();
+    let encoded_references = payload.get(references_start..at)?;
+    let count = references.declared_count();
     let witness_start = unique_candidate(
         super::scan::prefix_matches(payload, encoded_references).filter_map(|mid| {
             let witness_start = mid.checked_sub(2)?;
@@ -149,5 +126,5 @@ fn extrude_profile_reference_shape(
             .then_some(witness_start)
         }),
     );
-    Some((start, count, references_start, witness_start))
+    Some((start, references, references_start, witness_start))
 }

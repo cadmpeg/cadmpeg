@@ -6,6 +6,8 @@
 //! bodies, the records they reach, and those records' name entries. Lookups
 //! walk down an evaluation's chain of bases, so no state is materialized.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::sync::{Arc, OnceLock};
@@ -80,10 +82,21 @@ fn undo_membership<'a>(
 const GEOM_SHARDS: usize = 8;
 const PARALLEL_GEOM_RECORDS: usize = 8_192;
 
+fn ceil_div(num: usize, den: usize) -> usize {
+    if num == 0 || den == 0 {
+        return 0;
+    }
+    num.checked_sub(1_usize)
+        .and_then(|n| n.checked_div(den))
+        .and_then(|q| q.checked_add(1_usize))
+        .map_or(num, |q| q)
+}
+
 #[inline]
 fn geom_shard(id: &str) -> usize {
     let hash = FastBuildHasher::default().hash_one(id);
-    usize::try_from((hash >> 56) & 7).unwrap_or(0)
+    let shifted = hash.checked_shr(56_u32).map_or(0_u64, |v| v);
+    usize::try_from(shifted & 7).map_or(0_usize, |v| v)
 }
 
 struct GeometryMap<'a> {
@@ -92,10 +105,10 @@ struct GeometryMap<'a> {
 
 impl<'a> GeometryMap<'a> {
     fn build(topology: &'a Topology, workers: usize) -> Self {
-        let total = topology.record_count();
+        let total = topology.entity_count();
         let build_shard = |shard: usize| {
             let mut map = FastMap::with_capacity_and_hasher(
-                total.div_ceil(GEOM_SHARDS),
+                ceil_div(total, GEOM_SHARDS),
                 FastBuildHasher::default(),
             );
             insert_topology_shard(topology, Some(shard), &mut map);
@@ -125,7 +138,7 @@ impl<'a> GeometryMap<'a> {
         total: usize,
     ) -> FastMap<&'a str, (Arena, Option<usize>)> {
         let mut map = FastMap::with_capacity_and_hasher(
-            total.div_ceil(GEOM_SHARDS),
+            ceil_div(total, GEOM_SHARDS),
             FastBuildHasher::default(),
         );
         insert_topology_shard(topology, Some(shard), &mut map);
@@ -178,7 +191,7 @@ fn insert_topology_shard<'a>(
 
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let mut map =
-        FastMap::with_capacity_and_hasher(topology.record_count(), FastBuildHasher::default());
+        FastMap::with_capacity_and_hasher(topology.entity_count(), FastBuildHasher::default());
     insert_topology_shard(topology, None, &mut map);
     map
 }
@@ -249,11 +262,15 @@ impl<'a> RecordSet<'a> {
             shards[0] = set;
             return Self { shards };
         }
-        let chunk_len = ids.len().div_ceil(workers);
+        let chunk_len = ceil_div(ids.len(), workers);
         let chunks = Schedule::at_once(workers).map(workers, |w| {
-            let start = w * chunk_len;
-            let end = (start + chunk_len).min(ids.len());
             let mut buckets: [Vec<&'a str>; GEOM_SHARDS] = std::array::from_fn(|_| Vec::new());
+            let Some(start) = w.checked_mul(chunk_len) else {
+                return buckets;
+            };
+            let end = start
+                .checked_add(chunk_len)
+                .map_or(ids.len(), |end| end.min(ids.len()));
             if start < end {
                 for &id in &ids[start..end] {
                     buckets[geom_shard(id)].push(id);
@@ -319,7 +336,7 @@ pub(in crate::validate) struct States<'a> {
     extent: Option<ExtentIndex<'a>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
-    extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
+    extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), Option<usize>>,
     pub(super) instances: Vec<Instance<'a>>,
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
     /// Why the records that some bodies reach could not be read.
@@ -327,7 +344,8 @@ pub(in crate::validate) struct States<'a> {
 }
 
 pub(super) struct Chain<'s, 'a> {
-    pub(super) layers: Vec<(&'a Topology, &'s FastMap<&'a str, u16>)>,
+    /// Each delta, newest first, with the arenas it removes each id from.
+    pub(super) layers: Vec<(&'a StateDelta, &'s FastMap<&'a str, u16>)>,
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
@@ -362,7 +380,7 @@ impl<'a> States<'a> {
                 .product_definitions
                 .iter()
                 .any(|definition| !definition.instance_bodies.is_empty());
-        let total_geom = ir.geometry.record_count();
+        let total_geom = ir.geometry.entity_count();
         let (layers, geometry, index_res) = if worker_count >= 2
             && total_geom >= PARALLEL_GEOM_RECORDS
         {
@@ -371,28 +389,39 @@ impl<'a> States<'a> {
             } else {
                 1
             };
-            let chunk_len = evaluations.len().div_ceil(layer_chunks.max(1));
+            let chunk_len = ceil_div(evaluations.len(), layer_chunks.max(1));
             let extent_task = usize::from(has_extents);
-            let task_count = extent_task + GEOM_SHARDS + layer_chunks;
+            let task_count = extent_task
+                .checked_add(GEOM_SHARDS)
+                .and_then(|n| n.checked_add(layer_chunks))
+                .map_or(0_usize, |n| n);
             let built = workers.map(task_count, |task| {
                 if has_extents && task == 0 {
                     Built::Extent(Box::new(Some(ExtentIndex::new(&ir.geometry))))
-                } else if task < extent_task + GEOM_SHARDS {
-                    let shard = task - extent_task;
-                    Built::Shard(
-                        shard,
-                        GeometryMap::build_shard(&ir.geometry, shard, total_geom),
-                    )
-                } else {
-                    let chunk = task - extent_task - GEOM_SHARDS;
-                    let start = chunk * chunk_len;
-                    let end = (start + chunk_len).min(evaluations.len());
-                    let slice = if start < end {
-                        &evaluations[start..end]
+                } else if let Some(shard) = task.checked_sub(extent_task) {
+                    if shard < GEOM_SHARDS {
+                        Built::Shard(
+                            shard,
+                            GeometryMap::build_shard(&ir.geometry, shard, total_geom),
+                        )
+                    } else if let Some(chunk) = shard.checked_sub(GEOM_SHARDS) {
+                        let Some(start) = chunk.checked_mul(chunk_len) else {
+                            return Built::Layers(chunk, Vec::new());
+                        };
+                        let end = start
+                            .checked_add(chunk_len)
+                            .map_or(evaluations.len(), |e| e.min(evaluations.len()));
+                        let slice = if start < end {
+                            &evaluations[start..end]
+                        } else {
+                            &[]
+                        };
+                        Built::Layers(chunk, slice.iter().map(build_layer).collect())
                     } else {
-                        &[]
-                    };
-                    Built::Layers(chunk, slice.iter().map(build_layer).collect())
+                        Built::Layers(0, Vec::new())
+                    }
+                } else {
+                    Built::Extent(Box::new(None))
                 }
             });
             let mut layer_parts: Vec<Vec<Option<Layer<'a>>>> =
@@ -440,48 +469,49 @@ impl<'a> States<'a> {
             };
             let scopes = &ir.design.scopes;
             let definitions = &ir.model.product_definitions;
-            let outer_parallel = scopes.len() + definitions.len() >= 4;
-            let set_workers = if outer_parallel { 1 } else { worker_count };
-            let reached =
-                workers
-                    .when(outer_parallel)
-                    .map(scopes.len() + definitions.len(), |at| {
-                        match at.checked_sub(scopes.len()) {
-                            None => {
-                                let scope = &scopes[at];
-                                Reached::Scope(
-                                    reached_from(&mut scope.unproduced.iter())
-                                        .into_iter()
-                                        .collect(),
-                                    scope
-                                        .current
-                                        .iter()
-                                        .map(|state| {
-                                            let ids = reached_from(&mut state.bodies.iter());
-                                            Arc::new(Extent {
-                                                scope: scope.definition.as_str(),
-                                                scope_id: &scope.definition,
-                                                state,
-                                                records: RecordSet::from_ids(ids, set_workers),
-                                            })
-                                        })
-                                        .collect(),
-                                )
-                            }
-                            Some(at) => Reached::Definition(
-                                definitions[at]
-                                    .instance_bodies
+            let reached = if let Some(total_items) = scopes.len().checked_add(definitions.len()) {
+                let outer_parallel = total_items >= 4;
+                let set_workers = if outer_parallel { 1 } else { worker_count };
+                workers.when(outer_parallel).map(total_items, |at| {
+                    match at.checked_sub(scopes.len()) {
+                        None => {
+                            let scope = &scopes[at];
+                            Reached::Scope(
+                                reached_from(&mut scope.unproduced.iter())
+                                    .into_iter()
+                                    .collect(),
+                                scope
+                                    .current
                                     .iter()
-                                    .map(|entry| Instance {
-                                        path: &entry.occurrence,
-                                        records: reached_from(&mut entry.bodies.iter())
-                                            .into_iter()
-                                            .collect(),
+                                    .map(|state| {
+                                        let ids = reached_from(&mut state.bodies.iter());
+                                        Arc::new(Extent {
+                                            scope: scope.definition.as_str(),
+                                            scope_id: &scope.definition,
+                                            state,
+                                            records: RecordSet::from_ids(ids, set_workers),
+                                        })
                                     })
                                     .collect(),
-                            ),
+                            )
                         }
-                    });
+                        Some(at) => Reached::Definition(
+                            definitions[at]
+                                .instance_bodies
+                                .iter()
+                                .map(|entry| Instance {
+                                    path: &entry.occurrence,
+                                    records: reached_from(&mut entry.bodies.iter())
+                                        .into_iter()
+                                        .collect(),
+                                })
+                                .collect(),
+                        ),
+                    }
+                })
+            } else {
+                Vec::new()
+            };
             for (at, reached) in reached.into_iter().enumerate() {
                 match reached {
                     Reached::Scope(records, current) => {
@@ -498,13 +528,15 @@ impl<'a> States<'a> {
         }
         let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        let mut extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize> =
+        let mut extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), Option<usize>> =
             FastMap::with_capacity_and_hasher(extents.len(), FastBuildHasher::default());
         for (i, extent) in extents.iter().enumerate() {
             extents_by_scope.entry(extent.scope).or_default().push(i);
-            extent_by_scope_position
-                .entry((extent.scope, PositionKey::of(&extent.state.at)))
-                .or_insert(i);
+            cadmpeg_core::decode::insert_unique(
+                &mut extent_by_scope_position,
+                (extent.scope, PositionKey::of(&extent.state.at)),
+                i,
+            );
         }
         let chains = StateChains::new(
             evaluations,
@@ -557,7 +589,9 @@ impl<'a> States<'a> {
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
-            .map(|&i| self.extents[i].clone())
+            .copied()
+            .flatten()
+            .map(|i| self.extents[i].clone())
     }
 
     pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
@@ -729,7 +763,12 @@ impl<'a> States<'a> {
                 break;
             }
             let at = self.layers[index].as_ref()?;
-            if pending.len() <= at.removed.len() + at.entities.len() {
+            if at
+                .removed
+                .len()
+                .checked_add(at.entities.len())
+                .is_none_or(|sum| pending.len() <= sum)
+            {
                 let mut resolved = Vec::new();
                 for (&id, items) in &mut pending {
                     if let Some(&(found, _)) = at.entities.get(id) {
@@ -822,7 +861,12 @@ impl<'a> States<'a> {
             let at = self.layers[index].as_ref()?;
             let content = at.evaluation.content.as_ref()?;
             let records = &content.delta.records;
-            if pending.len() <= at.entities.len() + at.removed.len() {
+            if at
+                .entities
+                .len()
+                .checked_add(at.removed.len())
+                .is_none_or(|sum| pending.len() <= sum)
+            {
                 let mut hide = Vec::new();
                 for (&id, mask) in &mut pending {
                     if let Some(&(arena, offset)) = at.entities.get(id) {
@@ -904,7 +948,10 @@ impl<'a> States<'a> {
                         let mut idx = before;
                         while idx < out.len() {
                             if is_carry_arena(out[idx].0) {
-                                idx += 1;
+                                let Some(next) = idx.checked_add(1_usize) else {
+                                    break;
+                                };
+                                idx = next;
                             } else {
                                 out.swap_remove(idx);
                             }
@@ -940,7 +987,10 @@ impl<'a> States<'a> {
                     let mut idx = before;
                     while idx < out.len() {
                         if is_carry_arena(out[idx].0) {
-                            idx += 1;
+                            let Some(next) = idx.checked_add(1_usize) else {
+                                break;
+                            };
+                            idx = next;
                         } else {
                             out.swap_remove(idx);
                         }
@@ -984,7 +1034,9 @@ impl<'a> States<'a> {
                 Bottom::Current(scope, position) => self
                     .extent_by_scope_position
                     .get(&(scope, position))
-                    .map(|&extent| &self.extents[extent].state.poses),
+                    .copied()
+                    .flatten()
+                    .map(|extent| &self.extents[extent].state.poses),
             };
             let base_mark = walk.3.len();
             if let Some(root_poses) = root_poses {
@@ -1078,7 +1130,7 @@ impl<'a> States<'a> {
             last = index;
             let at = self.layers[index].as_ref()?;
             let content = at.evaluation.content.as_ref()?;
-            layers.push((&content.delta.records, &at.removed));
+            layers.push((&content.delta, &at.removed));
         }
         Some(Chain {
             layers,

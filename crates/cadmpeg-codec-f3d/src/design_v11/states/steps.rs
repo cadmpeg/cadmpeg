@@ -42,7 +42,7 @@ use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 ///   [`Arc::try_unwrap`] at final materialization when uniquely owned).
 /// - [`RowEdit::Current`]: compact 16-byte handle addressing `&CadIr::geometry`
 ///   directly for BOTH whole and partial [`ResolvedStateView`] extents.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum RowEdit<T> {
     Historical(Arc<T>),
     Current(GlobalRowHandle),
@@ -265,6 +265,7 @@ pub(crate) struct CompactSteps {
     pub(crate) changes: Vec<CompactChange>,
     pub(crate) unnamed: bool,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 #[cfg(test)]
@@ -285,6 +286,7 @@ impl CompactSteps {
             changes,
             unnamed: self.unnamed,
             stops_at: self.stops_at,
+            stops_chain: self.stops_chain,
         }
     }
 }
@@ -301,6 +303,8 @@ pub(crate) struct Steps {
     pub(crate) changes: Vec<Change>,
     pub(crate) unnamed: bool,
     pub(crate) stops_at: Option<usize>,
+    #[cfg(test)]
+    pub(crate) stops_chain: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +595,7 @@ impl Sink for Stepper<'_, '_> {
     fn done(&self) -> bool {
         if let Some((reach, items)) = self.reach {
             use std::sync::atomic::Ordering::Relaxed;
-            if self.stopped() {
+            if matches!(self.stop, Stopping::Stopped) {
                 if let Some(last) = self.changes.len().checked_sub(1) {
                     reach.fetch_min(items[last], Relaxed);
                 }
@@ -797,6 +801,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
     pub(crate) fn finish_compact(mut self) -> CompactSteps {
         self.settled = true;
         self.advance();
+        let stops_chain = matches!(self.stop, Stopping::Stopped);
         let stops_at = if self.stopped() {
             self.changes.len().checked_sub(1)
         } else {
@@ -807,6 +812,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
         };
         CompactSteps {
             stops_at,
+            stops_chain,
             unnamed: self
                 .targets
                 .get(1)
@@ -1978,12 +1984,7 @@ fn carry_owners_compact(
                 .map(ProceduralSurfaceId::as_str)
         },
     )
-    .map_err(|(procedural, owner)| match owner {
-        None => format!("the procedural surface {procedural} has no unique owning surface"),
-        Some(owner) => format!(
-            "the surface {owner} of the change does not own its procedural surface {procedural}"
-        ),
-    })?
+    .map_err(|err| owner_error("surface", err))?
     .into_iter()
     .map(|(key, owner)| {
         version_edit(
@@ -2014,12 +2015,7 @@ fn carry_owners_compact(
                 .map(ProceduralCurveId::as_str)
         },
     )
-    .map_err(|(procedural, owner)| match owner {
-        None => format!("the procedural curve {procedural} has no unique owning curve"),
-        Some(owner) => format!(
-            "the curve {owner} of the change does not own its procedural curve {procedural}"
-        ),
-    })?
+    .map_err(|err| owner_error("curve", err))?
     .into_iter()
     .map(|(key, owner)| {
         version_edit(
@@ -2044,6 +2040,18 @@ fn carry_owners_compact(
 
 type KeyedOwner<'t, R> = (RowOrderKey, &'t Arc<R>);
 type OwnerLookupError = (String, Option<String>);
+
+fn owner_error(noun: &str, (procedural, owner): OwnerLookupError) -> String {
+    match owner {
+        None => format!(
+            "the {}",
+            cadmpeg_ir::brep::procedural::missing_owner_message(noun, &procedural)
+        ),
+        Some(owner) => format!(
+            "the {noun} {owner} of the change does not own its procedural {noun} {procedural}"
+        ),
+    }
+}
 
 fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     procedurals: &[RowEdit<P>],

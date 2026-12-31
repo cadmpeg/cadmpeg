@@ -3,21 +3,28 @@
 //! with the source's kind name in the family's open arm (§6.6).
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep,
-    MeshFeature, MeshKind,
+    CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep, MeshFeature,
+    MeshKind,
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, ProjectionDirection, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, PathRef, ProjectionDirection,
+    SolidOutput,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::names::native;
-use super::{picks, Reader};
-use crate::carchive::reader::WalkedEntity;
+use super::{mold, picks, Reader};
+use crate::carchive::reader::{MacroReference, WalkedEntity};
+use crate::carchive::references::{Named, WalkedBead};
 use crate::records::Feature;
 
 const MACRO_CLASS: &str = "moMacroFeature_c";
@@ -149,57 +156,13 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
                 .unwrap_or_else(|| reader.unread_picks("the mesh of a mesh feature")),
             MeshKind::Native(name),
         ))),
-        SourceForm::Lip | SourceForm::Groove => {
-            reader.unread("the edges, the direction and the section of a lip or a groove");
-            let op = if form == SourceForm::Lip {
-                BooleanOp::Join
-            } else {
-                BooleanOp::Cut
-            };
-            let output = reader.output(false, Some(&op), true);
-            implicit_sweep(name, output)
-        }
-        SourceForm::MountingBoss => {
-            reader.unread("the face, the point and the section of a mounting boss");
-            let output = reader.output(false, Some(&BooleanOp::Join), true);
-            implicit_sweep(name, output)
-        }
-        SourceForm::WeldBead => {
-            reader.unread("the face sets and the section of a weld bead");
-            implicit_sweep(
-                name,
-                SolidOutput {
-                    boolean: Some(Boolean::NewBody),
-                    ..SolidOutput::new()
-                },
-            )
-        }
-        SourceForm::PartingSurface => {
-            reader.unread("the parting line and the direction of a parting surface");
-            implicit_sweep(
-                name,
-                SolidOutput {
-                    body: Some(BodyForm::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                    ..SolidOutput::new()
-                },
-            )
-        }
+        SourceForm::Lip | SourceForm::MountingBoss => macro_sweep(reader, name, &BooleanOp::Join),
+        SourceForm::Groove => macro_sweep(reader, name, &BooleanOp::Cut),
+        SourceForm::WeldBead => weld_bead(reader, name),
+        SourceForm::PartingSurface => mold::parting_surface(reader, name),
         SourceForm::ReferenceCurve => projected_curve(reader, name),
-        SourceForm::PartingLine => {
-            reader.unread("the edges or the points of a curve");
-            FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Native(name))))
-        }
-        SourceForm::ToolingSplit => {
-            reader.unread("the block sketch and the block depths of a tooling split");
-            FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-                cells: vec![reader.unread_picks("the core and the cavity of a tooling split")],
-                boolean: Some(Boolean::NewBody),
-                ..BoundaryFill::new(
-                    reader.unread_picks("the parting, core and cavity surfaces of a tooling split"),
-                )
-            }))
-        }
+        SourceForm::PartingLine => mold::parting_line(reader, name),
+        SourceForm::ToolingSplit => mold::tooling_split(reader),
         SourceForm::Freeform | SourceForm::Deform => {
             let named = reader.context.read.deformed_faces(reader.record);
             let named = named.unwrap_or_default();
@@ -224,12 +187,141 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
     }
 }
 
-fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation {
-    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep::new(
-        ImplicitSection::Native(name),
-        SpineLimits::new(),
-        output,
-    )))
+/// A weld bead: it follows the edges between the two face sets of a side. CADIR has no form for
+/// the face sets, the section and the edges that start the path, so these are native options.
+fn weld_bead(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
+    let mut native_options = reader
+        .kept_dimensions()
+        .into_iter()
+        .collect::<NativeOptions>();
+    let bead = match reader.context.read.weld_beads(reader.record) {
+        [(_, Some(bead))] => bead_operands(&mut reader, bead),
+        _ => None,
+    };
+    let spine = if let Some((path, sides)) = bead {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "sides");
+        native_options.extend(key.zip(Some(NativeOption::List(sides))));
+        path
+    } else {
+        reader.unread_picks("the face sets and the edges of a weld bead")
+    };
+    reader.out.weld_beads.push(reader.feature.id.clone());
+    let output = SolidOutput {
+        body: Some(BodyForm::Solid),
+        boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
+    };
+    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
+        spine: Some(spine),
+        native_options,
+        ..ImplicitSweep::new(ImplicitSection::Native(name), SpineLimits::new(), output)
+    }))
+}
+
+/// The edges that the weld bead `bead` follows, and an option for each of its sides.
+fn bead_operands(
+    reader: &mut Reader<'_>,
+    bead: &WalkedBead,
+) -> Option<(PathRef, Vec<NativeOption>)> {
+    let named = |reader: &Reader<'_>, list: &Named| {
+        picks::named(list.iter().map(|entity| reader.entity(entity.as_ref()?)))
+    };
+    let path = bead.path.iter();
+    let path = picks::named(path.map(|entity| reader.entity(entity.as_ref()?)))?;
+    let mut sides = Vec::new();
+    for side in &bead.sides {
+        let [first, second] = &side.faces;
+        let lists = [first, second, &side.starts].map(|list| named(reader, list));
+        let mut options = Vec::new();
+        for picks in lists {
+            options.push(NativeOption::Selection(reader.selection(picks?)));
+        }
+        options.extend(side.words.map(|word| {
+            let word = i64::from(word);
+            NativeOption::Integer(Dimension::Literal(word))
+        }));
+        let value = FiniteReal::new(side.value)?;
+        options.push(NativeOption::Real(Dimension::Literal(value)));
+        sides.push(NativeOption::List(options));
+    }
+    Some((reader.selection(path), sides))
+}
+
+/// A macro feature that adds or cuts a swept solid. CADIR has no form for its section and for
+/// the parts that its references have in it, so these are native options.
+fn macro_sweep(mut reader: Reader<'_>, name: NonBlankString, op: &BooleanOp) -> FeatureOperation {
+    let output = reader.output(false, Some(op), true);
+    let mut native_options = reader
+        .kept_dimensions()
+        .into_iter()
+        .collect::<NativeOptions>();
+    let context = reader.context;
+    let part = context.read.macro_part(reader.record);
+    let references = part.map_or(&[][..], |part| &part.references);
+    let picked = references.iter().map(|reference| {
+        let (picked, slot) = match reference.as_ref()? {
+            MacroReference::Entity(entity) => (reader.entity(entity)?, None),
+            MacroReference::InSketch { sketch, slot } => {
+                let (record, feature) = reader.preceding(*sketch)?;
+                let target = match reader.sketch_of(&record.id) {
+                    Some(sketch) => PickTarget::Sketch(sketch),
+                    None => PickTarget::FeatureResult(feature.clone()),
+                };
+                (Picked::new(target), Some(u32::from(*slot)))
+            }
+        };
+        let picks = picks::named(std::iter::once(Some(picked)))?;
+        Some((picks, slot))
+    });
+    let picked = picked.collect::<Option<Vec<_>>>();
+    match picked.filter(|picked| !picked.is_empty()) {
+        Some(picked) => {
+            let picked = picked.into_iter().map(|(picks, slot)| {
+                let selection = NativeOption::Selection(reader.selection(picks));
+                match slot {
+                    Some(slot) => NativeOption::List(vec![selection, integer(slot)]),
+                    None => selection,
+                }
+            });
+            native_options.extend(option("references", picked.collect()));
+        }
+        None => reader.unread("the references of a macro feature"),
+    }
+    let marks = part.into_iter().flat_map(|part| &part.marks);
+    let marks = marks.map(|mark| integer(*mark)).collect();
+    native_options.extend(option("reference_marks", marks));
+    let settings = part.into_iter().flat_map(|part| &part.settings);
+    let settings = settings.map(|(name, word, value)| {
+        let texts = [name, value].map(|text| {
+            let text = NonBlankString::new(text.as_str())?;
+            Some(NativeOption::Text(Dimension::Literal(text)))
+        });
+        let [name, value] = texts;
+        let setting = name.into_iter().chain([integer(*word)]).chain(value);
+        NativeOption::List(setting.collect())
+    });
+    native_options.extend(option("settings", settings.collect()));
+    reader.out.macros.push(reader.feature.id.clone());
+    implicit_sweep(name, output, native_options)
+}
+
+fn integer(value: u32) -> NativeOption {
+    NativeOption::Integer(Dimension::Literal(value.into()))
+}
+
+fn option(name: &str, values: Vec<NativeOption>) -> Option<(CodecName, NativeOption)> {
+    CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).zip(Some(NativeOption::List(values)))
+}
+
+fn implicit_sweep(
+    name: NonBlankString,
+    output: SolidOutput,
+    native_options: NativeOptions,
+) -> FeatureOperation {
+    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
+        native_options,
+        ..ImplicitSweep::new(ImplicitSection::Native(name), SpineLimits::new(), output)
+    }))
 }
 
 fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {

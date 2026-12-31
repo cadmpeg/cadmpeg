@@ -129,7 +129,11 @@ impl<'a> State<'a> {
         };
         for &slot in slots {
             let located = graph.located(slot);
-            state.vertices += usize::from(located.arena == Arena::Vertex);
+            if located.arena == Arena::Vertex {
+                if let Some(next) = state.vertices.checked_add(1_usize) {
+                    state.vertices = next;
+                }
+            }
             state.put(graph.own(slot), Some(slot));
         }
         if checks {
@@ -206,7 +210,12 @@ impl<'a> State<'a> {
             CodecError::malformed("a delta of a resolved state is outside its reference graph")
         })?;
         let inserted = records(&delta.records);
-        let mut changed: Vec<u32> = Vec::with_capacity(delta.removed.len() + inserted.len());
+        let cap = delta
+            .removed
+            .len()
+            .checked_add(inserted.len())
+            .ok_or_else(|| CodecError::malformed("delta change capacity overflow"))?;
+        let mut changed: Vec<u32> = Vec::with_capacity(cap);
         let mut removed = Vec::new();
         for record in &delta.removed {
             let (arena, id) = Arena::of_record(record);
@@ -360,9 +369,32 @@ impl<'a> State<'a> {
         let is_vertex = |slot: Option<u32>| {
             slot.is_some_and(|slot| self.graph.located(slot).arena == Arena::Vertex)
         };
-        self.vertices =
-            self.vertices + usize::from(is_vertex(slot)) - usize::from(is_vertex(previous));
-        self.count = self.count + usize::from(slot.is_some()) - usize::from(previous.is_some());
+        match (is_vertex(slot), is_vertex(previous)) {
+            (true, false) => {
+                if let Some(next) = self.vertices.checked_add(1_usize) {
+                    self.vertices = next;
+                }
+            }
+            (false, true) => {
+                if let Some(prev) = self.vertices.checked_sub(1_usize) {
+                    self.vertices = prev;
+                }
+            }
+            _ => {}
+        }
+        match (slot.is_some(), previous.is_some()) {
+            (true, false) => {
+                if let Some(next) = self.count.checked_add(1_usize) {
+                    self.count = next;
+                }
+            }
+            (false, true) => {
+                if let Some(prev) = self.count.checked_sub(1_usize) {
+                    self.count = prev;
+                }
+            }
+            _ => {}
+        }
         previous
     }
 
@@ -462,7 +494,9 @@ impl<'a> State<'a> {
         for id in region {
             let now = self.slot(id);
             while base_cursor < applied.base.len() && applied.base[base_cursor].0 < id {
-                base_cursor += 1;
+                if let Some(next) = base_cursor.checked_add(1_usize) {
+                    base_cursor = next;
+                }
             }
             let base_slot = if base_cursor < applied.base.len() && applied.base[base_cursor].0 == id
             {

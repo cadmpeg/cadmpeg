@@ -6,6 +6,7 @@ use super::super::{
 use super::group;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
@@ -128,7 +129,7 @@ fn binding_with_regions(
     let resolution = SketchProfileResolution {
         entities: &entities,
         histories: &[],
-        scope_histories: &std::collections::HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
@@ -171,6 +172,7 @@ fn binding_with_regions(
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {

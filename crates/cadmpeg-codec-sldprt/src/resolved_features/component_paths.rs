@@ -82,21 +82,14 @@ pub(crate) fn component_path_input_features(
     let Some(consumer) = features.first_by_id(consumer_ref) else {
         return Vec::new();
     };
-    let mut producers: Vec<String> = Vec::new();
-    for component in components {
-        let Some(producer) = component_source(component)
-            .and_then(|source| features.unique_by_source(source))
-            .and_then(|producer| features.first_by_id(producer.feature.id.as_str()))
-        else {
-            continue;
-        };
-        if component_feature_precedes(producer, consumer)
-            && !producers.contains(&producer.feature.id)
-        {
-            producers.push(producer.feature.id.clone());
-        }
-    }
-    producers
+    component_path_features(components, features)
+        .into_iter()
+        .filter(|id| {
+            features
+                .first_by_id(id.as_str())
+                .is_some_and(|producer| component_feature_precedes(producer, consumer))
+        })
+        .collect()
 }
 
 /// `producers` with the feature `named` that the selection names besides its
@@ -288,19 +281,8 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     profile: &crate::records::Feature,
     objects: impl IntoIterator<Item = &'a crate::records::Feature>,
 ) -> bool {
-    let explicit_children = if let Some(encoded) = profile.properties.get("DissectableChildren") {
-        let mut children = HashSet::new();
-        for value in encoded.split(',') {
-            let Ok(source) = value.trim().parse::<u32>() else {
-                return false;
-            };
-            if source == 0 || !children.insert(source) {
-                return false;
-            }
-        }
-        Some(children)
-    } else {
-        None
+    let Ok(explicit_children) = super::profiles::dissectable_child_sources(profile) else {
+        return false;
     };
     let mut definitions = HashSet::new();
     let mut referenced_definitions = HashSet::new();

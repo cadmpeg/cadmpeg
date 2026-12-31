@@ -105,12 +105,24 @@ fn decodes_ascii_metadata_units_and_inline_acis_sat() {
         .report()
         .losses
         .iter()
+        .any(|l| DxfLossCode::AcisDecodeFailed.matches(l)));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
         .any(|l| DxfLossCode::AcisPending.matches(l)));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|l| DxfLossCode::EntitiesPending.matches(l)));
+    let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| matches!(f.severity, cadmpeg_ir::report::Severity::Error))
+        .collect();
+    assert!(errors.is_empty(), "errors: {errors:#?}");
 }
 
 #[test]
@@ -135,6 +147,11 @@ fn decodes_acdsdata_binary_sab_inventory() {
     assert_eq!(attr("dxf.acds_sab_count"), Some("1"));
     assert_eq!(attr("dxf.acds_sab_bytes"), Some("19"));
     assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| DxfLossCode::AcisDecodeFailed.matches(l)));
+    assert!(!decoded
         .report()
         .losses
         .iter()

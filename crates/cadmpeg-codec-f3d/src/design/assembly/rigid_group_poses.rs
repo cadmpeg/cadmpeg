@@ -282,6 +282,12 @@ pub(crate) fn state_member_poses(
             .skip(1)
             .all(|other| frames_agree(first, *other))
         {
+            if let Some(occ) = ir.model.occurrences.get(idx) {
+                losses.push(F3dLossCode::AssemblyRigidGroupMemberUnplaced.note(format!(
+                    "{}: rigid groups propose contradictory poses for this occurrence; it keeps its stored pose",
+                    occ.id
+                )));
+            }
             continue;
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
@@ -307,6 +313,12 @@ pub(crate) fn state_member_poses(
             .iter()
             .all(|(_, other)| frames_agree(local, *other))
         {
+            if let Some(occ) = ir.model.occurrences.get(idx) {
+                losses.push(F3dLossCode::AssemblyRigidGroupMemberUnplaced.note(format!(
+                    "{}: rigid groups propose contradictory majority poses for this occurrence; it keeps its stored pose",
+                    occ.id
+                )));
+            }
             continue;
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
@@ -465,12 +477,17 @@ fn majority_targets(
         };
         targets.entry(carrier).or_default().push(local);
     }
-    let targets = targets
-        .into_iter()
-        .filter(|(_, poses)| poses.iter().all(|pose| frames_agree(poses[0], *pose)))
-        .map(|(carrier, poses)| (carrier, poses[0]))
-        .collect();
-    Ok((targets, unposed))
+    let mut resolved_targets = Vec::new();
+    for (carrier, poses) in targets {
+        if poses.iter().all(|pose| frames_agree(poses[0], *pose)) {
+            resolved_targets.push((carrier, poses[0]));
+        } else {
+            unposed = unposed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D rigid group unposed count overflows"))?;
+        }
+    }
+    Ok((resolved_targets, unposed))
 }
 
 fn carried_by(

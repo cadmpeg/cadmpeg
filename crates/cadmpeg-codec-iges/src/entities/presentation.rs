@@ -66,6 +66,18 @@ fn push_retained_presentation_loss(
     losses.push(super::LossDomain::DisplayData.note(entry, format_args!("{reason}")));
 }
 
+fn require_display_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_retained_presentation_loss(losses, entry, "Parameter Data record is missing");
+    }
+    record
+}
+
 pub(super) fn general_note_font_valid_for_global_table(
     value: i64,
     entries: &crate::directory::SeqIndex<&DirectoryEntry>,
@@ -286,8 +298,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 312 && matches!(entry.form, 0..=1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
+        let Some(record) = require_display_record(&records, entry, &mut losses) else {
             continue;
         };
         let parameter_end = record.parameter_end();
@@ -321,8 +332,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 406 && entry.form == 1)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
+        let Some(record) = require_display_record(&records, entry, &mut losses) else {
             continue;
         };
         let levels_valid = if let Some(count) = record.count(1).filter(|count| *count > 0) {
@@ -361,8 +371,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| line_font_definition_type(entry.entity_type, entry.form))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
+        let Some(record) = require_display_record(&records, entry, &mut losses) else {
             continue;
         };
         if !line_font_definition_directory_valid(entry, global.global_table()) {

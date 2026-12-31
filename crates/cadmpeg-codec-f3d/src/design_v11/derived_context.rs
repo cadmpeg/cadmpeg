@@ -400,25 +400,26 @@ pub(super) fn link_items(
                 source_settings: source_settings.clone(),
             };
             incomplete.insert(feature.id.clone());
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state {}.",
-                feature.id,
+            losses.push(super::omitted_operands_loss(
+                &feature.id,
                 link.unread
                     .into_iter()
                     .chain(frame)
-                    .chain([UNREAD_ASSOCIATIVITY])
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+                    .chain([UNREAD_ASSOCIATIVITY]),
+            ));
             let no_body = if frame.is_none() {
                 " Its empty Body container is read as a derive without a result body (DR-4509)."
             } else {
                 ""
             };
-            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "feature {}: {}.{no_body}",
-                feature.id, link.assumed
-            )));
+            losses.push(
+                F3dLossCode::FeatureDerivedSourceAssumed
+                    .note(format!(
+                        "feature {}: {}.{no_body}",
+                        feature.id, link.assumed
+                    ))
+                    .with_entity(feature.id.as_str()),
+            );
             marks.push(Mark {
                 owner: MarkOwner::Feature(feature.id.clone()),
                 field: link.field.to_owned(),
@@ -589,8 +590,7 @@ pub(crate) fn unite(
                         others
                             .iter()
                             .map(|other| shown(other))
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                            .collect::<crate::loss::named_records::NamedRecords>()
                     ),
                 };
                 format!(

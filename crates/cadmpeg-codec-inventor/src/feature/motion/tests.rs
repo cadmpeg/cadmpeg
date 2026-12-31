@@ -5,7 +5,8 @@ use crate::feature::maps::BodyDecision;
 use crate::feature::motion::*;
 use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_header};
-use crate::feature::{parse_face_item, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+use crate::feature::{parse_face_item, FACE_COLLECTION_TYPE};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
@@ -29,7 +30,7 @@ fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatureProperty 
             PmDcFeatureReferenceFamily::BodySelection => BODY_SELECTION_TYPE,
             PmDcFeatureReferenceFamily::FaceCollection => FACE_COLLECTION_TYPE,
             PmDcFeatureReferenceFamily::FeatureDimensions => {
-                crate::feature::FEATURE_DIMENSIONS_TYPE
+                crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE
             }
             _ => panic!("unused fixture family"),
         },

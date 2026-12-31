@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hexadecimal rendering with absolute file offsets and an ASCII gutter.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroUsize;
 
 use anyhow::{anyhow, Result};
@@ -22,8 +24,11 @@ fn rows(base: u64, bytes: &[u8], width: usize) -> Result<String> {
     if bytes.is_empty() {
         return Ok(String::new());
     }
-    let last_index =
-        u64::try_from(bytes.len() - 1).map_err(|_| anyhow!("hex offset exceeds u64"))?;
+    let last_index = bytes
+        .len()
+        .checked_sub(1_usize)
+        .and_then(|idx| u64::try_from(idx).ok())
+        .ok_or_else(|| anyhow!("hex offset exceeds u64"))?;
     let last = base
         .checked_add(last_index)
         .ok_or_else(|| anyhow!("hex offset exceeds u64"))?;

@@ -92,15 +92,11 @@ pub(crate) fn charge_native_profiles<'e>(
         });
         let mut stated = false;
         for loss in &mut reasons {
-            if names(&loss.message, &owner) {
+            if loss.is_about(&extrusion.feature) {
                 stated = true;
-            } else if groups.iter().any(|group| {
-                names(
-                    &loss.message,
-                    &format!("Extrude profile group {}", group.id),
-                )
-            }) {
+            } else if groups.iter().any(|group| loss.is_about(&group.id)) {
                 loss.message = format!("{owner}: {}", loss.message);
+                loss.entity = Some(extrusion.feature.as_str().to_owned());
                 stated = true;
             }
         }
@@ -139,9 +135,13 @@ pub(crate) fn charge_native_profiles<'e>(
         } else {
             members(extrusion.scope, stream, &groups, records).reason()
         };
-        unstated.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-            "{owner} keeps its profile as a native pick: {reason}."
-        )));
+        unstated.push(
+            F3dLossCode::FeatureProfileRegionUnresolved
+                .note(format!(
+                    "{owner} keeps its profile as a native pick: {reason}."
+                ))
+                .with_entity(extrusion.feature.as_str()),
+        );
     }
     losses.extend(unstated);
 }
@@ -195,10 +195,14 @@ pub(crate) fn unstated_sweep_profile_losses(
             (!causes.is_empty()).then(|| causes.join(", and "))
         };
         if let Some(reason) = reason {
-            losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                "Feature {} keeps its profile as a native pick: {reason}.",
-                crate::record_ids::neutral_feature_id(scope)
-            )));
+            let feature = crate::record_ids::neutral_feature_id(scope);
+            losses.push(
+                F3dLossCode::FeatureProfileRegionUnresolved
+                    .note(format!(
+                        "Feature {feature} keeps its profile as a native pick: {reason}."
+                    ))
+                    .with_entity(feature.as_str()),
+            );
         }
     }
     Ok(losses)
@@ -266,7 +270,7 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
             losses.iter().any(|loss| {
                 (loss.code == F3dLossCode::FeaturePickStateUnstored.kind()
                     || REASONS.iter().any(|code| loss.code == code.kind()))
-                    && names(&loss.message, feature.id.as_str())
+                    && loss.is_about(&feature.id)
             })
         };
         if picks.is_empty() || stated() {
@@ -275,10 +279,13 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         let records = picks
             .into_iter()
             .filter_map(|pick| match &pick.native.as_ref()?.value {
-                NativeNameValue::Integers(records) => Some(records),
+                NativeNameValue::Integers(values) => match values.as_slice() {
+                    [record] => Some(*record),
+                    // Not a record: the slot of a held face or edge.
+                    _ => None,
+                },
                 _ => None,
             })
-            .flatten()
             .collect::<Vec<_>>();
         let members = if records.is_empty() {
             "its members".to_owned()
@@ -288,7 +295,7 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         unheld.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
             "Feature {} keeps its profile as a native pick: the stored states before the feature do not hold one entity for each face that {members} select.",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     losses.extend(unheld);
 }
@@ -312,12 +319,6 @@ fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {
             .filter(native)
             .collect(),
     }
-}
-
-fn names(message: &str, owner: &str) -> bool {
-    message
-        .split_once(owner)
-        .is_some_and(|(_, rest)| !rest.starts_with(|next: char| next.is_ascii_alphanumeric()))
 }
 
 impl<'a> MemberRecords<'a> {

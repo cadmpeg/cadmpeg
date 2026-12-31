@@ -5,9 +5,7 @@
 
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, SurfaceParameterAxis,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -124,7 +122,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
         .then_some(())?;
     let v_count = nurbs.v_count();
     (v_count > 0).then_some(())?;
-    let mut candidates = boundaries.into_iter().filter(|boundary| {
+    let candidates = boundaries.into_iter().filter(|boundary| {
         boundary.control_indices.iter().all(|index| {
             index
                 .checked_div(v_count)
@@ -143,8 +141,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
                     || outside().all(|distance| distance < -tolerance))
         }
     });
-    let boundary = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let boundary = cadmpeg_core::decode::exactly_one(candidates)?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         boundary.curve,
     )))
@@ -161,10 +158,7 @@ fn normalized_knot_bounds(knots: &[f64]) -> Option<(f64, f64)> {
 }
 
 fn curve_point(curve: &NurbsCurve, index: usize) -> Option<FinitePoint3> {
-    match curve.pole_rows() {
-        NurbsPoles3::Polynomial { points } => points.get(index).copied(),
-        NurbsPoles3::Rational { points } => points.get(index).map(|pole| pole.point),
-    }
+    curve.pole_rows().point_at(index)
 }
 
 fn control_net_on_side(

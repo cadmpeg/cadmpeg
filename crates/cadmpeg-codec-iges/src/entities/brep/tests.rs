@@ -283,11 +283,7 @@ fn decode_preserves_a_face_with_no_explicit_outer_loop() {
             .unwrap_or_default(),
         cadmpeg_ir::topology::LoopBoundaryRole::Unspecified
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
@@ -300,13 +296,12 @@ fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
         .bodies
         .iter()
         .all(|body| body.id.as_str() != "iges:model:body#D55"));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains(
-            "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses",
-        )
-    }));
+    assert!(crate::test_support::mentions(
+        result.report(),
+        "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses",
+    ));
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["entities"].len(),
+        crate::test_support::iges_arena(&result, "entities").len(),
         28
     );
 }
@@ -341,21 +336,13 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
         .collect::<Vec<_>>();
     assert!(points.contains(&cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)));
     assert!(points.contains(&cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0)));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
 fn two_solids_on_the_same_edge_curves_both_decode() {
     let result = decode(two_solids_of_one_shell_file());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     for solid in ["D55", "D57"] {
         let prefix = format!("iges:model:edge#{solid}:");
         let edges = result.ir().geometry.edges.iter();
@@ -493,11 +480,7 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
             .collect::<Vec<_>>()
     };
     let single = decode(1);
-    assert!(
-        single.report().losses.is_empty(),
-        "{:#?}",
-        single.report().losses
-    );
+    crate::test_support::assert_lossless(&single);
     let expected = use_pcurves(&single);
     assert_eq!(expected.len(), 1);
     assert!(matches!(
@@ -507,11 +490,7 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
 
     let uses = 16;
     let shared = decode(uses);
-    assert!(
-        shared.report().losses.is_empty(),
-        "{:#?}",
-        shared.report().losses
-    );
+    crate::test_support::assert_lossless(&shared);
     assert!(shared
         .ir()
         .geometry
@@ -1000,11 +979,7 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
     let bytes = owned_test_file(&entities);
     let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 175;

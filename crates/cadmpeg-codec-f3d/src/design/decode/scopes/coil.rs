@@ -12,7 +12,9 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
-use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::decode::operands::face_operand_frames::{
+    parse_face_operand_with_index, RecipeIndex,
+};
 use crate::layout::coil_compact_placement_identity_frame as coil_identity;
 use crate::layout::coil_compact_placement_matrix_frame as coil_matrix;
 use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_identity;
@@ -479,7 +481,8 @@ fn exact_coil_face_selection(
             class_tag: selection_class_tag.to_owned().try_into().ok()?,
             record_index: selection_record_index,
         };
-        let face = parse_face_operand(
+        let recipe_index = RecipeIndex::new(recipes);
+        let face = parse_face_operand_with_index(
             ctx,
             bytes,
             records,
@@ -491,7 +494,7 @@ fn exact_coil_face_selection(
                 next_byte_offset: Some(u64::try_from(transform_start).ok()?),
                 header: &header,
             },
-            recipes,
+            &recipe_index,
         )?;
         let face = match face {
             Ok(face) => face,

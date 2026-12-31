@@ -135,7 +135,15 @@ pub(super) fn edge_chart_range(
 ) -> Option<[f64; 2]> {
     let range = [double_at(edge, 4)?, double_at(edge, 6)?];
     Some(match curve {
-        Some((RecordKind::Ellipse, _)) => {
+        Some((RecordKind::Ellipse, curve)) => {
+            let carrier = super::geometry::collect_carrier(curve);
+            let shift = super::geometry::ellipse_carrier(&carrier).map_or(0.0, |(_, shift)| shift);
+            // A reversed edge states the negated parameters of its record.
+            let shift = match sense_at(edge, 9) {
+                Sense::Forward => shift,
+                Sense::Reversed => -shift,
+            };
+            let range = range.map(|parameter| parameter + shift);
             let seam = seam_allowance(IncreasingParameterInterval::TURN);
             canonical_conic_range(range, seam).unwrap_or(range)
         }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly operations (§6.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::report::check::Ruled;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
-use super::{body, error, Site};
+use super::{body, error, missing_record, Site};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{
     BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
@@ -17,6 +19,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::ops::body::{Kept, ScaleFactors, SplitMode};
 use cadmpeg_ir::design::ops::dressup::StageHole;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, ChainLinks, Joint, JointConnector, JointKind, JointMotion, PathAxisControl,
     PathRollControl,
@@ -50,9 +53,10 @@ fn check_owned(
     findings: &mut Vec<Finding>,
 ) {
     if !index.occurrences.contains_key(occurrence) {
-        error(
+        missing_record(
             findings,
             site.entity,
+            occurrence,
             cadmpeg_ir::rule!(
                 "design.names-no-occurrence-model",
                 "{field} names {occurrence}, which is no occurrence of the model"
@@ -61,9 +65,10 @@ fn check_owned(
         return;
     }
     let Some(owner) = owner(index, occurrence) else {
-        error(
+        missing_record(
             findings,
             site.entity,
+            occurrence,
             cadmpeg_ir::rule!(
                 "design.names-no-definition-owns",
                 "{field} names {occurrence}, which no definition owns"
@@ -244,7 +249,7 @@ fn check_bounds<Q: Bound + Clone>(
     }
     if let (Some(min), Some(max)) = (&bounds.min, &bounds.max) {
         site.bound(findings, |values| {
-            (value(values.get(min)?) > value(values.get(max)?))
+            bounds_reversed(&value(values.get(min)?), &value(values.get(max)?))
                 .then(|| "Bounds has min above max".to_owned())
         });
     }
@@ -425,7 +430,7 @@ pub(super) fn check_connectors(
         JointKind::Motion { motion, .. } if !matches!(motion, JointMotion::Rigid) => connectors
             .iter()
             .all(|connector| matches!(connector, JointConnector::Frame(_))),
-        JointKind::Concentric => connectors.iter().all(|connector| {
+        JointKind::Concentric | JointKind::ConcentricLocked => connectors.iter().all(|connector| {
             matches!(
                 connector,
                 JointConnector::Axis(_) | JointConnector::Frame(_) | JointConnector::Entity(_)
@@ -819,9 +824,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
     }
     if selections
         .iter()
-        .any(|selection| matches!(&selection.picks, Picks::Named(members) if members.as_slice().is_empty()))
+        .any(|selection| picks::named(selection).is_some_and(<[_]>::is_empty))
     {
-        record(cadmpeg_ir::rule!("design.assembly-participant-selection-named-no-pick", 
+        record(cadmpeg_ir::rule!(
+            "design.assembly-participant-selection-named-no-pick",
             "an assembly participant selection is Named with no pick"
         ));
     }
@@ -866,7 +872,7 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
             .iter()
             .any(|term| matches!(term.rule, SelectionRule::Affected))
     };
-    let mut holding = 0;
+    let mut holding = 0_usize;
     for selection in &selections {
         if let Picks::Rule {
             terms, excluded, ..
@@ -878,7 +884,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
                 ));
             }
             if affected(terms) {
-                holding += 1;
+                let Some(next) = holding.checked_add(1_usize) else {
+                    continue;
+                };
+                holding = next;
             }
         }
     }
@@ -1035,9 +1044,10 @@ pub(super) fn check_component(
     let spanned = index.spanned_definitions(scope);
     if !index.spans_marked(&spanned) && (spanned.len() < 2 || !spanned.contains(component.as_str()))
     {
-        error(
+        missing_record(
             findings,
             feature.id.as_str(),
+            component.as_str(),
             cadmpeg_ir::rule!(
                 "design.feature-component-names-no-definition-scope",
                 "Feature.component names {}, which is no definition its scope spans beside its own",
@@ -1056,9 +1066,10 @@ pub(super) fn check_driven_by(
         return;
     };
     if !index.features.contains_key(driver.as_str()) {
-        error(
+        missing_record(
             findings,
             feature.id.as_str(),
+            driver.as_str(),
             cadmpeg_ir::rule!(
                 "design.feature-driven-names-no-feature-design",
                 "the feature is driven by {}, which is no feature of the design",
@@ -1198,7 +1209,13 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
             .map(|(feature, _, place)| (*feature, *place))
             .collect();
         for (at, &(first, first_place)) in placements.iter().enumerate() {
-            for &(second, second_place) in &placements[at + 1..] {
+            let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| placements.get(start..))
+            else {
+                continue;
+            };
+            for &(second, second_place) in rest {
                 if (!first_place || !second_place)
                     && order_between(index, first, second) == CommonOrder::Unordered
                 {

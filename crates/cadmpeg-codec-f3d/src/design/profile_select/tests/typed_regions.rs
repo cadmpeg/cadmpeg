@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 
 mod absent_curves;
@@ -290,7 +291,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     let mut arrangement_resolution = path_resolution;
     arrangement_resolution.profile_curves = &arrangement_selections;
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
@@ -590,7 +591,7 @@ fn bind_changed_sketch(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -607,7 +608,7 @@ fn bind_changed_sketch(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance,
                     angular_tolerance: 1.0e-9,
                     profile_work: work,

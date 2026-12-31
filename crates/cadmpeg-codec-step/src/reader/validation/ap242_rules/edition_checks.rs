@@ -1457,3 +1457,152 @@ pub(super) fn check_electrical_wire_harness(
         }
     }
 }
+
+/// Edition-scoped standalone validation for AP242 additive manufacturing build
+/// setups (`#5574`). Flags AP242-E3/E4 additive build entities when declared
+/// under `AP242-E1` or `AP242-E2` and validates placement targets, ambiguous or
+/// duplicate support references, and distinct exact vs tessellated shape roles.
+pub(super) fn check_additive_manufacturing_build_setup(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "additive_manufacturing_build_setup";
+    let decoded = crate::reader::additive_manufacturing::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ADDITIVE_MANUFACTURING_SETUP",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no additive manufacturing build setup instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        let mut failed = false;
+        if !edition.supports_additive_manufacturing() {
+            failed = true;
+            out.emit(
+                rule,
+                format!("additive.schema-mismatch[setup:{}]", record.setup_id),
+                RuleOutcome::Fail,
+                format!(
+                    "additive manufacturing setup '{}' requires AP242-E3 or AP242-E4 but exchange declares {}",
+                    record.setup_id,
+                    edition.label()
+                ),
+            );
+        }
+        for diag in &record.diagnostics {
+            // Avoid double-reporting schema mismatch already emitted above.
+            if diag.code == "additive.schema-mismatch" && !edition.supports_additive_manufacturing()
+            {
+                continue;
+            }
+            failed = true;
+            out.emit(
+                rule,
+                format!("{}[{}]", diag.code, diag.affected_object),
+                RuleOutcome::Fail,
+                diag.message.clone(),
+            );
+        }
+        if !failed {
+            out.emit(
+                rule,
+                format!("ADDITIVE_MANUFACTURING_SETUP({})", record.setup_id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} product(s), {} placement(s), {} platform(s), {} support(s) pass {}",
+                    record.product_definitions.len(),
+                    record.build_placements.len(),
+                    record.build_platforms.len(),
+                    record.support_relationships.len(),
+                    edition.label()
+                ),
+            );
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 composite laminate stacks
+/// and Edition 4 point/line/area composite instructions (`#5564`).
+/// Flags native E4 instruction entities (`POINT_ZONE_GIVEN_BY_POINT`,
+/// `GUIDE_CURVE`, `FIBRE_ORIENTATION_TOLERANCE_REGION`) when declared under
+/// `AP242-E1`, `AP242-E2`, or `AP242-E3`, and validates per-layer material and
+/// orientation frame presence, validation properties, and unresolved or
+/// unsupported-placement instructions without a source sidecar.
+pub(super) fn check_laminate_stack_and_instructions(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "laminate_stack_and_instructions";
+    let decoded = crate::reader::laminate::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "LAMINATE_TABLE",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no composite laminate stack instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        let mut failed = false;
+        let has_native_e4 = record
+            .instructions
+            .iter()
+            .any(|inst| inst.from_native_e4_entity);
+        if has_native_e4 && !edition.supports_e4_composite_instructions() {
+            failed = true;
+            out.emit(
+                rule,
+                format!("laminate.schema-mismatch[panel:{}]", record.panel_id),
+                RuleOutcome::Fail,
+                format!(
+                    "composite panel '{}' carries AP242 E4 instruction entities that require AP242-E4, but exchange declares {}",
+                    record.panel_id,
+                    edition.label()
+                ),
+            );
+        }
+        for diag in &record.diagnostics {
+            if diag.code == "laminate.schema-mismatch"
+                && !edition.supports_e4_composite_instructions()
+            {
+                continue;
+            }
+            failed = true;
+            out.emit(
+                rule,
+                format!("{}[{}]", diag.code, diag.affected_object),
+                RuleOutcome::Fail,
+                diag.message.clone(),
+            );
+        }
+        if !failed {
+            out.emit(
+                rule,
+                format!("LAMINATE_TABLE({})", record.panel_id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} ply(ies), {} sequence(s), {} zone(s), {} instruction(s) pass {}",
+                    record.plies.len(),
+                    record.sequences.len(),
+                    record.zones.len(),
+                    record.instructions.len(),
+                    edition.label()
+                ),
+            );
+        }
+    }
+}

@@ -12,7 +12,7 @@ use super::{NativePcurveCandidates, EPS_GEOMETRY_AGREE, EPS_PARAMETER_AGREE};
 use crate::container::ContainerScan;
 use crate::surface::SurfaceKind;
 use crate::topology::{HalfEdgeId, HalfEdgeVertexIncidence, Loop};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 /// A face with the evidence that places its loops.
 pub(super) struct SlitFace<'input> {

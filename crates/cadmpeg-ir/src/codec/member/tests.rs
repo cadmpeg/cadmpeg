@@ -175,7 +175,8 @@ fn the_losses_of_a_component_name_its_records_and_its_streams() {
         DecodeLossCode::NormalizeIncomplete
             .note(table)
             .with_provenance(place)
-            .with_entity(BODY),
+            .with_entity(BODY)
+            .about("table/1"),
     );
     let component = component
         .rescoped(&ctx, &in_part, &|name| Some(format!("part@{name}")))
@@ -197,6 +198,7 @@ fn the_losses_of_a_component_name_its_records_and_its_streams() {
     assert_eq!(plain.message, table);
     assert_eq!(stream_of(plain), Some("part@model"));
     assert_eq!(plain.entity.as_deref(), Some("test:part@model:body#1"));
+    assert!(plain.subjects().eq(["test:part@model:body#1", "table/1"]));
 }
 
 fn stream_of(loss: &LossNote) -> Option<&str> {

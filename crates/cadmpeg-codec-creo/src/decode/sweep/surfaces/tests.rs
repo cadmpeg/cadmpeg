@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::transfer_saved_spline_curves;
+use super::{transfer_saved_spline_curves, ModelSurfaceIndex};
 use crate::test_support::cylinder_geometry;
 use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
@@ -308,22 +308,17 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         ));
         assert!(!super::endpoints_on_incident_carriers(endpoints, &incident));
         let source = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let index = ModelSurfaceIndex::new(&charts);
         let unresolved = std::collections::BTreeSet::new();
-        assert!(super::admit_angular_chart_pair(
-            ctx,
-            &path,
-            &charts,
-            &source,
-            &unresolved,
-            None
-        )?);
+        assert!(super::paired_points(ctx, &path, &index, &source)?.is_some());
         let empty = crate::container::scan_bytes_ok(crate::test_support::build_prt("angular", &[]));
         let mut binding_losses = Vec::new();
         assert!(!super::admit_angular_constraints(
             ctx,
             &empty,
             &path,
-            &charts,
+            &index,
+            &unresolved,
             &source,
             Some(&mut binding_losses)
         )?);
@@ -335,12 +330,13 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(binding_losses[0].message.contains("Curve 9 at byte 13"));
         assert!(binding_losses[0].message.contains("endpoint binding"));
         let mut pair_losses = Vec::new();
-        assert!(!super::admit_angular_chart_pair(
+        assert!(!super::admit_angular_constraints(
             ctx,
+            &empty,
             &path,
-            &charts[..1],
-            &source,
+            &ModelSurfaceIndex::new(&charts[..1]),
             &unresolved,
+            &source,
             Some(&mut pair_losses)
         )?);
         assert_eq!(pair_losses.len(), 1);
@@ -349,14 +345,32 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
             crate::loss::CreoLossCode::AngularPcurvePairUnresolved.kind()
         );
         assert!(pair_losses[0].message.contains("Curve 9 at byte 13"));
-        assert!(!super::admit_angular_chart_pair(
+        assert!(pair_losses[0].message.contains("agreeing pair"));
+        let mut with_unresolved = empty;
+        with_unresolved
+            .planes
+            .outlines
+            .push(crate::surface::OutlinePlane {
+                surface_id: 8,
+                origin: [0.0, 0.0, 0.0],
+                normal: cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                    .expect("normal"),
+                u_axis: cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                    .expect("u axis"),
+                offset: 0,
+            });
+        let mut unresolved_losses = Vec::new();
+        assert!(!super::admit_angular_constraints(
             ctx,
+            &with_unresolved,
             &path,
-            &charts,
-            &source,
+            &index,
             &std::collections::BTreeSet::from([8]),
-            None
+            &source,
+            Some(&mut unresolved_losses)
         )?);
+        assert_eq!(unresolved_losses.len(), 1);
+        assert!(unresolved_losses[0].message.contains("agreeing pair"));
         let mut invalid = body;
         invalid[8] = 0x10;
         let mut losses = Vec::new();
@@ -1209,4 +1223,318 @@ fn duplicate_and_ambiguous_saved_entities_do_not_emit_extrusion_surface_conflict
     let (amb_count, amb_losses) = run(&make_scan([1, 2], true));
     assert_eq!(amb_count, 0);
     assert!(amb_losses.is_empty());
+}
+
+#[test]
+fn transfer_saved_spline_curves_keeps_repeated_entity_and_definition_ids() {
+    let make_spline = |entity_id: u32, y: f64, offset: usize| {
+        crate::feature::definitions::FeatureSavedEntity::Spline(
+            crate::feature::definitions::FeatureSavedSpline {
+                entity_id: Some(entity_id),
+                declared_point_count: Some(2),
+                interpolation_points: vec![[0.0, y, 0.0], [1.0, y, 0.0]],
+                interpolation_points_body: Vec::new(),
+                endpoint_tangents: Some(crate::feature::definitions::DecodedField {
+                    value: [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                    body: Vec::new(),
+                }),
+                parameters: Some(crate::feature::definitions::DecodedField {
+                    value: vec![0.0, 1.0],
+                    body: Vec::new(),
+                }),
+                offset,
+            },
+        )
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    let mut def1 = crate::test_support::axis_line_section_definition();
+    def1.offset = 10;
+    def1.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
+        entities: vec![make_spline(7, 1.0, 20), make_spline(7, 2.0, 40)],
+        offset: 15,
+    });
+    scan.features.definitions.push(def1);
+    let transform = crate::placement::FeatureSectionTransform::new(
+        scan.features.definitions[0].identity.id(),
+        Some(40),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        scan.features.definitions[0]
+            .section_3d
+            .as_ref()
+            .expect("section_3d")
+            .offset,
+    )
+    .expect("transform");
+    scan.features.section_transforms.push(transform);
+
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_saved_spline_curves(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer saved splines");
+    assert_eq!(
+        count, 2,
+        "expected both repeated-id splines to transfer, losses={losses:?}"
+    );
+}
+
+#[test]
+fn revolved_section_surface_scales_on_axis_threshold_at_large_coordinates() {
+    use crate::decode::operation::RevolutionAxis;
+    use crate::decode::section::SectionGeometry;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+
+    let axis = RevolutionAxis {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        direction: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction"),
+    };
+    let transform = crate::placement::FeatureSectionTransform::new(
+        1,
+        Some(1),
+        [0.0, 1.0e-7, 1.0e8],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("transform");
+    let line = SectionGeometry::line(Point2::new(1.0e-7, 0.0), Point2::new(100.0, 100.0))
+        .expect("cone generator");
+    let surface = super::revolved_section_surface(&transform, &line, &axis);
+    assert!(
+        matches!(
+            surface,
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)))
+        ),
+        "expected cone at large z with tiny axis roundoff, got {surface:?}"
+    );
+}
+
+#[test]
+fn invalid_linear_extrusion_saved_spline_emits_one_loss_across_both_passes() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let mut definition = saved_spline_definition();
+    definition.order_table = Some(crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
+            external_id: 7,
+            internal_id: 1,
+            bitmask: 0,
+            offset: 0,
+        },
+    ]));
+    scan.features.definitions.push(definition);
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section transform"),
+    );
+    scan.features.rows.push(crate::feature::rows::FeatureRow {
+        feature_id: 40,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: vec![0; 2].try_into().expect("row body"),
+        body_offset: 0,
+        offset: 0,
+    });
+    scan.surfaces.rows.push(surface_row(
+        20,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        40,
+        0,
+    ));
+    scan.features.entity_tables.push(
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
+    );
+    for (id, z) in [(21, -1.0), (22, 1.0)] {
+        scan.surfaces
+            .rows
+            .push(surface_row(id, crate::surface::SurfaceKind::Plane, 40, 0));
+        scan.planes.outlines.push(crate::surface::OutlinePlane {
+            surface_id: id,
+            origin: [0.0, 0.0, z],
+            normal: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                0.0, 0.0, 1.0,
+            ))
+            .expect("normal"),
+            u_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                1.0, 0.0, 0.0,
+            ))
+            .expect("axis"),
+            offset: 0,
+        });
+    }
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut losses = Vec::new();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    crate::decode::with_service_context(|ctx| {
+        transfer_saved_spline_curves(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut carriers,
+        )?;
+        crate::decode::sketch_transfer::transfer::transfer_sketches(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut carriers,
+        )?;
+        super::transfer_feature_extrusion_surfaces(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut carriers,
+        )
+    })
+    .expect("all three passes");
+    let spline_losses =
+        charged_messages(&losses, crate::loss::CreoLossCode::SectionSplineUnresolved);
+    assert_eq!(spline_losses.len(), 1, "{spline_losses:?}");
+}
+
+#[test]
+fn existing_extrusion_surface_does_not_leave_orphan_directrix_curve() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let mut definition = saved_spline_definition();
+    let Some(crate::feature::definitions::FeatureSavedEntity::Spline(spline)) = definition
+        .saved_section
+        .as_mut()
+        .expect("saved section")
+        .entities
+        .first_mut()
+    else {
+        panic!("saved spline");
+    };
+    spline.parameters.as_mut().expect("parameters").value = vec![0.0, 1.0];
+    definition.order_table = Some(crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
+            external_id: 7,
+            internal_id: 1,
+            bitmask: 0,
+            offset: 0,
+        },
+    ]));
+    scan.features.definitions.push(definition);
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section transform"),
+    );
+    scan.features.rows.push(crate::feature::rows::FeatureRow {
+        feature_id: 40,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: vec![0; 2].try_into().expect("row body"),
+        body_offset: 0,
+        offset: 0,
+    });
+    scan.surfaces.rows.push(surface_row(
+        20,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        40,
+        0,
+    ));
+    scan.features.entity_tables.push(
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
+    );
+    for (id, z) in [(21, -1.0), (22, 1.0)] {
+        scan.surfaces
+            .rows
+            .push(surface_row(id, crate::surface::SurfaceKind::Plane, 40, 0));
+        scan.planes.outlines.push(crate::surface::OutlinePlane {
+            surface_id: id,
+            origin: [0.0, 0.0, z],
+            normal: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                0.0, 0.0, 1.0,
+            ))
+            .expect("normal"),
+            u_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                1.0, 0.0, 0.0,
+            ))
+            .expect("axis"),
+            offset: 0,
+        });
+    }
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        20,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_feature_extrusion_surfaces(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("extrusion surface transfer");
+    assert_eq!(count, 0);
+    assert!(
+        ir.geometry.curves.is_empty(),
+        "orphan directrix curve emitted: {:?}",
+        ir.geometry.curves
+    );
+}
+
+#[test]
+fn sampled_sweep_circle_loss_can_be_withdrawn_by_curve_id() {
+    let pi = std::f64::consts::PI;
+    let (scan, mut ir) = sampled_circle_fixture(
+        [0., pi / 2., pi / 4., pi]
+            .into_iter()
+            .map(circle_sample)
+            .collect(),
+    );
+    let (_, mut losses) = run_sampled_circles(&scan, &mut ir);
+    assert!(!charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved,
+    )
+    .is_empty());
+    cadmpeg_ir::report::loss::withdraw(
+        &mut losses,
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        9,
+    );
+    assert!(
+        charged_messages(
+            &losses,
+            crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved,
+        )
+        .is_empty(),
+        "loss for curve 9 was not withdrawn: {losses:?}"
+    );
 }

@@ -242,3 +242,26 @@ fn cylinder_circumference_tolerance_is_an_absolute_length() {
     let half_turn = [-std::f64::consts::PI * wide_radius, 0.0];
     assert!(admits_cylinder(wide_radius, half_turn));
 }
+
+#[test]
+fn tag_3_cylinder_accepts_any_range_origin_containing_u_range() {
+    let radius = 3.0_f64;
+    let u_lo = radius * (std::f64::consts::PI + 0.5);
+    let u_hi = u_lo + std::f64::consts::PI * radius;
+    let mut stream = b2_range_origin_cylinder_stream();
+    let base = stream.len() - 8;
+    // Set radius, u0, u1, and range_origin = 0.5 * radius (full-turn domain contains [u_lo, u_hi]).
+    let tail_at = stream.len() - 9;
+    let v_end = tail_at - 16;
+    let u_end = v_end - 16;
+    let r_at = u_end - 8;
+    stream[r_at..r_at + 8].copy_from_slice(&radius.to_le_bytes());
+    stream[u_end..u_end + 8].copy_from_slice(&u_lo.to_le_bytes());
+    stream[u_end + 8..u_end + 16].copy_from_slice(&u_hi.to_le_bytes());
+    stream[base..base + 8].copy_from_slice(&(0.5 * radius).to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_cylinders(&stream).len(), 1);
+
+    // Out-of-turn range origin must still be rejected.
+    stream[base..base + 8].copy_from_slice(&(u_lo + 1.0).to_le_bytes());
+    assert!(crate::families::b2::records::b2_cylinders(&stream).is_empty());
+}

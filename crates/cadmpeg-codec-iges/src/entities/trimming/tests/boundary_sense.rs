@@ -100,12 +100,10 @@ fn assert_unit_square_chain(ir: &CadIr) {
 fn edge_direction_parameter_curve_of_a_sense_2_item_is_used_backward() {
     for preference in 0..=3 {
         let result = decode(edge_direction_parameter_curve_square_file(preference));
-        assert!(result.report().losses.is_empty());
+        crate::test_support::assert_lossless(&result);
         let ir = result.ir();
         assert_eq!(ir.geometry.faces.len(), 1);
-        let validation =
-            cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
-        assert!(validation.is_ok());
+        crate::test_support::assert_valid_model(ir);
         let [pcurve_use] = loop_coedges(ir)[2].pcurves.as_slice() else {
             panic!("the reversed coedge has one parameter curve use");
         };
@@ -120,7 +118,7 @@ fn edge_direction_parameter_curve_of_a_sense_2_item_is_used_backward() {
 #[test]
 fn traversal_parameter_curve_of_a_sense_2_item_keeps_its_interval() {
     let result = decode(bounded_square_file());
-    assert!(result.report().losses.is_empty());
+    crate::test_support::assert_lossless(&result);
     let ir = result.ir();
     let [pcurve_use] = loop_coedges(ir)[2].pcurves.as_slice() else {
         panic!("the reversed coedge has one parameter curve use");

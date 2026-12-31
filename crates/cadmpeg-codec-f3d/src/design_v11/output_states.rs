@@ -2,6 +2,7 @@
 //! The bodies that a feature makes or changes and that a later timeline item
 //! consumes (§5.5).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -15,7 +16,6 @@ use super::records::Records;
 use super::states::{Scope, Tails};
 use super::stored::consumed::{PairBodies, ScopeBodies};
 use crate::history::body_closures::stable_ref;
-use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::derived_base::{derived_base_group, is_derived_base};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -58,7 +58,7 @@ pub(super) fn unbound(
     scope: &Scope,
     tails: &Tails<'_>,
     pairs: &PairBodies,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> BTreeMap<FeatureId, Vec<Reported>> {
     let features = scope
         .items
@@ -120,14 +120,14 @@ pub(super) fn unbound(
 fn inserted_outputs(
     records: &Records,
     parameters: &DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<BodyId> {
     let group = derived_base_group(parameters, &records.design_parameter_scopes)
         .unwrap_or_else(|| vec![parameters]);
     let inserted = group
         .into_iter()
         .filter_map(|scope| {
-            let bound = scope_histories.get(&scope.id);
+            let bound = scope_histories.of(&scope.id);
             records.body_slots.inserted(scope, bound)
         })
         .flatten()
@@ -201,34 +201,30 @@ impl StatedOutputs {
     /// as unbound, and removes a loss that reports no other body.
     pub(crate) fn note(&self, losses: &mut Vec<LossNote>) {
         let unbound = F3dLossCode::FeatureOutputBodyUnbound.kind();
-        losses.retain_mut(|loss| loss.code != unbound || self.leaves(&mut loss.message));
+        losses.retain_mut(|loss| loss.code != unbound || self.leaves(loss));
     }
 
-    /// Whether `message` still reports a body, once it counts only the bodies
-    /// that the states do not give.
-    fn leaves(&self, message: &mut String) -> bool {
-        let Some((head, reported)) = message.rsplit_once(" has ") else {
-            return true;
-        };
-        // The label of an archive member can stand before the feature.
-        let feature = head.rsplit_once(' ').map_or(head, |(_, feature)| feature);
-        let stated = FeatureId::mint(feature)
-            .ok()
-            .and_then(|feature| self.0.get(&feature));
-        match stated {
-            None => true,
-            Some(Stated::Base) => reported != UNBOUND_BINDING,
-            Some(Stated::Slots(held)) => {
-                let slots = reported.strip_suffix(UNBOUND_SLOTS);
-                let Some(slots) = slots.and_then(|slots| slots.parse::<usize>().ok()) else {
-                    return true;
-                };
+    /// Whether `loss` still reports a body, once it counts only the bodies
+    /// that the states do not give. The loss of a Base Feature counts none.
+    fn leaves(&self, loss: &mut LossNote) -> bool {
+        let stated = loss
+            .subjects()
+            .find_map(|subject| self.0.get(&FeatureId::mint(subject).ok()?));
+        match (stated, loss.tally()) {
+            (Some(Stated::Base), None) => false,
+            (Some(Stated::Slots(held)), Some(slots)) => {
                 let Some(remaining) = slots.checked_sub(*held) else {
                     return true;
                 };
-                *message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
+                // The label of an archive member can stand before the feature.
+                // message-text: the text gets the new number of slots
+                if let Some((head, _)) = loss.message.rsplit_once(" has ") {
+                    loss.message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
+                }
+                loss.set_tally(remaining);
                 remaining > 0
             }
+            _ => true,
         }
     }
 }

@@ -27,7 +27,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::queries::state_view::StateChains;
+use crate::queries::state_view::{is_usable_root, StateChains};
 use crate::queries::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
 use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::owners::BodyOwners;
@@ -624,6 +624,37 @@ impl<'a> PlaneTopoState<'a> {
         Some((d, body_id))
     }
 
+    /// The offset along `axis` and the body of each face of `ids` that lies
+    /// on a plane across it.
+    fn cap_planes<'i>(
+        &self,
+        ids: impl IntoIterator<Item = &'i str>,
+        axis: UnitVector3,
+        ref_origin: FinitePoint3,
+        angular_sin_tol: f64,
+    ) -> Vec<(f64, Option<&'a BodyId>)> {
+        ids.into_iter()
+            .filter_map(|id| self.face_plane_offset(id, axis, ref_origin, angular_sin_tol))
+            .collect()
+    }
+
+    /// The cap planes of the faces that `other` does not hold.
+    fn caps_beside(
+        &self,
+        other: &Self,
+        axis: UnitVector3,
+        ref_origin: FinitePoint3,
+        angular_sin_tol: f64,
+    ) -> Vec<(f64, Option<&'a BodyId>)> {
+        let ids = self.faces.keys().copied();
+        self.cap_planes(
+            ids.filter(|id| !other.faces.contains_key(id)),
+            axis,
+            ref_origin,
+            angular_sin_tol,
+        )
+    }
+
     fn check_planes_near(
         &self,
         queries: &[(f64, Option<&'a BodyId>)],
@@ -821,7 +852,21 @@ impl<'a> StateSources<'a> {
         if let Some(&evaluation) = self.evaluations.get(&state) {
             return match evaluation {
                 Some(at)
-                    if self.chains.is_current(at) && self.chains.root(at, self.limits).is_ok() =>
+                    if self.chains.chain(at, self.limits).is_ok_and(|chain| {
+                        crate::queries::state_view::is_usable_chain(
+                            &scope.definition,
+                            configuration,
+                            &chain,
+                            |(root_scope, root_state)| {
+                                is_usable_root(
+                                    &self.ir.design,
+                                    &scope.definition,
+                                    configuration,
+                                    &self.ir.design.scopes[root_scope].current[root_state],
+                                )
+                            },
+                        )
+                    }) =>
                 {
                     StateSourceLookup::Found(StateSource::Eval(at))
                 }
@@ -831,17 +876,19 @@ impl<'a> StateSources<'a> {
         if configuration != scope.active_configuration.as_ref() {
             return StateSourceLookup::Absent;
         }
-        let mut states = scope
-            .current
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| &state.at == position);
-        match (states.next(), states.next()) {
-            (None, _) => StateSourceLookup::Absent,
-            (Some((state, _)), None) => {
+        match scope.current_place(position) {
+            Ok(None) => StateSourceLookup::Absent,
+            Ok(Some(state))
+                if is_usable_root(
+                    &self.ir.design,
+                    &scope.definition,
+                    configuration,
+                    &scope.current[state],
+                ) =>
+            {
                 StateSourceLookup::Found(StateSource::Root(Some((scope_idx, state))))
             }
-            (Some(_), Some(_)) => StateSourceLookup::Invalid,
+            Ok(Some(_)) | Err(_) => StateSourceLookup::Invalid,
         }
     }
 
@@ -954,14 +1001,12 @@ impl<'a> StateSources<'a> {
             |face_id| before.face_plane(face_id.as_str()),
         )?;
         let (linear_tol, angular_sin_tol) = cap_match_tolerances(self.ir);
-        let new_caps: Vec<(f64, Option<&BodyId>)> = after
-            .faces
-            .keys()
-            .filter(|face_id| !before.faces.contains_key(*face_id))
-            .filter_map(|face_id| {
-                after.face_plane_offset(face_id, axis, origin_point, angular_sin_tol)
-            })
-            .collect();
+        let new_caps = without_renamed(
+            query,
+            after.caps_beside(&before, axis, origin_point, angular_sin_tol),
+            before.caps_beside(&after, axis, origin_point, angular_sin_tol),
+            linear_tol,
+        );
         match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
             before.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)
         })
@@ -1161,8 +1206,8 @@ fn resolve_batch<'a>(
                                     d
                                 }
                             };
-                            if let Some(measured) = evaluate_after_on_incremental(
-                                &EvalAfterInput {
+                            if let Some(measured) = evaluate_on_incremental(
+                                &EvalInput {
                                     ir,
                                     query,
                                     origin_point: *origin_point,
@@ -1170,6 +1215,7 @@ fn resolve_batch<'a>(
                                     linear_tol,
                                     angular_sin_tol,
                                 },
+                                ChainDirection::Forward,
                                 &mut state,
                                 &dfs_path[b_depth..],
                                 &mut undo_stack[b_depth..],
@@ -1200,8 +1246,8 @@ fn resolve_batch<'a>(
                                     d
                                 }
                             };
-                            if let Some(measured) = evaluate_before_on_backward_incremental(
-                                &EvalAfterInput {
+                            if let Some(measured) = evaluate_on_incremental(
+                                &EvalInput {
                                     ir,
                                     query,
                                     origin_point,
@@ -1209,6 +1255,7 @@ fn resolve_batch<'a>(
                                     linear_tol,
                                     angular_sin_tol,
                                 },
+                                ChainDirection::Backward,
                                 &mut state,
                                 &dfs_path[a_depth..],
                                 &mut undo_stack[a_depth..],
@@ -1277,7 +1324,7 @@ fn measure_under_root(
     }
 }
 
-struct EvalAfterInput<'a, 'b> {
+struct EvalInput<'a, 'b> {
     ir: &'a CadIr,
     query: &'b SymmetricQuery<'a>,
     origin_point: FinitePoint3,
@@ -1296,7 +1343,7 @@ fn match_new_caps_against_before<'a>(
         return None;
     }
 
-    let allows_split_faces = matches!(query.extrude.output.boolean, Some(Boolean::Apply { .. }));
+    let splits = allows_split_faces(query);
     let check_candidate = |half_span: f64| -> (bool, Vec<(f64, Option<&'a BodyId>)>) {
         let mut saw_pos = false;
         let mut saw_neg = false;
@@ -1311,7 +1358,7 @@ fn match_new_caps_against_before<'a>(
                 saw_neg = true;
             }
             if !near_pos && !near_neg {
-                if !allows_split_faces {
+                if !splits {
                     return (false, Vec::new());
                 }
                 unmatched.push((d, body_id));
@@ -1349,63 +1396,47 @@ fn match_new_caps_against_before<'a>(
     }
 }
 
-fn evaluate_after_on_incremental<'a>(
-    input: &EvalAfterInput<'a, '_>,
-    state: &mut PlaneTopoState<'a>,
-    eval_slice: &[usize],
-    undo_slice: &mut [UndoEntry<'a>],
-) -> Option<SymmetricMeasure> {
-    let EvalAfterInput {
-        ir,
-        query,
-        origin_point,
-        axis,
-        linear_tol,
-        angular_sin_tol,
-    } = *input;
-    let mut first_in_before: FastMap<&'a str, bool> = FastMap::default();
-    for undo in undo_slice.iter() {
-        for &(id, ref prev) in &undo.removed_faces {
-            first_in_before.entry(id).or_insert(prev.is_some());
-        }
-        for &(id, ref prev) in &undo.upserted_faces {
-            first_in_before.entry(id).or_insert(prev.is_some());
-        }
-    }
-
-    let mut new_caps: Vec<(f64, Option<&'a BodyId>)> = Vec::new();
-    for (face_id, was_in_before) in first_in_before {
-        if !was_in_before && state.faces.contains_key(face_id) {
-            if let Some(cap) = state.face_plane_offset(face_id, axis, origin_point, angular_sin_tol)
-            {
-                new_caps.push(cap);
-            }
-        }
-    }
-
-    match_new_caps_against_before(query, &new_caps, linear_tol, |all_queries| {
-        for idx in (0..undo_slice.len()).rev() {
-            let undo = std::mem::take(&mut undo_slice[idx]);
-            state.rollback(undo);
-        }
-        let matched =
-            state.check_planes_near(all_queries, axis, origin_point, angular_sin_tol, linear_tol);
-        for (slot, &eval_idx) in eval_slice.iter().enumerate() {
-            if let Some(content) = &ir.design.evaluations[eval_idx].content {
-                undo_slice[slot] = state.apply_delta(&content.delta);
-            }
-        }
-        matched
-    })
+/// Whether the extrude changes bodies that the state before it holds, whose
+/// faces it may split.
+fn allows_split_faces(query: &SymmetricQuery<'_>) -> bool {
+    matches!(query.extrude.output.boolean, Some(Boolean::Apply { .. }))
 }
 
-fn evaluate_before_on_backward_incremental<'a>(
-    input: &EvalAfterInput<'a, '_>,
+/// The cap planes of `new`, faces that the state before the extrude does not
+/// hold. An extrude that splits no face has them less one for each face of
+/// `gone`, faces that the state after does not hold, that lies on the same plane
+/// of the same body: a kept face under a new id (§5.7).
+fn without_renamed<'a>(
+    query: &SymmetricQuery<'_>,
+    mut new: Vec<(f64, Option<&'a BodyId>)>,
+    gone: Vec<(f64, Option<&'a BodyId>)>,
+    linear_tol: f64,
+) -> Vec<(f64, Option<&'a BodyId>)> {
+    if allows_split_faces(query) {
+        return new;
+    }
+    for (offset, body) in gone {
+        let renamed = new
+            .iter()
+            .position(|&(at, on)| on == body && (at - offset).abs() <= linear_tol);
+        if let Some(renamed) = renamed {
+            new.swap_remove(renamed);
+        }
+    }
+    new
+}
+
+/// The measure between the two states of a query on one chain, where `state`
+/// holds the later of them and `undo_slice` returns it to the earlier one.
+/// `state` comes back as it was.
+fn evaluate_on_incremental<'a>(
+    input: &EvalInput<'a, '_>,
+    direction: ChainDirection,
     state: &mut PlaneTopoState<'a>,
     eval_slice: &[usize],
     undo_slice: &mut [UndoEntry<'a>],
 ) -> Option<SymmetricMeasure> {
-    let EvalAfterInput {
+    let EvalInput {
         ir,
         query,
         origin_point,
@@ -1413,46 +1444,73 @@ fn evaluate_before_on_backward_incremental<'a>(
         linear_tol,
         angular_sin_tol,
     } = *input;
-    let mut first_in_after: FastMap<&'a str, bool> = FastMap::default();
+    let mut held_earlier: FastMap<&'a str, bool> = FastMap::default();
     for undo in undo_slice.iter() {
-        for &(id, ref prev) in &undo.removed_faces {
-            first_in_after.entry(id).or_insert(prev.is_some());
-        }
-        for &(id, ref prev) in &undo.upserted_faces {
-            first_in_after.entry(id).or_insert(prev.is_some());
+        for &(id, ref prev) in undo.removed_faces.iter().chain(&undo.upserted_faces) {
+            held_earlier.entry(id).or_insert(prev.is_some());
         }
     }
-
-    let new_face_ids: Vec<&'a str> = first_in_after
-        .into_iter()
-        .filter_map(|(face_id, was_in_after)| {
-            (was_in_after && !state.faces.contains_key(face_id)).then_some(face_id)
-        })
-        .collect();
-    if new_face_ids.is_empty() {
+    let (mut later_only, mut earlier_only) = (Vec::new(), Vec::new());
+    for (id, held) in held_earlier {
+        match (held, state.faces.contains_key(id)) {
+            (false, true) => later_only.push(id),
+            (true, false) => earlier_only.push(id),
+            _ => {}
+        }
+    }
+    let forward = direction == ChainDirection::Forward;
+    let made = if forward { &later_only } else { &earlier_only };
+    if made.is_empty() {
         return None;
     }
 
-    for idx in (0..undo_slice.len()).rev() {
-        let undo = std::mem::take(&mut undo_slice[idx]);
-        state.rollback(undo);
-    }
-    let mut new_caps: Vec<(f64, Option<&'a BodyId>)> = Vec::new();
-    for face_id in new_face_ids {
-        if state.faces.contains_key(face_id) {
-            if let Some(cap) = state.face_plane_offset(face_id, axis, origin_point, angular_sin_tol)
-            {
-                new_caps.push(cap);
+    let rollback = |state: &mut PlaneTopoState<'a>, undo_slice: &mut [UndoEntry<'a>]| {
+        for undo in undo_slice.iter_mut().rev() {
+            state.rollback(std::mem::take(undo));
+        }
+    };
+    let apply = |state: &mut PlaneTopoState<'a>, undo_slice: &mut [UndoEntry<'a>]| {
+        for (undo, &eval_idx) in undo_slice.iter_mut().zip(eval_slice) {
+            if let Some(content) = &ir.design.evaluations[eval_idx].content {
+                *undo = state.apply_delta(&content.delta);
             }
         }
-    }
-    for (slot, &eval_idx) in eval_slice.iter().enumerate() {
-        if let Some(content) = &ir.design.evaluations[eval_idx].content {
-            undo_slice[slot] = state.apply_delta(&content.delta);
-        }
-    }
+    };
+    let caps = |state: &PlaneTopoState<'a>, ids: Vec<&'a str>| {
+        state.cap_planes(ids, axis, origin_point, angular_sin_tol)
+    };
 
-    match_new_caps_against_before(query, &new_caps, linear_tol, |all_queries| {
-        state.check_planes_near(all_queries, axis, origin_point, angular_sin_tol, linear_tol)
-    })
+    if forward {
+        let later = caps(state, later_only);
+        if later.is_empty() {
+            return None;
+        }
+        let mut rolled_back = false;
+        let new_caps = if earlier_only.is_empty() {
+            later
+        } else {
+            rollback(state, undo_slice);
+            rolled_back = true;
+            without_renamed(query, later, caps(state, earlier_only), linear_tol)
+        };
+        let measured = match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
+            if !rolled_back {
+                rollback(state, undo_slice);
+                rolled_back = true;
+            }
+            state.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)
+        });
+        if rolled_back {
+            apply(state, undo_slice);
+        }
+        measured
+    } else {
+        let later = caps(state, later_only);
+        rollback(state, undo_slice);
+        let new_caps = without_renamed(query, caps(state, earlier_only), later, linear_tol);
+        apply(state, undo_slice);
+        match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
+            state.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)
+        })
+    }
 }

@@ -7,11 +7,11 @@
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -20,6 +20,10 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
+use super::sketch_constraints::{
+    parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
+    ResolvedSketchVertex, SketchConstraintInput,
+};
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 const OM_OBJECT_BASE_OFFSET: usize = 15;
@@ -55,7 +59,7 @@ const COMMON_FRAME_OUTPUT_MARKER: [u8; 3] = [0xc0, 0x1f, 0xff];
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-4;
 const ARC_NORMAL_TOLERANCE: f64 = 1.0e-3;
 const FULL_CIRCLE_SWEEP_TOLERANCE: f64 = 1.0e-4;
-const PLANARITY_FLOOR: f64 = 1.0e-2;
+pub(super) const PLANARITY_FLOOR: f64 = 1.0e-2;
 
 /// One framed `OM` section located inside a part payload stream.
 #[derive(Debug, Clone, Copy)]
@@ -69,8 +73,7 @@ pub(crate) fn scan_om_sections(payload: &[u8], payload_file_offset: u64) -> Vec<
     super::section_envelopes(payload)
         .into_iter()
         .filter_map(|(start, end)| {
-            let file_offset =
-                payload_file_offset.checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+            let file_offset = super::checked_relocate(payload_file_offset, start)?;
             Some(OmSectionSpan {
                 file_offset,
                 bytes: &payload[start..end],
@@ -151,7 +154,7 @@ pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
         .filter(|len| *len != 0)
 }
 
-fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
+pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
     let atom = super::compact::CompactIndexAtom::read(bytes.get(*at..)?)?;
     *at = at.checked_add(usize::from(atom.byte_len()))?;
     u16::try_from(atom.value()).ok()
@@ -396,7 +399,7 @@ impl<'a> ExpressionObjectTable<'a> {
 /// - 1-byte exact constants: `0x00`/`0x80` (`±0.0`), `0x01`/`0x81` (`±1.0`),
 ///   `0x02`/`0x82` (`±2.0`), `0x03`/`0x83` (`±0.5`), `0x04`/`0x84` (`±0.25`).
 /// - The eight-byte and the four-byte form of [`PatternAtom`].
-pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
+pub(super) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
     let b0 = *bytes.get(*at)?;
     let value = match b0 {
         0x00 => {
@@ -474,7 +477,7 @@ impl ModelRef {
 }
 
 /// Decodes one intra-section model object reference relative to `self_idx`.
-pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<ModelRef> {
+pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<ModelRef> {
     let b0 = *bytes.get(*at)?;
     match b0 {
         0xff => {
@@ -491,6 +494,13 @@ pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
             *at = at.checked_add(token.raw().len())?;
             Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
+        }
+        0x91..=0x9f => {
+            let b1 = *bytes.get(at.checked_add(1)?)?;
+            let b2 = *bytes.get(at.checked_add(2)?)?;
+            *at = at.checked_add(3)?;
+            let value = (usize::from(b0 & 0x0f) << 16) | (usize::from(b1) << 8) | usize::from(b2);
+            Some(ModelRef::Index(value))
         }
         _ => None,
     }
@@ -682,7 +692,7 @@ fn parse_model_point_with_ref(bytes: &[u8], length_scale: f64) -> Option<(Finite
     ))
 }
 
-fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<([Point3; 2], bool)> {
+pub(super) fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<([Point3; 2], bool)> {
     let body = find_entity_body(bytes, 0x04)?;
     let mut at = body.offset;
     if bytes.get(at) != Some(&0x00)
@@ -853,8 +863,8 @@ fn parse_model_ellipse(
     let ey = read_om_scalar(bytes, &mut at)? * length_scale;
     let cx = read_om_scalar(bytes, &mut at)? * length_scale;
     let cy = read_om_scalar(bytes, &mut at)? * length_scale;
-    let mut semi_major = read_om_scalar(bytes, &mut at)? * length_scale;
-    let mut semi_minor = read_om_scalar(bytes, &mut at)? * length_scale;
+    let semi_major = read_om_scalar(bytes, &mut at)? * length_scale;
+    let semi_minor = read_om_scalar(bytes, &mut at)? * length_scale;
     let sin_rot = read_om_scalar(bytes, &mut at)?;
     let cos_rot = read_om_scalar(bytes, &mut at)?;
 
@@ -888,15 +898,17 @@ fn parse_model_ellipse(
         cx * eu.y + cy * ev.y + cz * ew.y,
         cx * eu.z + cy * ev.z + cz * ew.z,
     );
-    let (mut start_angle, mut end_angle) = (start_angle, end_angle);
-    let (rot_cos, rot_sin) = if semi_minor > semi_major {
-        std::mem::swap(&mut semi_major, &mut semi_minor);
-        start_angle -= std::f64::consts::FRAC_PI_2;
-        end_angle -= std::f64::consts::FRAC_PI_2;
+    let stored = EllipseAxes {
+        range: Some([start_angle, end_angle]),
+        ..EllipseAxes::new(0.0, [semi_major, semi_minor])
+    };
+    let (rot_cos, rot_sin) = if stored.is_minor_first() {
         (-sin_rot, cos_rot)
     } else {
         (cos_rot, sin_rot)
     };
+    let axes = stored.major_first();
+    let ([semi_major, semi_minor], [start_angle, end_angle]) = (axes.radii, axes.range?);
     let major_dir_world = Vector3::new(
         rot_cos * eu.x + rot_sin * ev.x,
         rot_cos * eu.y + rot_sin * ev.y,
@@ -989,6 +1001,10 @@ pub(crate) struct ResolvedSketch {
     pub(crate) entities: Vec<ResolvedSketchEntity>,
     pub(crate) geom_list_decoded: bool,
     pub(crate) unprojected_entity_count: usize,
+    pub(crate) vertices: Vec<ResolvedSketchVertex>,
+    pub(crate) constraints: Vec<ResolvedSketchConstraint>,
+    pub(crate) constraint_list_decoded: bool,
+    pub(crate) unread_constraint_count: usize,
 }
 
 /// Resolves a `SKETCH` feature's `UGS::SKETCH_tol_csys` object into its sketch
@@ -1008,36 +1024,24 @@ pub(crate) fn parse_sketch_from_tol_csys(
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
-    let mut at = 0_usize;
-    while at.checked_add(4).is_some_and(|end| end <= bytes.len()) {
-        let next_at = at.checked_add(1)?;
-        if bytes[at] == 0x03 {
-            let frame_len = usize::from(*bytes.get(next_at)?);
-            if frame_len >= 3 {
-                if let (Some(frame_start), Some(frame_end)) =
-                    (at.checked_add(2), next_at.checked_add(frame_len))
-                {
-                    if let Some(raw) = bytes.get(frame_start..frame_end) {
-                        if let Some(text) = raw.strip_suffix(&[0]) {
-                            if !text.is_empty()
-                                && text
-                                    .iter()
-                                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-                            {
-                                if let Ok(name) = std::str::from_utf8(text) {
-                                    if !name.trim().is_empty() {
-                                        return Some(name.to_owned());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        at = next_at;
-    }
-    None
+    // A value is `03`, the length of the text and two, the text and `00`.
+    super::values_at_marker(
+        bytes,
+        &[0x03],
+        |offset| {
+            let declared = usize::from(*bytes.get(offset.checked_add(1)?)?);
+            let text_len = declared.checked_sub(2).filter(|length| *length > 0)?;
+            Some((offset.checked_add(2)?, text_len))
+        },
+        |_, text| {
+            let printable = text
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+            (printable && !text.trim().is_empty()).then(|| text.to_owned())
+        },
+    )
+    .into_iter()
+    .next()
 }
 
 fn parse_sketch_new_sketch(
@@ -1090,6 +1094,7 @@ fn parse_sketch_new_sketch(
     let linear_tol = tolerances.linear.get();
     let plane_tol = linear_tol.max(PLANARITY_FLOOR);
     let mut entities = Vec::new();
+    let mut geom_entities = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut geom_list_decoded = false;
     let mut unprojected_entity_count = 0_usize;
@@ -1133,6 +1138,16 @@ fn parse_sketch_new_sketch(
                     },
                 ) {
                     SketchProjection::Projected(curve) => {
+                        let kind = match &curve {
+                            PlanarCurve::Point(_) => GeomEntityKind::Point,
+                            PlanarCurve::Line { .. } => GeomEntityKind::Line,
+                            PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => {
+                                GeomEntityKind::Circular
+                            }
+                            _ => GeomEntityKind::OtherCurve,
+                        };
+                        let ent_pos = entities.len();
+                        geom_entities.insert(target, (object_id, kind, ent_pos));
                         entities.push(ResolvedSketchEntity {
                             object_id,
                             source_offset,
@@ -1149,16 +1164,48 @@ fn parse_sketch_new_sketch(
         }
     }
 
+    let geom_entries: BTreeMap<usize, GeomEntityEntry<'_>> = geom_entities
+        .into_iter()
+        .filter_map(|(target, (object_id, kind, ent_pos))| {
+            let curve = &entities.get(ent_pos)?.curve;
+            Some((
+                target,
+                GeomEntityEntry {
+                    object_id,
+                    kind,
+                    curve,
+                },
+            ))
+        })
+        .collect();
+    let parsed_constraints = parse_sketch_constraints(
+        table,
+        &SketchConstraintInput {
+            sketch_index: index,
+            sketch_bytes: bytes,
+            origin,
+            basis: [u, v, w],
+            ref_entities: &reference_entities,
+            geom_entities: &geom_entries,
+            length_scale,
+            tolerances,
+        },
+    );
+
     Some(ResolvedSketch {
         name,
         plane,
         entities,
         geom_list_decoded,
         unprojected_entity_count,
+        vertices: parsed_constraints.vertices,
+        constraints: parsed_constraints.constraints,
+        constraint_list_decoded: parsed_constraints.list_decoded,
+        unread_constraint_count: parsed_constraints.unread_count,
     })
 }
 
-fn project_point(
+pub(super) fn project_point(
     point: Point3,
     origin: Point3,
     [u, v, w]: [Vector3; 3],
@@ -1657,16 +1704,26 @@ fn read_chain_rows(
     Some(())
 }
 
+/// Resolves a unique match across candidate object tables for `oid`.
+pub(crate) fn resolve_unique_oid<Tab, Out>(
+    tables: &[Tab],
+    oid: u32,
+    index: impl Fn(&Tab, u32) -> Option<usize>,
+    mut decode: impl FnMut(&Tab, usize) -> Option<Out>,
+) -> Option<Out> {
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let idx = index(table, oid)?;
+        decode(table, idx)
+    }))
+}
+
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
 pub(crate) fn resolve_unique_model<T>(
     tables: &[ModelObjectTable<'_>],
     oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    super::unique_candidate(tables.iter().filter_map(|table| {
-        let index = table.index_by_oid(oid)?;
-        decode(table, index)
-    }))
+    resolve_unique_oid(tables, oid, ModelObjectTable::index_by_oid, decode)
 }
 
 #[cfg(test)]

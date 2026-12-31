@@ -129,7 +129,10 @@ fn started(case: &Case) -> Started {
             places: &HashMap::new(),
             operands: &mut operands,
             histories: std::slice::from_ref(&history),
-            scope_histories: &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            scope_histories: &crate::test_support::history::settled_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]),
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
@@ -321,7 +324,10 @@ fn an_unread_start_recipe_does_not_claim_no_preceding_face_carries_the_names() {
             places: &HashMap::new(),
             operands: &mut operands,
             histories: std::slice::from_ref(&history),
-            scope_histories: &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            scope_histories: &crate::test_support::history::settled_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]),
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },

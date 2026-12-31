@@ -585,12 +585,12 @@ fn records(value: &mut Value, home: &str, field: &str) -> Vec<Value> {
 /// roots of the scopes.
 fn owners(ir: &CadIr) -> BTreeMap<String, String> {
     use cadmpeg_ir::design::refs::Member;
-    let containers: BTreeMap<&str, &Container> = ir
-        .design
-        .containers
-        .iter()
-        .map(|container| (container.id().as_str(), container))
-        .collect();
+    let mut containers: BTreeMap<&str, &Container> = BTreeMap::new();
+    for container in &ir.design.containers {
+        containers
+            .entry(container.id().as_str())
+            .or_insert(container);
+    }
     let mut owners = BTreeMap::new();
     for scope in &ir.design.scopes {
         let mut open: Vec<&str> = scope.roots.iter().map(ContainerId::as_str).collect();
@@ -629,7 +629,7 @@ fn parameter_value(record: &Value, millimetres: f64) -> Option<f64> {
         .then(|| value / factor(exponents(record), millimetres))
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     /// Builds the design prims. `root` is the root prim and its definition,
     /// where the layer has one root prim. `unmoved` tells whether the parent
     /// of the prims has the coordinates of the document.

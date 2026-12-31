@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The faces that limit extrusions, where a current plane shows them.
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
 
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
 
-use super::extrude_target::Targets;
+use super::extrude_target::{sole_target_ahead, Targets};
 use super::face_selections::extrude_selection_state;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
-    extrude_start_plane_candidate, extrude_target_plane_candidate, retain_face_operand_resolution,
+    extrude_start_plane_candidate, extrude_target_plane_candidates, retain_face_operand_resolution,
     selected_limit, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
@@ -24,7 +24,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) resolution: ExtrudeFaceResolution<'a>,
     pub(crate) targets: &'a Targets,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
 }
 
 pub(crate) fn bind(
@@ -78,9 +78,10 @@ pub(crate) fn bind(
             }
             let sweep = sketch.frame.normal.get().scale(sign * side);
             let origin = sketch.frame.origin.get();
-            if let Some(face) =
-                extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep)
-            {
+            let face = sole_target_ahead(sweep, &extrusion.travel, |sweep| {
+                extrude_target_plane_candidates(group, &inputs.resolution, origin, sweep)
+            });
+            if let Some(face) = face {
                 retain_face_operand_resolution(group, inputs.resolution.operands, &face);
             }
         }
@@ -103,7 +104,11 @@ fn unselected(
     }
     let operands = inputs.resolution.places.list(inputs.resolution.operands);
     let mut selection = selected_limit(scope, group, &operands)?;
-    if let Some(state) = extrude_selection_state(scope, inputs.scope_histories, inputs.histories) {
+    if let Some(state) = extrude_selection_state(
+        scope,
+        inputs.scope_histories.of(&scope.id),
+        inputs.histories,
+    ) {
         let history = &inputs.histories[state.history];
         let transition = history.states()[state.state].transition.as_ref();
         if let Some(transition) = transition.filter(|_| {

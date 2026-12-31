@@ -176,7 +176,7 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
         (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
         (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
-        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10, 11]),
     ] {
         let mut item = stated(kind.clone(), 10, item_states);
         item.linked_scopes = vec![10, 11];
@@ -230,14 +230,14 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
         let histories = scopes
             .iter()
             .zip(histories)
-            .map(|(scope, history)| (scope.id.clone(), history.to_owned()))
+            .map(|(scope, history)| (scope.id.as_str(), history))
             .collect::<HashMap<_, _>>();
         let timelines = [timeline(STREAM, 0, &[10])];
         let mut ordinals = crate::design::features::ordinals(&scopes, &timelines);
         crate::design::feature_project::linked_items::release_parts(
             &mut ordinals,
             &scopes,
-            &histories,
+            |scope| histories.get(scope).copied(),
         );
         let stored = crate::design::features::read(&scopes, &ordinals, &[], &mut Vec::new());
         let documents = crate::test_support::with_decode_context(|ctx| {
@@ -285,4 +285,18 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     assert!(loss.message.contains(linked.as_str()), "{}", loss.message);
     assert!(loss.message.contains("#narrow"), "{}", loss.message);
     assert!(!loss.message.contains("#wide"), "{}", loss.message);
+}
+
+#[test]
+fn a_group_listing_one_item_twice_is_not_a_run() {
+    let error = DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        40,
+        1,
+        vec![10, 10, 30],
+        "Dup".to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "timeline group has an invalid ordinal or member run");
 }

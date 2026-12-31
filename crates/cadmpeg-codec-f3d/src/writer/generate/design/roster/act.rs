@@ -7,10 +7,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::bodies::geometry_guid;
-use super::segment::{Segment, SegmentKind, TypeTable};
+use super::segment::{OwnedSegment, SegmentKind, TypeTable};
 use super::{count, Context, ACT_COMPONENT, AGGREGATE, NAMING_SPACE, ROOT_INSTANCE};
 use crate::layout;
 use crate::writer::generate::presentation::TypeRow;
@@ -82,19 +83,19 @@ const EMPTY_ROWS: [TypeRow; 11] = [
     ),
     row(
         "E47053DB-8AF6-4521-81D6-523964C0C97A",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         0,
         "DataModel",
     ),
     row(
-        "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
         1,
         "DataModel",
     ),
     row(
         "63D6AD42-466A-40B7-9CCD-EB21BC500EF6",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         0,
         "CommonData",
     ),
@@ -106,7 +107,7 @@ const EMPTY_ROWS: [TypeRow; 11] = [
     ),
     row(
         "834C9DEF-4C39-4587-A08D-A5BD1267B7B4",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         2,
         "DataModel",
     ),
@@ -150,196 +151,179 @@ struct AspectEntry {
     guids: Vec<String>,
 }
 
-pub(super) struct Act {
-    table: TypeTable,
-    records: DesignRecords,
-    next_entity: u64,
-}
+pub(super) fn build(ctx: &Context<'_>) -> Result<OwnedSegment, CodecError> {
+    let entries = aspect_entries(ctx)?;
+    let mut rows = vec![
+        (ACT_TABLE, TABLE),
+        (ACT_COMPONENTS_ROOT, COMPONENTS_ROOT),
+        (ACT_COMPONENT, COMPONENT),
+        (super::fixed::ACT_NAMING_LINK, NAMING_LINK),
+        (ACT_INSTANCES_ROOT, INSTANCES_ROOT),
+        (super::component::ACT_INSTANCE_ROOT, INSTANCE_ROOT),
+    ];
+    rows.extend(entries.iter().map(|entry| (entry.record, ASPECT_ENTRY)));
+    let table = TypeTable::new(&rows, &EMPTY_ROWS)?;
+    let class = |row: TypeRow| table.class(row.guid);
+    let mut out = DesignRecords::default();
 
-impl Act {
-    pub(super) fn new(ctx: &Context<'_>) -> Result<Self, CodecError> {
-        let entries = aspect_entries(ctx)?;
-        let mut rows = vec![
-            (ACT_TABLE, TABLE),
-            (ACT_COMPONENTS_ROOT, COMPONENTS_ROOT),
-            (ACT_COMPONENT, COMPONENT),
-            (super::fixed::ACT_NAMING_LINK, NAMING_LINK),
-            (ACT_INSTANCES_ROOT, INSTANCES_ROOT),
-            (super::component::ACT_INSTANCE_ROOT, INSTANCE_ROOT),
-        ];
-        rows.extend(entries.iter().map(|entry| (entry.record, ASPECT_ENTRY)));
-        let table = TypeTable::new(&rows, &EMPTY_ROWS)?;
-        let class = |row: TypeRow| table.class(row.guid);
-        let mut out = DesignRecords::default();
+    let mut keyed = entries.iter().collect::<Vec<_>>();
+    keyed.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
+    let geometry = ctx.values.lower_guid("act-table-Geometry");
+    let aspect_guids = ASPECTS.map(|aspect| match aspect {
+        "Geometry" => geometry.clone(),
+        other => ctx.values.lower_guid(&format!("act-table-{other}")),
+    });
+    out.templated(
+        &class(TABLE)?,
+        ACT_TABLE,
+        &layout::base_feature_act_table_prefix::TEMPLATE,
+        &layout::base_feature_act_table_prefix::UNSTATED,
+        &[(
+            layout::base_feature_act_table_prefix::ENTRY_COUNT,
+            Bind::U32(count(keyed.len())?),
+        )],
+    )?;
+    for entry in &keyed {
+        out.reference(entry.record).lp_utf16(&entry.key)?;
+    }
+    out.lp_utf16(crate::manifest::GENERATED_ASSET_GUID)?
+        .lp_utf16(&geometry)?
+        .u32(0)
+        .u32(count(ASPECTS.len())?);
+    for (aspect, guid) in ASPECTS.iter().zip(&aspect_guids) {
+        out.lp_ascii(aspect)?.lp_utf16(guid)?;
+    }
 
-        let mut keyed = entries.iter().collect::<Vec<_>>();
-        keyed.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
-        let geometry = ctx.values.lower_guid("act-table-Geometry");
-        let aspect_guids = ASPECTS.map(|aspect| match aspect {
-            "Geometry" => geometry.clone(),
-            other => ctx.values.lower_guid(&format!("act-table-{other}")),
-        });
+    out.templated(
+        &class(COMPONENTS_ROOT)?,
+        ACT_COMPONENTS_ROOT,
+        &layout::base_feature_act_components_root::TEMPLATE,
+        &layout::base_feature_act_components_root::UNSTATED,
+        &[(
+            layout::base_feature_act_components_root::COMPONENT_RECORD,
+            Bind::Ref(ACT_COMPONENT),
+        )],
+    )?;
+    let design = |target: u32| Bind::Cross {
+        target,
+        segment: SegmentKind::Design.id(),
+    };
+    let name = &ctx.values.name;
+    out.templated(
+        &class(COMPONENT)?,
+        ACT_COMPONENT,
+        &layout::base_feature_act_component_record_prefix::TEMPLATE,
+        &layout::base_feature_act_component_record_prefix::UNSTATED,
+        &[
+            (
+                layout::base_feature_act_component_record_prefix::NAMING_SPACE_LINK,
+                Bind::Ref(super::fixed::ACT_NAMING_LINK),
+            ),
+            (
+                layout::base_feature_act_component_record_prefix::KEY_CODE_UNITS,
+                Bind::Units(&format!("1_{ACT_COMPONENT}")),
+            ),
+            (
+                layout::base_feature_act_component_record_prefix::DESIGN_COMPONENT_AGGREGATE,
+                design(AGGREGATE),
+            ),
+            (
+                layout::base_feature_act_component_record_prefix::COMPONENT_NAME_LENGTH,
+                Bind::U32(count(name.encode_utf16().count())?),
+            ),
+        ],
+    )?;
+    out.code_units(name)
+        .byte(0)
+        .reference(super::component::ACT_INSTANCE_ROOT);
+
+    out.templated(
+        &class(NAMING_LINK)?,
+        super::fixed::ACT_NAMING_LINK,
+        &layout::base_feature_act_naming_space_link::TEMPLATE,
+        &layout::base_feature_act_naming_space_link::UNSTATED,
+        &[
+            (
+                layout::base_feature_act_naming_space_link::DESIGN_NAMING_SPACE,
+                design(NAMING_SPACE),
+            ),
+            (
+                layout::base_feature_act_naming_space_link::COMPONENT_RECORD,
+                Bind::Ref(ACT_COMPONENT),
+            ),
+        ],
+    )?;
+    let instance_root = super::component::ACT_INSTANCE_ROOT;
+    out.templated(
+        &class(INSTANCES_ROOT)?,
+        ACT_INSTANCES_ROOT,
+        &layout::base_feature_act_instances_root::TEMPLATE,
+        &layout::base_feature_act_instances_root::UNSTATED,
+        &[
+            (
+                layout::base_feature_act_instances_root::INSTANCE_ROOT,
+                Bind::Ref(instance_root),
+            ),
+            (
+                layout::base_feature_act_instances_root::INSTANCE_ROOT_REPEAT,
+                Bind::Ref(instance_root),
+            ),
+        ],
+    )?;
+    out.templated(
+        &class(INSTANCE_ROOT)?,
+        instance_root,
+        &layout::base_feature_act_instance_root::TEMPLATE,
+        &layout::base_feature_act_instance_root::UNSTATED,
+        &[
+            (
+                layout::base_feature_act_instance_root::INSTANCE_ROOT_SELF,
+                Bind::Ref(instance_root),
+            ),
+            (
+                layout::base_feature_act_instance_root::COMPONENT_RECORD,
+                Bind::Ref(ACT_COMPONENT),
+            ),
+            (
+                layout::base_feature_act_instance_root::KEY_CODE_UNITS,
+                Bind::Units(&format!("1_{instance_root}")),
+            ),
+            (
+                layout::base_feature_act_instance_root::DESIGN_ROOT_INSTANCE,
+                design(ROOT_INSTANCE),
+            ),
+            (
+                layout::base_feature_act_instance_root::COMPONENT_RECORD_REPEAT,
+                Bind::Ref(ACT_COMPONENT),
+            ),
+        ],
+    )?;
+    for entry in &entries {
         out.templated(
-            &class(TABLE)?,
-            ACT_TABLE,
-            &layout::base_feature_act_table_prefix::TEMPLATE,
-            &layout::base_feature_act_table_prefix::UNSTATED,
+            &class(ASPECT_ENTRY)?,
+            entry.record,
+            &layout::base_feature_act_aspect_entry_prefix::TEMPLATE,
+            &layout::base_feature_act_aspect_entry_prefix::UNSTATED,
             &[(
-                layout::base_feature_act_table_prefix::ENTRY_COUNT,
-                Bind::U32(count(keyed.len())?),
+                layout::base_feature_act_aspect_entry_prefix::ASPECT_COUNT,
+                Bind::U32(count(entry.guids.len())?),
             )],
         )?;
-        for entry in &keyed {
-            out.reference(entry.record).lp_utf16(&entry.key)?;
-        }
-        out.lp_utf16(crate::manifest::GENERATED_ASSET_GUID)?
-            .lp_utf16(&geometry)?
-            .u32(0)
-            .u32(count(ASPECTS.len())?);
-        for (aspect, guid) in ASPECTS.iter().zip(&aspect_guids) {
+        for (aspect, guid) in ASPECTS.iter().zip(&entry.guids) {
             out.lp_ascii(aspect)?.lp_utf16(guid)?;
         }
-
-        out.templated(
-            &class(COMPONENTS_ROOT)?,
-            ACT_COMPONENTS_ROOT,
-            &layout::base_feature_act_components_root::TEMPLATE,
-            &layout::base_feature_act_components_root::UNSTATED,
-            &[(
-                layout::base_feature_act_components_root::COMPONENT_RECORD,
-                Bind::Ref(ACT_COMPONENT),
-            )],
-        )?;
-        let design = |target: u32| Bind::Cross {
-            target,
-            segment: SegmentKind::Design.id(),
-        };
-        let name = &ctx.values.name;
-        out.templated(
-            &class(COMPONENT)?,
-            ACT_COMPONENT,
-            &layout::base_feature_act_component_record_prefix::TEMPLATE,
-            &layout::base_feature_act_component_record_prefix::UNSTATED,
-            &[
-                (
-                    layout::base_feature_act_component_record_prefix::NAMING_SPACE_LINK,
-                    Bind::Ref(super::fixed::ACT_NAMING_LINK),
-                ),
-                (
-                    layout::base_feature_act_component_record_prefix::KEY_CODE_UNITS,
-                    Bind::Units(&format!("1_{ACT_COMPONENT}")),
-                ),
-                (
-                    layout::base_feature_act_component_record_prefix::DESIGN_COMPONENT_AGGREGATE,
-                    design(AGGREGATE),
-                ),
-                (
-                    layout::base_feature_act_component_record_prefix::COMPONENT_NAME_LENGTH,
-                    Bind::U32(count(name.encode_utf16().count())?),
-                ),
-            ],
-        )?;
-        out.code_units(name)
-            .byte(0)
-            .reference(super::component::ACT_INSTANCE_ROOT);
-
-        out.templated(
-            &class(NAMING_LINK)?,
-            super::fixed::ACT_NAMING_LINK,
-            &layout::base_feature_act_naming_space_link::TEMPLATE,
-            &layout::base_feature_act_naming_space_link::UNSTATED,
-            &[
-                (
-                    layout::base_feature_act_naming_space_link::DESIGN_NAMING_SPACE,
-                    design(NAMING_SPACE),
-                ),
-                (
-                    layout::base_feature_act_naming_space_link::COMPONENT_RECORD,
-                    Bind::Ref(ACT_COMPONENT),
-                ),
-            ],
-        )?;
-        let instance_root = super::component::ACT_INSTANCE_ROOT;
-        out.templated(
-            &class(INSTANCES_ROOT)?,
-            ACT_INSTANCES_ROOT,
-            &layout::base_feature_act_instances_root::TEMPLATE,
-            &layout::base_feature_act_instances_root::UNSTATED,
-            &[
-                (
-                    layout::base_feature_act_instances_root::INSTANCE_ROOT,
-                    Bind::Ref(instance_root),
-                ),
-                (
-                    layout::base_feature_act_instances_root::INSTANCE_ROOT_REPEAT,
-                    Bind::Ref(instance_root),
-                ),
-            ],
-        )?;
-        out.templated(
-            &class(INSTANCE_ROOT)?,
-            instance_root,
-            &layout::base_feature_act_instance_root::TEMPLATE,
-            &layout::base_feature_act_instance_root::UNSTATED,
-            &[
-                (
-                    layout::base_feature_act_instance_root::INSTANCE_ROOT_SELF,
-                    Bind::Ref(instance_root),
-                ),
-                (
-                    layout::base_feature_act_instance_root::COMPONENT_RECORD,
-                    Bind::Ref(ACT_COMPONENT),
-                ),
-                (
-                    layout::base_feature_act_instance_root::KEY_CODE_UNITS,
-                    Bind::Units(&format!("1_{instance_root}")),
-                ),
-                (
-                    layout::base_feature_act_instance_root::DESIGN_ROOT_INSTANCE,
-                    design(ROOT_INSTANCE),
-                ),
-                (
-                    layout::base_feature_act_instance_root::COMPONENT_RECORD_REPEAT,
-                    Bind::Ref(ACT_COMPONENT),
-                ),
-            ],
-        )?;
-        for entry in &entries {
-            out.templated(
-                &class(ASPECT_ENTRY)?,
-                entry.record,
-                &layout::base_feature_act_aspect_entry_prefix::TEMPLATE,
-                &layout::base_feature_act_aspect_entry_prefix::UNSTATED,
-                &[(
-                    layout::base_feature_act_aspect_entry_prefix::ASPECT_COUNT,
-                    Bind::U32(count(entry.guids.len())?),
-                )],
-            )?;
-            for (aspect, guid) in ASPECTS.iter().zip(&entry.guids) {
-                out.lp_ascii(aspect)?.lp_utf16(guid)?;
-            }
-            out.lp_utf16(&entry.key)?;
-        }
-        let highest = rows.iter().map(|&(index, _)| index).max().unwrap_or(0);
-        let next_entity = u64::from(highest)
+        out.lp_utf16(&entry.key)?;
+    }
+    let highest = rows.iter().map(|&(index, _)| index).max().unwrap_or(0);
+    Ok(OwnedSegment {
+        kind: SegmentKind::Act,
+        table,
+        records: out.sorted()?,
+        named: NAMED.to_vec(),
+        next_entity: u64::from(highest)
             .checked_add(2)
-            .ok_or_else(|| CodecError::NotImplemented("ACT entity ID overflow".into()))?;
-        Ok(Self {
-            table,
-            records: out.sorted()?,
-            next_entity,
-        })
-    }
-
-    pub(super) fn segment(&self) -> Segment<'_> {
-        Segment {
-            kind: SegmentKind::Act,
-            table: &self.table,
-            records: &self.records,
-            named: NAMED.to_vec(),
-            next_entity: self.next_entity,
-        }
-    }
+            .ok_or_else(|| CodecError::NotImplemented("ACT entity ID overflow".into()))?,
+    })
 }
 
 fn aspect_entries(ctx: &Context<'_>) -> Result<Vec<AspectEntry>, CodecError> {

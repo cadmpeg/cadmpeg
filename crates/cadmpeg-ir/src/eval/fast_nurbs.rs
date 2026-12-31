@@ -28,7 +28,9 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_search, differentiate_window, differentiate_window_const};
+use super::basis::{
+    bspline_span_search, differentiate_window, differentiate_window_const, ClampedBezierUnit,
+};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::sum::two_sum;
@@ -291,92 +293,36 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         if !width.is_normal() || width.to_bits().trailing_zeros() < 52 {
             return false;
         }
-        let right = high - t;
-        let left = t - low;
-        let denom = right + left;
-        if !right.is_finite() || !left.is_finite() || denom != width {
+        let Some(unit) = ClampedBezierUnit::of(low, high, t) else {
             return false;
-        }
-        let (rem, param, inv) = if width == 1.0 {
-            (right, left, 1.0)
-        } else {
-            let inv = 1.0 / width;
-            if !inv.is_normal() {
-                return false;
-            }
-            (right * inv, left * inv, inv)
         };
-        if !(0.0..=1.0).contains(&rem) || !(0.0..=1.0).contains(&param) {
-            return false;
-        }
         let Some((values, rest)) = self.levels.split_first_mut() else {
             return false;
         };
         match degree {
             2 => {
-                let r2 = rem * rem;
-                let rs = rem * param;
-                let rs2 = rs + rs;
-                let s2 = param * param;
-                values[0] = r2;
-                values[1] = rs2;
-                values[2] = s2;
+                values[..3].copy_from_slice(&unit.degree_2_values());
                 if ORDER >= 1 && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    let f0 = 2.0 * rem * inv;
-                    let f1 = 2.0 * param * inv;
-                    slopes[0] = -f0;
-                    slopes[1] = f0 - f1;
-                    slopes[2] = f1;
+                    rest[0][..3].copy_from_slice(&unit.degree_2_slopes());
                 } else if SAVE_LOWER && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    slopes[0] = rem;
-                    slopes[1] = param;
+                    rest[0][0] = unit.rem;
+                    rest[0][1] = unit.param;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    let curvatures = &mut rest[1];
-                    let inv2 = inv * inv;
-                    let curv = 2.0 * inv2;
-                    curvatures[0] = curv;
-                    curvatures[1] = -curv - curv;
-                    curvatures[2] = curv;
+                    rest[1][..3].copy_from_slice(&unit.degree_2_curvs());
                 }
             }
             3 => {
-                let r2 = rem * rem;
-                let rs = rem * param;
-                let rs2 = rs + rs;
-                let s2 = param * param;
-                values[0] = r2 * rem;
-                values[1] = r2 * param + rs2 * rem;
-                values[2] = rs2 * param + s2 * rem;
-                values[3] = s2 * param;
+                values[..4].copy_from_slice(&unit.degree_3_values());
                 if ORDER >= 1 && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    let f0 = 3.0 * r2 * inv;
-                    let f1 = 3.0 * rs2 * inv;
-                    let f2 = 3.0 * s2 * inv;
-                    slopes[0] = -f0;
-                    slopes[1] = f0 - f1;
-                    slopes[2] = f1 - f2;
-                    slopes[3] = f2;
+                    rest[0][..4].copy_from_slice(&unit.degree_3_slopes());
                 } else if SAVE_LOWER && LEVELS >= 2 {
-                    let slopes = &mut rest[0];
-                    slopes[0] = r2;
-                    slopes[1] = rs2;
-                    slopes[2] = s2;
+                    rest[0][0] = unit.r2;
+                    rest[0][1] = unit.rs2;
+                    rest[0][2] = unit.s2;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    let curvatures = &mut rest[1];
-                    let d0 = 2.0 * rem * inv;
-                    let d1 = 2.0 * param * inv;
-                    let c0 = 3.0 * (-d0) * inv;
-                    let c1 = 3.0 * (d0 - d1) * inv;
-                    let c2 = 3.0 * d1 * inv;
-                    curvatures[0] = -c0;
-                    curvatures[1] = c0 - c1;
-                    curvatures[2] = c1 - c2;
-                    curvatures[3] = c2;
+                    rest[1][..4].copy_from_slice(&unit.degree_3_curvs());
                 }
             }
             _ => return false,
@@ -1185,6 +1131,45 @@ fn contract_kernel<
 }
 
 #[inline(never)]
+fn contract_rows<
+    P: GridPole,
+    const RATIONAL: bool,
+    const S: usize,
+    const L: usize,
+    const N: usize,
+    const M: usize,
+    const U_SUP: usize,
+    const V_SUP: usize,
+    const GENERIC: bool,
+>(
+    rows: &[Vec<P>],
+    bases: &[AxisBasis<N, M>; 2],
+) -> Option<([Lanes; S], [f64; 3])> {
+    let [u_basis, v_basis] = bases;
+    let u_sup = if GENERIC { u_basis.degree + 1 } else { U_SUP };
+    let v_sup = if GENERIC { v_basis.degree + 1 } else { V_SUP };
+    if u_sup > N || v_sup > N {
+        return None;
+    }
+    let u_first = u_basis.first();
+    let v_first = v_basis.first();
+    let window = rows.get(u_first..u_first + u_sup)?;
+    for row in window {
+        if row.len() < v_first + v_sup {
+            return None;
+        }
+    }
+    contract_kernel::<true, GENERIC, false, false, RATIONAL, S, L, N, M, V_SUP>(
+        u_basis,
+        v_basis,
+        u_sup,
+        v_sup,
+        None,
+        |a, b| read_pole::<P, RATIONAL>(window[a][v_first + b]),
+    )
+}
+
+#[inline(never)]
 fn contract_fixed<
     P: GridPole,
     const RATIONAL: bool,
@@ -1198,26 +1183,7 @@ fn contract_fixed<
     rows: &[Vec<P>],
     bases: &[AxisBasis<N, M>; 2],
 ) -> Option<([Lanes; S], [f64; 3])> {
-    if U_SUP > N || V_SUP > N {
-        return None;
-    }
-    let [u_basis, v_basis] = bases;
-    let u_first = u_basis.first();
-    let v_first = v_basis.first();
-    let rows: &[Vec<P>; U_SUP] = rows.get(u_first..u_first + U_SUP)?.try_into().ok()?;
-    for row in rows {
-        if row.len() < v_first + V_SUP {
-            return None;
-        }
-    }
-    contract_kernel::<true, false, false, false, RATIONAL, S, L, N, M, V_SUP>(
-        u_basis,
-        v_basis,
-        U_SUP,
-        V_SUP,
-        None,
-        |a, b| read_pole::<P, RATIONAL>(rows[a][v_first + b]),
-    )
+    contract_rows::<P, RATIONAL, S, L, N, M, U_SUP, V_SUP, false>(rows, bases)
 }
 
 #[derive(Clone)]
@@ -1611,28 +1577,7 @@ fn contract_generic<
     rows: &[Vec<P>],
     bases: &[AxisBasis<N, M>; 2],
 ) -> Option<([Lanes; S], [f64; 3])> {
-    let [u_basis, v_basis] = bases;
-    let u_sup = u_basis.degree + 1;
-    let v_sup = v_basis.degree + 1;
-    if u_sup > N || v_sup > N {
-        return None;
-    }
-    let u_first = u_basis.first();
-    let v_first = v_basis.first();
-    let window = rows.get(u_first..u_first + u_sup)?;
-    for row in window {
-        if row.len() < v_first + v_sup {
-            return None;
-        }
-    }
-    contract_kernel::<true, true, false, false, RATIONAL, S, L, N, M, N>(
-        u_basis,
-        v_basis,
-        u_sup,
-        v_sup,
-        None,
-        |a, b| read_pole::<P, RATIONAL>(window[a][v_first + b]),
-    )
+    contract_rows::<P, RATIONAL, S, L, N, M, N, N, true>(rows, bases)
 }
 
 #[inline]
@@ -2822,6 +2767,40 @@ fn finish_curve_lanes<const ORDER: usize, const RATIONAL: bool, const S: usize, 
     })
 }
 
+#[inline]
+fn load_curve_support<
+    const ORDER: usize,
+    const N: usize,
+    const RATIONAL: bool,
+    const S: usize,
+    const DIM: usize,
+>(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<[f64; DIM]>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<(AxisBasis<N, S>, [[f64; DIM]; N], [f64; N])> {
+    let mut basis = AxisBasis::<N, S>::EMPTY;
+    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
+    let support = degree + 1;
+    let mut points = [[0.0; DIM]; N];
+    let mut weights = [1.0; N];
+    if !fill_curve_poles::<N, RATIONAL, DIM>(
+        basis.first(),
+        support,
+        pole,
+        weight,
+        &mut points,
+        &mut weights,
+    ) {
+        return None;
+    }
+    Some((basis, points, weights))
+}
+
 fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
     degree: usize,
     knots: &[f64],
@@ -2831,21 +2810,16 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
     t: f64,
     charged: bool,
 ) -> Option<([FiniteReal; 3], usize)> {
-    let mut basis = AxisBasis::<N, 3>::EMPTY;
-    basis.fill_fast::<2, false>(knots, degree, count, t, None, charged)?;
-    let support = degree + 1;
-    let mut points = [[0.0; 3]; N];
-    let mut weights = [1.0; N];
-    if !fill_curve_poles::<N, RATIONAL, 3>(
-        basis.first(),
-        support,
+    let (basis, points, weights) = load_curve_support::<2, N, RATIONAL, 3, 3>(
+        degree,
+        knots,
+        count,
         |i| pole(i).map(|p| [p.x, p.y, p.z]),
         weight,
-        &mut points,
-        &mut weights,
-    ) {
-        return None;
-    }
+        t,
+        charged,
+    )?;
+    let support = degree + 1;
     if !RATIONAL && degree <= 1 {
         let work = if charged {
             basis.value_work() + basis.slope_work() + basis.curvature_work()
@@ -3081,21 +3055,10 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
     t: f64,
     charged: bool,
 ) -> Option<PcurveDifferentialFast> {
-    let mut basis = AxisBasis::<N, S>::EMPTY;
-    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
+    let (basis, points, weights) = load_curve_support::<ORDER, N, RATIONAL, S, 2>(
+        degree, knots, count, pole, weight, t, charged,
+    )?;
     let support = degree + 1;
-    let mut points = [[0.0; 2]; N];
-    let mut weights = [1.0; N];
-    if !fill_curve_poles::<N, RATIONAL, 2>(
-        basis.first(),
-        support,
-        pole,
-        weight,
-        &mut points,
-        &mut weights,
-    ) {
-        return None;
-    }
     let (sums, reference) = contract_curve::<RATIONAL, S, N, 2, false>(
         &basis.levels,
         support,
@@ -3268,21 +3231,16 @@ fn curve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, 
     t: f64,
     charged: bool,
 ) -> Option<CurveLanes> {
-    let mut basis = AxisBasis::<N, S>::EMPTY;
-    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
-    let support = degree + 1;
-    let mut points = [[0.0; 3]; N];
-    let mut weights = [1.0; N];
-    if !fill_curve_poles::<N, RATIONAL, 3>(
-        basis.first(),
-        support,
+    let (basis, points, weights) = load_curve_support::<ORDER, N, RATIONAL, S, 3>(
+        degree,
+        knots,
+        count,
         |i| pole(i).map(|p| [p.x, p.y, p.z]),
         weight,
-        &mut points,
-        &mut weights,
-    ) {
-        return None;
-    }
+        t,
+        charged,
+    )?;
+    let support = degree + 1;
     let (sums, reference) = contract_curve::<RATIONAL, S, N, 3, false>(
         &basis.levels,
         support,

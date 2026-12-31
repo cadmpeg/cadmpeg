@@ -17,13 +17,6 @@ impl<T: Serialize> Serialize for BranchItems<T> {
     }
 }
 
-pub(crate) fn byte_len_sum<T>(items: &[T], width: fn(&T) -> usize) -> u64 {
-    items
-        .iter()
-        .map(|item| cadmpeg_core::decode::u64_from_index(width(item)))
-        .sum()
-}
-
 impl<T> BranchItems<T> {
     pub(crate) fn new(items: Vec<T>) -> Result<Self, &'static str> {
         CountedIndexMembers::new(items)
@@ -148,7 +141,11 @@ impl<T> TryFrom<Vec<T>> for BranchItems<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for BranchItems<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |items| Self::new(items).ok(),
+            "branch items must contain 1 through 254 entries",
+        )
     }
 }
 

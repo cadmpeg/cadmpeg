@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::NullableCompactIndex;
 use super::compact::{CheckedOffset, CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use cadmpeg_core::decode::View;
 
@@ -44,7 +43,7 @@ impl<O: CheckedOffset> DatumIndexLane<O> {
         super::compact::positioned_compact_stream(
             self.indices.as_slice(),
             self.indices_offset,
-            |atom| atom.byte_len(),
+            |atom| usize::from(atom.byte_len()),
             |atom, offset| LocatedCompactIndex {
                 atom: *atom,
                 offset,
@@ -105,53 +104,37 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<DatumIndexLane> {
         if declared_count < 2 {
             continue;
         }
-        let Some(mut scan_at) = start.checked_add(2_usize) else {
-            continue;
-        };
-        let mut complete = true;
-        for _ in 1..declared_count {
-            let Some(token) =
-                NullableCompactIndex::read(bytes, scan_at).filter(|token| token.atom.is_some())
-            else {
-                complete = false;
-                break;
-            };
-            let Some(next) = scan_at.checked_add(token.raw().len()) else {
-                complete = false;
-                break;
-            };
-            scan_at = next;
-        }
-        if !complete
-            || bytes.get(scan_at) != Some(&0x00)
-            || scan_at.checked_add(5_usize) != Some(bytes.len())
-        {
-            continue;
-        }
-        let mut indices = Vec::new();
         let Some(mut at) = start.checked_add(2_usize) else {
             continue;
         };
-        for _ in 1..declared_count {
-            let Some(token) = LocatedCompactIndex::read(&bytes[..scan_at], at) else {
-                break;
-            };
-            let Some(next) = at.checked_add(token.atom.raw().len()) else {
-                break;
-            };
-            at = next;
-            indices.push(token.atom);
-        }
         let Some(expected) = declared_count.checked_sub(1_u8) else {
             continue;
         };
-        if indices.len() != usize::from(expected) {
+        let mut indices = Vec::with_capacity(usize::from(expected));
+        let mut complete = true;
+        for _ in 1..declared_count {
+            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
+                complete = false;
+                break;
+            };
+            let Some(next) = at.checked_add(atom.raw().len()) else {
+                complete = false;
+                break;
+            };
+            at = next;
+            indices.push(atom);
+        }
+        if !complete
+            || bytes.get(at) != Some(&0x00)
+            || at.checked_add(5_usize) != Some(bytes.len())
+            || indices.len() != usize::from(expected)
+        {
             continue;
         }
         let Some(indices) = CountedIndexMembers::new(indices).ok() else {
             continue;
         };
-        let Some(trailer) = scan_at
+        let Some(trailer) = at
             .checked_add(1_usize)
             .and_then(|offset| View::u32_be_at(bytes, offset))
         else {

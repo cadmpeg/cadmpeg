@@ -6,10 +6,11 @@
 //! paired headers name and the base types of the written types: a Base Feature
 //! design's type table lists them with an empty entity-ID run.
 
+use crate::design::registrations::{RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 const DATA_MODEL_ROOT_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
-const DATA_MODEL_OBJECT_GUID: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
 const COLLECTION_BASE_GUID: &str = "834C9DEF-4C39-4587-A08D-A5BD1267B7B4";
 const COMMON_DATA_COLLECTION_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
 const PROPERTY_OWNER_GUID: &str = "63D6AD42-466A-40B7-9CCD-EB21BC500EF6";
@@ -43,7 +44,7 @@ pub(super) const TIMELINE: TypeRow = row(
 );
 pub(super) const TIMELINE_CONTEXT: TypeRow = row(
     "C3423E04-7E85-4B44-8E31-A5FA9C100052",
-    DATA_MODEL_OBJECT_GUID,
+    DATA_MODEL_BASE_TYPE_GUID,
     2,
     "Fusion",
 );
@@ -54,7 +55,7 @@ pub(super) const BASE_FEATURE: TypeRow = row(
     "Fusion",
 );
 pub(super) const RESULT_OWNER: TypeRow = row(
-    "493A89BA-E146-498D-9033-2783FE727AF4",
+    RESULT_OWNER_TYPE,
     "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B",
     3,
     "Fusion",
@@ -185,16 +186,24 @@ pub(super) const BODY_REFERENCE: TypeRow = row(
     "Body",
 );
 
-pub(super) const DATA_MODEL_OBJECT: TypeRow =
-    row(DATA_MODEL_OBJECT_GUID, DATA_MODEL_ROOT_GUID, 1, "DataModel");
+pub(super) const DATA_MODEL_OBJECT: TypeRow = row(
+    DATA_MODEL_BASE_TYPE_GUID,
+    DATA_MODEL_ROOT_GUID,
+    1,
+    "DataModel",
+);
 pub(super) const TRACKING_ENTRY: TypeRow = row(
     "5C069ACB-169F-4555-9792-815B4671DDA0",
-    DATA_MODEL_OBJECT_GUID,
+    DATA_MODEL_BASE_TYPE_GUID,
     1,
     "EntityTracking",
 );
-pub(super) const COLLECTION: TypeRow =
-    row(COLLECTION_BASE_GUID, DATA_MODEL_OBJECT_GUID, 2, "DataModel");
+pub(super) const COLLECTION: TypeRow = row(
+    COLLECTION_BASE_GUID,
+    DATA_MODEL_BASE_TYPE_GUID,
+    2,
+    "DataModel",
+);
 pub(super) const AGGREGATE: TypeRow = row(
     "42054630-20A0-40E1-B969-CFE9E742F5C9",
     "EAF14CD0-75FD-4770-9C01-ABF1A66C2BCA",
@@ -233,7 +242,12 @@ pub(super) const ANCESTORS: [TypeRow; 7] = [
         0,
         "CommonData",
     ),
-    row(PROPERTY_OWNER_GUID, DATA_MODEL_OBJECT_GUID, 0, "CommonData"),
+    row(
+        PROPERTY_OWNER_GUID,
+        DATA_MODEL_BASE_TYPE_GUID,
+        0,
+        "CommonData",
+    ),
     row(
         "E8DCB040-6A0E-4AD1-BCF3-1E1AEDD35EE4",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",
@@ -338,7 +352,7 @@ pub(super) const SKETCH_GEOMETRY_MEMBER: TypeRow = row(
 );
 
 const SKETCH_GEOMETRY_MEMBER_GUID: &str = "37AD519C-AFB3-4CE2-9E6D-E3269FC6CDB9";
-const SKETCH_CURVE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_GUID: &str = crate::metastream::SKETCH_CURVE_BASE_TYPE.0;
 const SKETCH_RELATION_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
 
 /// The ancestors of the records of a `Sketch` item that a design with
@@ -431,7 +445,7 @@ pub(super) const PROFILE_REGIONS: TypeRow = row(
     "Fusion",
 );
 pub(super) const SELECTION_IDENTITY: TypeRow = row(
-    "C46D3EEB-40E1-43FA-83DC-9CB204335417",
+    TRACKED_RECORD_TYPE,
     SELECTION_BASE_GUID,
     1,
     "EntityTracking",

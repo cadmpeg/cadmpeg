@@ -212,20 +212,11 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
 fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 80,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "269".to_owned(),
             )
             .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 100,
-                offset: 926,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -236,14 +227,22 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "265".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1024,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                80,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 100,
+                    offset: 926,
+                }],
+                DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+            )
         },
     )
     .unwrap();
@@ -788,28 +787,12 @@ fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail
     let next_at = bytes.len();
     indexed_header(&mut bytes, *b"267", 103);
 
-    let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:group#99",
-        "scope_record_index": 10,
-        "scope_reference_ordinal": 0,
-        "record_index": 99,
-        "byte_offset": 1000,
-        "class_tag": "291",
-        "members": [100],
-        "member_offsets": [1026],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": DesignOperandRole::ROLE_0X21.raw(),
-        "role_offset": 1054,
-        "paired_class_tag": "256",
-        "paired_byte_offset": 1125
-    }))
+    let group: DesignConstructionOperandGroup = json::from_value(crate::test_support::history::operand_group_with(
+        "f3d:Design/BulkStream.dat:group#99",
+        10,
+        &[100],
+        &cadmpeg_core::json!({"record_index": 99, "scope_reference_ordinal": 0, "class_tag": "291", "role": DesignOperandRole::ROLE_0X21.raw(), "paired_class_tag": "256"}),
+    ))
     .unwrap();
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),

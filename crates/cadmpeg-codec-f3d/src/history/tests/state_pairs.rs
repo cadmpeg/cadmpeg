@@ -23,7 +23,7 @@ use crate::history::face_boundaries::{
 };
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
-use crate::history::scope_histories::bind_scope_histories;
+use crate::history::scope_histories;
 use crate::history::selection::faces_in_topology;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
@@ -53,7 +53,7 @@ use cadmpeg_f3d_native::history_records::SharedVec;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 #[test]
 fn header_state_pairs_ignore_bound_transition_predecessors() {
@@ -268,7 +268,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
         .unwrap();
     let scopes = vec![scope.clone(), next_scope];
     let bindings = {
-        bind_scope_histories(
+        scope_histories::read(
             &scopes,
             std::slice::from_ref(&binding),
             &[],
@@ -278,9 +278,9 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             &mut Vec::new(),
         )
     };
-    assert_eq!(bindings[&scope.id], histories[1].id);
+    assert_eq!(bindings.of(&scope.id), Some(histories[1].id.as_str()));
     assert_eq!(
-        histories_of_scope(&scope.id, &bindings, &histories)[0].id,
+        histories_of_scope(bindings.of(&scope.id), &histories)[0].id,
         histories[1].id
     );
 
@@ -333,7 +333,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     )
     .unwrap();
     let bindings = {
-        bind_scope_histories(
+        scope_histories::read(
             &scopes,
             &[],
             std::slice::from_ref(&operand),
@@ -343,7 +343,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             &mut Vec::new(),
         )
     };
-    assert_eq!(bindings[&scope.id], histories[1].id);
+    assert_eq!(bindings.of(&scope.id), Some(histories[1].id.as_str()));
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         })
         .unwrap();
     let scopes = vec![root, successor];
-    let bindings = bind_scope_histories(
+    let bindings = scope_histories::read(
         &scopes,
         &[],
         &[],
@@ -443,9 +443,8 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         &[],
         &mut Vec::new(),
     );
-    assert_eq!(bindings.len(), 2);
-    assert_eq!(bindings["f3d:native:scope#1"], "history");
-    assert_eq!(bindings["f3d:native:scope#2"], "history");
+    assert_eq!(bindings.of("f3d:native:scope#1"), Some("history"));
+    assert_eq!(bindings.of("f3d:native:scope#2"), Some("history"));
 
     let mut inconsistent = histories[0].clone();
     inconsistent.states_mut()[0].transition = Some(AsmHistoricalTransition {
@@ -1048,9 +1047,8 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
         )
     };
     let histories = [history("history-a", 10), history("history-b", 10)];
-    let bindings = HashMap::from([("scope".into(), "history-b".into())]);
 
-    let bound = histories_of_scope("scope", &bindings, &histories);
+    let bound = histories_of_scope(Some("history-b"), &histories);
     let (selected, state, previous) =
         unique_history_state_pair(bound, 11, 9).expect("scope-bound repeated state pair");
     assert_eq!(selected.id, "history-b");
@@ -1069,7 +1067,7 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     let histories = [history("history-a", 10), history("history-b", 9)];
     let selected = crate::history::face_selections::scope_selection_state(
         &scope,
-        &bindings,
+        Some("history-b"),
         &histories,
         |_, _| true,
     )
@@ -1671,12 +1669,10 @@ fn change_state(state_id: i64) -> cadmpeg_f3d_native::history_records::AsmDeltaS
     crate::test_support::history::delta_state(format!("state-{state_id}"), "history", state_id)
 }
 
+/// The history of each scope, and the reported losses.
 fn edge_recipe_scope_binding(
     sources: &[&str],
-) -> (
-    std::collections::HashMap<String, String>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> (Vec<Option<String>>, Vec<cadmpeg_ir::report::loss::LossNote>) {
     edge_recipe_scope_binding_with_peer(sources, false)
 }
 
@@ -1700,10 +1696,7 @@ fn state_pair_peer() -> cadmpeg_f3d_native::records::feature::scope::DesignParam
 fn edge_recipe_scope_binding_with_peer(
     sources: &[&str],
     with_peer: bool,
-) -> (
-    std::collections::HashMap<String, String>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> (Vec<Option<String>>, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let scope = super::feature_outputs::scope_between(3, 2);
     let histories = ["first", "second"].map(|source| {
         let id = format!("f3d:Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
@@ -1792,7 +1785,7 @@ fn edge_recipe_scope_binding_with_peer(
     } else {
         vec![scope]
     };
-    let read = crate::history::scope_histories::read_scope_histories(
+    let read = crate::history::scope_histories::read(
         &scopes,
         &[],
         &[],
@@ -1806,17 +1799,26 @@ fn edge_recipe_scope_binding_with_peer(
         &[],
         &mut notes,
     );
-    assert_eq!(read.inferred, read.bound.keys().cloned().collect());
-    (read.bound, notes)
+    let read = read.settle(&[]);
+    let bound = scopes
+        .iter()
+        .map(|scope| {
+            let history = read.of(&scope.id);
+            assert_eq!(read.is_inferred(&scope.id), history.is_some());
+            history.map(str::to_owned)
+        })
+        .collect();
+    (bound, notes)
 }
 
 #[test]
 fn edge_recipe_faces_bind_the_unique_agreeing_history() {
     let (bindings, notes) = edge_recipe_scope_binding(&["second", "second"]);
-    assert_eq!(bindings.len(), 1);
     assert_eq!(
-        bindings.values().next().unwrap(),
-        "f3d:Breps.BlobParts/BREP.second.smbh:asm-history#1"
+        bindings,
+        [Some(
+            "f3d:Breps.BlobParts/BREP.second.smbh:asm-history#1".to_owned()
+        )]
     );
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -1828,10 +1830,11 @@ fn edge_recipe_faces_bind_the_unique_agreeing_history() {
 #[test]
 fn elimination_after_an_edge_recipe_binding_reports_the_inference() {
     let (bindings, notes) = edge_recipe_scope_binding_with_peer(&["second", "second"], true);
-    assert_eq!(bindings.len(), 2);
     assert_eq!(
-        bindings["f3d:Design/BulkStream.dat:design-parameter-scope#99"],
-        "f3d:Breps.BlobParts/BREP.first.smbh:asm-history#1"
+        bindings,
+        ["second", "first"].map(|source| Some(format!(
+            "f3d:Breps.BlobParts/BREP.{source}.smbh:asm-history#1"
+        )))
     );
     assert_eq!(notes.len(), 2);
     assert!(notes.iter().all(|note| {

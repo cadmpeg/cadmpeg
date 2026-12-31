@@ -28,7 +28,7 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -55,19 +55,19 @@ fn keyed_attributes<'name, 'value>(
 }
 
 fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: Option<&str>) {
-    let message = match duplicate {
-        Some(key) => format!(
+    let note = match duplicate {
+        Some(key) => crate::loss::SldprtLossCode::SourcePropertyKeyDuplicate.note(format!(
             "{record} states the property {key} a second time; the property is not transferred"
-        ),
-        None => {
-            format!("{record} states a property with a blank key; the property is not transferred")
-        }
+        )),
+        None => crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(format!(
+            "{record} states a property with a blank key; the property is not transferred"
+        )),
     };
-    losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
+    losses.push(note);
 }
 
 fn names_history(name: Option<&str>) -> bool {
-    let Some(leaf) = name.and_then(|name| name.rsplit('/').next()) else {
+    let Some(leaf) = name.and_then(|name| name.rsplit(['/', '\\']).next()) else {
         return false;
     };
     let leaf = leaf.to_ascii_lowercase();
@@ -82,23 +82,18 @@ fn report_unread(
     given_up: &mut Vec<GivenUpPart>,
     (cause, why): (Cause, &str),
 ) -> Result<(), CodecError> {
-    let stream = section.source_stream();
-    let part = Part::at(
-        "sldprt",
-        HISTORY_MEMBER_PART,
-        0,
-        section.stored_payload(),
-        [ArenaClass::Design],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let error = CodecError::malformed(format_args!(
         "Keywords member {}: {why}; no configuration or feature of the history is read",
-        stream.as_str()
+        section.source_stream().as_str()
     ));
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    section.give_up_digest_part(
+        ctx,
+        HISTORY_MEMBER_PART,
+        ArenaClass::Design,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 // resource-cap: MAX_APPLICATION_LEVELS = 2
@@ -523,29 +518,6 @@ pub(crate) fn histories(
                         })
                         .collect::<Vec<_>>();
                     let mut dimension_properties = BTreeMap::new();
-                    for dimension in node.children().filter(|child| {
-                        child.is_element() && child.tag_name().name() == "Dimension"
-                    }) {
-                        let Some(name) = dimension.attribute("Name") else {
-                            continue;
-                        };
-                        let properties = keyed_attributes(
-                            losses,
-                            name,
-                            dimension
-                                .attributes()
-                                .filter(|attribute| attribute.name() != "Name")
-                                .map(|attribute| (attribute.name(), attribute.value())),
-                        );
-                        if properties.is_empty() {
-                            continue;
-                        }
-                        if let Some(previous) = dimension_properties.get_mut(name) {
-                            *previous = properties;
-                        } else {
-                            dimension_properties.insert(name.to_owned(), properties);
-                        }
-                    }
                     let mut parameters = BTreeMap::new();
                     for dimension in node.children().filter(|child| {
                         child.is_element() && child.tag_name().name() == "Dimension"
@@ -556,11 +528,23 @@ pub(crate) fn histories(
                         if name.chars().all(char::is_whitespace) {
                             continue;
                         }
+                        if parameters.contains_key(name) {
+                            report_unkeyed_property(losses, &id, Some(name));
+                            continue;
+                        }
+                        let properties = keyed_attributes(
+                            losses,
+                            name,
+                            dimension
+                                .attributes()
+                                .filter(|attribute| attribute.name() != "Name")
+                                .map(|attribute| (attribute.name(), attribute.value())),
+                        );
+                        if !properties.is_empty() {
+                            dimension_properties.insert(name.to_owned(), properties);
+                        }
                         let value = dimension.text().unwrap_or_default().trim();
-                        if let Some(previous) = parameters.get_mut(name) {
-                            value.clone_into(previous);
-                        } else if let Some(name) =
-                            cadmpeg_core::text::NonBlankString::new(name.to_owned())
+                        if let Some(name) = cadmpeg_core::text::NonBlankString::new(name.to_owned())
                         {
                             parameters.insert(name, value.to_owned());
                         }
@@ -804,6 +788,11 @@ pub(crate) fn enrich_design_classes(
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
+                if by_token.get(feature.kind.as_str()).is_some_and(|existing| {
+                    existing.is_none() || existing.as_deref() == Some(class.as_str())
+                }) {
+                    continue;
+                }
                 insert_consistent(&mut by_token, feature.kind.clone(), class.clone());
             }
         }
@@ -956,3 +945,10 @@ impl WalkedClasses {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[test]
+fn names_history_accepts_windows_backslash_separator() {
+    assert!(names_history(Some(r"Contents\Keywords")));
+    assert!(names_history(Some(r"Contents\Keywords__ZLB")));
+}

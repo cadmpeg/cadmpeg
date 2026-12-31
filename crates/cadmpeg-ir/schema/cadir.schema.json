@@ -14538,12 +14538,6 @@
         "arrangements",
         "publications",
         "evaluations",
-        "welds",
-        "cable_routes",
-        "motion_studies",
-        "motion_traces",
-        "contact_sets",
-        "configuration_rules",
         "names"
       ]
     },
@@ -28393,6 +28387,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Two axes coincide, and neither component turns about them against the\nother.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concentric_locked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -35112,8 +35120,7 @@
         "physics_scenes",
         "solver_settings",
         "declared_measures",
-        "point_clouds",
-        "saved_views"
+        "point_clouds"
       ]
     },
     "ModifierKind": {

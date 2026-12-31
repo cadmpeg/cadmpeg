@@ -9,10 +9,10 @@ use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use super::EditError;
 use crate::brep::Topology;
 use crate::design::container::Container;
-use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+use crate::design::evaluation::{CurrentState, Evaluation};
 use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Evaluated, Member, Position};
+use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
@@ -23,7 +23,9 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod chains;
-pub use chains::{StateBodies, StateChain, StateChains};
+pub use chains::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateBodies, StateChain, StateChains,
+};
 mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
@@ -388,61 +390,9 @@ impl CadIr {
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
     ) -> Result<UsableState<'_>, ResourceLimit> {
-        let evaluations = &self.design.evaluations;
-        let holds = |evaluation: &Evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == configuration
-                && evaluation.status == EvaluationStatus::Current
-        };
-        let mut chains = None;
-        let mut first_error = None;
-        for position in positions {
-            let Some(index) = evaluations.iter().position(|evaluation| {
-                matches!(&evaluation.of, Evaluated::State(at) if at == position)
-                    && holds(evaluation)
-            }) else {
-                continue;
-            };
-            let chains = chains.get_or_insert_with(|| self.state_chains());
-            let chain = match chains.chain(index, limits) {
-                Ok(chain) => chain,
-                Err(error) => {
-                    if let Some(limit) = error.resource_limit() {
-                        return Err(limit);
-                    }
-                    if first_error.is_none() {
-                        first_error = Some((&evaluations[index], error));
-                    }
-                    continue;
-                }
-            };
-            let current = chain.root.is_none_or(|current| {
-                current.status == EvaluationStatus::Current
-                    && self.design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
-            });
-            if !current || !chain.evaluations.iter().copied().all(holds) {
-                continue;
-            }
-            let evaluation = &evaluations[index];
-            match self.resolved_evaluation_state(&evaluation.id, limits) {
-                Ok(state) => return Ok(UsableState::Found(evaluation, Box::new(state))),
-                Err(error) => {
-                    if let Some(limit) = error.resource_limit() {
-                        return Err(limit);
-                    }
-                    if first_error.is_none() {
-                        first_error = Some((evaluation, error));
-                    }
-                }
-            }
-        }
-        Ok(match first_error {
-            Some((evaluation, error)) => UsableState::Failed(evaluation, error),
-            None => UsableState::Absent,
-        })
+        self.evaluation_resolver()
+            .with_max_cached_states(0)
+            .usable_state_or_error(scope, configuration, positions, limits)
     }
 
     /// The current states of `scope` that show the result at one of

@@ -60,7 +60,8 @@ use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
+use crate::uniqueness::{ExactIdPositions, NumberedIdentityPositions};
+use cadmpeg_core::decode::exactly_one;
 
 use super::NativeSurfaceNamespaces;
 
@@ -1364,23 +1365,24 @@ fn split_neutral_component_shells(
                 wire_curves: BTreeSet::new(),
             })
             .collect();
+    let shell_of_vertex: BTreeMap<u32, usize> = shell_specs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, shell)| {
+            shell
+                .faces
+                .iter()
+                .flat_map(|face| &face_vertices[face])
+                .map(move |vertex| (*vertex, index))
+        })
+        .collect();
     let mut unattached_wire_curves = BTreeSet::new();
     for curve_id in wire_curves {
-        let curve_vertices = edge_vertices[curve_id];
-        let matching_shell = exactly_one(
-            shell_specs
-                .iter()
-                .enumerate()
-                .filter(|(_, shell)| {
-                    shell.faces.iter().any(|face_id| {
-                        curve_vertices
-                            .iter()
-                            .any(|vertex_id| face_vertices[face_id].contains(vertex_id))
-                    })
-                })
-                .map(|(index, _)| index),
-        );
-        if let Some(index) = matching_shell {
+        let shells: BTreeSet<usize> = edge_vertices[curve_id]
+            .iter()
+            .filter_map(|vertex| shell_of_vertex.get(vertex).copied())
+            .collect();
+        if let Some(index) = exactly_one(shells.into_iter()) {
             shell_specs[index].wire_curves.insert(*curve_id);
         } else {
             unattached_wire_curves.insert(*curve_id);
@@ -1687,17 +1689,14 @@ fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
 }
 
 fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) => true,
-        SolvedCurveGeometry::Ellipse(_) => true,
-        SolvedCurveGeometry::Parabola(_) => true,
-        SolvedCurveGeometry::Hyperbola(_) => true,
-        SolvedCurveGeometry::Nurbs(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_geometry_is_typed_nonlinear(placed.basis())
-        }
-        _ => false,
-    }
+    matches!(
+        geometry.unplaced(),
+        SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+            | SolvedCurveGeometry::Nurbs(_)
+    )
 }
 
 fn scalar_values_agree(first: f64, second: f64) -> bool {
@@ -2184,13 +2183,7 @@ fn geometry_chart_point(
         point[1] - projected.y,
         point[2] - projected.z,
     ];
-    if residual
-        .into_iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt()
-        > EPS_GEOMETRY_CHART_AGREE * scale
-    {
+    if crate::vecmath::dot(residual, residual).sqrt() > EPS_GEOMETRY_CHART_AGREE * scale {
         return Ok(None);
     }
     Ok(Some([u, v]))
@@ -3726,16 +3719,6 @@ fn push_untransferred_pcurve_loss(
     );
 }
 
-/// Withdraw the unresolved-carrier losses of `curve_id`: a carrier that every
-/// stored sample of its chart paths agrees with is now transferred.
-fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
-    cadmpeg_ir::report::loss::withdraw(
-        losses,
-        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-        curve_id,
-    );
-}
-
 struct SampledEdgeCurve {
     curve: sampled_curve::SampledIntersection,
     /// The measured gap of a curve that only the stated accuracy admits.
@@ -3992,6 +3975,9 @@ pub(in super::super) fn transfer_native_brep(
     let mut sampled_pcurves = BTreeMap::<(u32, u32), PcurveGeometry>::new();
     let mut stated_paths = BTreeMap::new();
     let mut vertex_gaps = solved_vertex_result.spreads;
+    let mut settled_paths = BTreeSet::new();
+    let revolution_boundaries =
+        crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(scan);
     let mut ruled_face_ids = BTreeSet::new();
     for record in &scan.surfaces.parameters {
         if record.ruled_arc_z_frame().is_none() {
@@ -4090,7 +4076,7 @@ pub(in super::super) fn transfer_native_brep(
             )?;
             ruled_curve_ranges.insert(row.id, boundary.range);
             model_curve_counts.insert(row.id, 1);
-            settle_sampled_path_losses(losses, row.id);
+            settled_paths.insert(row.id.to_string());
             continue;
         }
         if unresolved
@@ -4158,7 +4144,9 @@ pub(in super::super) fn transfer_native_brep(
                         .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     });
                     if let (Some(_), [Some(first_frame), Some(second_frame)]) = (
-                        parameter.filter(|parameter| parameter.type_byte == row.type_byte),
+                        parameter.filter(|parameter| {
+                            crate::curve::record_matches_topology_row(parameter, row)
+                        }),
                         frames,
                     ) {
                         cylinder_intersection::bounded::carrier(
@@ -4232,7 +4220,7 @@ pub(in super::super) fn transfer_native_brep(
                         object: format_args!("{section_name}:{}", row.id),
                     },
                 )?;
-                settle_sampled_path_losses(losses, row.id);
+                settled_paths.insert(row.id.to_string());
                 for (face, pcurve) in faces.into_iter().zip(pcurves) {
                     if let Some(pcurve) = pcurve {
                         sampled_pcurves.insert((row.id, face), pcurve);
@@ -4289,7 +4277,11 @@ pub(in super::super) fn transfer_native_brep(
                 }))
         {
             let generator = cone_generator.map(Ok).or_else(|| {
-                crate::decode::sweep::revolution_carriers::generator_carrier(scan, row, points)
+                crate::decode::sweep::revolution_carriers::generator_carrier(
+                    &revolution_boundaries,
+                    row,
+                    points,
+                )
             });
             match generator {
                 Some(Ok(generator)) => {
@@ -4337,7 +4329,7 @@ pub(in super::super) fn transfer_native_brep(
         let candidate = &mut ir.geometry.curves[position];
         let mut geometry = source_carriers.curve_geometry(candidate).clone();
         match crate::decode::sweep::revolution_carriers::circle_parameter_range(
-            scan,
+            &revolution_boundaries,
             &mut geometry,
             [first.get(), second.get()],
             points,
@@ -4355,6 +4347,11 @@ pub(in super::super) fn transfer_native_brep(
             crate::decode::sweep::revolution_carriers::CircleInterval::Unrelated => {}
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(
+        losses,
+        &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        &settled_paths,
+    );
     for (curve_id, interval) in resolve_complementary_semicircle_ranges(
         ctx,
         scan,

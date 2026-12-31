@@ -226,8 +226,7 @@ fn triangle_strip(
     const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
     let strip_lengths = || {
         let opener = cadmpeg_core::bytes::find(record, ACCUM)?.checked_add(ACCUM.len())?;
-        (record.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (count, start) = psb::compact_int(record, opener.checked_add(1)?)?;
+        let (count, start) = psb::array_count_at(record, opener)?;
         let mut cursor = psb::Cursor::at(record, start);
         let mut previous = 0;
         (0..count)
@@ -288,9 +287,6 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
         let Some(marker_len) = name.len().checked_add(3) else {
             continue;
         };
-        let Some(name_end) = 2_usize.checked_add(name.len()) else {
-            continue;
-        };
         let Some(last) = marker_len.checked_sub(1) else {
             continue;
         };
@@ -298,10 +294,9 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
         let Some(marker_slice) = marker.get_mut(..marker_len) else {
             continue;
         };
-        let Some(name_dst) = marker_slice.get_mut(2..name_end) else {
+        if cadmpeg_core::bytes::overwrite(marker_slice, 2, name).is_err() {
             continue;
-        };
-        name_dst.copy_from_slice(name);
+        }
         marker_slice[0] = psb::token::NAMED_RECORD;
         marker_slice[1] = 0x06;
         let Some(last_dst) = marker_slice.get_mut(last) else {
@@ -312,13 +307,7 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
             let Some(opener) = offset.checked_add(marker_len) else {
                 continue;
             };
-            if data.get(opener) != Some(&psb::token::ARRAY_OPEN) {
-                continue;
-            }
-            let Some((count, start)) = opener
-                .checked_add(1)
-                .and_then(|at| psb::compact_int(data, at))
-            else {
+            let Some((count, start)) = psb::array_count_at(data, opener) else {
                 continue;
             };
             let Some(remaining) = data.len().checked_sub(start) else {

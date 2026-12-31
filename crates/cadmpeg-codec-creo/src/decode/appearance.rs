@@ -21,7 +21,7 @@ use crate::loss::CreoLossCode;
 use crate::psb::{compact, expect};
 
 use crate::attributes::{real, Value};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const COMPONENTS: [&str; 6] = [
     "ambient",
@@ -91,10 +91,8 @@ fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
 }
 
 fn field<'a>(mut view: View<'a>, label: &[u8]) -> Option<View<'a>> {
-    let mut offsets = cadmpeg_core::bytes::find_iter(view.window(), label);
-    let (Some(offset), None) = (offsets.next(), offsets.next()) else {
-        return None;
-    };
+    let offsets = cadmpeg_core::bytes::find_iter(view.window(), label);
+    let offset = cadmpeg_core::decode::exactly_one(offsets)?;
     view.seek(view.start().checked_add(offset)?.checked_add(label.len())?)?;
     Some(view)
 }
@@ -139,12 +137,10 @@ fn triple(view: &mut View<'_>, name: &str) -> Option<[Option<f64>; 3]> {
     let mut filled = 0_usize;
     while filled < result.len() {
         let (value, count) = match *view.unread().first()? {
-            head @ (0xe4 | 0xe5) => {
+            0xe4 | 0xe5 => {
+                let (count, _) = crate::psb::repeat_run(view.unread(), 0, |_, _| None)?;
                 view.skip(1)?;
-                (
-                    *result.get(filled.checked_sub(1)?)?,
-                    usize::from(head.checked_sub(0xe3)?),
-                )
+                (*result.get(filled.checked_sub(1)?)?, count)
             }
             _ => (
                 scalar(view, name)?
@@ -345,14 +341,12 @@ fn color_name(
         if !shade.complete() || colors.iter().any(Option::is_none) {
             return None;
         }
-        let mut matches = colors
+        let matches = colors
             .iter()
             .enumerate()
             .filter(|(_, row)| row.is_some_and(|(_, candidate)| candidate == shade));
-        match (matches.next(), matches.next()) {
-            (Some((index, _)), None) if !name.trim().is_empty() => Some((index, name)),
-            _ => None,
-        }
+        let (index, _) = cadmpeg_core::decode::exactly_one(matches)?;
+        (!name.trim().is_empty()).then_some((index, name))
     });
     if found.is_none() {
         losses.push(CreoLossCode::AppearanceNameUnresolved.note("The display color label has no single complete equal neutral color row; no label assigned."));

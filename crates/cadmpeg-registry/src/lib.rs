@@ -48,4 +48,4 @@ pub use views::{
 /// Library entry points for reproducible fragments.
 pub mod repro;
 mod validation;
-pub use validation::{check_with_context, validate_native, GeometryFindings};
+pub use validation::{check_with_context, validate_native, Checked, GeometryFindings};

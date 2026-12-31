@@ -74,7 +74,7 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             &scope,
             &sketches[0],
             &SketchCurveSelectionResolution {
-                groups: &groups,
+                groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                 paths: EntitySelectionPathResolution {
                     operands: Operands::held(&[]),
                     profile_curves: selections,

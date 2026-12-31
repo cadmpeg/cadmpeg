@@ -3,23 +3,30 @@
 //! documents carrying embedded PRC streams into [`cadmpeg_ir::CadIr`].
 //!
 //! [`PrcCodec`] detects standalone PRC streams and 3D PDF containers carrying
-//! embedded PRC payloads, rejects ordinary 2D PDFs and non-PRC 3D PDFs,
-//! inspects PRC file headers, file structures, and compressed section tables,
-//! extracts `ModelFileData` metadata, and reports pending losses for exact
-//! geometry, tessellation, and product-tree sections.
+//! embedded PRC payloads and rejects other PDFs. Decoding reads every section
+//! into the typed model (`bits`, `model`, `read`), then maps products and
+//! occurrences, exact B-rep and wire bodies, meshes, appearances, layers,
+//! views, and markups into the neutral IR.
 //!
 //! <!-- generated: capability prc -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
 //! <!-- /generated: capability prc -->
-
+mod bits;
+mod bodies;
 mod container;
 mod decode;
 mod dialect;
+mod ids;
+mod looks;
 mod loss;
-mod pdf;
+mod meshes;
+mod model;
+mod notes;
 mod prc;
-#[cfg(test)]
-mod review;
+mod product;
+mod read;
+mod space;
+mod views;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -70,6 +77,4 @@ impl CodecBackend for PrcCodec {
 }
 
 #[cfg(test)]
-mod integration_tests;
-#[cfg(test)]
-mod test_support;
+mod test_writer;

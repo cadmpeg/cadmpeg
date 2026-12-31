@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admitted SHA-256 digests.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::push_lower_hex;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -25,10 +27,16 @@ impl Sha256Digest {
     pub(crate) fn digest_chunks<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> (u64, Self) {
         use sha2::{Digest, Sha256};
 
-        let mut byte_len = 0;
+        let mut byte_len = 0_u64;
         let mut hasher = Sha256::new();
         for chunk in chunks {
-            byte_len += cadmpeg_core::decode::u64_from_index(chunk.len());
+            if let Some(next) =
+                byte_len.checked_add(cadmpeg_core::decode::u64_from_index(chunk.len()))
+            {
+                byte_len = next;
+            } else {
+                debug_assert!(false, "sha256 chunk byte_len overflow");
+            }
             hasher.update(chunk);
         }
         (byte_len, Self::from_bytes(hasher.finalize().into()))
@@ -90,7 +98,11 @@ impl std::fmt::Display for Sha256Digest {
 
 impl<'de> Deserialize<'de> for Sha256Digest {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| Self::try_from(value).ok(),
+            "sha256 digest must contain exactly 64 lowercase hexadecimal characters",
+        )
     }
 }
 

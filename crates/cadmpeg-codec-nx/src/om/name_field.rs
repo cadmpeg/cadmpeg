@@ -35,11 +35,7 @@ impl<S: AsRef<str>, O: Copy + From<u8>, T> NameField<S, O, T> {
             Form::Leading => None,
             Form::Typed {
                 code_offset, code, ..
-            } => Some(PositionedIndex {
-                atom: code.atom,
-                target: &code.target,
-                offset: *code_offset,
-            }),
+            } => Some(code.positioned(*code_offset)),
         }
     }
 
@@ -63,11 +59,8 @@ impl<T> NameField<String, u64, T> {
             None if offset == 0 => Form::Leading,
             None => return Err("payload_offset: payload-leading name must start at zero"),
             Some(code) => {
-                let byte_len = 4_u64
-                    .checked_add(cadmpeg_core::decode::u64_from_index(code.atom.raw().len()))
-                    .and_then(|len| {
-                        len.checked_add(cadmpeg_core::decode::u64_from_index(text.len()))
-                    })
+                let byte_len = crate::om::checked_relocate(4_u64, code.atom.raw().len())
+                    .and_then(|len| crate::om::checked_relocate(len, text.len()))
                     .ok_or("payload_offset: name frame extent overflow")?;
                 offset
                     .checked_add(byte_len)

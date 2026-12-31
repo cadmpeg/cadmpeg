@@ -332,6 +332,60 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
+fn drop_loaded_parallel(loaded: crate::application::document::LoadedDocument) {
+    use crate::application::document::Content;
+    type Job = Box<dyn FnOnce() + Send>;
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 || cfg!(target_arch = "wasm32") {
+        drop(loaded);
+        return;
+    }
+    let (ir, kept): (_, Option<(Box<cadmpeg_ir::SourceFidelity>, Job)>) = match loaded.content {
+        Content::Neutral(ir) => (ir, None),
+        Content::Read {
+            ir,
+            report,
+            fidelity,
+        } => (ir, Some((fidelity, Box::new(move || drop(report))))),
+        Content::Restored {
+            ir,
+            report,
+            fidelity,
+        } => (ir, Some((fidelity, Box::new(move || drop(report))))),
+        Content::Decoded { result, .. } => {
+            let (ir, report, fidelity) = result.into_parts();
+            (
+                ir,
+                Some((Box::new(fidelity), Box::new(move || drop(report)))),
+            )
+        }
+    };
+    let large_ir = ir.entity_count() >= 4096
+        || ir.design.evaluations.len() >= 16
+        || ir.process.states.len() >= 16;
+    let jobs = kept.and_then(|(mut fidelity, report)| {
+        if !large_ir
+            && fidelity.annotations.provenance.len() < 1024
+            && fidelity.codec_digests.len() < 1024
+        {
+            return None;
+        }
+        let provenance = std::mem::take(&mut fidelity.annotations.provenance);
+        let codec_digests = std::mem::take(&mut fidelity.codec_digests);
+        let jobs: Vec<Job> = vec![
+            Box::new(move || drop(provenance)),
+            Box::new(move || drop(codec_digests)),
+            Box::new(move || drop(fidelity)),
+            report,
+        ];
+        Some(jobs)
+    });
+    match jobs {
+        None => ir.drop_parallel(),
+        Some(jobs) => ir.drop_parallel_with(jobs),
+    }
+}
+
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -386,6 +440,7 @@ pub(crate) fn dump(
             .payload(),
             None,
         )?;
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(
@@ -464,6 +519,7 @@ pub(crate) fn check_cmd(
         } else {
             print_check_report(&mut stdout, &report, full)?;
         }
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(
@@ -574,7 +630,7 @@ pub(crate) fn convert(
             for line in edited.iter().flat_map(|edited| &edited.summary) {
                 writeln!(stderr, "{line}")?;
             }
-            match &prepared.validation {
+            match planned.validation() {
                 Validation::Complete(report) => {
                     print_check_report(&mut stderr, report, full)?;
                     let total = report.error_count();
@@ -611,7 +667,7 @@ pub(crate) fn convert(
                     crate::application::document::OwnedLoadReports::from(
                         prepared.document.load_reports(),
                     ),
-                    prepared.validation.report().cloned(),
+                    planned.validation().report().cloned(),
                 )
             })
         };
@@ -721,7 +777,7 @@ pub(crate) fn diff(
         let designed = if design {
             require_depth(&left, a.path, DecodeDepth::Design)?;
             require_depth(&right, b.path, DecodeDepth::Design)?;
-            Some(DesignDiff::compare(&left.ir, &right.ir)?)
+            Some(DesignDiff::compare(left.ir(), right.ir())?)
         } else {
             None
         };
@@ -753,7 +809,7 @@ pub(crate) fn diff(
             print_compared()?;
             return Ok(diff_exit_code(verdict.unwrap_or(Verdict::Agree)));
         }
-        let result = cadmpeg_ir::diff(&left.ir, &right.ir);
+        let result = cadmpeg_ir::diff(left.ir(), right.ir());
         let fidelity = fidelity_diff(left.fidelity(), right.fidelity());
         let payload = DiffReportPayload {
             diff: &result,

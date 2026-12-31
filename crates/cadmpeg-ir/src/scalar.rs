@@ -74,7 +74,7 @@
 //! assert_eq!(Angle::from_assigned_real(value).get(), -2.5);
 //! ```
 
-mod arithmetic;
+pub mod arithmetic;
 mod intervals;
 mod products;
 #[doc(hidden)]
@@ -138,8 +138,11 @@ impl<'de> Deserialize<'de> for FiniteBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("FiniteBinary32 must be finite"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "FiniteBinary32 must be finite",
+        )
     }
 }
 
@@ -220,8 +223,11 @@ impl<'de> Deserialize<'de> for UnitBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("UnitBinary32 must be in [0, 1]"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "UnitBinary32 must be in [0, 1]",
+        )
     }
 }
 
@@ -320,8 +326,11 @@ macro_rules! checked_scalar {
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where D: serde::Deserializer<'de>,
             {
-                Self::new(f64::deserialize(deserializer)? + 0.0)
-                    .ok_or_else(|| serde::de::Error::custom($error))
+                cadmpeg_core::absent_key::deserialize_validated(
+                    deserializer,
+                    |value: f64| Self::new(value + 0.0),
+                    $error,
+                )
             }
         }
 
@@ -414,6 +423,13 @@ checked_scalar!(
 impl Length {
     /// Zero in canonical units.
     pub const ZERO: Self = Self(0.0);
+}
+
+impl Fraction {
+    /// The start of a chain or a range.
+    pub const ZERO: Self = Self(0.0);
+    /// The end of a chain or a range.
+    pub const ONE: Self = Self(1.0);
 }
 
 impl Angle {
@@ -1077,5 +1093,22 @@ impl NonZeroReal {
         Self(-(-2.0 * self.0.abs()).portable_exp_m1())
     }
 }
+
+/// The part of the larger size by which two equal values may differ.
+pub const EPS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
+
+/// Whether two values are one value, to the rounding of a stored number.
+pub fn scalar_close(first: f64, second: f64) -> bool {
+    scalar_close_at(first, second, EPS_SCALAR_CLOSE_E9)
+}
+
+/// Whether two finite values differ by at most `eps` of one more than the
+/// larger of their sizes.
+pub fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
+    first.is_finite()
+        && second.is_finite()
+        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
+}
+
 #[cfg(test)]
 mod tests;

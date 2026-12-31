@@ -30,6 +30,22 @@ pub mod solver;
 /// kilograms per cubic millimetre (`kg/mm^3`).
 pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
+/// Conversion factor from grams per cubic centimetre (`g/cm^3`) to CADIR's
+/// kilograms per cubic millimetre (`kg/mm^3`).
+pub const G_PER_CM3_TO_KG_PER_MM3: f64 = 1.0e-6;
+
+/// Conversion factor from square metres (`m^2`) to CADIR's square millimetres
+/// (`mm^2`).
+pub const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
+
+/// Conversion factor from cubic metres (`m^3`) to CADIR's cubic millimetres
+/// (`mm^3`).
+pub const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
+
+/// Conversion factor from kilogram square metres (`kg*m^2`) to CADIR's
+/// kilogram square millimetres (`kg*mm^2`).
+pub const KG_MM2_PER_KG_M2: f64 = 1.0e6;
+
 /// The model entity that a physical record describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -178,6 +194,16 @@ pub struct MassProperties {
 }
 
 entity_schema!(MassProperties, MassProperties);
+
+/// The density that applies to `mass`: its own override when stated,
+/// otherwise the density of `material`.
+#[must_use]
+pub fn effective_density(
+    mass: &MassProperties,
+    material: Option<&PhysicalMaterial>,
+) -> Option<PositiveReal> {
+    mass.density.or_else(|| material?.density)
+}
 
 impl MassProperties {
     /// A record that states nothing of `target` yet.

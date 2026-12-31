@@ -48,7 +48,7 @@ const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
 /// Bytes of a proxy header: the root marker and the first node's prefix.
 const HEADER_BYTES: usize = 5;
 /// Kind and tag bytes of a proxy header, without its variant byte.
-type ProxyHeader = [u8; 3];
+pub(super) type ProxyHeader = [u8; 3];
 const CSYS_PROXY_HEADER: ProxyHeader = [0x06, 0xC0, 0x02];
 const CSYS_AXIS_PROXY_HEADER: ProxyHeader = [0x02, 0x43, 0x02];
 const EDGE_PROXY_HEADER: ProxyHeader = [0x02, 0x42, 0x02];
@@ -57,17 +57,28 @@ const PROFILE_PROXY_HEADER: ProxyHeader = [0x04, 0x49, 0x02];
 const PROFILE_SET_PROXY_HEADER: ProxyHeader = [0x04, 0x41, 0x06];
 const PIERCE_PROXY_HEADER: ProxyHeader = [0x0E, 0x20, 0x00];
 const REF_PLANE_PROXY_HEADER: ProxyHeader = [0x04, 0x48, 0x00];
+/// Further headers of proxies that embed the source of a projected curve.
+const LINK_PROXY_HEADERS: [ProxyHeader; 8] = [
+    [0x02, 0x46, 0x02],
+    [0x02, 0x42, 0x00],
+    [0x02, 0x42, 0xFF],
+    [0x04, 0x49, 0x00],
+    [0x04, 0x48, 0x01],
+    [0x04, 0x48, 0x02],
+    [0x04, 0x48, 0x03],
+    [0x0B, 0x07, 0x00],
+];
 
 /// Embedded 2D projected curve class markers inside `CLSID_JMTopologyProxy` (§5.5).
-const G2D_LINE_MARKER: [u8; 19] = [
+pub(super) const G2D_LINE_MARKER: [u8; 19] = [
     0x02, 0xC0, 0x13, 0x4E, 0x2D, 0xD1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01, 0xB4,
     0x4A, 0x00, 0x00,
 ];
-const G2D_CIRCLE_MARKER: [u8; 19] = [
+pub(super) const G2D_CIRCLE_MARKER: [u8; 19] = [
     0x02, 0x80, 0xD2, 0x2A, 0x90, 0xE1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01, 0xB4,
     0x4A, 0x00, 0x00,
 ];
-const G2D_ARC_MARKER: [u8; 19] = [
+pub(super) const G2D_ARC_MARKER: [u8; 19] = [
     0x02, 0x00, 0x0A, 0x65, 0x9D, 0xE1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01, 0xB4,
     0x4A, 0x00, 0x00,
 ];
@@ -131,7 +142,7 @@ pub(super) struct OriginPoint {
     pub(super) operand: Operand<Planar>,
 }
 
-fn header_offset(bytes: &[u8]) -> Option<usize> {
+pub(super) fn header_offset(bytes: &[u8]) -> Option<usize> {
     let flags = View::u32_le_at(bytes, 8)?;
     Some(if flags & EXTENDED_HEADER_FLAG != 0 {
         EXTENDED_HEADER_OFFSET
@@ -141,7 +152,7 @@ fn header_offset(bytes: &[u8]) -> Option<usize> {
 }
 
 /// The kind and tag bytes of the proxy header at `at`, for any read variant.
-fn proxy_header(bytes: &[u8], at: usize) -> Option<ProxyHeader> {
+pub(super) fn proxy_header(bytes: &[u8], at: usize) -> Option<ProxyHeader> {
     let &[MARKER_VALUE, kind, variant, tag, layout] =
         bytes.get(at..at.checked_add(HEADER_BYTES)?)?
     else {
@@ -335,7 +346,8 @@ fn find_marker_after(bytes: &[u8], marker: &[u8]) -> MarkerHit {
     found.map_or(MarkerHit::None, MarkerHit::One)
 }
 
-enum ProjectedCurve2d {
+#[derive(Clone, Copy)]
+pub(super) enum ProjectedCurve2d {
     Line {
         start: (f64, f64),
         end: (f64, f64),
@@ -362,72 +374,85 @@ fn is_projected_curve_header(header: ProxyHeader, allow_offset_headers: bool) ->
         || (allow_offset_headers
             && (header == CSYS_AXIS_PROXY_HEADER
                 || header == EDGE_PROXY_ALT_HEADER
-                || header == PROFILE_PROXY_HEADER))
+                || header == PROFILE_PROXY_HEADER
+                || header == REF_PLANE_PROXY_HEADER
+                || LINK_PROXY_HEADERS.contains(&header)))
+}
+
+fn curve_markers(bytes: &[u8]) -> [MarkerHit; 4] {
+    [
+        find_marker_after(bytes, &G2D_LINE_MARKER),
+        find_marker_after(bytes, &G2D_CIRCLE_MARKER),
+        find_marker_after(bytes, &G2D_ARC_MARKER),
+        find_marker_after(bytes, &G2D_POINT_MARKER),
+    ]
+}
+
+/// The one line, circle or arc that a proxy holds in sketch coordinates.
+pub(super) fn embedded_curve_2d(bytes: &[u8]) -> Option<ProjectedCurve2d> {
+    let [line, circle, arc, point] = curve_markers(bytes);
+    match (line, circle, arc, point) {
+        (MarkerHit::One(at), MarkerHit::None, MarkerHit::None, MarkerHit::None) => {
+            let [u0, v0, u1, v1] = View::finite_f64s_le_at::<4>(bytes, at)?;
+            let start = (u0 * MM_PER_M, v0 * MM_PER_M);
+            let end = (u1 * MM_PER_M, v1 * MM_PER_M);
+            ((end.0 - start.0).hypot(end.1 - start.1) > EPS_LINE_LEN_MM)
+                .then_some(ProjectedCurve2d::Line { start, end })
+        }
+        (MarkerHit::None, MarkerHit::One(at), MarkerHit::None, MarkerHit::None) => {
+            let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
+            let radius = r * MM_PER_M;
+            (radius.is_finite() && radius > EPS_ORIGIN_MM).then_some(ProjectedCurve2d::Circle {
+                center: (cu * MM_PER_M, cv * MM_PER_M),
+                radius,
+            })
+        }
+        (MarkerHit::None, MarkerHit::None, MarkerHit::One(at), MarkerHit::None) => {
+            let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
+            let radius = r * MM_PER_M;
+            if !radius.is_finite() || radius <= EPS_ORIGIN_MM {
+                return None;
+            }
+            let &direction = bytes.get(at.checked_add(24)?)?;
+            let cw = match direction {
+                CLOCKWISE => true,
+                COUNTERCLOCKWISE => false,
+                _ => return None,
+            };
+            let [first, last] = View::finite_f64s_le_at::<2>(bytes, at.checked_add(25)?)?;
+            let first = Angle::new(first)?;
+            let last = Angle::new(last)?;
+            let [start, end] = increasing(if cw { [last, first] } else { [first, last] })?;
+            Some(ProjectedCurve2d::Arc {
+                center: (cu * MM_PER_M, cv * MM_PER_M),
+                radius,
+                start,
+                end,
+                cw,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn projected_curve_2d(bytes: &[u8], allow_offset_headers: bool) -> Option<ProjectedCurve2d> {
     let hdr_off = header_offset(bytes)?;
     let header = proxy_header(bytes, hdr_off)?;
-    let line = find_marker_after(bytes, &G2D_LINE_MARKER);
-    let circle = find_marker_after(bytes, &G2D_CIRCLE_MARKER);
-    let arc = find_marker_after(bytes, &G2D_ARC_MARKER);
-    let point = find_marker_after(bytes, &G2D_POINT_MARKER);
     if is_projected_curve_header(header, allow_offset_headers) {
-        return match (line, circle, arc, point) {
-            (MarkerHit::One(at), MarkerHit::None, MarkerHit::None, MarkerHit::None) => {
-                let [u0, v0, u1, v1] = View::finite_f64s_le_at::<4>(bytes, at)?;
-                let start = (u0 * MM_PER_M, v0 * MM_PER_M);
-                let end = (u1 * MM_PER_M, v1 * MM_PER_M);
-                ((end.0 - start.0).hypot(end.1 - start.1) > EPS_LINE_LEN_MM)
-                    .then_some(ProjectedCurve2d::Line { start, end })
-            }
-            (MarkerHit::None, MarkerHit::One(at), MarkerHit::None, MarkerHit::None) => {
-                let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
-                let radius = r * MM_PER_M;
-                (radius.is_finite() && radius > EPS_ORIGIN_MM).then_some(ProjectedCurve2d::Circle {
-                    center: (cu * MM_PER_M, cv * MM_PER_M),
-                    radius,
-                })
-            }
-            (MarkerHit::None, MarkerHit::None, MarkerHit::One(at), MarkerHit::None) => {
-                let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
-                let radius = r * MM_PER_M;
-                if !radius.is_finite() || radius <= EPS_ORIGIN_MM {
-                    return None;
-                }
-                let &direction = bytes.get(at.checked_add(24)?)?;
-                let cw = match direction {
-                    CLOCKWISE => true,
-                    COUNTERCLOCKWISE => false,
-                    _ => return None,
-                };
-                let [first, last] = View::finite_f64s_le_at::<2>(bytes, at.checked_add(25)?)?;
-                let first = Angle::new(first)?;
-                let last = Angle::new(last)?;
-                let [start, end] = increasing(if cw { [last, first] } else { [first, last] })?;
-                Some(ProjectedCurve2d::Arc {
-                    center: (cu * MM_PER_M, cv * MM_PER_M),
-                    radius,
-                    start,
-                    end,
-                    cw,
-                })
-            }
-            _ => None,
-        };
+        return embedded_curve_2d(bytes);
     }
-    if header == PIERCE_PROXY_HEADER {
-        return match (line, circle, arc, point) {
-            (MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)) => {
-                let [u, v] = View::finite_f64s_le_at::<2>(bytes, at)?;
-                Some(ProjectedCurve2d::Point {
-                    coords: (u * MM_PER_M, v * MM_PER_M),
-                })
-            }
-            _ => None,
-        };
+    if header != PIERCE_PROXY_HEADER {
+        return None;
     }
-    None
+    let [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)] =
+        curve_markers(bytes)
+    else {
+        return None;
+    };
+    let [u, v] = View::finite_f64s_le_at::<2>(bytes, at)?;
+    Some(ProjectedCurve2d::Point {
+        coords: (u * MM_PER_M, v * MM_PER_M),
+    })
 }
 
 fn world_point_from_sketch(frame: &FrameValue, (u, v): (f64, f64)) -> Option<FinitePoint3> {
@@ -516,7 +541,15 @@ pub(super) fn resolve_projected_curve(
     member_id: u32,
 ) -> Option<ProjectedOffsetCurve> {
     let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
-    match projected_curve_2d(proxy.bytes, true)? {
+    curve_operand(frame, projected_curve_2d(proxy.bytes, true)?)
+}
+
+/// `curve` as a planar curve, and the native selection that it witnesses.
+pub(super) fn curve_operand(
+    frame: &FrameValue,
+    curve: ProjectedCurve2d,
+) -> Option<ProjectedOffsetCurve> {
+    match curve {
         ProjectedCurve2d::Line { start, end } => {
             let p0_2d = FinitePoint2::new(Point2::new(start.0, start.1))?;
             let p1_2d = FinitePoint2::new(Point2::new(end.0, end.1))?;
@@ -582,12 +615,8 @@ fn profile_set_point_2d(
     let set_id = View::u32_le_at(bytes, hdr_off.checked_add(HEADER_BYTES)?)?;
     cluster.object_of_class(types, set_id, PROFILE_SET_CLASS)?;
     cluster.object_of_class(types, profile_id, PROFILE_CLASS)?;
-    let line = find_marker_after(bytes, &G2D_LINE_MARKER);
-    let circle = find_marker_after(bytes, &G2D_CIRCLE_MARKER);
-    let arc = find_marker_after(bytes, &G2D_ARC_MARKER);
-    let point = find_marker_after(bytes, &G2D_POINT_MARKER);
-    match (line, circle, arc, point) {
-        (MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)) => {
+    match curve_markers(bytes) {
+        [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)] => {
             let [u, v] = View::finite_f64s_le_at::<2>(bytes, at)?;
             Some((u * MM_PER_M, v * MM_PER_M))
         }
@@ -617,7 +646,16 @@ pub(super) fn resolve_projected_point(
             }),
         });
     }
-    match projected_curve_2d(proxy.bytes, false)? {
+    point_operand(frame, projected_curve_2d(proxy.bytes, false)?, selector)
+}
+
+/// The point of `curve` that `selector` names.
+pub(super) fn point_operand(
+    frame: &FrameValue,
+    curve: ProjectedCurve2d,
+    selector: u32,
+) -> Option<OriginPoint> {
+    match curve {
         ProjectedCurve2d::Line { start, end } => {
             let (u, v) = match selector {
                 super::SEL_START => start,
