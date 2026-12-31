@@ -5264,10 +5264,11 @@ fn map_consolidated_records<S, T>(
 fn consolidated_parameter_points(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<CatiaConsolidatedParameterPoint>, CodecError> {
     map_consolidated_records(
         "parameter-point",
-        crate::families::b2::records::b2_parameter_points_from_records(bytes, records),
+        crate::families::b2::records::b2_parameter_points_with_refusals(bytes, records, refusal),
         |point| (point.pos, point.end),
         |id, byte_offset, byte_len, point| CatiaConsolidatedParameterPoint {
             id,
@@ -6044,7 +6045,7 @@ impl CatiaNative {
         let consolidated_class5b5c_records =
             consolidated_class5b5c_records(bytes, consolidated_records)?;
         let consolidated_parameter_points =
-            consolidated_parameter_points(bytes, consolidated_records)?;
+            consolidated_parameter_points(bytes, consolidated_records, refusal)?;
         let consolidated_chamfers =
             consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points)?;
         let object_chamfers = object_chamfers(bytes)?;

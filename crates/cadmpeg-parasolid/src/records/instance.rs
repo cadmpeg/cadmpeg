@@ -27,19 +27,19 @@ impl Serialize for RealBits {
 
 impl<'de> Deserialize<'de> for RealBits {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = String::deserialize(deserializer)?;
-        if value.len() != 16
-            || !value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(serde::de::Error::custom(
-                "real bits require 16 lowercase hexadecimal digits",
-            ));
-        }
-        u64::from_str_radix(&value, 16)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| {
+                (value.len() == 16
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+                .then(|| u64::from_str_radix(&value, 16).ok())
+                .flatten()
+                .map(Self)
+            },
+            "real bits require 16 lowercase hexadecimal digits",
+        )
     }
 }
 

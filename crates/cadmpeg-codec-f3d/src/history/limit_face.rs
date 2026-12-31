@@ -168,7 +168,7 @@ pub(crate) fn bind(
         };
         let Some(state) = super::face_selections::scope_selection_state(
             extrusion.scope,
-            input.scope_histories,
+            input.scope_histories.of(&extrusion.scope.id),
             input.histories,
             |_, _| true,
         ) else {

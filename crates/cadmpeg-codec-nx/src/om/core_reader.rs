@@ -16,10 +16,7 @@ pub(super) struct Reader<'a> {
 }
 impl<'a> Reader<'a> {
     pub(super) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(n)?;
-        let bytes = self.bytes.get(self.at..end)?;
-        self.at = end;
-        Some(bytes)
+        cadmpeg_core::bytes::take_at(self.bytes, &mut self.at, n)
     }
     pub(super) fn byte(&mut self) -> Option<u8> {
         self.take(1)?.first().copied()

@@ -204,7 +204,7 @@ fn read_wall(
         ("miterangle2", "an end of it has a miter angle"),
     ] {
         let value = stated!(
-            absent_zero(ctx, owned, name)?,
+            absent_zero(owned, name),
             "a dimension it stores is not readable"
         );
         if value.get() != 0.0 {
@@ -218,15 +218,15 @@ fn read_wall(
         return Ok(Err("it is not on edges of one plate"));
     }
     let length = stated!(
-        super::scalar_named(ctx, owned, "length")?.and_then(PositiveLength::from_assigned_real),
+        super::scalar_named(owned, "length").and_then(PositiveLength::from_assigned_real),
         "its length is not a positive number"
     );
     let radius = stated!(
-        super::scalar_named(ctx, owned, "radius")?.and_then(PositiveLength::from_assigned_real),
+        super::scalar_named(owned, "radius").and_then(PositiveLength::from_assigned_real),
         "its bend radius is not a positive number"
     );
     let degrees = stated!(
-        super::scalar_named(ctx, owned, "angle")?,
+        super::scalar_named(owned, "angle"),
         "its angle is not a number"
     )
     .get();
@@ -262,7 +262,7 @@ fn read_wall(
     let mut setbacks = [None, None];
     for (setback, name) in setbacks.iter_mut().zip(["gap1", "gap2"]) {
         *setback = NonNegativeLength::from_finite_assigned_real(stated!(
-            absent_zero(ctx, owned, name)?,
+            absent_zero(owned, name),
             "a dimension it stores is not readable"
         ));
     }
@@ -274,7 +274,7 @@ fn read_wall(
         gap2,
         swapped: false,
     };
-    let relief = read_relief(ctx, owned)?;
+    let relief = read_relief(owned);
     if !gaps.is_zero() {
         match relief.map(|relief| relief.shape) {
             Some(ReliefLabel::Rectangle) => {}
@@ -288,8 +288,8 @@ fn read_wall(
     );
     let corner = match (
         auto_miter,
-        super::scalar_named(ctx, owned, "minGap")?,
-        super::scalar_named(ctx, owned, "maxExtendDist")?,
+        super::scalar_named(owned, "minGap"),
+        super::scalar_named(owned, "maxExtendDist"),
     ) {
         (true, Some(min_gap), Some(max_extend)) => Some(ReadCorner {
             min_gap,
@@ -307,40 +307,33 @@ fn read_wall(
         position,
         gaps,
         relief,
-        k_factor: super::scalar_named(ctx, owned, "kfactor")?,
+        k_factor: super::scalar_named(owned, "kfactor"),
         corner,
         unfold,
         flat: None,
     }))
 }
 
-pub(super) fn absent_zero(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<FiniteReal>, CodecError> {
+pub(super) fn absent_zero(owned: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
     match property(owned, name) {
-        Some(property) => super::scalar_value(ctx, property),
-        None => Ok(FiniteReal::new(0.0)),
+        Some(property) => super::scalar_value(property),
+        None => FiniteReal::new(0.0),
     }
 }
 
-fn read_relief(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-) -> Result<Option<ReadRelief>, CodecError> {
+fn read_relief(owned: &[&PropertyRecord]) -> Option<ReadRelief> {
     let shape = match super::enumeration_label(owned, "reliefType") {
         Some("Rectangle") => ReliefLabel::Rectangle,
         Some("Round") => ReliefLabel::Round,
-        _ => return Ok(None),
+        _ => return None,
     };
-    let width = required!(super::scalar_named(ctx, owned, "reliefw")?);
-    let depth = required!(super::scalar_named(ctx, owned, "reliefd")?);
-    Ok(Some(ReadRelief {
+    let width = super::scalar_named(owned, "reliefw")?;
+    let depth = super::scalar_named(owned, "reliefd")?;
+    Some(ReadRelief {
         shape,
-        width: required!(PositiveLength::from_assigned_real(width)),
-        depth: required!(PositiveLength::from_assigned_real(depth)),
-    }))
+        width: PositiveLength::from_assigned_real(width)?,
+        depth: PositiveLength::from_assigned_real(depth)?,
+    })
 }
 
 fn edge_numbers(selection: &ReadSelection) -> Option<(&str, Vec<usize>)> {
