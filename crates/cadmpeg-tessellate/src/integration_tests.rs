@@ -7,11 +7,11 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{FaceLoops, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, FaceLoops, Region, Sense, Shell};
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::model::push_vertex;
+use cadmpeg_test_support::model::{id, push_vertex};
 
 use crate::plane::{cross, dot, sub};
 use crate::{FaceMesh, Options, Tessellator};
@@ -1304,4 +1304,60 @@ fn a_tight_torus_fillet_respects_a_low_vertex_limit() {
     };
     let mesh = Tessellator::new(&ir, capped).face(&face).unwrap();
     assert!(mesh.refinement_exhausted);
+}
+
+#[test]
+fn the_display_chord_grows_with_an_edge_that_has_one_vertex() {
+    let radius = 1000.0;
+    let mut ir = CadIr::empty();
+    push_surface(
+        &mut ir,
+        "plane",
+        SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+    );
+    push_corners(&mut ir, &[Point3::new(radius, 0.0, 0.0)]);
+    let rim = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .unwrap(),
+    );
+    let ring = vec![push_side(
+        &mut ir,
+        "rim",
+        "disc",
+        rim,
+        [0.0, std::f64::consts::TAU],
+        [0, 0],
+        Sense::Forward,
+    )];
+    let loop_id = push_loop(&mut ir, "disc", "disc", ring);
+    let loops = FaceLoops::classified(loop_id, Vec::new());
+    push_face(&mut ir, "disc", "plane", Sense::Forward, loops);
+    let body = id(BodyId::mint, "body", "disc");
+    let region = id(RegionId::mint, "region", "disc");
+    let shell = id(ShellId::mint, "shell", "disc");
+    ir.geometry
+        .shells
+        .push(Shell::new(shell.clone(), region.clone()));
+    ir.geometry
+        .regions
+        .push(Region::new(region, body.clone(), vec![shell]));
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Sheet));
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let options = crate::display::display_options(&index, &body);
+    // The disc is 2000 mm across, and the chord is 2e-3 of the diagonal.
+    assert!(options.chord > 4.0, "{}", options.chord);
 }

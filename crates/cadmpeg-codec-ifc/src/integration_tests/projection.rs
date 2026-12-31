@@ -635,6 +635,34 @@ fn face_sets_keep_only_the_points_that_their_faces_name() {
 }
 
 #[test]
+fn a_triangulated_face_set_selects_its_points_through_pn_index() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'P',$,$,$,$,$,#2);\n\
+        #20=IFCCARTESIANPOINTLIST3D(((9.,9.,9.),(9.,8.,9.),(8.,9.,9.),(9.,9.,8.),(0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));\n\
+        #21=IFCTRIANGULATEDFACESET(#20,$,.F.,((1,2,3),(1,3,4)),(5,6,7,8));\n\
+        #40=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#21));\n\
+        #41=IFCPRODUCTDEFINITIONSHAPE($,$,(#40));\n\
+        #42=IFCWALL('w',$,'W',$,$,$,#41,$);\n\
+        #43=IFCRELAGGREGATES('ra',$,$,$,#10,(#42));\n";
+
+    let (ir, _losses) = decode_ir(&synthetic_ifc("IFC4", "2;1", body));
+    let [mesh] = ir.model.tessellations.as_slice() else {
+        panic!("one mesh: {}", ir.model.tessellations.len());
+    };
+    let points: Vec<[f64; 3]> = mesh
+        .vertices()
+        .map(|point| [point.get().x, point.get().y, point.get().z])
+        .collect();
+    assert_eq!(
+        points,
+        [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+    );
+    assert_eq!(mesh.triangles(), [[0, 1, 2], [0, 2, 3]]);
+}
+
+#[test]
 fn a_file_with_meshes_states_transferred_geometry() {
     let body = "\
         #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\

@@ -1209,6 +1209,28 @@ fn a_swept_or_spun_surface_with_a_null_profile_is_charged() {
 }
 
 #[test]
+fn a_swept_or_spun_surface_with_a_zero_vector_is_charged() {
+    for (kind, len, name) in [(67, 53, "SWEPT_SURF"), (68, 165, "SPUN_SURF")] {
+        let mut stream = topology_partition_stream();
+        let mut surface = record(kind, len);
+        put_ref(&mut surface, 2, 200);
+        surface[18] = b'+';
+        put_ref(&mut surface, 19, 6);
+        stream.extend(surface);
+        let result = decode_prt(prt_with_partition(&stream));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(name)),
+            "node type {kind}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
 fn a_record_with_a_null_support_or_basis_is_charged() {
     // The node type, its length, and where each needed reference is.
     for (kind, len, references) in [
