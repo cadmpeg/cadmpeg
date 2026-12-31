@@ -146,3 +146,37 @@ fn an_offset_profile_with_bodies_can_name_256_loops() {
         });
     }
 }
+
+/// Where the end point reference ends whose edge stands `zeros` bytes before the handle block
+/// `block`, counted from the end of the bytes.
+fn bytes_after_end_point(zeros: usize, block: &str) -> usize {
+    let bytes = field_bytes(&format!("01 80 05 00 00*{zeros} {block}"));
+    let classes = HashMap::from([(1, "moEndPointRef_w".into())]);
+    read_with_classes(&bytes, classes, 9, Some(9000), |reader| {
+        reader.objs.insert(5, "moCompEdge_c".into());
+        reader.ptr(None).expect("the reference");
+        bytes.len() - reader.p
+    })
+}
+
+/// The point stands after two i32 `-12345`, u32 `0`, the version and eight zero bytes; the
+/// extrusion's block follows the fraction.
+#[test]
+fn an_end_point_with_two_sentinels_holds_its_point() {
+    let point = "f64:0 f64:0.25 f64:-0.5";
+    let handle = "u32:1 00*4 u32:1193 00*12 i32:-12345 i32:-12345 00*4 u32:9000 00*8";
+    let anchor = "01 00 00 01 00 00";
+    for zeros in [58, 62] {
+        for fraction in [0, 1] {
+            let block = format!("{handle} {point} f64:{fraction} 00*4 {anchor}");
+            assert_eq!(bytes_after_end_point(zeros, &block), 6);
+        }
+    }
+    for refused in [
+        format!("{handle} {point} f64:2 00*4 {anchor}"),
+        format!("{handle} {point} f64:0 00*4 02 00 00 01 00 00"),
+    ] {
+        let len = field_bytes(&refused).len();
+        assert_eq!(bytes_after_end_point(58, &refused), 58 + len, "{refused}");
+    }
+}
