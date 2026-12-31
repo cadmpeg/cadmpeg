@@ -302,19 +302,12 @@ pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
             at.checked_add(cluster_table_entry::LEN)?,
             4,
         )?;
-        let (name_raw, name_end) = crate::counted_rows(
+        let (raw_name, name_end) = crate::counted_utf16_bytes(
             bytes,
             at.checked_add(cluster_table_entry::NAME_LEN)?,
             name_at,
-            1,
         )?;
-        let name_len = name_raw.len();
-        let prefix_len: usize = name_len.checked_sub(2)?;
-        let (name_body, terminator) = name_raw.split_at_checked(prefix_len)?;
-        if name_len % 2 != 0 || terminator != [0, 0] {
-            return None;
-        }
-        let name = cadmpeg_core::decode::utf16le(name_body)?;
+        let name = raw_name.strip_suffix('\0')?;
         if name.contains('\0') {
             return None;
         }
@@ -327,7 +320,7 @@ pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
             }
             cids.push(cid);
         }
-        entries.push((name, cids));
+        entries.push((name.to_owned(), cids));
         at = name_end;
     }
     (at == bytes.len()).then_some(entries)

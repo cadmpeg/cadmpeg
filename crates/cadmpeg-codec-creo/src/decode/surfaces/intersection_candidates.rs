@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
+    circle_intersections, circle_touch, line_circle_contacts, line_crossing, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -173,14 +173,13 @@ impl Figure {
             }
             (Self::Line([start, end]), Self::Circle(center, radius))
             | (Self::Circle(center, radius), Self::Line([start, end])) => {
-                if let Some((_, point)) = line_circle_touch(start, end, center, radius, EPS_CONTACT)
-                {
-                    return contact(point);
+                match line_circle_contacts(start, end, center, radius, EPS_CONTACT) {
+                    LineCircleContacts::None => FixedCandidates::default(),
+                    LineCircleContacts::Touch(_, point) => contact(point),
+                    LineCircleContacts::Crossings(hits) => {
+                        crossings(hits.map(|(_, point)| Some(point)))
+                    }
                 }
-                crossings(
-                    line_circle_intersections(start, end, center, radius)
-                        .map_or([None; 2], |hits| hits.map(|(_, point)| Some(point))),
-                )
             }
             (Self::Circle(first, first_radius), Self::Circle(second, second_radius)) => {
                 if (second.u - first.u).hypot(second.v - first.v) <= EPS_CONTACT {

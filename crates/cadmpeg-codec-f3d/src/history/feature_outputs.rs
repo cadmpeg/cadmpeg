@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::brep_source::historical_brep_source;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
@@ -35,11 +36,11 @@ const UNBOUND_SLOTS: &str =
 pub(crate) fn combine_deletes_solid(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Option<bool> {
     let state = super::face_selections::scope_selection_state(
         scope,
-        scope_histories,
+        scope_histories.of(&scope.id),
         histories,
         |_, _| false,
     )?;
@@ -69,7 +70,7 @@ pub(crate) fn combine_deletes_solid(
 pub(crate) fn state_inserted_body_kinds(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) {
     for scope in scopes {
         scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
@@ -93,9 +94,13 @@ fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
 fn inserted_body_kind(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Option<BodyKind> {
-    let state = super::face_selections::extrude_selection_state(scope, scope_histories, histories)?;
+    let state = super::face_selections::extrude_selection_state(
+        scope,
+        scope_histories.of(&scope.id),
+        histories,
+    )?;
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
@@ -116,7 +121,7 @@ pub(crate) fn bind_source_outputs(
     producers: &[Producer<'_>],
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     primary_brep: Option<&str>,
     body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
@@ -486,7 +491,7 @@ impl FeaturePlacement<'_> {
 fn feature_placements<'a>(
     producers: &[Producer<'a>],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<Option<FeaturePlacement<'a>>> {
     let mut states_by_scope = HashMap::new();
     producers
@@ -499,11 +504,8 @@ fn feature_placements<'a>(
             let state_id = last.history_state_id()?;
             let from = (*states_by_scope
                 .entry(first.id.as_str())
-                .or_insert_with(|| scope_states(first, scope_histories, histories)))?;
-            let history = match scope_histories
-                .get(&last.id)
-                .filter(|_| first.id != last.id)
-            {
+                .or_insert_with(|| scope_states(first, scope_histories.of(&first.id), histories)))?;
+            let history = match scope_histories.of(&last.id).filter(|_| first.id != last.id) {
                 Some(bound) => {
                     let index = bound_history_index(histories, bound);
                     if from

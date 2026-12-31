@@ -16,10 +16,16 @@
 //! <!-- /generated: capability brlcad -->
 
 mod container;
+mod csg;
+mod csg_brep;
+mod csg_geom;
+mod csg_mesh;
+mod csg_planar;
 mod decode;
 mod dialect;
 mod ids;
 mod loss;
+mod pnts;
 mod v4;
 mod v5;
 
@@ -71,6 +77,8 @@ impl CodecBackend for BrlcadCodec {
     }
 }
 
+#[cfg(test)]
+mod csg_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

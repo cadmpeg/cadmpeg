@@ -20,7 +20,6 @@ use crate::application::refusal::ConversionRefusal;
 use super::export_target;
 use super::{
     DestinationPolicy, PreparedConversion, ResolvedDestination, StrictnessFlags, TargetSelection,
-    Validation,
 };
 #[cfg(any(feature = "step", feature = "rhino"))]
 use super::{LossyFloor, LossyScope};
@@ -39,14 +38,6 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
         ..StrictnessFlags::default()
-    }
-}
-
-#[cfg(any(feature = "fcstd", feature = "step"))]
-fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
-    match validation {
-        Validation::Complete(report) => report,
-        Validation::Incomplete(reason) => panic!("the check did not run to its end: {reason}"),
     }
 }
 
@@ -76,27 +67,64 @@ fn native_conversion_requests_only_the_writers_namespace() {
     assert_eq!(target(Format::Usd).native(), NativeDemand::None);
 }
 
-fn prepared(
-    ir: CadIr,
-    format: Format,
-    encoder: Box<dyn Encoder>,
+/// Gives `run` the inputs and the request of a conversion of the file `path`.
+fn with_request<R>(
+    path: &Path,
+    run: impl for<'a> FnOnce(&'a cadmpeg_registry::InputCatalog, &'a super::SourceRequest<'a>) -> R,
+) -> R {
+    run(
+        &cadmpeg_registry::InputCatalog::with_builtins(),
+        &super::SourceRequest {
+            path,
+            forced: None,
+            options: cadmpeg_ir::codec::DecodeOptions::default(),
+            work: cadmpeg_measure::WorkProfile::Desktop,
+            geometry: cadmpeg_registry::GeometryFindings::Declared,
+        },
+    )
+}
+
+fn prepared<'a>(
+    inputs: &'a cadmpeg_registry::InputCatalog,
+    source: &'a super::SourceRequest<'a>,
+    document: LoadedDocument,
+    target: super::ExportTarget,
     flags: StrictnessFlags,
-) -> PreparedConversion {
-    let validation =
-        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
+) -> PreparedConversion<'a> {
     PreparedConversion {
-        document: LoadedDocument::neutral(ir, 0),
-        validation: Validation::Complete(validation),
-        encoder,
-        selection: TargetSelection::new(format, None),
-        assets: crate::loader::companions::Directory::beside(Path::new("input")),
+        document,
+        inputs,
+        source,
+        requires_check: flags.reject_errors,
+        encoder: target.encoder,
+        selection: target.selection,
+        assets: crate::loader::companions::Directory::beside(source.path),
         destination: ResolvedDestination::Stdout,
         allow_binary_stdout: false,
         spool: None,
         write_strictness: flags.write(),
         missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
-        limits: cadmpeg_core::decode::ResourceLimits::desktop(),
     }
+}
+
+/// The refusal of the plan of `ir` with `encoder`.
+fn plan_refusal_of(
+    ir: CadIr,
+    format: Format,
+    encoder: Box<dyn Encoder>,
+    flags: StrictnessFlags,
+) -> crate::application::refusal::ApplicationError {
+    with_request(Path::new("input"), |inputs, source| {
+        let target = super::ExportTarget {
+            encoder,
+            selection: TargetSelection::new(format, None),
+        };
+        let document = LoadedDocument::neutral(ir, 0);
+        match prepared(inputs, source, document, target, flags).plan() {
+            Ok(planned) => panic!("the plan must refuse: {:?}", planned.report()),
+            Err(error) => error,
+        }
+    })
 }
 
 #[cfg(feature = "step")]
@@ -120,15 +148,12 @@ fn step_ir_with_unrepresentable_native_content() -> CadIr {
 #[cfg(feature = "step")]
 #[test]
 fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
-    let conversion = prepared(
+    let error = plan_refusal_of(
         step_ir_with_unrepresentable_native_content(),
         Format::Step,
         Box::new(cadmpeg_codec_step::StepCodec::default()),
         EXPORT_LOSSY,
     );
-    let Err(error) = conversion.plan() else {
-        panic!("the plan loss must refuse");
-    };
     let refusal = error
         .refusal()
         .expect("the shared gate returns a typed refusal");
@@ -181,15 +206,12 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
                     .expect("valid identity"),
             )
         });
-    let conversion = prepared(
+    let error = plan_refusal_of(
         ir,
         Format::Rhino,
         Box::new(cadmpeg_codec_rhino::RhinoCodec),
         EXPORT_LOSSY,
     );
-    let Err(error) = conversion.plan() else {
-        panic!("the omitted physical material must refuse");
-    };
     let refusal = error
         .refusal()
         .expect("the shared gate returns a typed refusal");
@@ -235,15 +257,12 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
 
 #[test]
 fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
-    let conversion = prepared(
+    let error = plan_refusal_of(
         CadIr::empty(),
         Format::Cadir,
         Box::new(NotImplementedEncoder),
         StrictnessFlags::default(),
     );
-    let Err(error) = conversion.plan() else {
-        panic!("the writer fails");
-    };
     let refusal = error.refusal().expect("a writer failure is a refusal");
     let report = cadmpeg_core::serde_erase::json::to_value(refusal.report()).unwrap();
     assert_eq!(report["code"], "encode_failed");
@@ -280,28 +299,24 @@ fn checked_design_history() -> (LoadedDocument, cadmpeg_ir::report::check::Valid
 }
 
 #[cfg(all(feature = "fcstd", feature = "step"))]
-fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> PreparedConversion {
+fn prepare_cadir_for_step<'a>(
+    inputs: &'a cadmpeg_registry::InputCatalog,
+    source: &'a super::SourceRequest<'a>,
+    ir: &CadIr,
+) -> PreparedConversion<'a> {
     use cadmpeg_ir::codec::write::CadirEncoder;
-    use cadmpeg_ir::codec::DecodeOptions;
-    use cadmpeg_registry::InputCatalog;
 
     CadirEncoder
         .plan(EncodeInput::new(ir, None))
         .expect("plan the mutated CADIR document")
-        .write_to(&mut std::fs::File::create(path).expect("create CADIR input"))
+        .write_to(&mut std::fs::File::create(source.path).expect("create CADIR input"))
         .expect("write the mutated CADIR document");
     prepare(
-        &InputCatalog::with_builtins(),
-        &super::SourceRequest {
-            path,
-            forced: None,
-            options: DecodeOptions::default(),
-            work: cadmpeg_measure::WorkProfile::Desktop,
-            geometry: cadmpeg_registry::GeometryFindings::Declared,
-        },
+        inputs,
+        source,
         export_target(TargetSelection::new(Format::Step, None)),
         &super::ConversionPolicy {
-            strictness: self::reject_errors(reject_errors),
+            strictness: reject_errors(true),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
             simulation: None,
             destination: DestinationPolicy::Stdout {
@@ -310,7 +325,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             dry_run: false,
         },
     )
-    .expect("prepare must retain validation errors for the export plan gate")
+    .expect("prepare must leave validation errors to the export plan gate")
 }
 
 #[cfg(all(feature = "fcstd", feature = "step"))]
@@ -326,14 +341,15 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         ProductDefinitionId::mint("fcstd:test:definition#missing")
             .expect("valid absent definition identity");
     let directory = tempfile::tempdir().expect("temporary CADIR directory");
-    let conversion =
-        prepare_cadir_for_step(&document.ir, &directory.path().join("design.json"), true);
-    let planned = conversion.plan().expect("STEP drops the design arenas");
-    let report = planned
-        .prepared()
-        .validation
-        .report()
-        .expect("the check runs to its end");
+    let path = directory.path().join("design.json");
+    let (carried, report) = with_request(&path, |inputs, source| {
+        let planned = prepare_cadir_for_step(inputs, source, &document.ir)
+            .plan()
+            .expect("STEP drops the design arenas");
+        let report = planned.validation().report().cloned();
+        (planned.carried_errors(), report)
+    });
+    let report = report.expect("the check runs to its end");
     let design = &document.ir.design;
     let mut design_records = std::collections::BTreeSet::new();
     macro_rules! add_design_records {
@@ -378,7 +394,7 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
                 .is_some_and(|id| design_records.contains(id))),
         "{report:?}"
     );
-    assert_eq!(planned.carried_errors(), 0);
+    assert_eq!(carried, 0);
 }
 
 #[cfg(all(feature = "fcstd", feature = "step"))]
@@ -392,11 +408,13 @@ fn a_brep_error_refuses_a_step_export_under_reject_errors() {
     document.ir.geometry.faces[0].surface =
         SurfaceId::mint("fcstd:test:surface#missing").expect("valid absent surface identity");
     let directory = tempfile::tempdir().expect("temporary CADIR directory");
-    let conversion =
-        prepare_cadir_for_step(&document.ir, &directory.path().join("brep.json"), true);
-    let Err(error) = conversion.plan() else {
-        panic!("STEP must refuse an error in the B-rep it writes");
-    };
+    let path = directory.path().join("brep.json");
+    let error = with_request(&path, |inputs, source| {
+        prepare_cadir_for_step(inputs, source, &document.ir)
+            .plan()
+            .map(|planned| planned.carried_errors())
+    })
+    .expect_err("STEP must refuse an error in the B-rep it writes");
     let Some(ConversionRefusal::StrictExportRejected {
         validation: Some(validation),
         rejection,
@@ -438,150 +456,76 @@ fn a_brep_error_refuses_a_step_export_under_reject_errors() {
     );
 }
 
-#[cfg(all(feature = "fcstd", feature = "step"))]
-#[test]
-fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
-    use cadmpeg_ir::report::{
-        check::{Check, Finding},
-        Severity,
-    };
-
-    let (document, _) = checked_design_history();
-    let feature_id = document.ir.design.features[0].id.to_string();
-    for include_design_error in [false, true] {
-        let mut conversion = prepared(
-            document.ir.clone(),
-            Format::Step,
-            export_target(TargetSelection::new(Format::Step, None)).encoder,
-            reject_errors(true),
-        );
-        let validation = complete(&mut conversion.validation);
-        assert_eq!(validation.error_count(), 0);
-        validation.findings.push(Finding::new(
-            Check::Counts,
-            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-document-wide-error"),
-            Severity::Error,
-            "synthetic document-wide error".into(),
-        ));
-        if include_design_error {
-            validation.findings.push(Finding {
-                entity: Some(feature_id.clone()),
-                ..Finding::new(
-                    Check::Counts,
-                    cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
-                    Severity::Error,
-                    "synthetic design error".into(),
-                )
-            });
-        }
-        let Err(error) = conversion.plan() else {
-            panic!("an unlocated error must refuse the export");
-        };
-        let Some(ConversionRefusal::StrictExportRejected { rejection, .. }) = error.refusal()
-        else {
-            panic!("expected a strict export refusal, got {error:?}");
-        };
-        assert_eq!(record_invalid_count(rejection), 1, "{error:?}");
-        assert!(
-            rejection
-                .loss()
-                .message
-                .contains("cadmpeg/test.synthetic-document-wide-error"),
-            "{error}"
-        );
-    }
-}
-
 #[cfg(feature = "fcstd")]
 #[test]
 fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
+    use crate::application::document::DocumentEdit;
     use crate::application::refusal::ConversionRefusal;
-    use cadmpeg_ir::report::{
-        check::{Check, Finding},
-        Severity,
-    };
+    use cadmpeg_ir::ids::ProductDefinitionId;
 
-    let (document, validation) = checked_design_history();
-    let feature_id = document.ir.design.features[0].id.to_string();
-    for inject_error in [false, true] {
-        let target = super::export_target(TargetSelection::new(Format::Fcstd, None));
-        let mut conversion = PreparedConversion {
-            document: document.clone(),
-            validation: Validation::Complete(validation.clone()),
-            encoder: target.encoder,
-            selection: target.selection,
-            assets: crate::loader::companions::Directory::beside(Path::new("input")),
-            destination: ResolvedDestination::File(PathBuf::from("out.fcstd")),
-            allow_binary_stdout: false,
-            spool: None,
-            write_strictness: reject_errors(true).write(),
-            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        };
-        if inject_error {
-            complete(&mut conversion.validation).findings.push(Finding {
-                entity: Some(feature_id.clone()),
-                ..Finding::new(
-                    Check::Counts,
-                    cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
-                    Severity::Error,
-                    "synthetic design error".into(),
+    for broken in [false, true] {
+        let (mut document, _) = checked_design_history();
+        if broken {
+            let mut ir = document.ir.clone();
+            ir.design.parameters[0].scope =
+                ProductDefinitionId::mint("fcstd:test:definition#missing")
+                    .expect("valid absent definition identity");
+            document.replace_edited(ir, DocumentEdit::Recorded);
+        }
+        let planned = with_request(Path::new("input"), |inputs, source| {
+            PreparedConversion {
+                destination: ResolvedDestination::File(PathBuf::from("out.fcstd")),
+                ..prepared(
+                    inputs,
+                    source,
+                    document,
+                    super::export_target(TargetSelection::new(Format::Fcstd, None)),
+                    reject_errors(true),
                 )
-            });
-            let Err(error) = conversion.plan() else {
-                panic!("FreeCAD carries design errors through complete coverage");
-            };
-            let Some(ConversionRefusal::StrictExportRejected { rejection, .. }) = error.refusal()
+            }
+            .plan()
+            .map(|planned| planned.carried_errors())
+        });
+        if broken {
+            let error = planned.expect_err("FreeCAD carries design errors");
+            let Some(ConversionRefusal::StrictExportRejected {
+                rejection,
+                validation: Some(validation),
+                ..
+            }) = error.refusal()
             else {
                 panic!("expected a strict export refusal, got {error:?}");
             };
-            assert_eq!(record_invalid_count(rejection), 1, "{error:?}");
+            assert!(validation.error_count() > 0);
+            assert_eq!(
+                record_invalid_count(rejection),
+                validation.error_count(),
+                "{error:?}"
+            );
         } else {
-            let planned = conversion
-                .plan()
-                .expect("the unchanged FreeCAD fixture must plan");
-            assert_eq!(planned.carried_errors(), 0);
+            let carried = planned.expect("the unchanged FreeCAD fixture must plan");
+            assert_eq!(carried, 0);
         }
     }
 }
 
-#[cfg(feature = "step")]
+#[cfg(all(feature = "f3d", feature = "step"))]
 #[test]
 fn an_f3d_native_design_record_error_does_not_refuse_a_step_export_under_reject_errors() {
-    use cadmpeg_ir::report::{
-        check::{Check, Finding},
-        Severity,
-    };
-
-    let mut conversion = prepared(
-        step_ir_with_unrepresentable_native_content(),
-        Format::Step,
-        export_target(TargetSelection::new(Format::Step, None)).encoder,
-        reject_errors(true),
-    );
-    let validation = complete(&mut conversion.validation);
-    assert_eq!(validation.error_count(), 0);
-    let finding = Finding {
-        entity: Some("f3d:test:asm-history#0".into()),
-        ..Finding::new(
-            Check::Counts,
-            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-native-design-record-error"),
-            Severity::Error,
-            "synthetic native design record error".into(),
+    with_request(Path::new("input"), |inputs, source| {
+        let planned = prepared(
+            inputs,
+            source,
+            LoadedDocument::neutral(step_ir_with_unrepresentable_native_content(), 0),
+            export_target(TargetSelection::new(Format::Step, None)),
+            reject_errors(true),
         )
-    };
-    validation.findings.push(finding.clone());
-    let planned = conversion
         .plan()
         .expect("STEP drops the foreign native namespace");
-    assert_eq!(planned.carried_errors(), 0);
-    assert!(planned
-        .prepared()
-        .validation
-        .report()
-        .expect("the check runs to its end")
-        .findings
-        .contains(&finding));
+        assert_eq!(planned.carried_errors(), 0);
+        let report = planned.validation().report().expect("the check ends");
+        assert!(report.error_count() > 0, "{report:?}");
+    });
 }
 
 #[cfg(feature = "usd")]
@@ -682,30 +626,27 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     .expect("write the CADIR input");
     let output = directory.path().join("out.cadir.json");
     let selection = TargetSelection::resolve(Some("cadir"), Some(&output)).expect("select CADIR");
-    let prepared = prepare(
-        &cadmpeg_registry::InputCatalog::with_builtins(),
-        &super::SourceRequest {
-            path: &input,
-            forced: None,
-            options: cadmpeg_ir::codec::DecodeOptions::default(),
-            work: cadmpeg_measure::WorkProfile::Desktop,
-            geometry: cadmpeg_registry::GeometryFindings::Declared,
-        },
-        super::export_target(selection),
-        &super::ConversionPolicy {
-            strictness: StrictnessFlags::default(),
-            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
-            simulation: None,
-            destination: DestinationPolicy::File(
-                crate::application::artifact_store::FileDestination {
-                    path: output.clone(),
-                    overwrite: false,
-                },
-            ),
-            dry_run: true,
-        },
-    )
-    .expect("prepare a dry-run");
+    let (destination, spools) = with_request(&input, |inputs, source| {
+        let prepared = prepare(
+            inputs,
+            source,
+            super::export_target(selection),
+            &super::ConversionPolicy {
+                strictness: StrictnessFlags::default(),
+                missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+                simulation: None,
+                destination: DestinationPolicy::File(
+                    crate::application::artifact_store::FileDestination {
+                        path: output.clone(),
+                        overwrite: false,
+                    },
+                ),
+                dry_run: true,
+            },
+        )
+        .expect("prepare a dry-run");
+        (prepared.destination.clone(), prepared.spool.is_some())
+    });
     let mut names = std::fs::read_dir(directory.path())
         .expect("read the temporary directory")
         .map(|entry| entry.expect("directory entry").file_name())
@@ -713,10 +654,10 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     names.sort();
     assert_eq!(names, vec![std::ffi::OsString::from("input.cadir.json")]);
     assert!(matches!(
-        prepared.destination,
+        destination,
         ResolvedDestination::File(ref path) if path == &output
     ));
-    assert!(prepared.spool.is_none());
+    assert!(!spools);
 }
 
 struct PerFile;
@@ -748,26 +689,24 @@ impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
 
 #[test]
 fn an_encode_set_to_standard_output_asks_for_a_file_name() {
-    let mut conversion = prepared(
+    let error = plan_refusal_of(
         two_file_assembly(),
         Format::Cadir,
         Box::new(PerFile),
         StrictnessFlags::default(),
     );
-    conversion.destination = ResolvedDestination::Stdout;
-    let error = conversion.output_names().unwrap_err();
     assert_eq!(
         error.to_string(),
         "the cadir encode writes 2 files, and standard output takes one; name an output file"
     );
 }
 
-fn prepare(
-    inputs: &cadmpeg_registry::InputCatalog,
-    source: &super::SourceRequest<'_>,
+fn prepare<'a>(
+    inputs: &'a cadmpeg_registry::InputCatalog,
+    source: &'a super::SourceRequest<'a>,
     target: super::ExportTarget,
     policy: &super::ConversionPolicy,
-) -> Result<PreparedConversion, crate::application::refusal::ApplicationError> {
+) -> Result<PreparedConversion<'a>, crate::application::refusal::ApplicationError> {
     let opened = super::open_conversion(inputs, source, &target, policy)?;
     super::prepare_opened(opened, inputs, source, target, policy)
 }

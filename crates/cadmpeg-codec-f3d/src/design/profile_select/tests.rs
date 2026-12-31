@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::test_support::stream_sketch_curve;
 
@@ -37,7 +38,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
@@ -161,9 +162,9 @@ pub(super) fn placement() -> DesignSketchPlacement {
 }
 
 /// The histories of a document that binds no scope to one of them.
-fn no_scope_histories() -> &'static HashMap<String, String> {
-    static NONE: std::sync::LazyLock<HashMap<String, String>> =
-        std::sync::LazyLock::new(HashMap::new);
+fn no_scope_histories() -> &'static ScopeHistories {
+    static NONE: std::sync::LazyLock<ScopeHistories> =
+        std::sync::LazyLock::new(ScopeHistories::default);
     &NONE
 }
 
@@ -315,7 +316,7 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
         )
         .unwrap();
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let resolution = ExtrudeProfileResolution {
             entities: &[],
             spatial_sketches: &[],
@@ -523,7 +524,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let resolution = SketchProfileResolution {
         entities: &[],
         histories: &[],
-        scope_histories: &HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {

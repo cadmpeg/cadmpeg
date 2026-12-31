@@ -371,7 +371,7 @@ fn sketch_lines(
             continue;
         }
         let attributes: BTreeMap<String, String> = super::sketch_attributes(Some(carrier));
-        let construction = super::is_construction_geometry(node);
+        let construction = crate::native::is_construction_geometry(node);
         let line = match super::sketch_geometry(kind, &attributes, &mut Vec::new())? {
             SketchCurve::Line { start, end } => {
                 let (start, end) = (place(start), place(end));

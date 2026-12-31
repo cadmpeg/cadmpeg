@@ -716,6 +716,49 @@ fn retains_every_reference_to_a_shared_side_entry() {
 }
 
 #[test]
+fn validate_native_emits_distinct_rule_names_for_link_and_ledger_defects() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects>
+<ObjectData Count="1"><Object name="Model"><Properties Count="1">
+ <Property name="Tag" type="App::PropertyString"><String value="ok"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let mut corrupted = result.ir().clone();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let ns = corrupted
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
+    let mut properties = ns
+        .arena_as_for_decode::<crate::native::PropertyRecord>(&ctx, "properties")
+        .expect("properties");
+    properties[0].owner = "fcstd:native:object#Missing".to_owned();
+    ns.set_arena(&ctx, "properties", &properties)
+        .expect("set properties");
+    let mut logical = ns
+        .arena_as_for_decode::<crate::native::LogicalSpan>(&ctx, "logical_ledger")
+        .expect("logical");
+    if let Some(first) = logical.first_mut() {
+        first.span = crate::native::ByteSpan::try_new(1, first.span.end().max(2)).expect("span");
+    }
+    ns.set_arena(&ctx, "logical_ledger", &logical)
+        .expect("set logical");
+    let findings = crate::test_support::validate_native(&corrupted);
+    let rules = findings
+        .iter()
+        .map(|finding| finding.rule.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        rules.len() >= 2,
+        "expected distinct rule names for link and ledger defects, got {rules:?} ({findings:?})"
+    );
+}
+
+#[test]
 fn a_first_document_longer_than_the_detection_head_is_high() {
     let xml = format!(
         r#"<Document SchemaVersion="4" FileVersion="1"/>{}"#,
