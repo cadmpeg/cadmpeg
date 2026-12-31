@@ -299,8 +299,10 @@ fn a_named_value_record_is_a_parameter_of_its_type() {
 #[test]
 fn a_boolean_record_with_another_number_is_a_boolean_without_a_value() {
     let mut run = Run::new(&[]);
+    run.value_head("Real", 12);
+    run.identity(1).text("name", "Margin").plain_real(1.0);
     run.value_head("Boolean", 15);
-    run.identity(1)
+    run.identity(2)
         .text("name", "Closed")
         .integer_value("Boolean", 3);
     let decoded = decode(&run);
