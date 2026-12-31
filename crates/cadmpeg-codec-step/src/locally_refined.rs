@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::nurbs_weight_holds;
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
@@ -1086,11 +1087,13 @@ fn eval_nurbs_curve_local(curve: &NurbsCurve, u: f64) -> Option<[f64; 3]> {
     let basis = eval_bspline_basis_vector(degree, curve.knots().as_slice(), poles.len(), u)?;
     let mut numer = [0.0_f64; 3];
     let mut denom = 0.0_f64;
+    let mut largest = 0.0_f64;
     for (i, (pole, &b)) in poles.iter().zip(&basis).enumerate() {
         if b == 0.0 {
             continue;
         }
         let w = weights.as_ref().map_or(1.0, |ws| ws[i]);
+        largest = largest.max(w.abs());
         let coeff = b * w;
         let p = pole.get();
         numer[0] += coeff * p.x;
@@ -1098,7 +1101,11 @@ fn eval_nurbs_curve_local(curve: &NurbsCurve, u: f64) -> Option<[f64; 3]> {
         numer[2] += coeff * p.z;
         denom += coeff;
     }
-    (denom > 0.0).then_some([numer[0] / denom, numer[1] / denom, numer[2] / denom])
+    nurbs_weight_holds(denom, largest, degree, 0).then_some([
+        numer[0] / denom,
+        numer[1] / denom,
+        numer[2] / denom,
+    ])
 }
 
 fn eval_nurbs_surface_local(surface: &NurbsSurface, u: f64, v: f64) -> Option<[f64; 3]> {
@@ -1112,6 +1119,7 @@ fn eval_nurbs_surface_local(surface: &NurbsSurface, u: f64, v: f64) -> Option<[f
     let weights = surface.weights();
     let mut numer = [0.0_f64; 3];
     let mut denom = 0.0_f64;
+    let mut largest = 0.0_f64;
     for (iu, row) in rows.iter().enumerate() {
         if bu[iu] == 0.0 {
             continue;
@@ -1121,6 +1129,7 @@ fn eval_nurbs_surface_local(surface: &NurbsSurface, u: f64, v: f64) -> Option<[f
                 continue;
             }
             let w = weights.as_ref().map_or(1.0, |ws| ws[iu][iv].get());
+            largest = largest.max(w.abs());
             let coeff = bu[iu] * bv[iv] * w;
             let p = pole.get();
             numer[0] += coeff * p.x;
@@ -1129,5 +1138,9 @@ fn eval_nurbs_surface_local(surface: &NurbsSurface, u: f64, v: f64) -> Option<[f
             denom += coeff;
         }
     }
-    (denom > 0.0).then_some([numer[0] / denom, numer[1] / denom, numer[2] / denom])
+    nurbs_weight_holds(denom, largest, u_deg, v_deg).then_some([
+        numer[0] / denom,
+        numer[1] / denom,
+        numer[2] / denom,
+    ])
 }

@@ -168,6 +168,17 @@ pub fn acceptance_for(u_degree: usize, v_degree: usize) -> Option<f64> {
     }
 }
 
+/// Whether `weight`, the sum of the weighted basis values at a point of a
+/// rational NURBS, is not canceled against `largest`, the largest size of a
+/// pole weight that takes part. A curve states zero for `v_degree`.
+#[inline]
+#[must_use]
+pub fn weight_holds(weight: f64, largest: f64, u_degree: usize, v_degree: usize) -> bool {
+    weight.is_normal()
+        && acceptance_for(u_degree, v_degree)
+            .is_some_and(|acceptance| weight.abs() >= acceptance * largest)
+}
+
 #[inline]
 fn in_basis_range_or_zero(value: f64) -> bool {
     let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;

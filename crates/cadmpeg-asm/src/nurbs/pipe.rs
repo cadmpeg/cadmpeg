@@ -32,7 +32,6 @@ const PIPE_MAX_ERROR_MM: f64 = 1.0e-2;
 const MIN_FIT_TOL_MM: f64 = 1.0e-9;
 const MIN_TANGENT_NORM: f64 = 1.0e-12;
 const MIN_RADIAL_NORM: f64 = 1.0e-9;
-const MIN_WEIGHT_NORM: f64 = 1.0e-18;
 const MIN_ARC_WEIGHT: f64 = 1.0e-6;
 const DERIV_STEP_REL: f64 = 1.0e-6;
 const MIN_DERIV_STEP: f64 = 1.0e-9;
@@ -220,6 +219,10 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
         }
     }
 
+    let largest = work
+        .iter()
+        .take(degree + 1)
+        .fold(0.0_f64, |largest, pole| largest.max(pole[3].abs()));
     // De Boor evaluation for position (degree).
     cadmpeg_ir::eval::de_boor_blend(degree, knots, span - degree, t, &mut work, None, 0.0)?;
     let pos_h = work[degree];
@@ -230,7 +233,7 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
     let der_h = dwork[ddeg];
 
     let w = pos_h[3];
-    if !w.is_finite() || w.abs() <= MIN_WEIGHT_NORM {
+    if !cadmpeg_ir::eval::nurbs_weight_holds(w, largest, degree, 0) {
         return None;
     }
     let pos = Vector3::new(pos_h[0] / w, pos_h[1] / w, pos_h[2] / w);

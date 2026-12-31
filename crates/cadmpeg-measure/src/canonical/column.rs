@@ -3,6 +3,7 @@
 //! one `v`, for inner integrals along the isoline.
 
 use cadmpeg_ir::eval::bspline_span_at;
+use cadmpeg_ir::eval::nurbs_weight_holds as weight_holds;
 use cadmpeg_ir::eval::{differentiate_window_const, ClampedBezierUnit};
 use std::cell::{Cell, RefCell};
 
@@ -3105,13 +3106,6 @@ fn accumulate_poly_partials_row(
         row_dv[2] += sb * p.z;
     }
     mix_row_partials::<3>(row_val, row_dv, (ua, sa), lanes);
-}
-
-#[inline]
-fn weight_holds(weight: f64, max_w: f64, u_degree: usize, v_degree: usize) -> bool {
-    weight.is_normal()
-        && cadmpeg_ir::eval::nurbs_acceptance_for(u_degree, v_degree)
-            .is_some_and(|acceptance| weight.abs() >= acceptance * max_w)
 }
 
 #[inline]

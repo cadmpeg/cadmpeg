@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::eval::{nurbs_weight_holds, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{nurbs_domain_knots, NurbsCurve};
 use cadmpeg_ir::math::Point3;
 
@@ -28,19 +28,23 @@ pub(crate) fn evaluate_nurbs_point(curve: &NurbsCurve, u: f64) -> Option<[f64; 3
     }
     let mut num = [0.0_f64; 3];
     let mut den = 0.0_f64;
-    for (i, basis) in SpanBasis::at(knots, n, u)?.values() {
+    let mut largest = 0.0_f64;
+    let basis = SpanBasis::at(knots, n, u)?;
+    let degree = knots.len().checked_sub(n)?.checked_sub(1)?;
+    for (i, basis) in basis.values() {
         let pole = poles.get(i)?;
         let w = weights
             .as_ref()
             .and_then(|ws| ws.get(i).copied())
             .unwrap_or(1.0);
+        largest = largest.max(w.abs());
         let bw = basis * w;
         num[0] += bw * pole.x;
         num[1] += bw * pole.y;
         num[2] += bw * pole.z;
         den += bw;
     }
-    if !den.is_finite() || den.abs() <= PIVOT_TOL {
+    if !nurbs_weight_holds(den, largest, degree, 0) {
         return None;
     }
     let pt = [num[0] / den, num[1] / den, num[2] / den];

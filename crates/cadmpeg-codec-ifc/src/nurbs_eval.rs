@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::nurbs_weight_holds;
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::nurbs::{nurbs_domain_knots, KnotVector, NurbsCurve, NurbsSurface};
 use cadmpeg_ir::math::Point3;
@@ -19,7 +20,6 @@ pub(crate) const MAX_NURBS_POLES: usize = 100_000;
 const MAX_BSPLINE_DEGREE: usize = 32;
 
 const MIN_BASIS_DENOM: f64 = 1e-18;
-const MIN_RATIONAL_WEIGHT_DENOM: f64 = 1e-18;
 
 #[derive(Debug, Clone)]
 pub(crate) enum CurveMeta {
@@ -174,6 +174,7 @@ pub(crate) fn eval_nurbs_curve_3d(curve: &NurbsCurve, t: f64) -> Option<Vec3> {
     let pole_pts = poles.raw_points();
     let mut num = [0.0, 0.0, 0.0];
     let mut den = 0.0;
+    let mut largest = 0.0_f64;
     for (idx, nj) in basis.values() {
         let pt = pole_pts.get(idx)?;
         let w = weights
@@ -181,13 +182,14 @@ pub(crate) fn eval_nurbs_curve_3d(curve: &NurbsCurve, t: f64) -> Option<Vec3> {
             .and_then(|ws| ws.get(idx))
             .copied()
             .unwrap_or(1.0);
+        largest = largest.max(w.abs());
         let coeff = nj * w;
         num[0] += coeff * pt.x;
         num[1] += coeff * pt.y;
         num[2] += coeff * pt.z;
         den += coeff;
     }
-    if !den.is_finite() || den.abs() <= MIN_RATIONAL_WEIGHT_DENOM {
+    if !nurbs_weight_holds(den, largest, degree, 0) {
         return None;
     }
     let out = [num[0] / den, num[1] / den, num[2] / den];
@@ -207,6 +209,7 @@ pub(crate) fn eval_nurbs_surface_3d(surface: &NurbsSurface, u: f64, v: f64) -> O
     let weights = surface.pole_weights();
     let mut num = [0.0, 0.0, 0.0];
     let mut den = 0.0;
+    let mut largest = 0.0_f64;
     for (pi, ui) in bu.values() {
         for (pj, vj) in bv.values() {
             let pt = surface.pole(pi, pj)?.get();
@@ -215,6 +218,7 @@ pub(crate) fn eval_nurbs_surface_3d(surface: &NurbsSurface, u: f64, v: f64) -> O
                 .as_ref()
                 .and_then(|ws| ws.get(w_idx))
                 .map_or(1.0, |r| r.get());
+            largest = largest.max(w.abs());
             let coeff = ui * vj * w;
             num[0] += coeff * pt.x;
             num[1] += coeff * pt.y;
@@ -222,7 +226,7 @@ pub(crate) fn eval_nurbs_surface_3d(surface: &NurbsSurface, u: f64, v: f64) -> O
             den += coeff;
         }
     }
-    if !den.is_finite() || den.abs() <= MIN_RATIONAL_WEIGHT_DENOM {
+    if !nurbs_weight_holds(den, largest, du, dv) {
         return None;
     }
     let out = [num[0] / den, num[1] / den, num[2] / den];

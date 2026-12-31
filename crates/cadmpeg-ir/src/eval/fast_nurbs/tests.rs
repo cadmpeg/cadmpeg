@@ -1598,3 +1598,10 @@ fn rational_curve_second_derivative_fast_refuses_cancelled_d2() {
         "cancelled rational second derivative must be refused by fast path, got {got:?}"
     );
 }
+
+#[test]
+fn a_weight_sum_canceled_against_the_largest_weight_does_not_hold() {
+    assert!(super::weight_holds(0.5, 1.0, 3, 0));
+    assert!(!super::weight_holds(f64::EPSILON, 1.0, 3, 0));
+    assert!(!super::weight_holds(0.0, 1.0, 1, 1));
+}
