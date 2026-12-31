@@ -1492,7 +1492,7 @@ use crate::layout::scale_tail as scale_layout;
 use crate::resolved_features::scale_tail::fixed_tail;
 use crate::sole::sole;
 use crate::stored::mate_operand_counts;
-use crate::word::{tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
+use crate::word::{tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -8934,11 +8934,9 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 /// A u16 back-reference, or the long form (u16 `0x7fff` and a u32) that a
 /// stream past index `0x7ffe` writes; returns the index.
 pub(crate) fn short_or_long_ref(r: &mut Reader<'_>) -> Res<u32> {
-    if r.pu16(r.p)? == LONG_TAG_WORD {
-        r.skip(2);
-        return r.u32();
-    }
-    Ok(u32::from(r.u16()?))
+    let tag = tag_at(r.b, r.p).ok_or(Stop::End(r.p))?;
+    r.p = tag.end;
+    Ok(tag.raw)
 }
 
 pub(crate) fn bodyref(r: &mut Reader<'_>) -> Res<V> {

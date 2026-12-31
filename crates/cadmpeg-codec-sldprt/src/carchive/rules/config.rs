@@ -1476,10 +1476,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     );
     if (fewest..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many item objects, as in a history folder.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "item count")?;
         return Ok(n);
     }
     r.expect_zeros(4, "")?;
@@ -1507,10 +1504,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let k = r.pu16(r.p)?;
     if (1..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many selection sets.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set count")?;
         return Ok(n);
     }
     r.expect_bytes(&[0, 0], "")?;
