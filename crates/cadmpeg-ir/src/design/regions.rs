@@ -22,7 +22,9 @@ use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
 use crate::math::portable::Portable;
 use crate::math::Point2;
-use crate::numeric::planar::segment::{self, counterclockwise_sweep};
+use crate::numeric::planar::segment::{
+    self, arc_doubled_area, counterclockwise_sweep, line_doubled_area,
+};
 use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
     line_circle_touch, line_crossing,
@@ -668,16 +670,9 @@ impl Curve {
     fn doubled_area(&self, from: f64, to: f64, about: Point2) -> f64 {
         let offset = |at: Point2| Point2::new(at.u - about.u, at.v - about.v);
         match *self {
-            Self::Line { .. } => {
-                let (a, b) = (offset(self.point_at(from)), offset(self.point_at(to)));
-                a.u * b.v - b.u * a.v
-            }
+            Self::Line { .. } => line_doubled_area(self.point_at(from), self.point_at(to), about),
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
-                let center = offset(center);
-                radius * radius * (to - from)
-                    + radius
-                        * (center.u * (to.portable_sin() - from.portable_sin())
-                            - center.v * (to.portable_cos() - from.portable_cos()))
+                arc_doubled_area(center, radius, [from, to], about)
             }
             Self::EllipticalArc {
                 center,
