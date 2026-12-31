@@ -582,8 +582,9 @@ mod tests {
     #[test]
     fn negated_offset_distance_negates_cached_length_via_from_cache() {
         use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ids::ParameterId;
         use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-        use cadmpeg_ir::ids::{ParameterId, ProductDefinitionId};
+        use cadmpeg_ir::ids::ProductDefinitionId;
         use cadmpeg_ir::scalar::FiniteReal;
 
         let mut ir = cadmpeg_ir::CadIr::empty();

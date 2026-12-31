@@ -839,7 +839,8 @@ mod tests {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
         use cadmpeg_ir::examples::unit_cube;
         use cadmpeg_ir::geometry::analytic::LineCurve;
-        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface, RationalArc};
+        use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
@@ -855,7 +856,7 @@ mod tests {
 
         let mut ir = unit_cube().expect("unit cube");
         let origin = Point3::new(0.0, 0.0, 0.0);
-        let axis = UnitVector3::try_new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        let axis = UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
         for (face_idx, (suffix, end_angle)) in [("a", PI), ("b", FRAC_PI_2)].into_iter().enumerate()
         {
             let profile = NurbsCurve::new(

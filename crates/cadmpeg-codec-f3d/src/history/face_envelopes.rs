@@ -161,7 +161,7 @@ fn edge_envelope(
                 v,
                 range
                     .or_else(|| {
-                        curve
+                        geometry
                             .closed_traversal_range()
                             .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                     })
@@ -184,7 +184,7 @@ fn edge_envelope(
                 v,
                 range
                     .or_else(|| {
-                        curve
+                        geometry
                             .closed_traversal_range()
                             .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                     })

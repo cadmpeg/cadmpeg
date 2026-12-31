@@ -448,7 +448,11 @@ impl<'a> Step<'a> {
         cadmpeg_ir::design::configuration::suppressed_in(
             self.feature,
             self.state.suppressed,
-            |parameter| ir.dimension_value(&Dimension::Parameter(parameter.clone())),
+            |parameter| {
+                ir.dimension_value(&cadmpeg_ir::design::dimension::Dimension::Parameter(
+                    parameter.clone(),
+                ))
+            },
         )
         .ok()
         .flatten()

@@ -482,8 +482,9 @@ mod tests {
 
     #[test]
     fn negated_pattern_dimension_negates_cached_number_via_from_cache() {
+        use cadmpeg_ir::design::ids::ParameterId;
         use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-        use cadmpeg_ir::ids::{ParameterId, ProductDefinitionId};
+        use cadmpeg_ir::ids::ProductDefinitionId;
         let mut ir = cadmpeg_ir::CadIr::empty();
         let pid = ParameterId::mint("test:s:parameter#step").unwrap();
         let scope = ProductDefinitionId::mint("test:s:definition#part").unwrap();
