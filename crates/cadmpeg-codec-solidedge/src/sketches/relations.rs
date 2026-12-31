@@ -49,6 +49,21 @@ pub(super) const SEL_MIDPOINT: u32 = 0x20;
 const EPS_DIR: f64 = 1e-6;
 const EPS_POINT_FIT_MM: f64 = 1e-2;
 
+/// The keypoint selector that a stored point number names on `curve` (§5.5).
+pub(super) fn point_number_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
+    Some(match (curve, number) {
+        (PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_), 0) => SEL_START,
+        (PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_), 1) => SEL_END,
+        (PlanarCurve::Line { .. }, 2) => SEL_MIDPOINT,
+        (PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Point(_), 0) => {
+            SEL_CENTER
+        }
+        (PlanarCurve::Arc { .. }, 1) => SEL_START,
+        (PlanarCurve::Arc { .. }, 2) => SEL_END,
+        _ => return None,
+    })
+}
+
 pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
@@ -357,6 +372,7 @@ pub(super) fn project(
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
         assumed_dimensions: 0,
+        assumed_fixed_points: 0,
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -404,6 +420,8 @@ pub(super) fn project(
 
 pub(super) struct ProjectedRelations {
     pub(super) assumed_dimensions: usize,
+    /// Fix relations whose point number is read by an assumption (§5.5).
+    pub(super) assumed_fixed_points: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,

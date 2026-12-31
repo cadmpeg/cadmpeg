@@ -2026,6 +2026,12 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.assumed_fixed_points > 0 {
+        losses.push(SolidEdgeLossCode::SketchFixedPointAssumed.note(format!(
+            "{} fix relation(s) name the fixed point by an assumed point number",
+            projected.assumed_fixed_points
+        )));
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"
