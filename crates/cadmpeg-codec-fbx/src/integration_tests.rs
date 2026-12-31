@@ -710,12 +710,15 @@ fn decodes_binary_v7500_64bit_zlib_arrays_hierarchy_and_typed_losses() {
         .expect("child occ");
     assert!((child_occ.transform.expect("xform").affine_rows()[2][3] - 2000.0).abs() < 1e-9);
 
-    // Every unlowered domain emits its explicit typed fbx/* loss
+    // Every unlowered domain emits its explicit typed fbx/* loss; the bare
+    // Material lowers cleanly into a CADIR Appearance.
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Mat"));
     let losses = &decoded.report().losses;
     assert!(losses
         .iter()
         .any(|l| FbxLossCode::NurbsSubdNotTransferred.matches(l)));
-    assert!(losses
+    assert!(!losses
         .iter()
         .any(|l| FbxLossCode::MaterialTextureNotTransferred.matches(l)));
     assert!(losses
@@ -789,11 +792,13 @@ fn decodes_ascii_fbx_with_instanced_geometry_and_hierarchy() {
     assert_eq!(root_asm.kind, Some(ProductDefinitionKind::Assembly));
     assert_eq!(root_asm.occurrences.len(), 2);
 
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|l| FbxLossCode::MaterialTextureNotTransferred.matches(l)));
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Steel"));
+    assert!(
+        decoded.report().losses.is_empty(),
+        "unexpected losses: {:?}",
+        decoded.report().losses
+    );
 }
 
 #[test]

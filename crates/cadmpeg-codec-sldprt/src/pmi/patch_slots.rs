@@ -49,144 +49,91 @@ fn dimension_field(
     })
 }
 
-pub(super) struct FloatPatchSlot<'a>(&'a mut [u8; 8]);
-
-impl<'a> FloatPatchSlot<'a> {
-    pub(super) fn read(
-        payload: &'a mut [u8],
-        offset: u64,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Self, CodecError> {
-        let invalid = || {
-            CodecError::malformed(format_args!(
-                "DimSemData value has an invalid f64 patch slot"
-            ))
-        };
-        let value = dimension_field(ctx, payload, offset, "value")?;
-        if payload.get(value.start) != Some(&Marker::F64.to_u8()) {
-            return Err(invalid());
-        }
-        let bytes = payload
-            .get_mut(value.data_offset..)
-            .and_then(|bytes| bytes.get_mut(..8))
-            .ok_or_else(invalid)?;
-        Ok(Self(bytes.try_into().map_err(|_| invalid())?))
+pub(super) fn write_f64(
+    payload: &mut [u8],
+    offset: u64,
+    value: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<(), CodecError> {
+    let invalid = || CodecError::malformed("DimSemData value has an invalid f64 patch slot");
+    let field = dimension_field(ctx, payload, offset, "value")?;
+    if payload.get(field.start) != Some(&Marker::F64.to_u8()) {
+        return Err(invalid());
     }
-
-    pub(super) fn write(self, value: f64) {
-        *self.0 = value.to_be_bytes();
-    }
+    cadmpeg_core::bytes::overwrite(payload, field.data_offset, &value.to_be_bytes())
+        .map_err(|_| invalid())
 }
 
-pub(super) struct BooleanPatchSlot<'a>(&'a mut u8);
-
-impl<'a> BooleanPatchSlot<'a> {
-    pub(super) fn read(
-        payload: &'a mut [u8],
-        offset: u64,
-        field: &str,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Self, CodecError> {
-        let invalid = || {
-            CodecError::malformed(format_args!(
-                "DimSemData {field} has an invalid boolean patch slot"
-            ))
-        };
-        let value = dimension_field(ctx, payload, offset, field)?;
-        if !value.is_bool {
-            return Err(invalid());
-        }
-        Ok(Self(
-            payload.get_mut(value.data_offset).ok_or_else(invalid)?,
+pub(super) fn write_bool(
+    payload: &mut [u8],
+    offset: u64,
+    name: &str,
+    value: bool,
+    ctx: &DecodeContext<'_>,
+) -> Result<(), CodecError> {
+    let invalid = || {
+        CodecError::malformed(format_args!(
+            "DimSemData {name} has an invalid boolean patch slot"
         ))
+    };
+    let field = dimension_field(ctx, payload, offset, name)?;
+    if !field.is_bool {
+        return Err(invalid());
     }
-
-    pub(super) fn write(self, value: bool) {
-        *self.0 = if value { 0xc3 } else { 0xc2 };
-    }
+    cadmpeg_core::bytes::overwrite(
+        payload,
+        field.data_offset,
+        &[if value { 0xc3 } else { 0xc2 }],
+    )
+    .map_err(|_| invalid())
 }
 
-enum IntegerEncoding<'a> {
-    Fix(&'a mut u8),
-    U8(&'a mut [u8; 1]),
-    U16(&'a mut [u8; 2]),
-    U32(&'a mut [u8; 4]),
-    U64(&'a mut [u8; 8]),
-    I8(&'a mut [u8; 1]),
-    I16(&'a mut [u8; 2]),
-    I32(&'a mut [u8; 4]),
-    I64(&'a mut [u8; 8]),
-}
-
-pub(super) struct IntegerPatchSlot<'a>(IntegerEncoding<'a>);
-
-impl<'a> IntegerPatchSlot<'a> {
-    pub(super) fn read(
-        payload: &'a mut [u8],
-        offset: u64,
-        field: &str,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Self, CodecError> {
-        let invalid = || {
-            CodecError::malformed(format_args!(
-                "DimSemData {field} has an invalid integer patch slot"
-            ))
+pub(super) fn write_i64(
+    payload: &mut [u8],
+    offset: u64,
+    name: &str,
+    value: i64,
+    ctx: &DecodeContext<'_>,
+) -> Result<(), CodecError> {
+    let invalid_slot = || {
+        CodecError::malformed(format_args!(
+            "DimSemData {name} has an invalid integer patch slot"
+        ))
+    };
+    let invalid_value =
+        || CodecError::malformed("DimSemData valPrecision exceeds its integer encoding");
+    let field = dimension_field(ctx, payload, offset, name)?;
+    let marker = Marker::from_u8(*payload.get(field.start).ok_or_else(invalid_slot)?);
+    macro_rules! encode {
+        ($ty:ty) => {
+            <$ty>::try_from(value)
+                .map_err(|_| invalid_value())?
+                .to_be_bytes()
         };
-        let value = dimension_field(ctx, payload, offset, field)?;
-        let marker = Marker::from_u8(*payload.get(value.start).ok_or_else(invalid)?);
-        let bytes = payload.get_mut(value.data_offset..).ok_or_else(invalid)?;
-        macro_rules! slot {
-            ($variant:ident, $width:literal) => {
-                IntegerEncoding::$variant(
-                    bytes
-                        .get_mut(..$width)
-                        .ok_or_else(invalid)?
-                        .try_into()
-                        .map_err(|_| invalid())?,
-                )
-            };
-        }
-        Ok(Self(match marker {
-            Marker::FixPos(_) | Marker::FixNeg(_) => {
-                IntegerEncoding::Fix(bytes.first_mut().ok_or_else(invalid)?)
-            }
-            Marker::U8 => slot!(U8, 1),
-            Marker::U16 => slot!(U16, 2),
-            Marker::U32 => slot!(U32, 4),
-            Marker::U64 => slot!(U64, 8),
-            Marker::I8 => slot!(I8, 1),
-            Marker::I16 => slot!(I16, 2),
-            Marker::I32 => slot!(I32, 4),
-            Marker::I64 => slot!(I64, 8),
-            _ => return Err(invalid()),
-        }))
     }
-
-    pub(super) fn write(self, value: i64) -> Result<(), String> {
-        let invalid = || "DimSemData valPrecision exceeds its integer encoding".to_string();
-        macro_rules! write {
-            ($bytes:ident, $ty:ty) => {
-                *$bytes = <$ty>::try_from(value).map_err(|_| invalid())?.to_be_bytes()
-            };
-        }
-        match self.0 {
-            IntegerEncoding::Fix(byte) => {
-                if !(-32..=127).contains(&value) {
-                    return Err(invalid());
-                }
-                *byte = i8::try_from(value).map_err(|_| invalid())?.cast_unsigned();
+    let result = match marker {
+        Marker::FixPos(_) | Marker::FixNeg(_) => {
+            if !(-32..=127).contains(&value) {
+                return Err(invalid_value());
             }
-            IntegerEncoding::U8(bytes) => write!(bytes, u8),
-            IntegerEncoding::U16(bytes) => write!(bytes, u16),
-            IntegerEncoding::U32(bytes) => write!(bytes, u32),
-            IntegerEncoding::U64(bytes) => write!(bytes, u64),
-            IntegerEncoding::I8(bytes) => write!(bytes, i8),
-            IntegerEncoding::I16(bytes) => write!(bytes, i16),
-            IntegerEncoding::I32(bytes) => write!(bytes, i32),
-            IntegerEncoding::I64(bytes) => *bytes = value.to_be_bytes(),
+            let byte = i8::try_from(value)
+                .map_err(|_| invalid_value())?
+                .cast_unsigned();
+            cadmpeg_core::bytes::overwrite(payload, field.data_offset, &[byte])
         }
-        Ok(())
-    }
+        Marker::U8 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(u8)),
+        Marker::U16 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(u16)),
+        Marker::U32 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(u32)),
+        Marker::U64 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(u64)),
+        Marker::I8 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(i8)),
+        Marker::I16 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(i16)),
+        Marker::I32 => cadmpeg_core::bytes::overwrite(payload, field.data_offset, &encode!(i32)),
+        Marker::I64 => {
+            cadmpeg_core::bytes::overwrite(payload, field.data_offset, &value.to_be_bytes())
+        }
+        _ => return Err(invalid_slot()),
+    };
+    result.map_err(|_| invalid_slot())
 }
 
 #[cfg(test)]

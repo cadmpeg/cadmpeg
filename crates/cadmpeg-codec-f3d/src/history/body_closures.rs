@@ -703,12 +703,23 @@ impl TopologyForwardMaps {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn body_closure_with_undo(
         &self,
         undo: Option<&ClosureUndo>,
         topology: &AsmHistoricalTopology,
         body: i64,
     ) -> Option<Vec<i64>> {
+        self.body_closure_with_undo_and_walk_count(undo, topology, body)
+            .map(|(slots, _)| slots)
+    }
+
+    pub(super) fn body_closure_with_undo_and_walk_count(
+        &self,
+        undo: Option<&ClosureUndo>,
+        topology: &AsmHistoricalTopology,
+        body: i64,
+    ) -> Option<(Vec<i64>, usize)> {
         fn get_rel<'a>(
             current: &'a FastMap<i64, Vec<i64>>,
             u: Option<&'a FastMap<i64, Option<Vec<i64>>>>,
@@ -719,7 +730,7 @@ impl TopologyForwardMaps {
         }
         let mut slots = Vec::new();
         if !topology.bodies.contains(&body) {
-            return Some(slots);
+            return Some((slots, 0));
         }
         let get_val = |current: &FastMap<i64, i64>,
                        u: Option<&FastMap<i64, Option<i64>>>,
@@ -815,9 +826,10 @@ impl TopologyForwardMaps {
                 }
             }
         }
+        let raw_walk_count = slots.len();
         slots.sort_unstable();
         slots.dedup();
-        Some(slots)
+        Some((slots, raw_walk_count))
     }
 }
 

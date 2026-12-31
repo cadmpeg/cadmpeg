@@ -401,10 +401,9 @@ impl<'a> RecordIndex<'a> {
 
 fn take_counted_run(bytes: &[u8], at: &mut usize, stride: usize) -> Option<()> {
     let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = count.checked_mul(stride)?.checked_add(start)?;
-    bytes.get(start..end)?;
-    *at = end;
+    let mut start = at.checked_add(4)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut start, count.checked_mul(stride)?)?;
+    *at = start;
     Some(())
 }
 

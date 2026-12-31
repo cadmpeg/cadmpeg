@@ -337,13 +337,10 @@ fn protobuf_fields(message: &[u8]) -> Result<Vec<(u64, ProtobufValue<'_>)>, Code
                 let count = usize::try_from(take_varint(message, &mut at)?).map_err(|_| {
                     CodecError::malformed("paramesh protobuf byte count is out of range")
                 })?;
-                let end = at.checked_add(count).ok_or_else(|| {
-                    CodecError::malformed("paramesh protobuf byte field is truncated")
-                })?;
-                let bytes = message.get(at..end).ok_or_else(|| {
-                    CodecError::malformed("paramesh protobuf byte field is truncated")
-                })?;
-                at = end;
+                let bytes =
+                    cadmpeg_core::bytes::take_at(message, &mut at, count).ok_or_else(|| {
+                        CodecError::malformed("paramesh protobuf byte field is truncated")
+                    })?;
                 fields.push((key >> 3, ProtobufValue::Bytes(bytes)));
             }
             5 => {
@@ -801,14 +798,8 @@ fn mp_take<'a>(
     count: usize,
     ctx: &str,
 ) -> Result<&'a [u8], CodecError> {
-    let end = at
-        .checked_add(count)
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))?;
-    let raw = bytes
-        .get(*at..end)
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))?;
-    *at = end;
-    Ok(raw)
+    cadmpeg_core::bytes::take_at(bytes, at, count)
+        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))
 }
 
 fn mp_map_len(
@@ -1119,10 +1110,8 @@ fn inflate_stream_inner(
                     .ok_or_else(|| {
                         CodecError::malformed("paramesh split stream offset overflows")
                     })?;
-                let end = start.checked_add(4).ok_or_else(|| {
-                    CodecError::malformed("paramesh split stream offset overflows")
-                })?;
-                bytes[start..end].copy_from_slice(value);
+                cadmpeg_core::bytes::overwrite(&mut bytes, start, value)
+                    .map_err(|_| CodecError::malformed("paramesh split stream offset overflows"))?;
             }
         }
         let mut descriptor = vec![

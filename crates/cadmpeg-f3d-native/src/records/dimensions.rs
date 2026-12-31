@@ -20,7 +20,7 @@ use super::sketch_relations::{
     SketchConstraintKind,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -544,12 +544,12 @@ pub struct DesignDimensionPresentationOperand {
     pub role_offset: u64,
 }
 
-fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonZeroU32, D::Error> {
-    NonZeroU32::new(u32::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("geometry_record_index must be nonzero"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_presentation_geometry_index,
+    u32 => NonZeroU32,
+    NonZeroU32::new,
+    "geometry_record_index must be nonzero"
+);
 
 /// Paired `EntityGenesis` dimension frame carrying annotation geometry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
