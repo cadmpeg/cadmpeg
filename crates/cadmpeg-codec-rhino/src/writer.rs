@@ -1496,7 +1496,9 @@ fn prepare_write(
         undrawn_message("Rhino", &undrawn)
             .map(|message| RhinoLossCode::WriterRecordOmitted.note(message)),
     );
-    let ir = redrawn.as_ref();
+    // A 3DM instance reference places a definition and states nothing inside it.
+    let expanded = without_nested_overrides(redrawn.as_ref());
+    let ir = expanded.as_ref().unwrap_or(redrawn.as_ref());
     let geometry = &ir.geometry;
     let (breps, splits) = brep_scopes(ir, unjoined, schedule);
     let mut held = BTreeSet::new();
@@ -1545,9 +1547,7 @@ fn prepare_write(
     let loose =
         LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
 
-    // A 3DM instance reference places a definition and states nothing inside it.
-    let expanded = without_nested_overrides(ir);
-    let mut product_plan = product::ProductPlan::prepare(expanded.as_ref().unwrap_or(ir));
+    let mut product_plan = product::ProductPlan::prepare(ir);
     let mut records = Records {
         file: std::io::Cursor::new(Vec::new()),
         omitted: Vec::new(),

@@ -7,9 +7,13 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::appearance::AppearanceTarget;
 use crate::design::selection::{OccurrencePath, StepRef};
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{first_listing, Occurrence, ProductDefinition, Storage};
+use crate::ids::{AppearanceBindingId, BodyId, OccurrenceId, ProductDefinitionId};
+use crate::pmi::PmiTarget;
+use crate::presentation::PresentationItem;
+use crate::products::{first_listing, NestedOverride, Occurrence, ProductDefinition, Storage};
+use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -65,6 +69,19 @@ impl Instance {
 /// is or copies.
 #[must_use]
 pub fn expand(ir: &CadIr) -> (ProductGraph<'_>, Vec<OccurrenceId>) {
+    lower(ir, Hidden::Stated)
+}
+
+/// What a use that only shows or hides something inside it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hidden {
+    /// A statement about that use, listed in [`ProductGraph::metadata`].
+    Stated,
+    /// A definition of its own, for a format that states nothing about a use.
+    Splits,
+}
+
+fn lower(ir: &CadIr, hidden: Hidden) -> (ProductGraph<'_>, Vec<OccurrenceId>) {
     let graph = ProductGraph {
         definitions: ir
             .model
@@ -93,6 +110,7 @@ pub fn expand(ir: &CadIr) -> (ProductGraph<'_>, Vec<OccurrenceId>) {
             .iter()
             .map(|occurrence| occurrence.id.clone())
             .collect(),
+        hidden,
         graph,
     };
     let document = Document::new(ir);
@@ -153,9 +171,12 @@ pub fn expand(ir: &CadIr) -> (ProductGraph<'_>, Vec<OccurrenceId>) {
 
 /// `ir` with its nested overrides stated as definitions of their own, for a
 /// format whose instance states a placement and nothing inside its definition.
-/// `None` where `ir` states no nested override, and where one cannot be stated
-/// this way: a path names no instance, a definition places itself, or a
-/// variant would need a second copy of bodies or meshes.
+/// Each body and mesh that more than one of those definitions shows goes to
+/// one definition that they all place, and the appearances, layers and
+/// annotations of a copied definition or occurrence name its copies too. A
+/// selected representation stays an override. `None` where `ir` states no
+/// nested override, where a path names no instance, and where a definition
+/// places itself.
 #[must_use]
 pub fn without_nested_overrides(ir: &CadIr) -> Option<CadIr> {
     if ir
@@ -166,39 +187,299 @@ pub fn without_nested_overrides(ir: &CadIr) -> Option<CadIr> {
     {
         return None;
     }
-    let (mut graph, _) = expand(ir);
-    let meshed: HashSet<_> = ir
-        .model
-        .tessellations
-        .iter()
-        .filter_map(|mesh| match &mesh.of {
-            Meshed::Definition { definition, .. } => Some(definition),
-            _ => None,
-        })
-        .collect();
-    let copies_shape = graph.definitions.iter().any(|definition| {
-        graph
-            .shared_products
-            .get(&definition.id)
-            .is_some_and(|base| !definition.bodies.is_empty() || meshed.contains(base))
-    });
-    if copies_shape || !graph.unresolved.is_empty() || !graph.cyclic_occurrences.is_empty() {
+    let (mut graph, origins) = lower(ir, Hidden::Splits);
+    if !graph.unresolved.is_empty() || !graph.cyclic_occurrences.is_empty() {
         return None;
     }
+    let origins: HashMap<OccurrenceId, OccurrenceId> = graph
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.id.clone())
+        .zip(origins)
+        .collect();
     graph.prune(ir);
+    let sources: HashMap<_, _> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect();
     let mut expanded = ir.clone();
-    expanded.model.product_definitions =
-        graph.definitions.into_iter().map(Cow::into_owned).collect();
+    expanded.model.product_definitions = graph
+        .definitions
+        .into_iter()
+        .map(|definition| {
+            let mut definition = definition.into_owned();
+            definition.instance_bodies.clear();
+            definition
+        })
+        .collect();
     expanded.model.occurrences = graph
         .occurrences
         .into_iter()
         .map(|occurrence| {
             let mut occurrence = occurrence.into_owned();
-            occurrence.overrides.clear();
+            occurrence.overrides = origins
+                .get(&occurrence.id)
+                .and_then(|origin| sources.get(origin))
+                .into_iter()
+                .flat_map(|source| &source.overrides)
+                .filter(|nested| nested.representation.is_some())
+                .map(|nested| NestedOverride {
+                    transform: None,
+                    suppressed: None,
+                    visible: None,
+                    ..nested.clone()
+                })
+                .collect();
             occurrence
         })
         .collect();
+    let mut products = graph.shared_products;
+    share_shapes(&mut expanded, &mut products)?;
+    keep_unshown_bodies(ir, &mut expanded, &graph.omitted);
+    name_copies(&mut expanded, &origins, &products)?;
     Some(expanded)
+}
+
+/// Give each body and definition mesh that several copies of one definition
+/// show to one definition that each of them places. `products` names the
+/// definition that each copy is of, and gains the definitions made here.
+fn share_shapes(
+    ir: &mut CadIr,
+    products: &mut HashMap<ProductDefinitionId, ProductDefinitionId>,
+) -> Option<()> {
+    let mut families: BTreeMap<ProductDefinitionId, Vec<usize>> = products
+        .values()
+        .map(|base| (base.clone(), Vec::new()))
+        .collect();
+    for (position, definition) in ir.model.product_definitions.iter().enumerate() {
+        let base = products.get(&definition.id).unwrap_or(&definition.id);
+        if let Some(family) = families.get_mut(base) {
+            family.push(position);
+        }
+    }
+    for (base, family) in families {
+        let mut shown = Vec::<(BodyId, Vec<usize>)>::new();
+        let mut positions = HashMap::new();
+        for &member in &family {
+            for body in &ir.model.product_definitions[member].bodies {
+                let at = *positions.entry(body.clone()).or_insert_with(|| {
+                    shown.push((body.clone(), Vec::new()));
+                    shown.len() - 1
+                });
+                shown[at].1.push(member);
+            }
+        }
+        let meshed = ir.model.tessellations.iter().any(
+            |mesh| matches!(&mesh.of, Meshed::Definition { definition, .. } if *definition == base),
+        );
+        let mut groups = Vec::<(Vec<usize>, Vec<BodyId>, bool)>::new();
+        if meshed && !family.is_empty() {
+            groups.push((family.clone(), Vec::new(), true));
+        }
+        for (body, members) in shown {
+            match groups.iter_mut().find(|group| group.0 == members) {
+                Some(group) => group.1.push(body),
+                None => groups.push((members, vec![body], false)),
+            }
+        }
+        for (ordinal, (members, bodies, meshed)) in groups.into_iter().enumerate() {
+            let owner = if let [member] = members[..] {
+                ir.model.product_definitions[member].id.clone()
+            } else {
+                let tail = format!("-shape{}", ordinal + 1);
+                let mut shape = ir.model.product_definitions[members[0]].clone();
+                shape.id = ProductDefinitionId::mint(format!("{}{tail}", base.as_str())).ok()?;
+                shape.storage = Storage::Embedded;
+                shape.occurrences.clear();
+                shape.instance_bodies.clear();
+                shape.bodies.clone_from(&bodies);
+                for &member in &members {
+                    let definition = &mut ir.model.product_definitions[member];
+                    definition.bodies.retain(|body| !bodies.contains(body));
+                    let id =
+                        OccurrenceId::mint(format!("{}{tail}-use", definition.id.as_str())).ok()?;
+                    definition.occurrences.push(id.clone());
+                    ir.model.occurrences.push(Occurrence::new(
+                        id,
+                        shape.id.clone(),
+                        Some(Transform::identity()),
+                    ));
+                }
+                products.insert(shape.id.clone(), base.clone());
+                let id = shape.id.clone();
+                ir.model.product_definitions.push(shape);
+                id
+            };
+            if meshed {
+                for mesh in &mut ir.model.tessellations {
+                    if let Meshed::Definition { definition, .. } = &mut mesh.of {
+                        if *definition == base {
+                            definition.clone_from(&owner);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// Keep each definition of `ir` whose bodies no instance shows, as a hidden
+/// holder of those bodies.
+fn keep_unshown_bodies(
+    ir: &CadIr,
+    expanded: &mut CadIr,
+    omitted: &[(ProductDefinitionId, Vec<BodyId>)],
+) {
+    for (id, bodies) in omitted.iter().filter(|(_, bodies)| !bodies.is_empty()) {
+        let Some(source) = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.id == *id)
+        else {
+            continue;
+        };
+        let mut holder = source.clone();
+        holder.bodies.clone_from(bodies);
+        holder.occurrences.clear();
+        holder.instance_bodies.clear();
+        expanded.model.product_definitions.push(holder);
+        for body in &mut expanded.geometry.bodies {
+            if bodies.contains(&body.id) {
+                body.visible = Some(false);
+            }
+        }
+    }
+}
+
+/// The copies of each definition and occurrence of the source.
+struct Copies {
+    definitions: HashMap<ProductDefinitionId, Vec<ProductDefinitionId>>,
+    occurrences: HashMap<OccurrenceId, Vec<OccurrenceId>>,
+}
+
+impl Copies {
+    /// What stands for `target` in the expanded document.
+    fn of<E: Clone>(
+        &self,
+        target: &InstanceTarget<E>,
+        entities: impl Fn(&Self, &E) -> Option<Vec<E>>,
+    ) -> Vec<InstanceTarget<E>> {
+        let copies = target
+            .path
+            .is_none()
+            .then(|| entities(self, &target.entity))
+            .flatten();
+        let Some(copies) = copies else {
+            return vec![target.clone()];
+        };
+        copies
+            .into_iter()
+            .map(|entity| InstanceTarget {
+                entity,
+                ..target.clone()
+            })
+            .collect()
+    }
+
+    fn appearance(&self, target: &AppearanceTarget) -> Option<Vec<AppearanceTarget>> {
+        let copies = match target {
+            AppearanceTarget::Definition(id) => (self.definitions.get(id)?.iter())
+                .map(|id| AppearanceTarget::Definition(id.clone()))
+                .collect(),
+            AppearanceTarget::Occurrence(id) => (self.occurrences.get(id)?.iter())
+                .map(|id| AppearanceTarget::Occurrence(id.clone()))
+                .collect(),
+            _ => return None,
+        };
+        Some(copies)
+    }
+
+    fn item(&self, target: &PresentationItem) -> Option<Vec<PresentationItem>> {
+        let copies = match target {
+            PresentationItem::Product { product } => (self.definitions.get(product)?.iter())
+                .map(|product| PresentationItem::Product {
+                    product: product.clone(),
+                })
+                .collect(),
+            PresentationItem::Occurrence { occurrence } => (self.occurrences.get(occurrence)?)
+                .iter()
+                .map(|occurrence| PresentationItem::Occurrence {
+                    occurrence: occurrence.clone(),
+                })
+                .collect(),
+            _ => return None,
+        };
+        Some(copies)
+    }
+
+    fn annotated(&self, target: &PmiTarget) -> Option<Vec<PmiTarget>> {
+        let copies = match target {
+            PmiTarget::Product { product } => (self.definitions.get(product)?.iter())
+                .map(|product| PmiTarget::Product {
+                    product: product.clone(),
+                })
+                .collect(),
+            PmiTarget::Occurrence { occurrence } => (self.occurrences.get(occurrence)?.iter())
+                .map(|occurrence| PmiTarget::Occurrence {
+                    occurrence: occurrence.clone(),
+                })
+                .collect(),
+            _ => return None,
+        };
+        Some(copies)
+    }
+}
+
+/// Name in each appearance binding, layer and annotation the copies that
+/// stand for a definition or an occurrence.
+fn name_copies(
+    ir: &mut CadIr,
+    origins: &HashMap<OccurrenceId, OccurrenceId>,
+    products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
+) -> Option<()> {
+    let mut copies = Copies {
+        definitions: HashMap::new(),
+        occurrences: HashMap::new(),
+    };
+    for definition in &ir.model.product_definitions {
+        let origin = products.get(&definition.id).unwrap_or(&definition.id);
+        let entry = copies.definitions.entry(origin.clone()).or_default();
+        entry.push(definition.id.clone());
+    }
+    for occurrence in &ir.model.occurrences {
+        let origin = origins.get(&occurrence.id).unwrap_or(&occurrence.id);
+        let entry = copies.occurrences.entry(origin.clone()).or_default();
+        entry.push(occurrence.id.clone());
+    }
+    let mut bindings = Vec::with_capacity(ir.model.appearance_bindings.len());
+    for binding in std::mem::take(&mut ir.model.appearance_bindings) {
+        let targets = copies.of(&binding.target, Copies::appearance);
+        for (ordinal, target) in targets.into_iter().enumerate() {
+            let mut copy = binding.clone();
+            copy.target = target;
+            if ordinal > 0 {
+                let id = format!("{}-instance{ordinal}", binding.id.as_str());
+                copy.id = AppearanceBindingId::mint(id).ok()?;
+            }
+            bindings.push(copy);
+        }
+    }
+    ir.model.appearance_bindings = bindings;
+    for layer in &mut ir.model.presentation_layers {
+        layer.items = (layer.items.iter())
+            .flat_map(|item| copies.of(item, Copies::item))
+            .collect();
+    }
+    for annotation in &mut ir.model.pmi {
+        annotation.targets = (annotation.targets.iter())
+            .flat_map(|target| copies.of(target, Copies::annotated))
+            .collect();
+    }
+    Some(())
 }
 
 impl ProductGraph<'_> {
@@ -296,6 +577,7 @@ struct Lowering<'a> {
     definition_index: HashMap<ProductDefinitionId, usize>,
     occurrence_index: HashMap<OccurrenceId, usize>,
     origins: Vec<OccurrenceId>,
+    hidden: Hidden,
 }
 
 impl Lowering<'_> {
@@ -372,6 +654,10 @@ impl Lowering<'_> {
                 || nested
                     .suppressed
                     .is_some_and(|value| value != occurrence.suppressed.unwrap_or(false))
+                || self.hidden == Hidden::Splits
+                    && nested
+                        .visible
+                        .is_some_and(|value| value != occurrence.visible.unwrap_or(true))
                 || self.needs_variant(&occurrence.prototype, nested)
         })
     }

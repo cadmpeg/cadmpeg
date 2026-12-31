@@ -326,6 +326,135 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
     );
 }
 
+/// `box` and `pin` in a `unit` that `top` places low and high, with `change`
+/// stated by the high use on the occurrence `target` inside it. With
+/// `own_box` the unit holds the cube itself in place of the occurrence `box`.
+fn two_uses(own_box: bool, target: &str, change: NestedOverride) -> CadIr {
+    let mut ir = box_and_pin();
+    let cube = ir.model.product_definitions[1].bodies[0].clone();
+    ir.model
+        .product_definitions
+        .push(part_definition(&definition("unit"), Vec::new()));
+    place(&mut ir, "low", "top", "unit", translation(0.0, 100.0, 0.0));
+    if own_box {
+        ir.model.product_definitions.remove(1);
+        ir.model.product_definitions[2].bodies = vec![cube];
+    } else {
+        place(&mut ir, "box", "unit", "box", translation(1.0, 2.0, 3.0));
+    }
+    place(&mut ir, "pin", "unit", "pin", translation(40.0, 0.0, 0.0));
+    let high = place(&mut ir, "high", "top", "unit", translation(0.0, 0.0, 200.0));
+    high.overrides.push(NestedOverride {
+        path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            OccurrenceId::mint(format!("test:model:occurrence#{target}")).unwrap(),
+        ))]),
+        ..change
+    });
+    ir
+}
+
+fn change() -> NestedOverride {
+    NestedOverride::new(OccurrencePath(Vec::new()))
+}
+
+fn assert_expansion_is_valid(ir: &CadIr) {
+    let expanded = cadmpeg_ir::queries::instances::without_nested_overrides(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&expanded).unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+}
+
+#[test]
+fn a_use_that_only_hides_a_part_is_written_with_the_part_hidden() {
+    let ir = two_uses(
+        false,
+        "pin",
+        NestedOverride {
+            visible: Some(false),
+            ..change()
+        },
+    );
+    assert_expansion_is_valid(&ir);
+
+    assert_placed(
+        &read(write(&ir).0),
+        &[
+            (cube_at(1.0, 2.0, 203.0), SHOWN),
+            (cube_at(1.0, 102.0, 3.0), SHOWN),
+            (cylinder_at(40.0, 0.0, 200.0), HIDDEN),
+            (cylinder_at(40.0, 100.0, 0.0), SHOWN),
+        ],
+    );
+}
+
+#[test]
+fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
+    let ir = two_uses(
+        true,
+        "pin",
+        NestedOverride {
+            transform: Some(translation(-30.0, 0.0, 0.0)),
+            ..change()
+        },
+    );
+    assert_expansion_is_valid(&ir);
+
+    let decoded = read(write(&ir).0);
+
+    assert_eq!(decoded.geometry.bodies.len(), ir.geometry.bodies.len());
+    assert_placed(
+        &decoded,
+        &[
+            (cylinder_at(-30.0, 0.0, 200.0), SHOWN),
+            (cube_at(0.0, 0.0, 200.0), SHOWN),
+            (cube_at(0.0, 100.0, 0.0), SHOWN),
+            (cylinder_at(40.0, 100.0, 0.0), SHOWN),
+        ],
+    );
+}
+
+#[test]
+fn the_bodies_that_no_use_shows_are_written_hidden() {
+    use cadmpeg_ir::products::InstanceBodies;
+
+    let mut ir = two_uses(
+        true,
+        "pin",
+        NestedOverride {
+            transform: Some(translation(-30.0, 0.0, 0.0)),
+            ..change()
+        },
+    );
+    ir.model
+        .occurrences
+        .retain(|occurrence| !occurrence.id.as_str().ends_with("#low"));
+    ir.model.product_definitions[0]
+        .occurrences
+        .retain(|id| !id.as_str().ends_with("#low"));
+    let high = ir.model.product_definitions[0].occurrences[0].clone();
+    ir.model.product_definitions[0]
+        .instance_bodies
+        .push(InstanceBodies::new(OccurrencePath(vec![PathStep::new(
+            StepRef::Occurrence(high),
+        )])));
+    assert_expansion_is_valid(&ir);
+
+    let (bytes, report) = write(&ir);
+
+    assert_eq!(
+        charged_local(&report.losses, "writer.record-omitted"),
+        [] as [&str; 0]
+    );
+    let decoded = read(bytes);
+    let shown = cadmpeg_ir::display::DisplayIndex::of(&decoded);
+    let visible = decoded
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| shown.is_shown(&body.id))
+        .count();
+    assert_eq!((decoded.geometry.bodies.len(), visible), (2, 1));
+}
+
 #[test]
 fn a_hidden_occurrence_is_written_hidden_and_its_other_uses_are_shown() {
     for hidden in ["first", "second"] {

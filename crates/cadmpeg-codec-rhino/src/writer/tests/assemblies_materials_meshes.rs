@@ -1221,54 +1221,66 @@ fn precedence_library_id_and_unplaced_occurrence_charge_accurate_losses() {
     );
 }
 
-#[test]
-fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
+fn key_definition(key: &str) -> ProductDefinitionId {
+    ProductDefinitionId::mint(format!("cadir:model:product#{key}")).expect("id")
+}
+
+fn key_occurrence(key: &str) -> OccurrenceId {
+    OccurrenceId::mint(format!("cadir:model:occurrence#{key}")).expect("id")
+}
+
+fn moved(x: f64, y: f64, z: f64) -> Transform {
+    Transform::identity()
+        .with_translation(FiniteVector3::new(Vector3::new(x, y, z)).expect("finite"))
+}
+
+/// A `unit` that `root` places at `uses` and that places the `part` holding the
+/// cube, with `change` stated by the use `high` on that inner occurrence.
+fn placed_unit(uses: &[&str], change: NestedOverride) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     clear_face_names(&mut ir);
-    let definition =
-        |key: &str| ProductDefinitionId::mint(format!("cadir:model:product#{key}")).expect("id");
-    let occurrence =
-        |key: &str| OccurrenceId::mint(format!("cadir:model:occurrence#{key}")).expect("id");
-    let translation = |x, y, z| {
-        Transform::identity()
-            .with_translation(FiniteVector3::new(Vector3::new(x, y, z)).expect("finite"))
-    };
-    let mut part = empty_definition(definition("part"), "Part");
+    let mut part = empty_definition(key_definition("part"), "Part");
     part.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    let mut unit = empty_definition(definition("unit"), "Unit");
-    unit.occurrences = vec![occurrence("cube")];
-    let mut root = ProductDefinition::root(definition("root"), ExternalDocument::default());
-    root.occurrences = vec![occurrence("low"), occurrence("high")];
+    let mut unit = empty_definition(key_definition("unit"), "Unit");
+    unit.occurrences = vec![key_occurrence("cube")];
+    let mut root = ProductDefinition::root(key_definition("root"), ExternalDocument::default());
+    root.occurrences = uses.iter().map(|key| key_occurrence(key)).collect();
     ir.model.product_definitions = vec![part, unit, root];
-    ir.model.occurrences = vec![
-        Occurrence::new(
-            occurrence("cube"),
-            definition("part"),
-            Some(translation(1.0, 2.0, 3.0)),
-        ),
-        Occurrence::new(
-            occurrence("low"),
-            definition("unit"),
-            Some(translation(0.0, 100.0, 0.0)),
-        ),
-        Occurrence {
-            overrides: vec![NestedOverride {
-                transform: Some(translation(-30.0, 0.0, 0.0)),
-                ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
-                    occurrence("cube"),
-                ))]))
-            }],
-            ..Occurrence::new(
-                occurrence("high"),
-                definition("unit"),
-                Some(translation(0.0, 0.0, 200.0)),
-            )
-        },
-    ];
+    ir.model.occurrences = vec![Occurrence::new(
+        key_occurrence("cube"),
+        key_definition("part"),
+        Some(moved(1.0, 2.0, 3.0)),
+    )];
+    for &key in uses {
+        let at = if key == "low" {
+            moved(0.0, 100.0, 0.0)
+        } else {
+            moved(0.0, 0.0, 200.0)
+        };
+        let mut occurrence = Occurrence::new(key_occurrence(key), key_definition("unit"), Some(at));
+        if key == "high" {
+            occurrence.overrides.push(NestedOverride {
+                path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(key_occurrence(
+                    "cube",
+                )))]),
+                ..change.clone()
+            });
+        }
+        ir.model.occurrences.push(occurrence);
+    }
     ir.finalize();
+    ir
+}
 
-    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
-    let mut corners = cadmpeg_measure::body_boxes(decoded.ir())
+fn moved_cube() -> NestedOverride {
+    NestedOverride {
+        transform: Some(moved(-30.0, 0.0, 0.0)),
+        ..NestedOverride::new(OccurrencePath(Vec::new()))
+    }
+}
+
+fn corners(ir: &CadIr) -> Vec<[f64; 3]> {
+    let mut corners = cadmpeg_measure::body_boxes(ir)
         .expect("boxes")
         .iter()
         .map(|row| {
@@ -1277,5 +1289,172 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
         })
         .collect::<Vec<_>>();
     corners.sort_by(|a, b| a.partial_cmp(b).expect("finite corners"));
-    assert_eq!(corners, [[-30.0, 0.0, 200.0], [1.0, 102.0, 3.0]]);
+    corners
+}
+
+fn assert_expansion_is_valid(ir: &CadIr) {
+    let expanded = cadmpeg_ir::queries::instances::without_nested_overrides(ir).expect("expanded");
+    let report = cadmpeg_check::validate::validate_neutral(&expanded).expect("validate");
+    assert!(report.is_ok(), "{:?}", report.findings);
+}
+
+/// The colour of each occurrence that places a definition holding no
+/// occurrence, and whether it is shown, in the order of its colours.
+fn inner_looks(ir: &CadIr) -> Vec<(Option<Color>, bool)> {
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
+    let mut looks = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            ir.model.product_definitions.iter().any(|definition| {
+                definition.id == occurrence.prototype && definition.occurrences.is_empty()
+            })
+        })
+        .map(|occurrence| {
+            let shown = occurrence.visible != Some(false) && display.is_shown(&occurrence.id);
+            (display.color(&occurrence.id), shown)
+        })
+        .collect::<Vec<_>>();
+    looks.sort_by_key(|(_, shown)| *shown);
+    looks
+}
+
+fn assert_no_record_omitted(losses: &[cadmpeg_ir::report::loss::LossNote]) {
+    let omitted = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "writer.record-omitted")
+        .collect::<Vec<_>>();
+    assert!(omitted.is_empty(), "{omitted:?}");
+}
+
+#[test]
+fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
+    let ir = placed_unit(&["low", "high"], moved_cube());
+    assert_expansion_is_valid(&ir);
+
+    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+
+    assert_eq!(
+        corners(decoded.ir()),
+        [[-30.0, 0.0, 200.0], [1.0, 102.0, 3.0]]
+    );
+}
+
+#[test]
+fn a_subassembly_used_once_with_a_moved_part_omits_no_record() {
+    let ir = placed_unit(&["high"], moved_cube());
+
+    let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+
+    assert_eq!(corners(decoded.ir()), [[-30.0, 0.0, 200.0]]);
+    assert_no_record_omitted(&losses);
+}
+
+#[test]
+fn a_use_that_only_hides_a_part_is_written_with_the_part_hidden() {
+    let ir = placed_unit(
+        &["low", "high"],
+        NestedOverride {
+            visible: Some(false),
+            ..NestedOverride::new(OccurrencePath(Vec::new()))
+        },
+    );
+    assert_expansion_is_valid(&ir);
+
+    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+
+    let shown = inner_looks(decoded.ir())
+        .into_iter()
+        .map(|(_, shown)| shown)
+        .collect::<Vec<_>>();
+    assert_eq!(shown, [false, true]);
+}
+
+#[test]
+fn a_colour_of_an_inner_occurrence_holds_on_each_of_its_copies() {
+    let color = Color::from_rgba8(10, 20, 30, 255);
+    for uses in [&["low", "high"][..], &["high"]] {
+        let mut ir = placed_unit(uses, moved_cube());
+        let appearance = AppearanceId::mint("cadir:model:appearance#inner").expect("id");
+        ir.model.appearances.push(Appearance {
+            base_color: Some(color),
+            ..Appearance::new(appearance.clone())
+        });
+        ir.model.appearance_bindings.push(AppearanceBinding::new(
+            AppearanceBindingId::mint("cadir:model:binding#inner").expect("id"),
+            AppearanceTarget::Occurrence(key_occurrence("cube")),
+            appearance,
+        ));
+        ir.finalize();
+        assert_expansion_is_valid(&ir);
+
+        let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+
+        let colors = inner_looks(decoded.ir())
+            .into_iter()
+            .map(|(color, _)| color)
+            .collect::<Vec<_>>();
+        assert_eq!(colors, vec![Some(color); uses.len()]);
+    }
+}
+
+#[test]
+fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
+    let color = Color::from_rgba8(10, 20, 30, 255);
+    let mut ir = placed_unit(&["low", "high"], moved_cube());
+    // The unit holds a cylinder of its own, and the colour of the unit.
+    let pin = cadmpeg_test_support::solids::solid_cylinder().geometry;
+    let own = pin.bodies[0].id.clone();
+    macro_rules! extend {
+        ($($arena:ident),*) => {$(ir.geometry.$arena.extend(pin.$arena);)*};
+    }
+    extend!(
+        bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
+    );
+    clear_face_names(&mut ir);
+    ir.model.product_definitions[1].bodies = vec![own];
+    let appearance = AppearanceId::mint("cadir:model:appearance#unit").expect("id");
+    ir.model.appearances.push(Appearance {
+        base_color: Some(color),
+        ..Appearance::new(appearance.clone())
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        AppearanceBindingId::mint("cadir:model:binding#unit").expect("id"),
+        AppearanceTarget::Definition(key_definition("unit")),
+        appearance,
+    ));
+    ir.finalize();
+    assert_expansion_is_valid(&ir);
+    let before = corners(&ir);
+
+    let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+
+    assert_no_record_omitted(&losses);
+    assert_eq!(decoded.ir().geometry.bodies.len(), ir.geometry.bodies.len());
+    assert_eq!(corners(decoded.ir()).len(), before.len());
+    let display = cadmpeg_ir::display::DisplayIndex::of(decoded.ir());
+    let coloured = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| display.color(&body.id) == Some(color))
+        .count();
+    assert_eq!(coloured, 1);
+}
+
+#[test]
+fn a_selected_representation_of_a_nested_instance_keeps_its_loss() {
+    let ir = placed_unit(&["low", "high"], moved_cube());
+    let mut stated = ir.clone();
+    let high = stated.model.occurrences.last_mut().expect("high");
+    high.overrides[0].representation =
+        Some(cadmpeg_ir::design::nested_override::RepresentationRef::Full);
+
+    let (_, losses) = encode_and_decode(&stated, RhinoArchiveVersion::V8);
+
+    assert!(losses.iter().any(|loss| {
+        loss.code.local_code() == "writer.value-omitted" && loss.message.contains("#high")
+    }));
 }
