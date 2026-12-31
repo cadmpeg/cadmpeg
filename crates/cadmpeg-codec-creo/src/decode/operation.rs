@@ -135,7 +135,7 @@ pub(super) struct Extrude {
     pub(super) extent: Option<ExtrudeExtent>,
     pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
-    pub(super) solid: Option<bool>,
+    pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -156,7 +156,7 @@ pub(super) struct Revolve {
     pub(super) axis: Option<RevolutionAxis>,
     pub(super) angle: Option<RevolveAngle>,
     pub(super) effect: Effect,
-    pub(super) solid: Option<bool>,
+    pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -4,7 +4,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::psb::{self, array_header, complete_compact, consume_if, expect, framing};
+use crate::psb::{
+    self, array_header, complete_compact, consume_if, expect, framing, skip_class_ref,
+};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -187,8 +189,7 @@ fn slots_with_error(
     let mut layout = None;
     for slot in 0..count {
         while view.unread().first() == Some(&CLASS_REFERENCE) {
-            view.skip(1).ok_or(slot)?;
-            complete_compact(&mut view).ok_or(slot)?;
+            skip_class_ref(&mut view, complete_compact).ok_or(slot)?;
         }
         let start = view.position();
         match *view.unread().first().ok_or(slot)? {
@@ -273,8 +274,8 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     };
     expect(view, b"\xe0\x01attr_arr\x00")?;
     framing(view)?;
-    expect(view, &[0xf8])?;
-    let attributes = view.counted(u64::from(complete_compact(view)?), 1)?.get();
+    let attributes = crate::psb::array_count(view, complete_compact)?;
+    let attributes = view.counted(u64::from(attributes), 1)?.get();
     attribute_values(view, attributes)?;
     expect(view, b"\xe0\x00dim_dat_ptr\x00")?;
     labeled_byte(view, COMPOUND_OPEN)?;
@@ -323,10 +324,7 @@ fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<
 
 fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimension> {
     expect(view, &[COMPOUND_OPEN])?;
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        view.skip(1)?;
-        complete_compact(view)?;
-    }
+    skip_class_ref(view, complete_compact)?;
     let offset = view.position();
     if layout.form == ElementForm::NamedItem {
         expect(view, NAMED_ITEM_FIELDS)?;
@@ -379,13 +377,9 @@ fn value(view: &mut View<'_>) -> Option<f64> {
         0x0d => Some(0.25),
         0x0e => Some(0.5),
         0x00..=0x02 if view.unread().first() == Some(&0x0e) => {
-            view.skip(1)?;
-            let mut raw = 0.5_f64.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            cadmpeg_core::bytes::overwrite(&mut raw, 8_usize.checked_sub(low)?, view.take(low)?)
-                .ok()?;
-            // endian-exception: reconstructed-scalar
-            Some(f64::from_be_bytes(raw))
+            crate::scalar::replaced_constant(head, view, |selector| {
+                (selector == 0x0e).then_some(0.5)
+            })
         }
         _ => crate::scalar::frame_scalar(head, view),
     }

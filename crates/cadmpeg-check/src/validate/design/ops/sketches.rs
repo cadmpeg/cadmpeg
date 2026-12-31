@@ -23,7 +23,6 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
@@ -295,14 +294,7 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
     for sketch in &index.ir.design.sketches {
         if let SketchPlane::Placed(plane) = &sketch.plane {
             if let Some(frame) = &plane.resolved {
-                let axes = [frame.x_axis, frame.y_axis, frame.z_axis].map(Vector3::from);
-                let tolerance = index.ir.tolerances.angular.get();
-                let orthogonal = (0_usize..3).all(|i| {
-                    i.checked_add(1_usize).is_some_and(|next| {
-                        (next..3).all(|j| axes[i].dot(axes[j]).abs() <= tolerance)
-                    })
-                });
-                if !orthogonal {
+                if !frame.is_orthonormal(&index.ir.tolerances) {
                     error(
                         findings,
                         sketch.id.as_str(),

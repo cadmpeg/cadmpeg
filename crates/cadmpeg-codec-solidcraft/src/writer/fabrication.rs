@@ -393,11 +393,8 @@ fn plate_picks<'o>(
     names: &[String],
 ) -> Value {
     let source = options.into_iter().find_map(|(name, option)| {
-        let NativeOption::Text(Dimension::Literal(text)) = option else {
-            return None;
-        };
-        (own_name(name) == Some(key))
-            .then(|| serde_json::from_str::<Vec<Value>>(text.as_str()).ok())?
+        let text = option.literal_text()?;
+        (own_name(name) == Some(key)).then(|| serde_json::from_str::<Vec<Value>>(text).ok())?
     });
     let kept = source.filter(|source| source.len() == names.len());
     names

@@ -1067,22 +1067,23 @@ fn populate_global_meta(
 }
 
 fn match_local2base_unit(mm_per_unit: f64) -> Option<(UnitSymbol, &'static str)> {
-    const TABLE: &[(f64, UnitSymbol, &str)] = &[
-        (0.000_001, UnitSymbol::Nm, "nm"),
-        (0.001, UnitSymbol::Um, "um"),
-        (1.0, UnitSymbol::Mm, "mm"),
-        (10.0, UnitSymbol::Cm, "cm"),
-        (1_000.0, UnitSymbol::M, "m"),
-        (1_000_000.0, UnitSymbol::Km, "km"),
-        (25.4, UnitSymbol::In, "in"),
-        (304.8, UnitSymbol::Ft, "ft"),
-        (914.4, UnitSymbol::Yd, "yd"),
-        (1_609_344.0, UnitSymbol::Mi, "mi"),
+    const TABLE: &[UnitSymbol] = &[
+        UnitSymbol::Nm,
+        UnitSymbol::Um,
+        UnitSymbol::Mm,
+        UnitSymbol::Cm,
+        UnitSymbol::M,
+        UnitSymbol::Km,
+        UnitSymbol::In,
+        UnitSymbol::Ft,
+        UnitSymbol::Yd,
+        UnitSymbol::Mi,
     ];
-    for &(expected, symbol, label) in TABLE {
+    for &symbol in TABLE {
+        let expected = symbol.canonical().0;
         let rel_err = (mm_per_unit - expected).abs() / expected;
         if rel_err <= UNIT_FACTOR_REL_TOL {
-            return Some((symbol, label));
+            return Some((symbol, symbol.name()));
         }
     }
     None

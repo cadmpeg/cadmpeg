@@ -35,7 +35,7 @@ const FONT_TABLE_KIND: u8 = 74;
 const FONT_ENTRY_STRIDE: usize = 518;
 const FONT_NAME_OFF: usize = 4;
 const FONT_NAME_LEN: usize = 512;
-const MM_PER_POINT: f64 = 25.4 / 72.0;
+const MM_PER_POINT: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 
 const MIN_ROTATION_RAD: f64 = 1.0e-12;
 const MIN_AXIS_NORM: f64 = 1.0e-6;

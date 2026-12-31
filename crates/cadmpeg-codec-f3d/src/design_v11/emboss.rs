@@ -77,15 +77,11 @@ fn parameter<'a>(
 }
 
 fn other_role<'a>(parameter: &'a DesignParameter, role: &str) -> Option<&'a str> {
-    match parameter
+    parameter
         .source_settings
         .get(&cadmpeg_ir::codec_name!("f3d:role"))
-    {
-        Some(NativeOption::Text(Dimension::Literal(name))) if name.as_str() != role => {
-            Some(name.as_str())
-        }
-        _ => None,
-    }
+        .and_then(NativeOption::literal_text)
+        .filter(|&name| name != role)
 }
 
 fn check(stored: Option<&DesignEmbossConstruction>, role: &'static str, source: &mut Source<'_>) {

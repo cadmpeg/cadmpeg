@@ -123,10 +123,9 @@ fn decode_scalar_run(
         return Some((previous?, repeat, end));
     }
     let value = match head {
-        0x00..=0x02 => {
-            let base = f64::from_bits(lane.constant(view.u8()?)?);
-            scalar::replace_constant_tail(base, &mut view, usize::from(head).checked_add(1_usize)?)?
-        }
+        0x00..=0x02 => scalar::replaced_constant(head, &mut view, |selector| {
+            lane.constant(selector).map(f64::from_bits)
+        })?,
         0x03..=0x18 => f64::from_bits(lane.constant(head)?),
         0xeb if matches!(lane, ScalarLane::Fillet) => return None,
         _ => scalar::frame_scalar(head, &mut view)?,
@@ -280,8 +279,8 @@ fn read_positional_spline_block(
     };
 
     cursor = psb::skip_entity_ref(body, cursor)?;
-    if body.get(cursor) == Some(&0xf8) {
-        let (param_count, next) = psb::compact_int(body, cursor.checked_add(1_usize)?)?;
+    if body.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
+        let (param_count, next) = psb::array_count_at(body, cursor)?;
         (usize::try_from(param_count).ok() == Some(count)).then_some(())?;
         cursor = next;
     }
@@ -436,8 +435,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     let (pnt_tangents, after_pnt_tangents) = read_named_tangents(body, after_pnt_points)?;
 
     let (_, after_params_name) = read_named_field_prefix(body, after_pnt_tangents, "params")?;
-    (body.get(after_params_name) == Some(&0xf8)).then_some(())?;
-    let (p_count, after_p_count) = psb::compact_int(body, after_params_name.checked_add(1_usize)?)?;
+    let (p_count, after_p_count) = psb::array_count_at(body, after_params_name)?;
     (usize::try_from(p_count).ok() == Some(count)).then_some(())?;
     let (pnt_params, after_pnt_params) = read_scalars(body, after_p_count, count)?;
     let pnt = DecodedFilletSpline {
