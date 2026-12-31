@@ -255,7 +255,7 @@ impl<'a> RefGraph<'a> {
 
     pub fn pre_resolve_removed(
         &mut self,
-        deltas: &[&crate::design::evaluation::StateDelta],
+        deltas: &[&'a crate::design::evaluation::StateDelta],
     ) -> Result<(), CodecError> {
         use super::super::Arena;
         if deltas.is_empty() {
@@ -265,7 +265,7 @@ impl<'a> RefGraph<'a> {
             return Ok(());
         }
         let workers = cadmpeg_core::parallelism();
-        let resolve_chunk = |chunk: &[&crate::design::evaluation::StateDelta]| {
+        let resolve_chunk = |chunk: &[&'a crate::design::evaluation::StateDelta]| {
             let mut entries = Vec::with_capacity(chunk.len());
             let mut ids = Vec::new();
             let mut arenas = Vec::new();
@@ -288,7 +288,7 @@ impl<'a> RefGraph<'a> {
             let chunk_count = workers.min(deltas.len().div_ceil(32)).max(1);
             let chunk_len = ceil_div(deltas.len(), chunk_count)
                 .ok_or_else(|| CodecError::malformed("removed chunk length overflow"))?;
-            let slices: Vec<&[&crate::design::evaluation::StateDelta]> =
+            let slices: Vec<&[&'a crate::design::evaluation::StateDelta]> =
                 deltas.chunks(chunk_len).collect();
             let results = Schedule::at_once(workers).map_owned(slices, resolve_chunk);
             let mut out = Vec::with_capacity(results.len());

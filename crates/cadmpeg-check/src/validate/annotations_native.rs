@@ -372,26 +372,72 @@ pub(super) fn check_annotations(
                     let mut top_cache: HashMap<&str, Option<serde_json::Value>, FastBuildHasher> =
                         HashMap::default();
                     let cache_top = note.fields().len() > 1;
-                    paths
-                        .map(|path| {
-                            let path = path.as_str();
-                            if path == "id" {
-                                return true;
+                    let mut results = Vec::with_capacity(note.fields().len());
+                    let mut full_fields: Option<serde_json::Map<String, serde_json::Value>> = None;
+                    for path in paths {
+                        let path = path.as_str();
+                        let resolved = match path.split_once('.') {
+                            None => {
+                                if path == "id" {
+                                    true
+                                } else if let Some(fields) = full_fields.as_ref() {
+                                    fields.contains_key(path)
+                                } else {
+                                    let hit = if cache_top {
+                                        top_cache
+                                            .entry(path)
+                                            .or_insert_with(|| product.field(path))
+                                            .as_ref()
+                                            .is_some()
+                                    } else {
+                                        product.field(path).is_some()
+                                    };
+                                    if hit {
+                                        true
+                                    } else {
+                                        let fields = product.fields()?;
+                                        let found = fields.contains_key(path);
+                                        full_fields = Some(fields);
+                                        found
+                                    }
+                                }
                             }
-                            let (head, rest) = path.split_once('.').unwrap_or((path, ""));
-                            if cache_top {
-                                let val =
-                                    top_cache.entry(head).or_insert_with(|| product.field(head));
-                                val.as_ref().is_some_and(|v| {
-                                    rest.is_empty() || field_path_resolves(v, rest)
-                                })
-                            } else {
-                                product.field(head).is_some_and(|v| {
-                                    rest.is_empty() || field_path_resolves(&v, rest)
-                                })
+                            Some((head, rest)) => {
+                                if head == "id" {
+                                    false
+                                } else if let Some(fields) = full_fields.as_ref() {
+                                    fields
+                                        .get(head)
+                                        .is_some_and(|v| field_path_resolves(v, rest))
+                                } else if cache_top {
+                                    let val = top_cache
+                                        .entry(head)
+                                        .or_insert_with(|| product.field(head));
+                                    if let Some(v) = val.as_ref() {
+                                        field_path_resolves(v, rest)
+                                    } else {
+                                        let fields = product.fields()?;
+                                        let found = fields
+                                            .get(head)
+                                            .is_some_and(|v| field_path_resolves(v, rest));
+                                        full_fields = Some(fields);
+                                        found
+                                    }
+                                } else if let Some(v) = product.field(head) {
+                                    field_path_resolves(&v, rest)
+                                } else {
+                                    let fields = product.fields()?;
+                                    let found = fields
+                                        .get(head)
+                                        .is_some_and(|v| field_path_resolves(v, rest));
+                                    full_fields = Some(fields);
+                                    found
+                                }
                             }
-                        })
-                        .collect()
+                        };
+                        results.push(resolved);
+                    }
+                    results
                 }
                 NativeEntity::Product(product) => {
                     let mut fields = product.fields()?;
@@ -413,18 +459,16 @@ pub(super) fn check_annotations(
                         )
                     });
                     paths
-                        .map(|path| {
-                            let path = path.as_str();
-                            if path == "id" {
-                                return true;
+                        .map(|path| match path.as_str().split_once('.') {
+                            None => {
+                                path.as_str() == "id"
+                                    || (path.as_str() == "links" && links_val.is_some())
                             }
-                            let (head, rest) = path.split_once('.').unwrap_or((path, ""));
-                            if head == "links" {
-                                links_val.as_ref().is_some_and(|v| {
-                                    rest.is_empty() || field_path_resolves(v, rest)
-                                })
-                            } else {
-                                false
+                            Some((head, rest)) => {
+                                head == "links"
+                                    && links_val
+                                        .as_ref()
+                                        .is_some_and(|v| field_path_resolves(v, rest))
                             }
                         })
                         .collect()
@@ -497,10 +541,11 @@ struct PathMatcher<'a> {
     buf_keys: Vec<String>,
     next_map_slot: usize,
     depth: usize,
+    depth_limit: usize,
 }
 
 impl<'a> PathMatcher<'a> {
-    fn new(note: &'a ExactnessNote) -> Self {
+    fn new(note: &'a ExactnessNote, depth_limit: usize) -> Self {
         let paths: Vec<Vec<&'a str>> = note
             .fields()
             .keys()
@@ -514,6 +559,7 @@ impl<'a> PathMatcher<'a> {
             buf_keys: Vec::new(),
             next_map_slot: 0,
             depth: 0,
+            depth_limit,
         }
     }
 
@@ -539,18 +585,40 @@ impl<'a> PathMatcher<'a> {
     }
 
     #[inline]
-    fn enter_compound(&mut self) -> Result<(), MatchFallback> {
-        self.depth += 1;
-        if self.depth > 32 {
+    fn enter_levels(&mut self, levels: usize) -> Result<(), MatchFallback> {
+        let next = self.depth.checked_add(levels).ok_or(MatchFallback)?;
+        if next > self.depth_limit {
             return Err(MatchFallback);
         }
+        self.depth = next;
+        Ok(())
+    }
+
+    #[inline]
+    fn exit_levels(&mut self, levels: usize) {
+        self.depth -= levels;
+    }
+
+    #[inline]
+    fn enter_compound(&mut self) -> Result<(), MatchFallback> {
+        self.enter_levels(1)?;
         self.mark_current();
         Ok(())
     }
 
     #[inline]
     fn exit_compound(&mut self) {
-        self.depth -= 1;
+        self.exit_levels(1);
+    }
+
+    #[inline]
+    fn mark_leaf(&mut self) -> Result<(), MatchFallback> {
+        let next = self.depth.checked_add(1).ok_or(MatchFallback)?;
+        if next > self.depth_limit {
+            return Err(MatchFallback);
+        }
+        self.mark_current();
+        Ok(())
     }
 
     fn alloc_map_slot(&mut self) -> usize {
@@ -726,8 +794,10 @@ impl serde::ser::SerializeSeq for SeqSer<'_, '_> {
     fn end(self) -> Result<(), MatchFallback> {
         if self.pop_variant {
             self.m.stack.pop();
+            self.m.exit_levels(2);
+        } else {
+            self.m.exit_compound();
         }
-        self.m.exit_compound();
         Ok(())
     }
 }
@@ -795,8 +865,10 @@ impl serde::ser::SerializeStruct for StructSer<'_, '_> {
     fn end(self) -> Result<(), MatchFallback> {
         if self.pop_variant {
             self.m.stack.pop();
+            self.m.exit_levels(2);
+        } else {
+            self.m.exit_compound();
         }
-        self.m.exit_compound();
         Ok(())
     }
 }
@@ -861,43 +933,34 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
         true
     }
     fn serialize_bool(self, _: bool) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_i8(self, _: i8) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_i16(self, _: i16) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_i32(self, _: i32) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_i64(self, _: i64) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_i128(self, _: i128) -> Result<(), MatchFallback> {
         Err(MatchFallback)
     }
     fn serialize_u8(self, _: u8) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_u16(self, _: u16) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_u32(self, _: u32) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_u64(self, _: u64) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_u128(self, _: u128) -> Result<(), MatchFallback> {
         Err(MatchFallback)
@@ -906,42 +969,34 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
         if !v.is_finite() {
             return Err(MatchFallback);
         }
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_f64(self, v: f64) -> Result<(), MatchFallback> {
         if !v.is_finite() {
             return Err(MatchFallback);
         }
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_char(self, _: char) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_str(self, _: &str) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        Err(MatchFallback)
     }
     fn serialize_none(self) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_some<T: ?Sized + serde::Serialize>(self, value: &T) -> Result<(), MatchFallback> {
         value.serialize(self)
     }
     fn serialize_unit(self) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_unit_struct(self, _: &'static str) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_unit_variant(
         self,
@@ -949,8 +1004,7 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
         _: u32,
         _: &'static str,
     ) -> Result<(), MatchFallback> {
-        self.mark_current();
-        Ok(())
+        self.mark_leaf()
     }
     fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
         self,
@@ -1008,7 +1062,8 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
         variant: &'static str,
         _: usize,
     ) -> Result<SeqSer<'m, 'a>, MatchFallback> {
-        self.enter_compound()?;
+        self.enter_levels(2)?;
+        self.mark_current();
         self.stack.push(PathSeg::Static(variant));
         self.mark_current();
         Ok(SeqSer {
@@ -1024,9 +1079,12 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
     }
     fn serialize_struct(
         self,
-        _: &'static str,
+        name: &'static str,
         _: usize,
     ) -> Result<StructSer<'m, 'a>, MatchFallback> {
+        if name == "$serde_json::private::RawValue" {
+            return Err(MatchFallback);
+        }
         self.enter_compound()?;
         Ok(StructSer {
             m: self,
@@ -1040,7 +1098,8 @@ impl<'m, 'a> serde::Serializer for &'m mut PathMatcher<'a> {
         variant: &'static str,
         _: usize,
     ) -> Result<StructSer<'m, 'a>, MatchFallback> {
-        self.enter_compound()?;
+        self.enter_levels(2)?;
+        self.mark_current();
         self.stack.push(PathSeg::Static(variant));
         self.mark_current();
         Ok(StructSer {
@@ -1056,11 +1115,20 @@ fn match_entity_paths(
     note: &ExactnessNote,
     operation: &'static str,
 ) -> Option<Vec<bool>> {
-    if ctx.resource_refusal().is_some() || ctx.policy().limits.max_recursion_depth < 34 {
+    if ctx.resource_refusal().is_some() {
         return None;
     }
+    let inner_headroom = ctx.nesting_headroom().checked_sub(1)?;
+    if inner_headroom == 0 {
+        return None;
+    }
+    let depth_limit = if inner_headroom > 32 {
+        32
+    } else {
+        usize::try_from(inner_headroom).ok()?
+    };
     let _root_guard = ctx.enter_nested(operation).ok()?;
-    let mut matcher = PathMatcher::new(note);
+    let mut matcher = PathMatcher::new(note, depth_limit);
     entity.serialize(&mut matcher).ok()?;
     Some(matcher.found)
 }

@@ -1248,7 +1248,7 @@ impl<'ir> Chart<'ir> {
                 let velocity = velocity.scale(side);
                 let (x, y) = (d.dot(sphere.e1), d.dot(sphere.e2));
                 let (dx, dy) = (velocity.dot(sphere.e1), velocity.dot(sphere.e2));
-                let ring = fast_hypot(x, y);
+                let ring = x.hypot(y);
                 [
                     turn(x, y, dx, dy),
                     turn(
@@ -1268,7 +1268,7 @@ impl<'ir> Chart<'ir> {
                 } else {
                     1.0
                 };
-                let ring = side * fast_hypot(x, y);
+                let ring = side * x.hypot(y);
                 let profile = turn(
                     ring - torus.major,
                     d.dot(torus.axis),
@@ -1323,7 +1323,7 @@ impl<'ir> Chart<'ir> {
                 let py = delta.dot(sphere.e2) / radius;
                 let pz = delta.dot(sphere.axis) / radius;
                 let u = py.atan2(px);
-                let v = pz.atan2(fast_hypot(px, py));
+                let v = pz.atan2(px.hypot(py));
                 let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let foot = offset(
@@ -1411,7 +1411,7 @@ impl<'ir> Chart<'ir> {
                 let x = d.dot(sphere.e1) / sphere.radius;
                 let y = d.dot(sphere.e2) / sphere.radius;
                 let z = d.dot(sphere.axis) / sphere.radius;
-                [y.atan2(x), z.atan2(fast_hypot(x, y))]
+                [y.atan2(x), z.atan2(x.hypot(y))]
             }
             Self::Torus(torus) => {
                 let offset = point.vector_from(torus.center);
@@ -1455,7 +1455,7 @@ impl<'ir> Chart<'ir> {
                     -cone.rho0.abs() * cone.h * v
                 } else {
                     let rho = cone.rho0 + cone.tau * v;
-                    -fast_hypot(cone.tau, cone.h) * rho.signum() * rho * rho / (2.0 * cone.tau)
+                    -cone.tau.hypot(cone.h) * rho.signum() * rho * rho / (2.0 * cone.tau)
                 }
             }
             Self::Sphere(sphere) => -sphere.radius * sphere.radius * v.sin(),
@@ -1475,16 +1475,6 @@ impl<'ir> Chart<'ir> {
             }
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
-    }
-}
-
-#[inline]
-pub(crate) fn fast_hypot(x: f64, y: f64) -> f64 {
-    let m = x.abs().max(y.abs());
-    if (1.0e-120..=1.0e120).contains(&m) {
-        (x * x + y * y).sqrt()
-    } else {
-        x.hypot(y)
     }
 }
 
@@ -1594,7 +1584,7 @@ impl Chart<'_> {
             Self::Torus(torus) => {
                 if torus.horn {
                     let offset = point.vector_from(torus.center);
-                    let ring = fast_hypot(offset.dot(torus.e1), offset.dot(torus.e2));
+                    let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
                     let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
                     ring <= tolerance && offset.dot(torus.axis).abs() <= reach
                 } else {
@@ -1864,19 +1854,7 @@ mod tests {
     }
 
     #[test]
-    fn fast_hypot_and_closed_partials_match_reference() {
-        for (x, y) in [
-            (0.0, 0.0),
-            (3.0, 4.0),
-            (1.0e-150, 1.0e-150),
-            (1.0e150, 1.0e150),
-            (-7.5, 2.25),
-        ] {
-            let got = super::fast_hypot(x, y);
-            let want = x.hypot(y);
-            let tol = 2.0 * f64::EPSILON * want.max(1.0e-300);
-            assert!((got - want).abs() <= tol, "{x}, {y}: {got} vs {want}");
-        }
+    fn closed_partials_match_reference() {
         for chart in charts() {
             let p = chart.closed_partials(0.7, -0.4).unwrap();
             assert!(p.point.is_finite() && p.du.is_finite() && p.dv.is_finite());

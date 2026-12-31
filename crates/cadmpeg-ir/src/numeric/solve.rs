@@ -171,7 +171,12 @@ impl LeastSquares2x3 {
         } = self;
         let u_den_f64 = determinant * du_scale;
         let v_den_f64 = determinant * dv_scale;
-        if u_den_f64.is_normal() && v_den_f64.is_normal() {
+        let min_normal = 2.0 * f64::MIN_POSITIVE;
+        if u_den_f64.is_finite()
+            && v_den_f64.is_finite()
+            && u_den_f64.abs() >= min_normal
+            && v_den_f64.abs() >= min_normal
+        {
             let mut u_eft = crate::scalar::sum::EftSum::<24>::new();
             let mut v_eft = crate::scalar::sum::EftSum::<24>::new();
             let ok = u_eft.add_product3(dv_squared, du.x, residual.x)
