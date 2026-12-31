@@ -1392,6 +1392,30 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
 }
 
 #[test]
+fn a_boolean_without_a_start_group_starts_at_its_offset_along_the_travel() {
+    for extent in [
+        DesignExtrudeExtent::OneSidedDistance,
+        DesignExtrudeExtent::SymmetricDistance,
+    ] {
+        for (reversed, offset) in [(false, parameter(0)), (true, negated(0))] {
+            let form = Form {
+                extent,
+                operation: DesignExtrudeOperation::Cut,
+                start: DesignExtrudeStart::FromFace,
+                ..DISTANCE
+            };
+            let bodies = group(1, 140, &[141], DesignOperandRole::BODIES_A);
+            let document = over_face(form, UP, reversed).groups([bodies]);
+            let document = length(document, "ProfileOffset", 2.0);
+            let stated = length(document, "AlongDistance", 8.0).stated();
+            assert_eq!(extrude(&stated).origin, Some(ExtrudeOrigin::Offset(offset)));
+            assert!(stated.noted(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed));
+            assert!(!stated.lost("the start faces"));
+        }
+    }
+}
+
+#[test]
 fn a_taper_of_a_first_side_of_no_length_is_charged() {
     let code = F3dLossCode::FeatureExtrudeZeroSideTaperIgnored;
     for (distance, taper, ignored) in [(0.0, 0.1, true), (0.0, 0.0, false), (3.0, 0.1, false)] {

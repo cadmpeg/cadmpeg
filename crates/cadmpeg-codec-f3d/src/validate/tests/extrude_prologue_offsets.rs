@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
-use crate::test_support::extrusion::{owner, parameter};
+use crate::test_support::extrusion::{group, owner, parameter};
 use crate::test_support::native_fixture::f3d_native_mut;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -11,6 +11,9 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
 use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#0";
@@ -145,6 +148,14 @@ fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
     common.side_extent_discriminators = [4, 1];
     common.direction_reversed = direction_reversed;
     *extent = DesignExtrudeExtent::TwoSidedThroughAllDistance;
+    conflicts(scope, parameters, Vec::new())
+}
+
+fn conflicts(
+    scope: DesignParameterScope,
+    parameters: &[&str],
+    groups: Vec<DesignConstructionOperandGroup>,
+) -> bool {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     {
         let mut native = f3d_native_mut(&mut ir);
@@ -156,6 +167,7 @@ fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
                 .design_parameters
                 .push(parameter(record + 1, role, "mm", 0.2));
         }
+        native.design_construction_operand_groups.extend(groups);
         native.design_parameter_scopes.push(scope);
     }
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
@@ -166,6 +178,29 @@ fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
                 .message
                 .contains("Extrude start or extent conflicts")
         })
+}
+
+#[test]
+fn a_cut_from_a_face_without_a_start_group_holds_its_profile_and_bodies() {
+    use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile};
+
+    for (bodies, conflicting) in [(true, false), (false, true)] {
+        let mut scope = plain_one_sided_scope(28);
+        let record = scope.record_index;
+        let extrude = scope.extrude_mut().expect("an Extrude scope");
+        let Some(DesignExtrudePrologue::ReferenceAware { common, .. }) =
+            extrude.extrude_prologue.as_mut()
+        else {
+            panic!("reference-aware prologue");
+        };
+        common.operation = DesignExtrudeOperation::Cut;
+        common.start = DesignExtrudeStart::FromFace;
+        let groups = std::iter::once(group(record, 95, &[96], ExtrudeProfile))
+            .chain(bodies.then(|| group(record, 97, &[98], ExtrudeBodiesA)))
+            .collect();
+        let parameters = ["ProfileOffset", "AlongDistance"];
+        assert_eq!(conflicts(scope, &parameters, groups), conflicting);
+    }
 }
 
 #[test]

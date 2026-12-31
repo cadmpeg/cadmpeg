@@ -6,6 +6,7 @@ use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
 use crate::design::decode::scopes::extrude::frame_layouts::CLASS_296_TO_FACES;
 use crate::design::decode::scopes::extrude::through_all;
+use crate::design::extrude_travel::LimitGroups;
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_f3d_native::records;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -467,8 +468,14 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             };
             let invalid_face_groups_hide_extent_conflict =
                 class_296_two_faces_layout && face_operand_group_count == 0;
-            // DR-322: a new-body one-sided distance scope with start-support
-            // byte 2, a ProfileOffset, and no face group of any role, or a
+            let scope_groups = native
+                .design_construction_operand_groups
+                .iter()
+                .filter(|group| {
+                    design_stream(&group.id) == native_stream
+                        && group.scope_record_index == scope.record_index
+                });
+            // DR-322: a scope with one distance and no start group, or a
             // one-sided scope whose one group belongs to its first side.
             let selected_start_without_group = matches!(
                 extrude_start,
@@ -476,10 +483,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             ) && ((matches!(
                 extrude_extent,
                 records::feature::extrude::DesignExtrudeExtent::OneSidedDistance
-            ) && prologue.operation()
-                == records::feature::extrude::DesignExtrudeOperation::NewBody
-                && face_operand_group_count == 0
-                && face_groups.is_empty())
+                    | records::feature::extrude::DesignExtrudeExtent::SymmetricDistance
+            ) && LimitGroups::read(scope, prologue, scope_groups).start_absent)
                 || (matches!(
                     extrude_extent,
                     records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
