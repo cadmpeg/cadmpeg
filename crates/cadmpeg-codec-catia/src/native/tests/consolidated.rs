@@ -971,32 +971,61 @@ mod vertex_identity;
 mod admission;
 
 #[test]
-fn consolidated_tables_are_charged_to_the_entity_budget() {
-    let bytes = a5_native_edge_run_stream(6, 139, 142);
-    let decoded = crate::test_support::with_entity_limit(0, |ctx| {
-        let streams = crate::legacy_entity::RunStreams::of(&bytes);
-        let runs = streams.runs();
-        let design =
-            crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &runs, None)?;
-        let source = crate::wire::records::SourceExtent::within(&bytes, 0, bytes.len())
-            .expect("the whole stream");
-        crate::native::CatiaNative::decode_with_record_sources(
-            ctx,
-            &bytes,
-            &design,
-            &[vec![source]],
-            &runs,
-            (
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                None,
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
+fn consolidated_tables_are_charged_one_record_at_a_time() {
+    let (limit, operations, native) = entity_refusals(&a5_native_edge_run_stream(6, 139, 142));
+    let records = [
+        native.consolidated_a5_charts.len(),
+        native.consolidated_a_class25_maps.len(),
+        native.consolidated_chamfers.len(),
+        native.consolidated_circles.len(),
+        native.consolidated_class5b5c_records.len(),
+        native.consolidated_class60_records.len(),
+        native.consolidated_class61_records.len(),
+        native.consolidated_cones.len(),
+        native.consolidated_cylinders.len(),
+        native.consolidated_domain_relations.len(),
+        native.consolidated_edge_nodes.len(),
+        native.consolidated_edge_runs.len(),
+        native.consolidated_four_reference_edges.len(),
+        native.consolidated_line_profiles.len(),
+        native.consolidated_owner_packets.len(),
+        native.consolidated_parameter_points.len(),
+        native.consolidated_pcurves.len(),
+        native.consolidated_plane_carriers.len(),
+        native.consolidated_reference_lists.len(),
+        native.consolidated_revolutions.len(),
+        native.consolidated_rolling_ball_constructions.len(),
+        native.consolidated_rolling_ball_continuations.len(),
+        native.consolidated_spheres.len(),
+        native.consolidated_tori.len(),
+        native.consolidated_vertex_identities.len(),
+    ];
+    assert!(operations.contains(&"admit CATIA consolidated record"));
+    assert_eq!(limit, u64_from_index(records.iter().sum()));
+}
+
+#[test]
+fn an_edge_run_without_typed_side_uses_is_reported() {
+    let typed = a5_native_edge_run_stream(6, 139, 142);
+    let mut untyped = typed.clone();
+    let use_head = [0xb2, 0x03, 0x06, 0x04, 0x05, 0x82];
+    let first_use = untyped
+        .windows(use_head.len())
+        .position(|window| window == use_head)
+        .expect("the first side use");
+    // The byte after the two references states the sense of the use.
+    let sense = first_use + use_head.len() + 2;
+    assert_eq!(untyped[sense], 0x88);
+    untyped[sense] = 0x8c;
+    let reports = |stream: &[u8]| {
+        crate::test_support::decode_catpart(
+            crate::test_support::test_container::standard_catpart_from_streams(stream, &[]),
         )
-    });
-    assert!(matches!(
-        decoded,
-        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-                && limit.operation == "admit CATIA consolidated record"
-    ));
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.consolidated-edge-run-unread")
+    };
+    assert!(!reports(&typed));
+    assert!(reports(&untyped));
 }

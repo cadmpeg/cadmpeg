@@ -739,3 +739,14 @@ fn storage_property_members_do_not_enter_the_surface_alias_inventory() {
         native.storage_property_members
     );
 }
+
+#[test]
+fn object_layer_tables_are_charged_one_record_at_a_time() {
+    let (_, operations, native) = crate::test_support::entity_refusals(
+        &crate::test_support::standard_catpart_with_nested_design_objects(),
+    );
+    assert!(!native.object_graphs.is_empty());
+    assert!(!native.catalogs.is_empty());
+    assert!(!native.design_objects.is_empty());
+    assert!(operations.contains(&"admit CATIA native record"));
+}
