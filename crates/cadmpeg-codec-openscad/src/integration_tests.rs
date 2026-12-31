@@ -528,7 +528,7 @@ fn concave_l_shape_polyhedron_face_is_ear_cut_with_correct_area() {
     let options = DecodeOptions::default();
     let src = br"polyhedron(
   points = [[0,0,0],[4,0,0],[4,1,0],[1,1,0],[1,4,0],[0,4,0]],
-  faces = [[0,1,2,3,4,5]]
+  faces = [[1,2,3,4,5,0]]
 );
 ";
     let res = codec

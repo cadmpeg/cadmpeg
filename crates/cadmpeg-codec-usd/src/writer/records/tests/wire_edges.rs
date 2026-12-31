@@ -287,9 +287,12 @@ fn an_unranged_placed_nurbs_edge_on_its_vertices_is_written() {
         &[Point3::new(0.0, 100.0, 0.0), Point3::new(1.0, 100.0, 0.0)],
     );
     let points = read_back(&ir);
-    assert!(near(points[0], [0.0, 100.0, 0.0]), "{points:?}");
+    let close = |got: Point3, want: [f64; 3]| {
+        got.distance(Point3::new(want[0], want[1], want[2])) <= 1.0e-5
+    };
+    assert!(close(points[0], [0.0, 100.0, 0.0]), "{points:?}");
     assert!(
-        near(points[points.len() - 1], [1.0, 100.0, 0.0]),
+        close(points[points.len() - 1], [1.0, 100.0, 0.0]),
         "{points:?}"
     );
 }

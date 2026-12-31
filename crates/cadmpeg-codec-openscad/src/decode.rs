@@ -2024,15 +2024,12 @@ impl Lowerer<'_> {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
-            const POLYGON_EAR_LIMIT: usize = 8192;
             let pts: Vec<Point3> = face_idx
                 .iter()
                 .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).copied())
                 .collect();
             let mut local: Vec<[usize; 3]> = Vec::new();
-            if pts.len() != face_idx.len()
-                || !cadmpeg_tessellate::polygon(&pts, POLYGON_EAR_LIMIT, &mut local)
-            {
+            if pts.len() != face_idx.len() || !cadmpeg_tessellate::polygon(&pts, 8192, &mut local) {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }

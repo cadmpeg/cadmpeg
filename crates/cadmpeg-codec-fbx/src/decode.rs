@@ -1944,7 +1944,7 @@ mod tests {
             .into_iter()
             .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
             .collect();
-        let raw = [0_i32, 1, 2, 3, 4, !5];
+        let raw = [1_i32, 2, 3, 4, 5, !0];
         let (faces, invalid, capped) = super::triangulate_polygon_vertex_indices(&raw, &verts);
         assert_eq!(invalid, 0);
         assert!(!capped);
@@ -1967,12 +1967,17 @@ mod tests {
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FinitePoint3;
 
-        let verts: Vec<FinitePoint3> = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
-            .into_iter()
-            .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
-            .collect();
+        let verts: Vec<FinitePoint3> = [
+            [0.0, 0.0, 0.0],
+            [3.0, 2.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [2.0, 0.0, 0.0],
+        ]
+        .into_iter()
+        .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
+        .collect();
         let (faces, invalid, _capped) =
-            super::triangulate_polygon_vertex_indices(&[0, 1, !2], &verts);
+            super::triangulate_polygon_vertex_indices(&[0, 1, 2, !3], &verts);
         assert!(faces.is_empty());
         assert_eq!(invalid, 1);
     }

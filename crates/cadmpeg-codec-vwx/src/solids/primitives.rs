@@ -659,14 +659,12 @@ fn fan_triangulate(
     }
     let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    const POLYGON_EAR_LIMIT: usize = 8192;
     let pts: Vec<Point3> = ring
         .iter()
         .filter_map(|&idx| positions.get(usize::try_from(idx).ok()?).copied())
         .collect();
     let mut local: Vec<[usize; 3]> = Vec::new();
-    if pts.len() != ring.len() || !cadmpeg_tessellate::polygon(&pts, POLYGON_EAR_LIMIT, &mut local)
-    {
+    if pts.len() != ring.len() || !cadmpeg_tessellate::polygon(&pts, 8192, &mut local) {
         return Err("face polygon could not be triangulated".into());
     }
     for [a, b, c] in local {
@@ -1375,7 +1373,7 @@ mod tests {
             Point3::new(1.0, 4.0, 0.0),
             Point3::new(0.0, 4.0, 0.0),
         ];
-        let ring = [1_u32, 2, 3, 4, 5, 6];
+        let ring = [2_u32, 3, 4, 5, 6, 1];
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
@@ -1400,10 +1398,11 @@ mod tests {
     fn degenerate_face_polygon_reports_error() {
         let positions = vec![
             Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
             Point3::new(2.0, 0.0, 0.0),
         ];
-        let ring = [1_u32, 2, 3];
+        let ring = [1_u32, 2, 3, 4];
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
