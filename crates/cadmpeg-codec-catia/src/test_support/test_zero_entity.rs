@@ -153,6 +153,24 @@ pub(crate) fn zero_entity_ownership_stream(face_count: u8) -> Vec<u8> {
 }
 
 pub(crate) fn zero_entity_allocation_stream() -> Vec<u8> {
+    allocation_stream(
+        [[8, 1], [9, 7], [8, 6]],
+        [[15, 5, 3, 14, 13], [13, 4, 2, 12, 11], [11, 3, 7, 10, 9]],
+    )
+}
+
+/// The allocation stream in which one vertex owner holds both uses of the first
+/// edge.
+pub(crate) fn zero_entity_one_vertex_allocation_stream() -> Vec<u8> {
+    allocation_stream(
+        [[8, 7], [3, 7], [8, 6]],
+        [[15, 5, 5, 14, 13], [13, 4, 2, 12, 11], [11, 3, 5, 10, 9]],
+    )
+}
+
+/// `incidences` are the distances from each vertex incidence back to its two
+/// uses; `strides` are the allocations of each edge.
+fn allocation_stream(incidences: [[u32; 2]; 3], strides: [[u32; 5]; 3]) -> Vec<u8> {
     fn tagged(record: &mut [u8], offset: usize, value: u32) {
         record[offset] = 0x10;
         record[offset + 1..offset + 5].copy_from_slice(&value.to_le_bytes());
@@ -197,7 +215,7 @@ pub(crate) fn zero_entity_allocation_stream() -> Vec<u8> {
             stream.extend(use_record);
         }
     }
-    for distances in [[8, 1], [9, 7], [8, 6]] {
+    for distances in incidences {
         let mut incidence = frame([0x05, 0x0b]);
         incidence[12] = 0x82;
         tagged(&mut incidence, 13, distances[0]);
@@ -207,7 +225,7 @@ pub(crate) fn zero_entity_allocation_stream() -> Vec<u8> {
         tagged(&mut owner, 12, 1);
         stream.extend(owner);
     }
-    for values in [[15, 5, 3, 14, 13], [13, 4, 2, 12, 11], [11, 3, 7, 10, 9]] {
+    for values in strides {
         let mut stride = frame([0x5e, 0x1a]);
         for (index, value) in values.into_iter().enumerate() {
             tagged(&mut stride, 12 + index * 5, value);

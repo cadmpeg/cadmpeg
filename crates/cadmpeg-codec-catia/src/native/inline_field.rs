@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact inline field incidences and source-closed wide schema paths.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use super::named_records::graph_catalogs;
 use super::{
     CatiaCatalog, CatiaEntityRecord, CatiaEntityReference, CatiaObjectGraph, CatiaObjectRecord,
 };
@@ -132,23 +134,19 @@ fn schema_path(
 
 fn incidence(
     source: FieldReference,
-    records: &HashMap<u32, &CatiaObjectRecord>,
+    records: &HashMap<u32, Option<&CatiaObjectRecord>>,
 ) -> InlineIncidence {
-    let target = records.get(&source.identity);
-    let reference = if source.identity == super::NULL_ENTITY_ID {
-        CatiaEntityReference::null(source.identity)
-    } else {
-        CatiaEntityReference::resolved_or_unresolved(
-            source.identity,
-            target
-                .and_then(|r| r.entity_record())
-                .map(std::borrow::ToOwned::to_owned),
-            target
-                .and_then(|r| r.class.as_ref())
-                .and_then(|c| c.name.as_deref())
-                .map(std::borrow::ToOwned::to_owned),
-        )
-    };
+    let target = records.get(&source.identity).copied().flatten();
+    let reference = CatiaEntityReference::numbered(
+        source.identity,
+        target
+            .and_then(|r| r.entity_record())
+            .map(std::borrow::ToOwned::to_owned),
+        target
+            .and_then(|r| r.class.as_ref())
+            .and_then(|c| c.name.as_deref())
+            .map(std::borrow::ToOwned::to_owned),
+    );
     InlineIncidence {
         body_offset: u64_from_index(source.offset),
         reference,
@@ -156,11 +154,13 @@ fn incidence(
 }
 
 pub(crate) fn derive(
+    ctx: &DecodeContext<'_>,
     graphs: &[CatiaObjectGraph],
     entities: &[CatiaEntityRecord],
     catalogs: &[CatiaCatalog],
-) -> Vec<CatiaInlineField> {
+) -> Result<Vec<CatiaInlineField>, CodecError> {
     let mut fields = Vec::new();
+    let catalogs_by_graph = graph_catalogs(catalogs, graphs);
     for graph in graphs {
         let mut candidates = graph
             .records
@@ -170,32 +170,37 @@ pub(crate) fn derive(
         if candidates.peek().is_none() {
             continue;
         }
-        let entity_by_identity = (entities
+        // A record names its own entity record. Two records can state one
+        // entity id, so the id names no entity here.
+        let entity_records = entities
             .iter()
-            .filter(|e| e.object_graph == graph.id)
-            .map(|e| (e.entity_id, e)))
-        .collect::<std::collections::HashMap<_, _>>();
-        let records = (graph
-            .records
-            .iter()
-            .filter_map(|r| Some((r.entity_id()?, r))))
-        .collect::<std::collections::HashMap<_, _>>();
-        let catalog = graph
-            .catalog
-            .as_ref()
-            .and_then(|id| catalogs.iter().find(|c| &c.id == id));
+            .filter(|entity| entity.object_graph == graph.id)
+            .map(|entity| (entity.id.as_str(), entity))
+            .collect::<HashMap<_, _>>();
+        let entity_of = |record: &CatiaObjectRecord| {
+            record
+                .entity_record()
+                .and_then(|id| entity_records.get(id).copied())
+        };
+        let records = cadmpeg_core::decode::unique_index(
+            graph
+                .records
+                .iter()
+                .filter_map(|r| Some((r.entity_id()?, r))),
+        );
+        let catalog = catalogs_by_graph.get(graph.id.as_str()).copied();
         for (record, parsed) in candidates {
-            let Some(entity) = record
-                .entity_id()
-                .and_then(|id| entity_by_identity.get(&id))
-            else {
+            let Some(entity) = entity_of(record) else {
                 continue;
             };
-            if entity.inline_body().is_none() || record.entity_record() != Some(entity.id.as_str())
-            {
+            if entity.inline_body().is_none() {
                 continue;
             }
-            if let Some(anchor) = records.get(&parsed.anchor_field.identity) {
+            if let Some(anchor) = records
+                .get(&parsed.anchor_field.identity)
+                .copied()
+                .flatten()
+            {
                 if !matches!(anchor.lead, 0x12 | 0x52) || anchor.design_object.is_none() {
                     continue;
                 }
@@ -203,10 +208,11 @@ pub(crate) fn derive(
                     continue;
                 }
             }
-            if let Some(value) = parsed.value_field.and_then(|v| records.get(&v.identity)) {
-                let Some(value_entity) =
-                    value.entity_id().and_then(|id| entity_by_identity.get(&id))
-                else {
+            if let Some(value) = parsed
+                .value_field
+                .and_then(|v| records.get(&v.identity).copied().flatten())
+            {
+                let Some(value_entity) = entity_of(value) else {
                     continue;
                 };
                 if value
@@ -230,6 +236,7 @@ pub(crate) fn derive(
                     path: schema_path(entity, catalog, outer, field),
                 },
             };
+            ctx.charge_entities(1, "admit CATIA native record")?;
             fields.push(CatiaInlineField {
                 id: format!("catia:outer:inline-field#{:010}", record.byte_offset),
                 byte_offset: record.byte_offset,
@@ -241,7 +248,7 @@ pub(crate) fn derive(
             });
         }
     }
-    fields
+    Ok(fields)
 }
 
 #[cfg(test)]

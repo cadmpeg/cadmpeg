@@ -37,7 +37,7 @@ fn catalog_accepts_utf8_and_expression_line_feeds() {
     ];
     let body = short_entries(&entries);
     let bytes = catalog_frame(&body);
-    let catalogs = parse(&bytes).catalogs;
+    let catalogs = parse(&bytes, &[]).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, "angle\n°");
 }
@@ -45,7 +45,7 @@ fn catalog_accepts_utf8_and_expression_line_feeds() {
 #[test]
 fn catalog_rejects_a_count_larger_than_the_framed_entry_bytes() {
     let bytes = [0x7c, 0x02, 8, 0, 0, 0, 0xe4, 0xff];
-    assert!(parse(&bytes).catalogs.is_empty());
+    assert!(parse(&bytes, &[]).catalogs.is_empty());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn catalog_accepts_zero_tagged_u32_entry_lengths() {
     );
     body.extend_from_slice(long.as_bytes());
     let bytes = catalog_frame(&body);
-    let catalogs = parse(&bytes).catalogs;
+    let catalogs = parse(&bytes, &[]).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, long);
 }
@@ -91,7 +91,7 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
     let outer_len = u32::try_from(outer.len()).expect("fixture catalog length");
     outer[2..6].copy_from_slice(&outer_len.to_le_bytes());
 
-    let catalogs = parse(&outer).catalogs;
+    let catalogs = parse(&outer, &[]).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].pos, 0);
     assert_eq!(catalogs[0].entries.len(), 5);
@@ -100,7 +100,7 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
 #[test]
 fn catalog_accepts_the_shorter_opening() {
     let entries = ["catalogManager", "catalogLinks", "", "Pad"];
-    let catalogs = parse(&catalog_stream(&entries)).catalogs;
+    let catalogs = parse(&catalog_stream(&entries), &[]).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[0].value, "catalogManager");
     assert_eq!(catalogs[0].entries[3].ordinal, 3);
@@ -110,7 +110,7 @@ fn catalog_accepts_the_shorter_opening() {
 #[test]
 fn catalog_rejects_an_opening_that_is_neither_prefix() {
     let entries = ["catalogManager", "other", "", "Pad"];
-    assert!(parse(&catalog_stream(&entries)).catalogs.is_empty());
+    assert!(parse(&catalog_stream(&entries), &[]).catalogs.is_empty());
 }
 
 fn failing_candidate_tower(levels: usize) -> Vec<u8> {
@@ -154,7 +154,7 @@ fn failing_nested_candidates_stop_at_the_walk_allowance() {
     const LEVELS: usize = 64;
     let bytes = failing_candidate_tower(LEVELS);
 
-    let scan = parse(&bytes);
+    let scan = parse(&bytes, &[]);
     assert!(scan.catalogs.is_empty());
     assert!(scan.bounded_candidates > 0);
     assert!(scan.bounded_candidates < LEVELS);
@@ -180,7 +180,7 @@ fn failing_nested_candidates_stop_at_the_walk_allowance() {
 
 #[test]
 fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
-    let scan = parse(&failing_candidate_tower(4));
+    let scan = parse(&failing_candidate_tower(4), &[]);
     assert!(scan.catalogs.is_empty());
     assert_eq!(scan.bounded_candidates, 0);
 
