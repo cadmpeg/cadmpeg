@@ -1303,7 +1303,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 .map(|row| {
                     Caveat::new(
                         CaveatCode::CurveCacheDeviationUnstated,
-                        Some(row.edge().clone()),
+                        Some(row.edge()),
                         "the curve is a cache of a construction that states no deviation",
                     )
                 }),
