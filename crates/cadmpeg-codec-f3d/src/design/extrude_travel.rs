@@ -76,10 +76,14 @@ impl ExtrudeTravel {
     pub(crate) fn sweep(&self, frame: &SketchFrame) -> Option<(Vector3, Option<Point3>)> {
         let normal = frame.normal.get();
         let direction = normal.scale(self.sign()?).unit()?;
-        let start = self
-            .start_height()
-            .map(|height| frame.origin.get().translated(normal, height));
-        Some((direction, start))
+        Some((direction, self.start_point(frame)))
+    }
+
+    /// The point of `frame` at which the travel starts, where it starts at a
+    /// stated height.
+    pub(crate) fn start_point(&self, frame: &SketchFrame) -> Option<Point3> {
+        let height = self.start_height()?;
+        Some(frame.origin.get().translated(frame.normal.get(), height))
     }
 
     pub(crate) fn heights(&self) -> Option<[f64; 2]> {

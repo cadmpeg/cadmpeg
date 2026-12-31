@@ -235,7 +235,7 @@ pub(crate) fn bind(
 }
 
 fn is_member(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
-    super::extrude_target::in_group(operand, group)
+    crate::design::scope_members::in_group(operand, group)
         && operand.resolved_active_face.is_none()
         && operand.resolved_face_slots.len() == 1
         && names_several_faces(operand)

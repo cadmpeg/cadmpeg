@@ -257,6 +257,17 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
     }
 }
 
+/// Whether `operand` is one of the face operands of `group`: of its stream,
+/// its scope and its group record.
+pub(crate) fn in_group(
+    operand: &DesignFaceOperand,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    operand.scope_record_index == group.scope_record_index
+        && operand.group_record_index() == Some(group.record_index)
+        && native_stream(&operand.id) == native_stream(&group.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{native_stream, Operands, ScopeGroups, ScopeOperand};

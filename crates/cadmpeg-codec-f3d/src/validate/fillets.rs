@@ -135,7 +135,8 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                             .filter(|parameter| {
                                 parameter.source_kind() == "MidParams"
                                     && parameter.unit().is_none()
-                                    && (0.0..1.0).contains(&parameter.evaluated_value().get())
+                                    && parameter.evaluated_value().get() > 0.0
+                                    && parameter.evaluated_value().get() < 1.0
                             })
                             .map(|parameter| parameter.evaluated_value().get())
                         else {
@@ -423,9 +424,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                             || operand.record_index() != group.members()[0].value
                     })
                     && native.design_face_operands.iter().any(|operand| {
-                        design_stream(&operand.id) == native_stream
-                            && operand.scope_record_index == scope.record_index
-                            && operand.group_record_index() == Some(group.record_index)
+                        design::scope_members::in_group(operand, group)
                             && operand.group_member_ordinal() == Some(0)
                             && operand.record_index() == group.members()[0].value
                             && operand.recipe_kind
@@ -440,9 +439,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 == group.frame.trailing_flags()[0].record_index
             && group.frame.trailing_flags()[0].value
             && native.design_face_operands.iter().any(|operand| {
-                design_stream(&operand.id) == native_stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.group_record_index() == Some(group.record_index)
+                design::scope_members::in_group(operand, group)
                     && operand.group_member_ordinal() == Some(0)
                     && operand.record_index() == group.members()[0].value
                     && full_round_face_is_selected(operand)
@@ -481,9 +478,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                         })
                         .all(|(candidate, member)| {
                             native.design_face_operands.iter().any(|operand| {
-                                design_stream(&operand.id) == native_stream
-                                    && operand.scope_record_index == scope.record_index
-                                    && operand.group_record_index() == Some(candidate.record_index)
+                                design::scope_members::in_group(operand, candidate)
                                     && operand.record_index() == member.value
                                     && operand.recipe_kind
                                         == records::recipes::ConstructionRecipeKind::BoundedFace

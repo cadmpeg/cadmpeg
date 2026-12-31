@@ -819,7 +819,8 @@ fn reconciled(
                     .iter()
                     .enumerate()
                     .filter(|(_, operand)| {
-                        in_group(operand, group) && operand.record_index() == member.value
+                        crate::design::scope_members::in_group(operand, group)
+                            && operand.record_index() == member.value
                     })
                     .map(|(idx, _)| idx),
             )
@@ -1096,16 +1097,6 @@ pub(super) fn sole_face_member_by_id<'a>(
     sole_face_operand(group, operands)
 }
 
-pub(super) fn in_group(
-    operand: &DesignFaceOperand,
-    group: &DesignConstructionOperandGroup,
-) -> bool {
-    operand.scope_record_index == group.scope_record_index
-        && operand.group_record_index() == Some(group.record_index)
-        && cadmpeg_f3d_native::ids::native_stream(&operand.id)
-            == cadmpeg_f3d_native::ids::native_stream(&group.id)
-}
-
 pub(super) fn sole_face_operand<'a>(
     group: &DesignConstructionOperandGroup,
     operands: &'a mut [DesignFaceOperand],
@@ -1113,11 +1104,10 @@ pub(super) fn sole_face_operand<'a>(
     let [member] = group.members() else {
         return None;
     };
-    sole(
-        operands
-            .iter_mut()
-            .filter(|operand| in_group(operand, group) && operand.record_index() == member.value),
-    )
+    sole(operands.iter_mut().filter(|operand| {
+        crate::design::scope_members::in_group(operand, group)
+            && operand.record_index() == member.value
+    }))
 }
 
 pub(super) fn aligned(left: Vector3, right: Vector3, angular: f64) -> bool {

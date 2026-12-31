@@ -378,3 +378,28 @@ fn the_fillet_types_of_committed_designs_are_the_types_that_select_the_forms() {
         assert!(sets > 0);
     }
 }
+
+#[test]
+fn a_radius_group_with_a_station_at_an_end_of_the_chain_is_invalid() {
+    let invalid = |position: f64| {
+        let sets = [Set::new(Law::Variable {
+            ends: [0.1, 0.2],
+            middle: vec![[position, 0.3]],
+        })];
+        let result = crate::test_support::native_fixture::decode_full(&f3d_with_fillet(
+            &synthetic_geometry_smbh(),
+            &sets,
+        ));
+        cadmpeg_ir::decode::with_test_context(|ctx| {
+            crate::validate::validate_native(ctx, result.ir()).unwrap()
+        })
+        .iter()
+        .filter(|finding| {
+            finding.message
+                == "Fusion Design Fillet radius group has an invalid parameter assignment"
+        })
+        .count()
+    };
+    assert_eq!(invalid(0.5), 0);
+    assert_eq!(invalid(0.0), 1);
+}

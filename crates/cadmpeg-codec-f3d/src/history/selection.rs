@@ -1462,7 +1462,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_face_operands = face_operands.iter().filter(|operand| {
-            super::extrude_target::in_group(operand, group)
+            crate::design::scope_members::in_group(operand, group)
                 && operand.group_member_ordinal() == Some(0)
                 && operand.record_index() == selection_record_index
         });
@@ -2514,10 +2514,6 @@ impl EdgeIdentityPlan<'_> {
                         let (current_index, _) =
                             history.links().pair(current_state_id, previous_state_id)?;
                         let current_state = &history.states()[current_index];
-                        let direct_transition = current_state
-                            .transition
-                            .as_ref()
-                            .filter(|t| t.previous_state_id == Some(previous_state_id));
                         let stepped_ref = stepped_by_state
                             .get(&current_index)
                             .and_then(Option::as_deref);
@@ -2526,35 +2522,13 @@ impl EdgeIdentityPlan<'_> {
                         } else {
                             held.topology(history, current_state)?
                         };
-                        let (inserted_faces, deleted_edges) = match direct_transition {
-                            Some(transition) => (
-                                transition.topology.faces.inserted.clone(),
-                                transition.topology.edges.deleted.clone(),
-                            ),
-                            None => {
-                                let mut preceding_faces = FastSet::default();
-                                for face in &topology.faces {
-                                    preceding_faces.insert(*face);
-                                }
-                                let inserted_faces = result
-                                    .faces
-                                    .iter()
-                                    .copied()
-                                    .filter(|face| !preceding_faces.contains(face))
-                                    .collect::<Vec<_>>();
-                                let mut result_edges = FastSet::default();
-                                for edge in &result.edges {
-                                    result_edges.insert(*edge);
-                                }
-                                let deleted_edges = topology
-                                    .edges
-                                    .iter()
-                                    .copied()
-                                    .filter(|edge| !result_edges.contains(edge))
-                                    .collect::<Vec<_>>();
-                                (inserted_faces, deleted_edges)
-                            }
-                        };
+                        let (inserted_faces, deleted_edges) =
+                            super::edge_operand_history::inserted_faces_and_deleted_edges(
+                                current_state,
+                                previous_state_id,
+                                topology,
+                                result,
+                            );
                         let (radii, treatment_edges) = treatment_edge_candidates(
                             None,
                             &inserted_faces,

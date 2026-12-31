@@ -134,7 +134,7 @@ fn names_own_face(operand: &DesignFaceOperand) -> bool {
 }
 
 fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
-    super::in_group(operand, group)
+    crate::design::scope_members::in_group(operand, group)
 }
 
 /// The face in another occurrence that each start or termination group of
@@ -313,8 +313,7 @@ impl Inputs<'_> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
             let normal = frame.normal.get();
             let sweep = normal.unit()?;
-            let height = extrusion.travel.start_height();
-            let start = height.map(|height| frame.origin.get().translated(normal, height));
+            let start = extrusion.travel.start_point(frame);
             let state = extrude_selection_state(
                 extrusion.scope,
                 self.scope_histories.of(&extrusion.scope.id),
@@ -704,11 +703,12 @@ impl Inputs<'_> {
         let Some(frame) = profile_frame(&extrusion.profile, self.sketches) else {
             return Vec::new();
         };
-        let normal = frame.normal.get();
-        let (Some(sweep), Some(height)) = (normal.unit(), extrusion.travel.start_height()) else {
+        let (Some(sweep), Some(start)) = (
+            frame.normal.get().unit(),
+            extrusion.travel.start_point(frame),
+        ) else {
             return Vec::new();
         };
-        let start = frame.origin.get().translated(normal, height);
         let tolerances = (self.linear_tolerance, self.angular_tolerance);
         let mut planes = self.new_planes(extrusion);
         planes.retain(|plane| crosses_travel(plane, start, sweep, tolerances));

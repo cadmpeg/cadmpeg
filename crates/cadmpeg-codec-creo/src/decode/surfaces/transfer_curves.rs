@@ -936,7 +936,8 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                         if let Some(boundary_endpoints) =
                             nonperiodic_nurbs_endpoint_points(ctx, &geometry)?
                         {
-                            let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+                            let model_surfaces =
+                                ModelSurfaceIndex::over(&ir.geometry.surfaces, &surface_positions);
                             let mapped = mapped_face_paths(
                                 ctx,
                                 scan,

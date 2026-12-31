@@ -343,6 +343,7 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
     let mut associations = Vec::new();
+    let unique_rows_by_id = UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut section_arrays = BTreeMap::<usize, Option<Rc<[Range<usize>]>>>::new();
     for record in &scan.surfaces.prototype_records {
         let (prototype, row_kind) = match record.family {
@@ -396,7 +397,8 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
         ) else {
             continue;
         };
-        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id)
+        if unique_rows_by_id
+            .get(row.id)
             .is_none_or(|unique| unique.offset != row.offset)
         {
             continue;
@@ -449,6 +451,11 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
     }
     let rows = &scan.surfaces.nonvisible_rows;
     let mut bound = BTreeMap::new();
+    let rows_by_id = UniqueById::new(rows, |row| row.id);
+    let rows_by_offset = rows
+        .iter()
+        .map(|row| (row.offset, row))
+        .collect::<BTreeMap<_, _>>();
     for record in &scan.surfaces.nonvisible_prototype_records {
         if record.family != crate::surface::SurfacePrototypeFamily::Plane {
             continue;
@@ -482,12 +489,10 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         let Some(offset) = section.offset().checked_add(local_row.offset) else {
             continue;
         };
-        let Some(row) = rows.iter().find(|row| row.offset == offset) else {
+        let Some(row) = rows_by_offset.get(&offset).copied() else {
             continue;
         };
-        if row.kind == crate::surface::SurfaceKind::Plane
-            && crate::surface::unique_surface_row(rows, row.id) == Some(row)
-        {
+        if row.kind == crate::surface::SurfaceKind::Plane && rows_by_id.get(row.id) == Some(row) {
             cadmpeg_core::decode::insert_unique(&mut bound, row.offset, record);
         }
     }
@@ -495,7 +500,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         let Some(record) = record else {
             continue;
         };
-        let Some(row) = rows.iter().find(|row| row.offset == offset) else {
+        let Some(row) = rows_by_offset.get(&offset).copied() else {
             continue;
         };
         if let Some(frame) = prototype_analytic_local_frame(ctx, record, row.id, losses)? {
@@ -526,27 +531,23 @@ pub(in super::super) fn frame_places_plane(
 }
 
 fn first_instance_parameter<'a>(
-    scan: &'a ContainerScan<'_>,
+    parameters: &UniqueById<'a, SurfaceParameterRecord>,
     row: &crate::surface::SurfaceRow,
 ) -> Option<&'a SurfaceParameterRecord> {
-    crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
+    parameters
+        .get(row.id)
         .filter(|parameter| parameter.offset == row.offset)
 }
 
 fn complete_named_carrier<T>(
-    scan: &ContainerScan<'_>,
+    parameters: &UniqueById<'_, SurfaceParameterRecord>,
     row: &crate::surface::SurfaceRow,
     record: &SurfacePrototypeRecord,
     read: fn(Option<&SurfaceParameterRecord>, &SurfacePrototypeRecord) -> Option<T>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<T> {
-    let parameter = first_instance_parameter(scan, row);
-    let stated = scan
-        .surfaces
-        .parameters
-        .iter()
-        .any(|candidate| candidate.surface_id == row.id);
-    (parameter.is_some() || !stated).then_some(())?;
+    let parameter = first_instance_parameter(parameters, row);
+    (parameter.is_some() || !parameters.contains(row.id)).then_some(())?;
     let carrier = read(parameter, record)?;
     if complete_rows::named_extent_assumed(row.kind, parameter, record) {
         losses.push(complete_rows::extent_assumed_note(row.id, row.offset));
@@ -567,6 +568,7 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     }
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     for (prototype, row, section, _) in unique_surface_prototype_associations(scan)? {
         let record = prototype.record();
         let geometry = match prototype {
@@ -588,16 +590,13 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 ))
             }
             SupportedPrototype::Cylinder(_) => {
-                if crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
+                if parameters
+                    .get(row.id)
                     .is_some_and(crate::surface::SurfaceParameterRecord::rotation_cylinder_refused)
                 {
                     continue;
                 }
-                let named = crate::surface::unique_surface_parameter(
-                    &scan.surfaces.parameters,
-                    row.id,
-                )
-                .and_then(|parameter| {
+                let named = parameters.get(row.id).and_then(|parameter| {
                     crate::surface::cylinder_frame_readers::named_rotation_cylinder_parameter_frame(
                         parameter,
                         record,
@@ -642,9 +641,14 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 ))
             }
             SupportedPrototype::Torus(_) => {
-                let parameter = first_instance_parameter(scan, row);
-                let complete =
-                    complete_named_carrier(scan, row, record, complete_rows::named_torus, losses);
+                let parameter = first_instance_parameter(&parameters, row);
+                let complete = complete_named_carrier(
+                    &parameters,
+                    row,
+                    record,
+                    complete_rows::named_torus,
+                    losses,
+                );
                 let (origin, axis, reference, radius1, radius2) = if let Some(frame) = complete {
                     (
                         frame.frame().origin(),
@@ -701,8 +705,13 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                let complete =
-                    complete_named_carrier(scan, row, record, complete_rows::named_cone, losses);
+                let complete = complete_named_carrier(
+                    &parameters,
+                    row,
+                    record,
+                    complete_rows::named_cone,
+                    losses,
+                );
                 let Some(frame) = complete.or_else(|| crate::surface::prototype_cone_frame(record))
                 else {
                     continue;
@@ -990,24 +999,24 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
         )
     });
 
+    let [visible_rows, nonvisible_rows] = [&scan.surfaces.rows, &scan.surfaces.nonvisible_rows]
+        .map(|rows| UniqueById::new(rows, |row| row.id));
     let mut transferred = 0;
     for carrier in &scan.surfaces.legacy_carriers {
         let (carriers, rows, namespace) = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => (
-                &visible,
-                &scan.surfaces.rows,
-                &crate::identity::VISIBGEOM_SURFACE,
-            ),
+            LegacySurfaceNamespace::Visible => {
+                (&visible, &visible_rows, &crate::identity::VISIBGEOM_SURFACE)
+            }
             LegacySurfaceNamespace::NonVisible => (
                 &nonvisible,
-                &scan.surfaces.nonvisible_rows,
+                &nonvisible_rows,
                 &crate::identity::NOVISGEOM_SURFACE,
             ),
         };
         if carriers.get(carrier.surface_id).is_none() {
             continue;
         }
-        let Some(row) = crate::surface::unique_surface_row(rows, carrier.surface_id) else {
+        let Some(row) = rows.get(carrier.surface_id) else {
             continue;
         };
         let geometry = match &carrier.geometry {

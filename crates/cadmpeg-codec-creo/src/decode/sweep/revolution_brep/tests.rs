@@ -108,18 +108,37 @@ fn a_section_that_does_not_close_reports_the_body_that_is_not_made() {
     assert!(losses[0].message.contains("closed chain"));
 }
 
+fn square(low: f64, high: f64) -> [OutlineLine; 4] {
+    let corners = [[low, low], [high, low], [high, high], [low, high]];
+    [0, 1, 2, 3].map(|index| (corners[index], corners[(index + 1) % 4]))
+}
+
 #[test]
-fn a_section_with_a_hole_reports_the_body_that_is_not_made() {
-    let square = |low: f64, high: f64| {
-        let corners = [[low, low], [high, low], [high, high], [low, high]];
-        [0, 1, 2, 3].map(|index| (corners[index], corners[(index + 1) % 4]))
-    };
-    let (scan, mut ir, mut carriers) = revolved_outlines(&[&square(1.0, 4.0), &square(2.0, 3.0)]);
+fn a_hole_of_the_section_revolves_into_a_void_shell() {
+    let profiles = [square(1.0, 4.0), square(2.0, 3.0)];
+    let (scan, mut ir, mut carriers) = revolved_outlines(&[&profiles[0], &profiles[1]]);
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 1, "losses: {losses:?}");
+    assert_eq!(ir.geometry.regions.len(), 1);
+    assert_eq!(ir.geometry.shells.len(), 2);
+    assert_eq!(ir.geometry.faces.len(), 8);
+    ir.finalize();
+    // Both squares have their centre at radius 2.5.
+    let volume = crate::test_support::face_sense_volume(&ir);
+    let expected = 40.0 * std::f64::consts::PI;
+    assert!((volume - expected).abs() < 1.0e-9, "volume {volume}");
+}
+
+#[test]
+fn two_separate_profiles_report_the_body_that_is_not_made() {
+    let profiles = [square(1.0, 2.0), square(3.0, 4.0)];
+    let (scan, mut ir, mut carriers) = revolved_outlines(&[&profiles[0], &profiles[1]]);
     let mut losses = Vec::new();
     let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
     assert_eq!(count, 0);
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("several closed profiles"));
+    assert!(losses[0].message.contains("bound no one region"));
 }
 
 #[test]

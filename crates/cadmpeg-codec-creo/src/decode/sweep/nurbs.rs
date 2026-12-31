@@ -273,6 +273,22 @@ pub(in super::super) fn interpolation_spline_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Result<Option<NurbsSurface>, CodecError> {
+    Ok(interpolated_surface(ctx, grid)?
+        .map_err(|reason| {
+            refusal.note(
+                format_args!("creo interpolation-spline surface record for {record}"),
+                &reason,
+            );
+        })
+        .ok())
+}
+
+/// The bicubic surface through `grid`, or the reason that there is none.
+fn interpolated_surface(
+    ctx: &DecodeContext<'_>,
+    grid: &crate::interpolation_grid::InterpolationGrid,
+) -> Result<Result<NurbsSurface, String>, CodecError> {
+    let unformed = || Ok(Err("its interpolation has no result".to_owned()));
     let points = grid.points();
     let u_parameters = grid.u_parameters();
     let v_parameters = grid.v_parameters();
@@ -282,10 +298,10 @@ pub(in super::super) fn interpolation_spline_surface(
     let u_sample_count = u_parameters.len();
     let v_sample_count = v_parameters.len();
     let Some(u_control_count) = u_sample_count.checked_add(2) else {
-        return Ok(None);
+        return unformed();
     };
     let Some(v_control_count) = v_sample_count.checked_add(2) else {
-        return Ok(None);
+        return unformed();
     };
     let mut position_controls = ctx.alloc_filled(
         u_control_count,
@@ -300,13 +316,13 @@ pub(in super::super) fn interpolation_spline_surface(
         )?;
     }
     let Some(u_system) = InterpolationSystem::new(ctx, u_parameters)? else {
-        return Ok(None);
+        return unformed();
     };
     let Some(v_system) = InterpolationSystem::new(ctx, v_parameters)? else {
-        return Ok(None);
+        return unformed();
     };
     let Some(start_u_derivatives) = end_u_derivatives.get(..v_sample_count) else {
-        return Ok(None);
+        return unformed();
     };
     for (v, &start_derivative) in start_u_derivatives.iter().enumerate() {
         let mut samples = Vec::new();
@@ -315,21 +331,21 @@ pub(in super::super) fn interpolation_spline_surface(
                 .checked_mul(v_sample_count)
                 .and_then(|row_start| row_start.checked_add(v))
             else {
-                return Ok(None);
+                return unformed();
             };
             let Some(&point) = points.get(point_index) else {
-                return Ok(None);
+                return unformed();
             };
             samples.push(point);
         }
         let Some(end_u_index) = v_sample_count.checked_add(v) else {
-            return Ok(None);
+            return unformed();
         };
         let Some(&end_derivative) = end_u_derivatives.get(end_u_index) else {
-            return Ok(None);
+            return unformed();
         };
         let Some(controls) = u_system.controls(&samples, [start_derivative, end_derivative]) else {
-            return Ok(None);
+            return unformed();
         };
         for (u, control) in controls.into_iter().enumerate() {
             position_controls[u][v] = control;
@@ -355,24 +371,24 @@ pub(in super::super) fn interpolation_spline_surface(
                 .checked_mul(u_sample_count)
                 .and_then(|row_start| row_start.checked_add(u))
             else {
-                return Ok(None);
+                return unformed();
             };
             let Some(&derivative) = end_v_derivatives.get(derivative_index) else {
-                return Ok(None);
+                return unformed();
             };
             samples.push(derivative);
         }
         let Some(end_mixed_index) = v_boundary.checked_add(2) else {
-            return Ok(None);
+            return unformed();
         };
         let (Some(&start_mixed), Some(&end_mixed)) = (
             corner_mixed_derivatives.get(v_boundary),
             corner_mixed_derivatives.get(end_mixed_index),
         ) else {
-            return Ok(None);
+            return unformed();
         };
         let Some(controls) = u_system.controls(&samples, [start_mixed, end_mixed]) else {
-            return Ok(None);
+            return unformed();
         };
         *boundary_controls = controls;
     }
@@ -383,13 +399,13 @@ pub(in super::super) fn interpolation_spline_surface(
             &position_controls[u],
             [v_derivative_controls[0][u], v_derivative_controls[1][u]],
         ) else {
-            return Ok(None);
+            return unformed();
         };
         control_points.extend(controls.into_iter().map(Point3::from));
     }
 
     if u32::try_from(v_control_count).is_err() {
-        return Ok(None);
+        return unformed();
     }
     let mut pole_rows = Vec::new();
     for points in control_points.chunks(v_control_count) {
@@ -397,21 +413,13 @@ pub(in super::super) fn interpolation_spline_surface(
         row.extend_from_slice(points);
         pole_rows.push(row);
     }
-    match NurbsSurface::from_lanes(
+    Ok(NurbsSurface::from_lanes(
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, u_system.knots, false),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(3, v_system.knots, false),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(pole_rows, None),
         false,
-    ) {
-        Ok(surface) => Ok(Some(surface)),
-        Err(error) => {
-            refusal.note(
-                format_args!("creo interpolation-spline surface record for {record}"),
-                &error,
-            );
-            Ok(None)
-        }
-    }
+    )
+    .map_err(|error| error.to_string()))
 }
 
 pub(in super::super) fn placed_section_nurbs(

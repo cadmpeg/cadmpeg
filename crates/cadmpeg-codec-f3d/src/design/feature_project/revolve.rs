@@ -83,16 +83,12 @@ pub(crate) fn record_axis(
 }
 
 pub(super) fn revolve_face_axis_operand<'a>(
-    scope: &DesignParameterScope,
     axis_group: &DesignConstructionOperandGroup,
     axis_member: u32,
     face_operands: &'a [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
 ) -> Option<&'a cadmpeg_f3d_native::records::topology::face::DesignFaceOperand> {
-    let stream = native_stream(&scope.id);
     let operand = unique_feature_match(face_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == scope.record_index
-            && operand.group_record_index() == Some(axis_group.record_index)
+        crate::design::scope_members::in_group(operand, axis_group)
             && operand.group_member_ordinal() == Some(0)
             && operand.record_index() == axis_member
     }))?;
@@ -333,23 +329,21 @@ pub(crate) fn face_axis(
     let entity_axis = entity_face_slot.and_then(|face_slot| {
         analytic_axis_for_face(&ids::brep_face_id(face_slot), faces, surfaces)
     });
-    let recipe_axis =
-        revolve_face_axis_operand(scope, group, member, face_operands).and_then(|operand| {
-            let first_face =
-                crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
-                    .min_by(|left, right| left.as_str().cmp(right.as_str()))?;
-            let first = analytic_axis_for_face(first_face, faces, surfaces)?;
-            let others =
-                crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
-                    .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
-                    .collect::<Option<Vec<_>>>()?;
-            cadmpeg_f3d_native::history_records::one_axis_line(
-                std::iter::once(&first)
-                    .chain(&others)
-                    .map(|axis| (axis.origin.get(), axis.direction)),
-            )
-            .map(|_| first)
-        });
+    let recipe_axis = revolve_face_axis_operand(group, member, face_operands).and_then(|operand| {
+        let first_face =
+            crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
+                .min_by(|left, right| left.as_str().cmp(right.as_str()))?;
+        let first = analytic_axis_for_face(first_face, faces, surfaces)?;
+        let others = crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
+            .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
+            .collect::<Option<Vec<_>>>()?;
+        cadmpeg_f3d_native::history_records::one_axis_line(
+            std::iter::once(&first)
+                .chain(&others)
+                .map(|axis| (axis.origin.get(), axis.direction)),
+        )
+        .map(|_| first)
+    });
     match (entity_axis, recipe_axis) {
         (Some(entity), Some(recipe))
             if cadmpeg_f3d_native::history_records::same_axis_line(

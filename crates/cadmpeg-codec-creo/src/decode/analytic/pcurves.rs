@@ -5,6 +5,7 @@
 
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
@@ -65,14 +66,25 @@ const MODEL_SURFACE_PREFIXES: [&str; 3] = [
 
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
     surfaces: &'a [Surface],
-    positions: ModelSurfacePositions,
+    positions: Cow<'a, ModelSurfacePositions>,
 }
 
 impl<'a> ModelSurfaceIndex<'a> {
     pub(in crate::decode) fn new(surfaces: &'a [Surface]) -> Self {
         Self {
             surfaces,
-            positions: ModelSurfacePositions::new(surfaces),
+            positions: Cow::Owned(ModelSurfacePositions::new(surfaces)),
+        }
+    }
+
+    /// `surfaces` with the positions that were read from them already.
+    pub(in crate::decode) fn over(
+        surfaces: &'a [Surface],
+        positions: &'a ModelSurfacePositions,
+    ) -> Self {
+        Self {
+            surfaces,
+            positions: Cow::Borrowed(positions),
         }
     }
 
@@ -95,6 +107,7 @@ impl<'a> ModelSurfaceIndex<'a> {
     }
 }
 
+#[derive(Clone)]
 pub(in crate::decode) struct ModelSurfacePositions {
     positions: HashMap<(u32, usize), Option<usize>>,
 }

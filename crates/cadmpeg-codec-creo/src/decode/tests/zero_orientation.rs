@@ -905,3 +905,25 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
 mod nurbs_boundaries;
 
 mod loop_containment;
+
+#[test]
+fn a_grid_whose_interpolation_has_no_result_states_a_refusal() {
+    let zero = [0.0; 3];
+    let grid = crate::interpolation_grid::InterpolationGrid::try_new(
+        vec![zero; 6],
+        vec![-1.0e308, 0.0, 1.0e308],
+        vec![0.0, 1.0],
+        vec![zero; 4],
+        vec![zero; 6],
+        [zero; 4],
+    )
+    .expect("grid work admission")
+    .expect("increasing parameters");
+    let mut refusal = crate::lane_refusal::LaneRefusals::new();
+    let surface = crate::decode::with_service_context(|ctx| {
+        interpolation_spline_surface(ctx, &grid, &"overflowing grid fixture", &mut refusal)
+    })
+    .expect("test spline allocation");
+    assert!(surface.is_none());
+    assert_eq!(refusal.take_records().len(), 1);
+}

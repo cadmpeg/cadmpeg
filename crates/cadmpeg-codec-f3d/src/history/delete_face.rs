@@ -140,7 +140,7 @@ fn members(
     cadmpeg_f3d_native::ids::native_stream(&group.id)?;
     let mut by_record = FastMap::<u32, Vec<usize>>::default();
     for (index, operand) in operands.iter().enumerate() {
-        if super::extrude_target::in_group(operand, group) {
+        if crate::design::scope_members::in_group(operand, group) {
             by_record
                 .entry(operand.record_index())
                 .or_default()

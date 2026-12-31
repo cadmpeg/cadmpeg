@@ -321,3 +321,17 @@ fn no_readable_source_clears_the_old_selection_and_charges_unresolved() {
         );
     }
 }
+
+#[test]
+fn a_blend_whose_size_the_sources_do_not_settle_is_charged() {
+    let scan = blend_scan(Some(12), BOUNDARIES);
+    let operation = Operation::Round(Round {
+        edges: named(12),
+        radius: None,
+    });
+    let mut carriers = SourceUnitCarriers::new(None);
+    carriers.admit_feature(FeatureRecord::new(feature(4), Operation::StoredGeometry));
+    carriers.admit_feature(FeatureRecord::new(feature(7), operation));
+    assert!(codes(&settle(&scan, &mut carriers))
+        .contains(&CreoLossCode::FeatureBlendSizeUnresolved.kind()));
+}

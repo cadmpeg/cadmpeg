@@ -493,6 +493,44 @@ pub(super) fn keep_first_error(
     }
 }
 
+/// The faces that `result` has and `before` does not, and the edges that
+/// `before` has and `result` does not. Where `state` steps from
+/// `previous_state_id`, the change rows of that step state them; else the two
+/// topologies are compared.
+pub(super) fn inserted_faces_and_deleted_edges(
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+    before: &AsmHistoricalTopology,
+    result: &AsmHistoricalTopology,
+) -> (Vec<i64>, Vec<i64>) {
+    if let Some(transition) = state
+        .transition
+        .as_ref()
+        .filter(|transition| transition.previous_state_id == Some(previous_state_id))
+    {
+        return (
+            transition.topology.faces.inserted.iter().copied().collect(),
+            transition.topology.edges.deleted.iter().copied().collect(),
+        );
+    }
+    let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&before.faces);
+    let result_edges = cadmpeg_f3d_native::history_records::FamilySlots::new(&result.edges);
+    (
+        result
+            .faces
+            .iter()
+            .copied()
+            .filter(|face| !preceding_faces.contains(*face))
+            .collect(),
+        before
+            .edges
+            .iter()
+            .copied()
+            .filter(|edge| !result_edges.contains(*edge))
+            .collect(),
+    )
+}
+
 pub(super) fn terminal_topologies(
     histories: &[AsmHistory],
 ) -> Vec<(i64, std::sync::Arc<AsmHistoricalTopology>)> {
@@ -860,22 +898,15 @@ fn bind_edge_operand_transition<'a>(
                 deleted: chain_deleted_edges,
                 updated: chain_updated_edges,
             } = edge_changes_across_state_chain(history, state, previous_state_id)?;
-            let preceding_faces =
-                cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
-            let inserted_faces = result_topology
-                .faces
-                .iter()
-                .copied()
-                .filter(|face| !preceding_faces.contains(*face))
-                .collect::<Vec<_>>();
+            let (inserted_faces, mut deleted_edges) = inserted_faces_and_deleted_edges(
+                state,
+                previous_state_id,
+                topology,
+                result_topology,
+            );
+            deleted_edges.retain(|edge| chain_deleted_edges.contains(edge));
             let result_edges =
                 cadmpeg_f3d_native::history_records::FamilySlots::new(&result_topology.edges);
-            let deleted_edges = topology
-                .edges
-                .iter()
-                .copied()
-                .filter(|edge| !result_edges.contains(*edge) && chain_deleted_edges.contains(edge))
-                .collect::<Vec<_>>();
             let updated_edges = topology
                 .edges
                 .iter()

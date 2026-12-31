@@ -99,22 +99,24 @@ pub(in crate::decode::build) fn settle(
                 let stored = dimensions::round_radius(&scan.features.dimensions, id);
                 if stored == RoundDimensionRadius::Ambiguous {
                     *radius = None;
+                }
+                if radius.is_none() {
                     losses.push(unresolved_size(&record.id));
                 }
             }
             Operation::Chamfer(Chamfer { edges, distance }) => {
                 settle_edges(scan, &order, &record.id, &mut losses, id, edges);
                 match dimensions::chamfer_size(&scan.features.dimensions, id) {
-                    RoundDimensionRadius::Ambiguous => {
-                        *distance = None;
-                        losses.push(unresolved_size(&record.id));
-                    }
+                    RoundDimensionRadius::Ambiguous => *distance = None,
                     RoundDimensionRadius::Constant(_) if distance.is_some() => {
                         losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
                             "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
                         )));
                     }
                     RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
+                }
+                if distance.is_none() {
+                    losses.push(unresolved_size(&record.id));
                 }
             }
             _ => {}
