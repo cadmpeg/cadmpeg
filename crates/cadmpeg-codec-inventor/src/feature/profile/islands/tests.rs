@@ -206,6 +206,14 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
+    assert_eq!(
+        index
+            .split_losses()
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
     let many = (100..)
         .zip(0..=SPLIT_LOOP_LIMIT)
         .map(|(ordinal, _)| circle(ordinal, (f64::from(ordinal) * 0.2 - 19.0, 1.0), 0.05))
