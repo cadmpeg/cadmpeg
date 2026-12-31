@@ -11,7 +11,6 @@ use crate::om::branch_items::BranchItems;
 use crate::om::counted_pattern_references::CountedPatternReferences;
 use crate::om::pattern_references::{PatternPayloadReferenceLayout, PatternReferences};
 use crate::om::reference_index::PayloadIndexToken;
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use crate::container::Container;
@@ -141,17 +140,16 @@ impl TryFrom<FeaturePatternCountedReferenceLaneWire> for FeaturePatternCountedRe
     type Error = String;
     fn try_from(wire: FeaturePatternCountedReferenceLaneWire) -> Result<Self, Self::Error> {
         let count = wire.object_indices.len();
-        if count.checked_add(1) != Some(wire.declared_count) {
-            return Err(
-                "declared_count must equal the reference count plus the implicit owner".into(),
-            );
-        }
-        if wire.raw_object_indices.len() != count
-            || wire.data_blocks.len() != count
-            || wire.object_index_source_offsets.len() != count
-        {
-            return Err("object_indices, raw_object_indices, data_blocks, and object_index_source_offsets must have equal lengths".into());
-        }
+        super::check_declared_lane_count(
+            count,
+            wire.declared_count,
+            &[
+                wire.raw_object_indices.len(),
+                wire.data_blocks.len(),
+                wire.object_index_source_offsets.len(),
+            ],
+            "object_indices, raw_object_indices, data_blocks, and object_index_source_offsets must have equal lengths",
+        )?;
         let entries = wire
             .object_indices
             .into_iter()
@@ -467,16 +465,19 @@ struct PatternScalarWire {
 impl PatternScalarWire {
     fn decode<A: PatternScalarAtom>(
         &self,
-        read_err: &str,
-        mismatch_err: &str,
+        read_err: &'static str,
+        mismatch_err: &'static str,
     ) -> Result<PatternValue<A, u64>, String> {
-        let scalar = A::read(&self.raw).ok_or(read_err)?;
-        if self.encoding != scalar.encoding()
-            || self.raw.len() != scalar.raw().len()
-            || self.value != scalar.value()
-        {
-            return Err(mismatch_err.to_owned());
-        }
+        let scalar = crate::om::check_wire(
+            A::read(&self.raw),
+            |scalar| {
+                self.encoding == scalar.encoding()
+                    && self.raw.len() == scalar.raw().len()
+                    && self.value == scalar.value()
+            },
+            read_err,
+            mismatch_err,
+        )?;
         Ok(PatternValue {
             scalar,
             offset: self.source_offset,
@@ -535,20 +536,21 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
 
     fn try_from(wire: FeaturePatternTransformLaneWire) -> Result<Self, Self::Error> {
         let row_count = wire.keys.len();
-        if row_count.checked_add(1) != Some(wire.declared_count) {
-            return Err("declared_count must equal the row count plus one".into());
-        }
         let width = match wire.layout {
             FeaturePatternTransformLayout::ScalarRows => 1,
             FeaturePatternTransformLayout::WideRows => 5,
         };
         let count = wire.values.len();
+        super::check_declared_lane_count(
+            row_count,
+            wire.declared_count,
+            &[wire.places.len(), wire.raw_instances.len()],
+            "FeaturePatternTransformLane columns must have equal lengths",
+        )?;
         if row_count.checked_mul(width) != Some(count)
             || wire.encodings.len() != count
             || wire.raw_values.len() != count
             || wire.value_source_offsets.len() != count
-            || wire.places.len() != row_count
-            || wire.raw_instances.len() != row_count
             || wire.instance_source_offsets.len() != row_count
         {
             return Err(
@@ -735,9 +737,16 @@ impl From<FeatureMultiInstanceOutputLane> for FeatureMultiInstanceOutputLaneWire
 impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputLane {
     type Error = String;
     fn try_from(wire: FeatureMultiInstanceOutputLaneWire) -> Result<Self, Self::Error> {
-        if wire.selectors.len().checked_add(1) != Some(wire.declared_count) {
-            return Err("declared_count must equal the row count plus one".into());
-        }
+        super::check_declared_lane_count(
+            wire.selectors.len(),
+            wire.declared_count,
+            &[
+                wire.raw_selectors.len(),
+                wire.ordinals.len(),
+                wire.selector_source_offsets.len(),
+            ],
+            "FeatureMultiInstanceOutputLane rows columns must have equal lengths",
+        )?;
         let row_indices_end = wire
             .selectors
             .len()
@@ -746,40 +755,23 @@ impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputL
         if wire.row_indices.iter().copied().ne(2..row_indices_end) {
             return Err("row_indices must enumerate rows from two".into());
         }
-        if wire.trailing_object_indices.len().checked_add(1) != Some(wire.instance_count) {
-            return Err("instance_count must equal the trailing reference count plus one".into());
-        }
-        if wire.raw_selectors.len() != wire.selectors.len()
-            || wire.ordinals.len() != wire.selectors.len()
-            || wire.selector_source_offsets.len() != wire.selectors.len()
-        {
-            return Err(
-                "FeatureMultiInstanceOutputLane rows columns must have equal lengths".into(),
-            );
-        }
-        if wire.raw_trailing_object_indices.len() != wire.trailing_object_indices.len()
-            || wire.trailing_object_index_source_offsets.len() != wire.trailing_object_indices.len()
-        {
-            return Err("FeatureMultiInstanceOutputLane trailing_references columns must have equal lengths".into());
-        }
-        let rows = wire
-            .selectors
-            .into_iter()
-            .zip(wire.raw_selectors)
-            .zip(wire.ordinals)
-            .zip(wire.selector_source_offsets)
-            .map(|(((value, raw), ordinal), offset)| {
-                Ok((
-                    crate::om::compact::LocatedCompactIndex::from_wire(
-                        value,
-                        &raw,
-                        offset,
-                        "selectors/raw_selectors",
-                    )?,
-                    ordinal,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        super::check_declared_lane_count(
+            wire.trailing_object_indices.len(),
+            wire.instance_count,
+            &[
+                wire.raw_trailing_object_indices.len(),
+                wire.trailing_object_index_source_offsets.len(),
+            ],
+            "FeatureMultiInstanceOutputLane trailing_references columns must have equal lengths",
+        )?;
+        let rows = selectors_from_wire(
+            wire.selectors,
+            wire.raw_selectors,
+            wire.selector_source_offsets,
+        )?
+        .into_iter()
+        .zip(wire.ordinals)
+        .collect::<Vec<_>>();
         let references = wire
             .trailing_object_indices
             .into_iter()
@@ -891,17 +883,12 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
         if wire.row_schema_indices != count_schema_index.row_indices() {
             return Err("row_schema_indices must follow count_schema_index consecutively".into());
         }
-        if wire.selectors.len().checked_add(1) != Some(wire.declared_count) {
-            return Err("declared_count must equal the row count plus one".into());
-        }
-        if wire.raw_selectors.len() != wire.selectors.len()
-            || wire.selector_source_offsets.len() != wire.selectors.len()
-        {
-            return Err(
-                "FeatureIdenticalInstanceOutputLane selectors columns must have equal lengths"
-                    .into(),
-            );
-        }
+        super::check_declared_lane_count(
+            wire.selectors.len(),
+            wire.declared_count,
+            &[wire.raw_selectors.len(), wire.selector_source_offsets.len()],
+            "FeatureIdenticalInstanceOutputLane selectors columns must have equal lengths",
+        )?;
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -932,12 +919,15 @@ pub(in crate::native) fn feature_pattern_references(
                     .into_references()
                     .into_iter()
                     .map(|reference| {
-                        let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
-                        Some(((reference.token, layout), base.checked_add(offset)?))
+                        Some((
+                            (reference.token, layout),
+                            crate::om::checked_relocate(base, reference.offset)?,
+                        ))
                     })
                     .collect()
             }))
         },
+        |(token, _)| token.value(),
         |id, operation_label, ordinal, (token, layout), data_block, source_offset| {
             FeaturePatternReference {
                 id,
@@ -980,26 +970,28 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
     references: &[FeaturePatternReference],
 ) -> Result<Vec<FeatureConstructionPayload>, cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let kinds = labels
-        .iter()
-        .map(|label| (label.id.as_str(), label.value.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let kinds = crate::native::attach::index_last_by_id(labels, |label| label.id.as_str());
     let grouped = super::surface_allocation::group_by_operation(references, |reference| {
         reference.operation_label.as_str()
     });
     let mut output = Vec::new();
-    for (operation_label, mut graph) in grouped {
+    for (operation_label, graph) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
-        let operation_kind = match *kind {
+        let operation_kind = match kind.value.as_str() {
             "Pattern Feature" => FeaturePatternKind::Feature,
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        graph.sort_by_key(|reference| reference.ordinal);
-        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal)
-            || !matches!(graph.len(), 9 | 10)
+        let Some(graph) = super::dense_resolved_group(
+            graph,
+            |reference| reference.ordinal,
+            |reference| reference.data_block.as_deref(),
+        ) else {
+            continue;
+        };
+        if !matches!(graph.len(), 9 | 10)
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
@@ -1062,8 +1054,7 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
         "NX pattern binary64 lane ordinal exceeds its local bound",
         crate::om::construction_binary64_lanes,
         |payload, id, ordinal, lane, joined| {
-            let source_offset = joined.source_offset(lane.offset())?;
-            let lane = lane.map_locations(|offset, ()| joined.source_offset(offset))?;
+            let (source_offset, lane) = super::relocate_scalar_lane(lane, joined)?;
             Some(FeaturePatternConstructionBinary64Lane {
                 id,
                 operation_label: payload.operation_label.clone(),
@@ -1077,9 +1068,7 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
 }
 
 fn relocate_offset(entry_offset: u64, offset: usize, err: &'static str) -> Result<u64, CodecError> {
-    entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-        .ok_or_else(|| CodecError::malformed(err))
+    crate::om::checked_relocate(entry_offset, offset).ok_or_else(|| CodecError::malformed(err))
 }
 
 fn relocate_compact_index(
@@ -1173,7 +1162,7 @@ pub(in crate::native) fn feature_pattern_transform_lanes(
     super::collect_operation_records(
         container,
         "pattern-transform-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(lane) = crate::om::pattern_payload_transform_lane(record.payload_view())
             else {
                 return Ok(None);
@@ -1202,7 +1191,7 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
     super::collect_operation_records(
         container,
         "multi-instance-output-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(lane) = crate::om::multi_instance_output_payload_lane(record.payload_view())
             else {
                 return Ok(None);
@@ -1212,15 +1201,14 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
             let mut rows = Vec::new();
             rows.try_reserve_exact(selectors.len())
                 .map_err(|_| CodecError::malformed("NX multi-instance row allocation failed"))?;
-            for (index, selector) in selectors.iter().enumerate() {
-                let value = selector.atom.value();
-                let ordinal = selectors[..index]
-                    .iter()
-                    .filter(|prior| prior.atom.value() == value)
-                    .try_fold(2_u8, |ordinal, _| ordinal.checked_add(1))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX multi-instance output ordinal overflows u8")
-                    })?;
+            for (selector, ordinal) in selectors.iter().zip(
+                crate::om::instances::MultiInstanceOutputs::<usize>::selector_ordinals(
+                    selectors.iter().map(|s| s.atom.value()),
+                ),
+            ) {
+                let ordinal = ordinal.ok_or_else(|| {
+                    CodecError::malformed("NX multi-instance output ordinal overflows u8")
+                })?;
                 rows.push((
                     relocate_compact_index(entry_offset, *selector, ERR)?,
                     ordinal,
@@ -1256,7 +1244,7 @@ pub(in crate::native) fn feature_identical_instance_output_lanes(
     super::collect_operation_records(
         container,
         "identical-instance-output-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(lane) =
                 crate::om::identical_instance_output_payload_lane(record.payload_view())
             else {

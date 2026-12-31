@@ -33,12 +33,9 @@ impl ItemTails<'_> {
         timeline: &DesignFeatureTimeline,
     ) -> Vec<DesignTimelinePin> {
         let pins = meta
-            .types
-            .iter()
-            .filter(|registered| {
+            .entities_matching(|registered| {
                 registered.version == PIN_TYPE_VERSION && registered.is_type(PIN_TYPE_GUID)
             })
-            .flat_map(|registered| registered.entities.values().copied())
             .collect::<HashSet<u64>>();
         timeline
             .frame()

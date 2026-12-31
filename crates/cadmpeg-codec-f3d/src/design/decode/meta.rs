@@ -555,13 +555,10 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let link_entities = LinkEntities {
             linked: meta
-                .types
-                .iter()
-                .filter(|design_type| {
+                .entities_matching(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
                         && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
-                .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
             registered: meta
                 .types
@@ -714,10 +711,10 @@ pub(crate) fn registered_asset_settings(
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    pub(super) start: usize,
-    pub(super) member_end: usize,
-    pub(super) end: usize,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(crate) start: usize,
+    pub(crate) member_end: usize,
+    pub(crate) end: usize,
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
@@ -835,7 +832,7 @@ pub(super) fn scan_cached_primary_frames(
     })
 }
 
-pub(super) fn scan_design_primary_frames<'a>(
+pub(crate) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
@@ -1057,12 +1054,7 @@ impl<'a, 'm> PrimaryRecords<'a, 'm> {
             meta,
             ..
         } = *self;
-        let mut unresolved = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(type_guid))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<BTreeSet<_>>();
+        let mut unresolved = meta.entities_for_guid(type_guid).collect::<BTreeSet<_>>();
         if unresolved.is_empty() || meta.records.is_empty() {
             return TypedFrames::default();
         }
