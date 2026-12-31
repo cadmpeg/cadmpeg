@@ -2192,30 +2192,33 @@ fn feature_row_has_model_identity(
                             !registered_feature_schema_class(schema_class)
                         })))
         })
-        || reference_names.iter().any(|reference| {
-            let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
-                return false;
-            };
-            let numbered_family = |family: &str| {
-                [" id ", " ID "].into_iter().any(|separator| {
-                    name.strip_prefix(family)
-                        .and_then(|suffix| suffix.strip_prefix(separator))
-                        .and_then(|ordinal| ordinal.parse::<u32>().ok())
-                        == Some(reference.feature_id)
-                })
-            };
-            let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
-                || numbered_family("Datum Plane")
-                || numbered_family("Bezugsebene")
-                || name.strip_prefix("DTM").is_some_and(|ordinal| {
-                    !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                });
-            reference.feature_id == row.feature_id
-                && (row.root_schema_class == Some(SchemaClass::Section)
-                    || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
-                    || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
-                        && name == "PRT_CSYS_DEF"))
-        })
+        || reference_names
+            .iter()
+            .filter(|reference| reference.selects_operation())
+            .any(|reference| {
+                let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
+                    return false;
+                };
+                let numbered_family = |family: &str| {
+                    [" id ", " ID "].into_iter().any(|separator| {
+                        name.strip_prefix(family)
+                            .and_then(|suffix| suffix.strip_prefix(separator))
+                            .and_then(|ordinal| ordinal.parse::<u32>().ok())
+                            == Some(reference.feature_id)
+                    })
+                };
+                let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
+                    || numbered_family("Datum Plane")
+                    || numbered_family("Bezugsebene")
+                    || name.strip_prefix("DTM").is_some_and(|ordinal| {
+                        !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                reference.feature_id == row.feature_id
+                    && (row.root_schema_class == Some(SchemaClass::Section)
+                        || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
+                        || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
+                            && name == "PRT_CSYS_DEF"))
+            })
 }
 
 /// The features that a datum definition row or an active-entity group names,
@@ -2532,7 +2535,10 @@ fn section_owner_ranges<'a>(
     Ok(ranges)
 }
 
-fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureReferenceName> {
+fn feature_reference_names(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<FeatureReferenceName> {
     let mut records = Vec::new();
     for section in sections
         .iter()
@@ -2540,6 +2546,13 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
     {
         let section_bytes = section.region;
         let decoded = feature::operations::reference_names(section_bytes);
+        let incomplete = feature::operations::lists::incomplete(section_bytes);
+        if incomplete != 0 {
+            losses.push(crate::loss::CreoLossCode::ReferenceListIncomplete.note(format!(
+                "MdlRefInfo section at offset {} has {incomplete} feature reference list(s) that break off before their stored count; the later entries are unread",
+                section.section.offset()
+            )));
+        }
         records.extend(decoded.into_iter().map(|mut record| {
             add_offset(&mut record.offset, section.section.offset());
             record
@@ -3527,7 +3540,7 @@ pub(crate) fn scan_bytes<'a>(
         .collect::<Vec<_>>();
     model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
-    let feature_reference_names = feature_reference_names(sections);
+    let feature_reference_names = feature_reference_names(sections, &mut local_work_cap_losses);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
     let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
@@ -3539,6 +3552,7 @@ pub(crate) fn scan_bytes<'a>(
             .chain(
                 feature_reference_names
                     .iter()
+                    .filter(|reference| reference.selects_operation())
                     .map(|reference| reference.feature_id),
             )
             .chain(

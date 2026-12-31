@@ -12,6 +12,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::all_equal;
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
@@ -638,15 +639,34 @@ pub(in super::super) fn schema_operation_kind(schema_class: SchemaClass) -> Opti
     }
 }
 
-pub(in super::super) fn feature_reference_name<'a>(
-    scan: &'a ContainerScan<'_>,
-    feature_id: u32,
-) -> Option<&'a [u8]> {
+fn feature_reference_name<'a>(scan: &'a ContainerScan<'_>, feature_id: u32) -> Option<&'a [u8]> {
     agreed_feature_record_ids(
         &scan.features.reference_names,
         feature_id,
         |record| record.feature_id,
         |record| record.name_bytes.as_slice(),
+    )
+}
+
+/// The name that labels the step of a feature.
+pub(in super::super) fn feature_display_name(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Option<String> {
+    feature_reference_name(scan, feature_id).map(|name| String::from_utf8_lossy(name).into_owned())
+}
+
+/// The reference name that can choose the operation of a feature.
+pub(in super::super) fn operation_reference_name<'a>(
+    scan: &'a ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<&'a [u8]> {
+    all_equal(
+        scan.features
+            .reference_names
+            .iter()
+            .filter(|record| record.feature_id == feature_id && record.selects_operation())
+            .map(|record| record.name_bytes.as_slice()),
     )
 }
 
