@@ -152,7 +152,7 @@ fn a_loss_of_a_member_names_its_feature_by_the_id_of_the_merged_document() {
     crate::f3z::merge::rescope_losses(
         &mut losses,
         |_| None,
-        |_| None,
+        |_| Ok(None),
         |id| crate::f3z::merge::rescope_text(id, "member"),
     )
     .unwrap();

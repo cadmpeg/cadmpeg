@@ -19,6 +19,17 @@ pub(crate) enum StoredValue<'c> {
     Unread,
 }
 
+impl StoredValue<'_> {
+    /// A Boolean is stored as the number one for false and two for true.
+    pub(crate) fn boolean(number: i32) -> Self {
+        match number {
+            1 => Self::Boolean(false),
+            2 => Self::Boolean(true),
+            _ => Self::Unread,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ValueSuffix<'c> {
     pub(crate) class: Option<&'c CatiaCatalogEntry>,
@@ -92,8 +103,7 @@ pub(crate) fn named_value<'c>(
         (None, None) => return None,
     };
     let value = match (value_type, suffix.value) {
-        ("Boolean", StoredValue::Integer(1)) => StoredValue::Boolean(false),
-        ("Boolean", StoredValue::Integer(2)) => StoredValue::Boolean(true),
+        ("Boolean", StoredValue::Integer(number)) => StoredValue::boolean(number),
         ("Boolean", _) => StoredValue::Unread,
         (_, value) => value,
     };

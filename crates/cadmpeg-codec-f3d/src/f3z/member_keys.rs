@@ -209,7 +209,7 @@ impl MemberKeys {
         Some(format!("{key}@"))
     }
 
-    fn rekey_text(&self, text: &str) -> Option<String> {
+    fn rekey_text(&self, text: &str) -> Result<Option<String>, CodecError> {
         let definition = MEMBER_DEFINITION_SCOPE;
         super::merge::rewrite_scheme_ids(text, false, |full, head, after| {
             if let Some((document, definition)) = self.replaced_at(full) {
@@ -262,7 +262,7 @@ impl MemberKeys {
             losses,
             |stream| self.map(stream),
             |message| self.rekey_text(message),
-            |id| self.rekey_text(id).unwrap_or_else(|| id.to_owned()),
+            |id| Ok(self.rekey_text(id)?.unwrap_or_else(|| id.to_owned())),
         )?;
         let mut taken = HashSet::<String, FastBuildHasher>::default();
         let mut mapped = Vec::new();

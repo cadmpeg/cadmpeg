@@ -83,13 +83,11 @@ impl<const V: u8> serde::Serialize for ConstU8<V> {
 
 impl<'de, const V: u8> serde::Deserialize<'de> for ConstU8<V> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = u8::deserialize(deserializer)?;
-        if value != V {
-            return Err(serde::de::Error::custom(format_args!(
-                "expected constant marker {V}, got {value}"
-            )));
-        }
-        Ok(Self)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |value: u8| {
+            (value == V)
+                .then_some(Self)
+                .ok_or_else(|| format!("expected constant marker {V}, got {value}"))
+        })
     }
 }
 

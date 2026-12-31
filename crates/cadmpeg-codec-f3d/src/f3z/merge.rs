@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::TextRewrite;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -811,11 +812,11 @@ impl MergeSession<'_, '_> {
             &mut component_report.losses,
             |stream| Some(rescope_stream(stream, occurrence)),
             |message| {
-                Some(format!(
+                Ok(Some(format!(
                     "xref {}: {}",
                     names.message,
-                    rescope_text(message, occurrence)
-                ))
+                    rescope_text(message, occurrence)?
+                )))
             },
             |id| rescope_text(id, occurrence),
         )?;
@@ -2309,14 +2310,14 @@ pub(super) fn rewrite_scheme_ids(
     text: &str,
     skip_quoted: bool,
     mut rewrite: impl FnMut(&str, &str, &str) -> Option<(usize, String)>,
-) -> Option<String> {
+) -> Result<Option<String>, CodecError> {
     use cadmpeg_f3d_native::ids::SCHEME_PREFIX;
     let quoted = if skip_quoted {
         quoted(text)
     } else {
         Vec::new()
     };
-    let mut out: Option<String> = None;
+    let mut out = TextRewrite::new(text);
     let mut last = 0;
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
         if at < last || quoted.iter().any(|range| range.contains(&at)) {
@@ -2335,18 +2336,15 @@ pub(super) fn rewrite_scheme_ids(
         let Some(next_last) = start.checked_add(span) else {
             continue;
         };
-        let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
-        buf.push_str(&text[last..start]);
-        buf.push_str(&replacement);
+        out.replace(start..next_last)
+            .map_err(CodecError::malformed)?
+            .push_str(&replacement);
         last = next_last;
     }
-    out.map(|mut buf| {
-        buf.push_str(&text[last..]);
-        buf
-    })
+    Ok(out.finish())
 }
 
-fn rescope_text(text: &str, occurrence: &str) -> String {
+fn rescope_text(text: &str, occurrence: &str) -> Result<String, CodecError> {
     use cadmpeg_f3d_native::ids::SCHEME_PREFIX;
     rewrite_scheme_ids(text, true, |full, head, after| {
         if let Some(own) = OWN_DEFINITIONS.iter().find(|own| full.starts_with(**own)) {
@@ -2363,7 +2361,7 @@ fn rescope_text(text: &str, occurrence: &str) -> String {
         }
         None
     })
-    .unwrap_or_else(|| text.to_owned())
+    .map(|rewritten| rewritten.unwrap_or_else(|| text.to_owned()))
 }
 
 fn native_record_targets(
@@ -2384,16 +2382,20 @@ fn native_record_targets(
 pub(super) fn rescope_losses(
     losses: &mut [LossNote],
     stream_map: impl Fn(&str) -> Option<String>,
-    message_map: impl Fn(&str) -> Option<String>,
-    id_map: impl Fn(&str) -> String,
+    message_map: impl Fn(&str) -> Result<Option<String>, CodecError>,
+    id_map: impl Fn(&str) -> Result<String, CodecError>,
 ) -> Result<(), CodecError> {
     for loss in losses {
         cadmpeg_ir::unknown::part::rescope_stream(loss, &stream_map)?;
-        if let Some(message) = message_map(&loss.message) {
+        if let Some(message) = message_map(&loss.message)? {
             loss.message = message;
         }
-        cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(id_map(id)))?;
-        loss.map_subjects(&id_map);
+        cadmpeg_ir::unknown::part::map_give_up(loss, &id_map)?;
+        let moved = loss
+            .subjects()
+            .map(|id| Ok((id.to_owned(), id_map(id)?)))
+            .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?;
+        loss.map_subjects(|id| moved.get(id).map_or(id, String::as_str).to_owned());
     }
     Ok(())
 }

@@ -263,26 +263,20 @@ fn shown_faces<'a>(
         return Ok(None);
     };
     let samples = per_group.clamp(least, greatest);
+    let faces_at = faces_with_corners(outline, sites, groups);
     let mut names = Vec::new();
     let mut displayed = BTreeSet::new();
-    for group in groups {
+    for (group, faces) in groups.iter().zip(faces_at) {
         let mut named = Vec::new();
-        let mut tested = Vec::<(&SurfaceGeometry, bool)>::new();
-        for (ordinal, face) in outline.faces.iter().enumerate() {
-            if !face.corners.iter().all(|&corner| {
-                sites[corner]
-                    .iter()
-                    .any(|site| group.binary_search(site).is_ok())
-            }) {
-                continue;
-            }
-            let known = tested.iter().find(|(surface, _)| *surface == face.surface);
-            let holds = if let Some(&(_, holds)) = known {
+        let mut tested = BTreeMap::<&SurfaceId, bool>::new();
+        for ordinal in faces {
+            let face = &outline.faces[ordinal];
+            let holds = if let Some(&holds) = tested.get(face.surface_id) {
                 holds
             } else {
                 let carrier = carriers.of(ctx, face.surface_id, face.surface)?;
                 let holds = group_on_carrier(ctx, carrier, (vertices, group), samples, sag)?;
-                tested.push((face.surface, holds));
+                tested.insert(face.surface_id, holds);
                 holds
             };
             if holds {
@@ -305,6 +299,43 @@ fn shown_faces<'a>(
     } else {
         Vec::new()
     }))
+}
+
+/// For each triangle group, the faces whose corners all lie in it, in face
+/// order.
+fn faces_with_corners(
+    outline: &Outline<'_>,
+    sites: &[Vec<usize>],
+    groups: &[Vec<usize>],
+) -> Vec<Vec<usize>> {
+    let mut groups_at = BTreeMap::<usize, Vec<usize>>::new();
+    for (index, group) in groups.iter().enumerate() {
+        for &site in group {
+            groups_at.entry(site).or_default().push(index);
+        }
+    }
+    let mut faces_at = vec![Vec::new(); groups.len()];
+    for (ordinal, face) in outline.faces.iter().enumerate() {
+        let candidates = match face.corners.first() {
+            Some(&corner) => sites[corner]
+                .iter()
+                .filter_map(|site| groups_at.get(site))
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            None => (0..groups.len()).collect(),
+        };
+        for group in candidates {
+            if face.corners.iter().all(|&corner| {
+                sites[corner]
+                    .iter()
+                    .any(|site| groups[group].binary_search(site).is_ok())
+            }) {
+                faces_at[group].push(ordinal);
+            }
+        }
+    }
+    faces_at
 }
 
 fn group_on_carrier(

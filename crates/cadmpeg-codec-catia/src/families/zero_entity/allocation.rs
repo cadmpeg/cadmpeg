@@ -192,9 +192,6 @@ pub(crate) fn parse(
         let [Some(first), Some(second)] = bound else {
             return Ok(None);
         };
-        if first.vertex_record_ordinal == second.vertex_record_ordinal {
-            return Ok(None);
-        }
         edges.push(AllocationEdge {
             pos: source.pos,
             record_ordinal: edge_ordinal,
