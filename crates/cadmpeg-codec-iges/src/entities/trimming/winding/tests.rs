@@ -1398,6 +1398,75 @@ fn sphere_point(u: f64, v: f64) -> Point3 {
     Point3::new(u.sin() * v.cos(), u.sin() * v.sin(), u.cos())
 }
 
+/// The sides u = 0 and u = 1 of this patch differ by the cubic in v with the
+/// roots 0.25, 0.5 and 0.75, so they meet at those places only.
+#[test]
+fn an_offset_of_an_open_surface_has_no_period_where_samples_of_its_sides_meet() {
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        procedural_surfaces::ProceduralSurfaceDefinition, ProceduralSurface, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let bulge = [-0.093_75, 13.0 / 96.0, -13.0 / 96.0, 0.093_75];
+    let column = |u: f64, lift: f64| -> Vec<Point3> {
+        (0..4)
+            .map(|k| {
+                let v = f64::from(k) / 3.0;
+                Point3::new(u, v, lift * bulge[usize::try_from(k).unwrap()])
+            })
+            .collect()
+    };
+    let patch = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![column(0.0, 0.0), column(1.0, 0.0), column(0.0, 1.0)],
+            None,
+        ),
+        false,
+    )
+    .expect("open patch");
+    let base = SurfaceId::try_from("iges:model:surface#D1").unwrap();
+    let offset = SurfaceId::try_from("iges:model:surface#D3").unwrap();
+    let construction = ProceduralSurfaceId::mint("iges:model:procedural_surface#D3").unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        base.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch)),
+    ));
+    let geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry
+        .surfaces
+        .push(Surface::new(offset.clone(), geometry.clone()));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            base,
+            // Small, so that the offset sides meet where the base sides do.
+            FiniteReal::new(1.0e-9).unwrap(),
+        )),
+        None,
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let support = super::TrimmedSupport {
+        index: &index,
+        surface_id: &offset,
+        geometry: &geometry,
+        stated: [Some([0.0, 1.0]), Some([0.0, 1.0])],
+        resolution: 1.0e-3,
+        fit_tolerance: 1.0e-3,
+    };
+    let axes = with_service_context(|ctx| super::support_closed_axes(&support, ctx));
+    assert_eq!(axes.unwrap(), [None, None]);
+}
+
 #[test]
 fn degenerate_pole_recovered_area_orients_spherical_triangles_and_rejects_ambiguous_loops() {
     use super::degenerate_pole_recovered_area;

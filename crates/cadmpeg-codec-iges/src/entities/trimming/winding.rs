@@ -12,11 +12,12 @@ use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::band_above;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
@@ -846,6 +847,27 @@ fn solved_closed_axes(
     Ok(lengths)
 }
 
+/// The solved surface under the offsets that make `support`.
+fn offset_base<'a>(support: &TrimmedSupport<'a, '_>) -> Option<&'a SolvedSurfaceGeometry> {
+    let mut id = support.surface_id;
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(id) {
+        let surface = support.index.surfaces(id.as_str(), StandardIndex)?;
+        if let Some(solved) = surface.geometry.solved() {
+            return Some(solved);
+        }
+        let ProceduralSurfaceDefinition::Offset(offset) = support
+            .index
+            .procedural_surface_for_surface(id.as_str(), StandardIndex)?
+            .definition()
+        else {
+            return None;
+        };
+        id = offset.support();
+    }
+    None
+}
+
 fn support_closed_axes(
     support: &TrimmedSupport<'_, '_>,
     ctx: &DecodeContext<'_>,
@@ -856,6 +878,12 @@ fn support_closed_axes(
             let [Some(u_bounds), Some(v_bounds)] = support.stated else {
                 return Ok([None, None]);
             };
+            // Samples cannot show that two sides meet. An offset closes only
+            // where the surface that it offsets is closed.
+            let proven = match offset_base(support) {
+                Some(base) => solved_closed_axes(base, support.stated, support.resolution, ctx)?,
+                None => [None, None],
+            };
             let mut lengths = [None, None];
             let axis_closed = |axis: usize| -> Result<bool, CodecError> {
                 let (fixed, varying) = if axis == 0 {
@@ -863,6 +891,9 @@ fn support_closed_axes(
                 } else {
                     (v_bounds, u_bounds)
                 };
+                if proven[axis].is_none() {
+                    return Ok(false);
+                }
                 for fraction in [0.25, 0.5, 0.75] {
                     let t = varying[0] + (varying[1] - varying[0]) * fraction;
                     let at = |value| {
