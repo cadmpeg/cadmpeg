@@ -6,6 +6,7 @@
 use super::operation_record::OperationPayload;
 use super::reference_index::ReferenceIndexToken;
 use super::PayloadObjectReference;
+use cadmpeg_core::bytes::take_at;
 use std::num::NonZeroU8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,9 +73,7 @@ impl SketchReferenceField {
             });
             at = at.checked_add(width)?;
         }
-        let sep_end = at.checked_add(2_usize)?;
-        (bytes.get(at..sep_end) == Some(&[0, 0])).then_some(())?;
-        at = sep_end;
+        (take_at(bytes, &mut at, 2)? == [0, 0]).then_some(())?;
         let token = ReferenceIndexToken::read_payload(bytes.get(at..)?)?;
         let width = token.raw().len();
         let terminal = PayloadObjectReference {

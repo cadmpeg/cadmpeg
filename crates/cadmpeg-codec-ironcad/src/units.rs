@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
@@ -170,10 +171,8 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
         let Some(byte_len) = usize::from(count).checked_mul(2) else {
             break;
         };
-        let Some(end) = start.checked_add(byte_len) else {
-            break;
-        };
-        let Some(text) = payload.get(start..end).map(utf16le_lossy) else {
+        let mut end = start;
+        let Some(text) = take_at(payload, &mut end, byte_len).map(utf16le_lossy) else {
             break;
         };
         if run_end != Some(found) {

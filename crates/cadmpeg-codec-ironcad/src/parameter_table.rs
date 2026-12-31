@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
@@ -184,12 +185,8 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
 /// The offset after the text at `at`: a counted UTF-16 name behind the name
 /// marker when `wide`, a counted ASCII name otherwise.
 fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
-    if wide {
-        let marker_end = at.checked_add(NAME_MARKER.len())?;
-        if bytes.get(at..marker_end)? != NAME_MARKER {
-            return None;
-        }
-        at = marker_end;
+    if wide && take_at(bytes, &mut at, NAME_MARKER.len())? != NAME_MARKER {
+        return None;
     }
     let short = *bytes.get(at)?;
     at = at.checked_add(1)?;
