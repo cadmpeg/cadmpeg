@@ -107,7 +107,7 @@ fn two_planes_in_one_reference_are_not_read() {
 #[test]
 fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
     let bytes = resolved_features(25, x_plane(0.0), 3, &[578, 104]);
-    let record = record(&bytes).expect("a record");
+    let record = record(&bytes, 25).expect("a record");
     assert_eq!(record.feature, 25);
     assert_eq!(record.code, 3);
     assert_eq!(super::reversal_of(0x0001_0000), None);
@@ -118,16 +118,13 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
 #[test]
 fn a_truncated_feature_record_is_not_read() {
     let bytes = resolved_features(25, x_plane(0.0), 0, &[578]);
-    assert_eq!(record(&bytes[..bytes.len() - 5]), None);
+    assert_eq!(record(&bytes[..bytes.len() - 5], 25), None);
 }
 
 #[test]
 fn a_pattern_component_names_its_feature_in_both_records() {
-    assert_eq!(
-        pattern_component(&configuration(26, 25, 25)),
-        Some((25, 26))
-    );
-    assert_eq!(pattern_component(&configuration(26, 24, 25)), None);
+    assert_eq!(pattern_component(&configuration(26, 25, 25), 25), Some(26));
+    assert_eq!(pattern_component(&configuration(26, 24, 25), 25), None);
 }
 
 #[test]

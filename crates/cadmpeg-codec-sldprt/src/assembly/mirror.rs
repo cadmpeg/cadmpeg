@@ -4,8 +4,8 @@
 //! `KeyWords` lists each mirror feature. The configuration's
 //! `ResolvedFeatures` stream holds its plane, orientation code, and seed
 //! stamps, and the `Config-N` stream holds the component that the feature
-//! made. A record is read through the class declarations of its objects, so
-//! only the first record that declares them is read. A mirror whose seed or
+//! made. The first record declares the classes of its objects. A later record
+//! writes class tags, and is found by its feature identifier. A mirror whose seed or
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
@@ -31,6 +31,7 @@ use crate::carchive::rules::frame::stored_frame;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
+use crate::word::is_class_token;
 use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
@@ -170,15 +171,30 @@ fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
     sole((0..bytes.len()).filter_map(|at| plane_at(bytes, at)))
 }
 
-fn record(bytes: &[u8]) -> Option<Record> {
-    let (_, feature_class) = declaration(bytes, FEATURE_CLASS, 0)?;
-    let (_, feature, header) = named_object(bytes, feature_class)?;
-    let (data, data_class) = declaration(bytes, DATA_CLASS, header)?;
-    let plane = declaration(bytes, PLANE_CLASS, header)
-        .filter(|(start, _)| *start < data)
-        .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    let code = View::u32_le_at(bytes, data_class.checked_add(2)?)?;
-    let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
+fn class_tag_at(bytes: &[u8], at: usize) -> bool {
+    View::u16_le_at(bytes, at).is_some_and(is_class_token)
+}
+
+/// Where the objects of the declared record stand, which a tagged record
+/// repeats with a class tag of two bytes in place of each declaration.
+struct Spacing {
+    /// From the identifier of the feature object to the data object, without
+    /// the declaration of the plane reference.
+    to_data: usize,
+    /// From the body of the data object to its word array.
+    to_words: usize,
+}
+
+/// The record of the feature object that ends at `header`, with its data
+/// object body at `data` and its word array body at `words`.
+fn record_at(
+    bytes: &[u8],
+    feature: u32,
+    plane: Option<PlaneValue>,
+    data: usize,
+    words: usize,
+) -> Option<Record> {
+    let code = View::u32_le_at(bytes, data.checked_add(2)?)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
         .map(|index| {
@@ -194,26 +210,91 @@ fn record(bytes: &[u8]) -> Option<Record> {
     })
 }
 
-fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
-    let (_, class) = declaration(bytes, PATTERN_COMPONENT_CLASS, 0)?;
-    let (name, component, header) = named_object(bytes, class)?;
-    let (item, _) = declaration(bytes, PATTERN_ITEM_CLASS, header)?;
-    let link = item.checked_sub(12)?;
-    let link_end = link.checked_add(8)?;
-    if bytes.get(link..link_end)? != [0xff; 8] {
-        return None;
+/// The record that declares the classes, and the spacing of its objects.
+fn declared_record(bytes: &[u8]) -> Option<(Record, Option<Spacing>)> {
+    let (_, feature_class) = declaration(bytes, FEATURE_CLASS, 0)?;
+    let (_, feature, header) = named_object(bytes, feature_class)?;
+    let (data, data_class) = declaration(bytes, DATA_CLASS, header)?;
+    let reference = declaration(bytes, PLANE_CLASS, header).filter(|(start, _)| *start < data);
+    let plane = reference.and_then(|(_, end)| only_plane(bytes.get(end..data)?));
+    let (words_start, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
+    let spacing = reference.and_then(|(start, end)| {
+        let declared = end.checked_sub(start)?.checked_sub(2)?;
+        Some(Spacing {
+            to_data: data.checked_sub(header)?.checked_sub(declared)?,
+            to_words: words_start.checked_sub(data_class)?,
+        })
+    });
+    let record = record_at(bytes, feature, plane, data_class, words)?;
+    Some((record, spacing))
+}
+
+/// The record of the mirror feature `feature`. The first record declares its
+/// classes; a later one is found by its identifier.
+fn record(bytes: &[u8], feature: u32) -> Option<Record> {
+    let (declared, spacing) = declared_record(bytes)?;
+    if declared.feature == feature {
+        return Some(declared);
     }
-    let feature = View::u32_le_at(bytes, link_end)?;
-    let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
-    let at = instance.len();
-    instance.extend_from_slice(&feature.to_le_bytes());
-    let window_len = instance.len().checked_add(2)?;
-    let after_gap = at.checked_add(2)?;
-    let named = bytes
-        .get(header..link)?
-        .windows(window_len)
-        .any(|window| window[..at] == instance[..at] && window[after_gap..] == instance[at..]);
-    named.then_some((feature, component))
+    let spacing = spacing?;
+    let header = sole((0..bytes.len()).filter_map(|at| {
+        let object = at.checked_add(2).filter(|_| class_tag_at(bytes, at))?;
+        let (_, id, header) = named_object(bytes, object)?;
+        (id == feature).then_some(header)
+    }))?;
+    // A plane frame with its rotation holds nine f64 more than one without.
+    let straight = header.checked_add(spacing.to_data)?;
+    let turn = 9 * size_of::<f64>();
+    let places = [
+        Some(straight),
+        straight.checked_add(turn),
+        straight.checked_sub(turn),
+    ];
+    sole(places.into_iter().flatten().filter_map(|data| {
+        let body = data.checked_add(2).filter(|_| class_tag_at(bytes, data))?;
+        let words = body.checked_add(spacing.to_words)?;
+        let words_body = words
+            .checked_add(2)
+            .filter(|_| class_tag_at(bytes, words))?;
+        let plane = only_plane(bytes.get(header..data)?);
+        record_at(bytes, feature, plane, body, words_body)
+    }))
+}
+
+/// The identifier of the component that the feature `feature` made. Its object
+/// ends with eight `ff` bytes, the feature identifier and the object of its
+/// pattern item.
+fn pattern_component(bytes: &[u8], feature: u32) -> Option<u32> {
+    let mut link = [0xff; 12];
+    link[8..].copy_from_slice(&feature.to_le_bytes());
+    let items = declaration(bytes, PATTERN_ITEM_CLASS, 0).map(|(start, _)| start);
+    let links = bytes.windows(link.len()).enumerate();
+    let links = links.filter_map(|(at, window)| {
+        let item = at.checked_add(window.len())?;
+        (window == link && (Some(item) == items || class_tag_at(bytes, item))).then_some(at)
+    });
+    let declared = declaration(bytes, PATTERN_COMPONENT_CLASS, 0).map(|(_, body)| body);
+    sole(links.filter_map(|end| {
+        let tagged = (0..end)
+            .rev()
+            .filter(|at| class_tag_at(bytes, *at))
+            .filter_map(|at| at.checked_add(2));
+        tagged.chain(declared).find_map(|object| {
+            let (name, component, header) = named_object(bytes, object)?;
+            let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
+            let at = instance.len();
+            instance.extend_from_slice(&feature.to_le_bytes());
+            let window_len = instance.len().checked_add(2)?;
+            let after_gap = at.checked_add(2)?;
+            bytes
+                .get(header..end)?
+                .windows(window_len)
+                .any(|window| {
+                    window[..at] == instance[..at] && window[after_gap..] == instance[at..]
+                })
+                .then_some(component)
+        })
+    }))
 }
 
 fn reversal_of(code: u32) -> Option<MirrorReversal> {
@@ -239,7 +320,7 @@ fn is_mirror_copy(
 fn operands(
     listed: &ListedMirror,
     record: Option<&Record>,
-    made: Option<(u32, u32)>,
+    made: Option<u32>,
     instances: &[RootInstance],
 ) -> Result<MirrorComponents, Untyped> {
     let record = record
@@ -254,8 +335,7 @@ fn operands(
         Untyped::Unjoined("its seed stamp does not name one placed component"),
     )?;
     let result = made
-        .filter(|(feature, _)| *feature == listed.id)
-        .and_then(|(_, component)| {
+        .and_then(|component| {
             sole(
                 instances
                     .iter()
@@ -305,12 +385,16 @@ pub(super) fn project(
     if listed.is_empty() {
         return Vec::new();
     }
-    let record = streams.resolved_features.and_then(record);
-    let made = streams.configuration.and_then(pattern_component);
     listed
         .iter()
         .filter_map(|mirror| {
             let id = FeatureId::mint(format!("sldprt:assembly:mirror#{}", mirror.id)).ok()?;
+            let record = streams
+                .resolved_features
+                .and_then(|bytes| record(bytes, mirror.id));
+            let made = streams
+                .configuration
+                .and_then(|bytes| pattern_component(bytes, mirror.id));
             let (operation, untyped) = match operands(mirror, record.as_ref(), made, instances) {
                 Ok(operands) => (FeatureOperation::MirrorComponents(Box::new(operands)), None),
                 Err(Untyped::Unjoined(why)) => (
