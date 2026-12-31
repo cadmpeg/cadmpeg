@@ -1092,8 +1092,10 @@ fn extrude_with_unstated_body_form_and_no_result_reports_feature_lowered() {
     );
 }
 
+/// A container that a scope lists and the design does not hold loses itself
+/// (cadir-v11.md §3.4): the rest of the document is written.
 #[test]
-fn malformed_timeline_problem_is_refused_by_design_plan() {
+fn a_missing_container_of_a_scope_is_written_with_the_loss() {
     let span = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Amount(Dimension::Literal(
@@ -1104,19 +1106,8 @@ fn malformed_timeline_problem_is_refused_by_design_plan() {
     let missing =
         cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing").unwrap();
     ir.design.scopes[0].roots.push(missing);
-    let limits = cadmpeg_core::decode::ResourceLimits::default();
-    let Err(err) = super::super::plan(
-        &ir,
-        MissingStateForm::GeometryTrue,
-        &limits,
-        &super::super::Fallback::default(),
-    ) else {
-        panic!("missing container in scope.roots must be refused");
-    };
-    assert!(
-        matches!(err, cadmpeg_core::CodecError::Malformed(_)),
-        "unexpected error: {err:?}"
-    );
+    let (report, _, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
+    assert!(!loss(&report, "export/record.invalid").is_empty());
 }
 
 #[test]

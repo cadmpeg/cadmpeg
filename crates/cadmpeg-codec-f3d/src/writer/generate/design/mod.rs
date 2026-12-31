@@ -515,9 +515,6 @@ pub(super) fn plan_with_expressions<'a>(
     let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
-    if let Some(problem) = Timelines::new(&target.design).of(scope).problems.first() {
-        return Err(CodecError::malformed(problem));
-    }
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
     let features = scope_features(target, scope);
     let mut sketches = sketch_plan(

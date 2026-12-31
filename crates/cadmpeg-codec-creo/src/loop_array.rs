@@ -169,7 +169,8 @@ fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
                 if !opened && depth == 0 {
                     return Some(cursor);
                 }
-                depth = depth.checked_sub(1)?;
+                // The open of a row that starts with one is closed before the row ends.
+                depth = depth.checked_sub(1).unwrap_or_default();
                 if opened && depth == 0 {
                     let after = cursor.checked_add(1)?;
                     if after == end
