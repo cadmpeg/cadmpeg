@@ -9,7 +9,7 @@ use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::queries::presence::Absence;
-use cadmpeg_ir::queries::{CurrentDefinition, CurrentProducts, Placement, Shows};
+use cadmpeg_ir::queries::{CurrentProducts, Placement, Shows};
 use cadmpeg_ir::CadIr;
 
 #[derive(Clone, Default)]
@@ -82,6 +82,9 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             Some(split) => (at, format!("-instance{}", split + 1)),
         })
         .collect();
+    let owners: HashMap<_, _> = (ir.model.product_definitions.iter())
+        .flat_map(|definition| (definition.occurrences.iter()).map(|id| (id, &definition.id)))
+        .collect();
     let mut suppressed = BTreeSet::new();
     let mut rolled_back = BTreeSet::new();
     let mut unheld = BTreeSet::new();
@@ -145,9 +148,8 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         let mut definition = Cow::Borrowed(entry.record);
         if !tail.is_empty() {
             graph.shared_products.insert(id.clone(), base.clone());
-            graph
-                .split
-                .push((id.clone(), display(owner(ir, entry), &entry.at)));
+            let owner = (entry.at.first()).and_then(|id| owners.get(id).copied());
+            graph.split.push((id.clone(), display(owner, &entry.at)));
             definition.to_mut().id = id;
             definition.to_mut().storage = Storage::Embedded;
         }
@@ -290,12 +292,6 @@ fn omit(
         }
         graph.omitted.push((definition.id.clone(), bodies));
     }
-}
-
-/// The definition that a path of `entry` starts in.
-fn owner<'a>(ir: &'a CadIr, entry: &CurrentDefinition<'_>) -> Option<&'a ProductDefinitionId> {
-    let first = entry.at.first()?;
-    Some(&cadmpeg_ir::products::owner(&ir.model.product_definitions, first)?.id)
 }
 
 /// The paths of the stored product that no state of it holds.
