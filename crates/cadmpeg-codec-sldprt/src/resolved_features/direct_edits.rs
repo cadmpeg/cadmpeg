@@ -4,6 +4,7 @@
 
 use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
+use crate::carchive::rules::feature::body_id_list_len;
 use crate::classification::FeatureClass;
 use crate::records::classify;
 use crate::records::{indexed_features, FeatureInputLane};
@@ -53,21 +54,16 @@ pub(super) fn move_body_translation_record(
     let mut candidate = None;
     let scan_end = end.checked_sub(block::LEN + 16)?;
     for selection_offset in data_class_offset..scan_end {
-        let Some(count) = View::u32_le_at(payload, selection_offset)
-            .and_then(|value| usize::try_from(value).ok())
+        let Some(list_len) = View::u32_le_at(payload, selection_offset)
+            .filter(|count| *count != 0)
+            .and_then(body_id_list_len)
         else {
             continue;
         };
-        if !(1..=4096).contains(&count) {
-            continue;
-        }
         let Some(ids_start) = selection_offset.checked_add(4) else {
             continue;
         };
-        let Some(ids_end) = count
-            .checked_mul(4)
-            .and_then(|length| ids_start.checked_add(length))
-        else {
+        let Some(ids_end) = selection_offset.checked_add(list_len) else {
             continue;
         };
         let Some(ids_end_after) = ids_end.checked_add(4) else {

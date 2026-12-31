@@ -93,10 +93,11 @@ impl StepJointUnit {
 
     /// Converts a linear value to millimetres, returning `None` for angular or unknown units.
     pub(crate) fn to_mm(&self, value: f64) -> Option<f64> {
+        use cadmpeg_ir::design::units::UnitSymbol::{In, M};
         match self {
             Self::Millimetres => Some(value),
-            Self::Metres => Some(value * 1000.0),
-            Self::Inches => Some(value * 25.4),
+            Self::Metres => Some(value * M.canonical().0),
+            Self::Inches => Some(value * In.canonical().0),
             Self::Degrees | Self::Radians | Self::Unknown(_) => None,
         }
     }
@@ -104,6 +105,7 @@ impl StepJointUnit {
     /// Converts a value in this unit into `target` if both belong to the same quantity.
     #[cfg(test)]
     pub(crate) fn convert_to(&self, value: f64, target: &Self) -> Option<f64> {
+        use cadmpeg_ir::design::units::UnitSymbol::{In, M};
         if self == target && !self.is_unknown() {
             return Some(value);
         }
@@ -117,8 +119,8 @@ impl StepJointUnit {
         if let Some(mm) = self.to_mm(value) {
             return match target {
                 Self::Millimetres => Some(mm),
-                Self::Metres => Some(mm / 1000.0),
-                Self::Inches => Some(mm / 25.4),
+                Self::Metres => Some(mm / M.canonical().0),
+                Self::Inches => Some(mm / In.canonical().0),
                 _ => None,
             };
         }

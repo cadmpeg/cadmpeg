@@ -225,6 +225,16 @@ pub(super) fn project<'a>(
         (feature != &sketch.owner).then(|| (sketch.owner.clone(), feature.clone()))
     });
     let drawn_by = drawn_by.collect();
+    for entity in &sketches.entities {
+        let Some(curve) = entity.definition.solved_curve() else {
+            continue;
+        };
+        if curve.ends().is_none() {
+            if let Some(ends) = curve.evaluated_ends(scope.ctx)? {
+                sketches.evaluated_ends.insert(entity.id.clone(), ends);
+            }
+        }
+    }
     let mut context = swept::Context {
         read,
         compare_keywords: scope.active.is_some(),
@@ -247,6 +257,7 @@ pub(super) fn project<'a>(
             })
             .collect(),
         entities: &sketches.entities,
+        evaluated_ends: &sketches.evaluated_ends,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
@@ -354,6 +365,7 @@ pub(super) fn project<'a>(
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
         push_unread(projected.table_pattern_unread_operands());
+        operations.retain_paths_of(&projected);
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
@@ -374,6 +386,7 @@ pub(super) fn project<'a>(
         if scope.active != Some(configuration) {
             push_unread(projected.table_pattern_unread_operands());
         }
+        operations.retain_paths_of(&projected);
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
         turns.extend(projected.turns.iter().cloned());
         external.extend(projected.foreign.definitions);

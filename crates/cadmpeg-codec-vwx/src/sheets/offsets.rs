@@ -284,20 +284,12 @@ pub(super) fn matrix3_at(payload: &[u8], off: usize) -> Option<[f64; 9]> {
 
 /// Whether `m` (row-major 3x3) is orthonormal within `1e-4`.
 pub(super) fn is_orthonormal(m: [f64; 9]) -> bool {
-    let rows = [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]];
-    for row in rows {
-        let norm2 = row[0] * row[0] + row[1] * row[1] + row[2] * row[2];
-        if (norm2 - 1.0).abs() > 1.0e-4 {
-            return false;
-        }
-    }
-    for (i, j) in [(0_usize, 1_usize), (0, 2), (1, 2)] {
-        let dot = rows[i][0] * rows[j][0] + rows[i][1] * rows[j][1] + rows[i][2] * rows[j][2];
-        if dot.abs() > 1.0e-4 {
-            return false;
-        }
-    }
-    true
+    cadmpeg_ir::transform::Transform::affine([
+        [m[0], m[1], m[2], 0.0],
+        [m[3], m[4], m[5], 0.0],
+        [m[6], m[7], m[8], 0.0],
+    ])
+    .is_some_and(|transform| transform.rigid_deviation() <= 1.0e-4)
 }
 
 /// Decode a NUL-terminated UTF-16LE string from a fixed-capacity slot,

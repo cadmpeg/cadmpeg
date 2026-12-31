@@ -184,9 +184,9 @@ impl AsmEditSet {
                 CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
             })
         })?;
-        if let Some(reason) = solved.unread_tail_loss() {
+        if let Some((offset, reason)) = solved.unread_tail() {
             return Err(CodecError::Malformed(format!(
-                "cannot edit active BREP: {reason}"
+                "cannot edit active BREP: the binary record stream stopped at byte {offset} ({reason})"
             )));
         }
         Ok(Self::from_framed(solved.records, header.width))

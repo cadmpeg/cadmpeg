@@ -44,7 +44,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -590,6 +590,18 @@
       "kind": "classified"
     },
     "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-records-unread",
+            "kind": "record_not_typed",
+            "namespace": "inventor"
+          }
+        },
+        "message": "the binary record stream ended at byte 95 without an end record; earlier complete records were kept",
+        "severity": "warning"
+      },
       {
         "code": {
           "kind": "namespaced",

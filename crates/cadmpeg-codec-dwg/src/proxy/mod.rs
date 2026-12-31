@@ -324,6 +324,7 @@ pub(crate) fn apply_proxies(
             .collect();
     let mut records = Vec::new();
     let mut unsupported_totals: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut unresolved_color_books = 0_usize;
     let mut malformed_graphics = 0_usize;
 
     for rec in &db.objects {
@@ -388,6 +389,11 @@ pub(crate) fn apply_proxies(
                     None,
                     &dbcolors,
                 );
+                if resolved.color_book_unresolved {
+                    if let Some(next) = unresolved_color_books.checked_add(1) {
+                        unresolved_color_books = next;
+                    }
+                }
                 let owner_def = def_index.owner_def_for_record(rec);
                 let pg_budget = ent
                     .preview
@@ -553,6 +559,11 @@ pub(crate) fn apply_proxies(
             .join(",");
         losses.push(DwgLossCode::ProxyGraphicsUnsupported.note(format!(
             "unsupported proxy graphics chunk opcode(s) skipped ({summary})"
+        )));
+    }
+    if unresolved_color_books > 0 {
+        losses.push(DwgLossCode::ColorBookUnresolved.note(format!(
+            "{unresolved_color_books} proxy entity color-book handle lookup(s) matched no DBCOLOR object"
         )));
     }
     Ok(())

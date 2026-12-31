@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::graph::{dependency_order, Descent};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -211,19 +211,15 @@ fn dropped_definitions(ir: &CadIr, graph: &ProductGraph<'_>) -> HashSet<ProductD
         .map(|occurrence| &occurrence.prototype)
         .collect::<HashSet<_>>();
     placed.extend(graph.shared_products.keys());
-    let mut owners = HashMap::<&OccurrenceId, &ProductDefinitionId>::new();
-    for definition in &graph.definitions {
-        for occurrence in &definition.occurrences {
-            owners.entry(occurrence).or_insert(&definition.id);
-        }
-    }
+    let definitions = graph.definitions.iter().map(AsRef::as_ref);
+    let owners: HashMap<_, _> = first_listing(definitions, |definition| &definition.occurrences);
     let mut incoming = HashMap::new();
     let mut children = HashMap::<_, Vec<_>>::new();
     for occurrence in &graph.occurrences {
         *incoming.entry(&occurrence.prototype).or_insert(0usize) += 1;
-        if let Some(&owner) = owners.get(&occurrence.id) {
+        if let Some(owner) = owners.get(&occurrence.id) {
             children
-                .entry(owner)
+                .entry(&owner.id)
                 .or_default()
                 .push(&occurrence.prototype);
         }

@@ -30,13 +30,9 @@ impl LazyBoundarySource {
 
     fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
         let mut edges = self.scratch.borrow_mut();
-        edges.clear();
-        self.boundaries.visit_complete_edges(face, |edge| {
-            edges.push(edge);
-            Some(())
+        super::face_boundaries::fill_complete_face_edges(&mut edges, |push| {
+            self.boundaries.visit_complete_edges(face, push)
         })?;
-        edges.sort_unstable();
-        edges.dedup();
         Some(edges.as_slice().into())
     }
 }

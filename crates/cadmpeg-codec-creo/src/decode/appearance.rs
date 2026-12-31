@@ -137,12 +137,10 @@ fn triple(view: &mut View<'_>, name: &str) -> Option<[Option<f64>; 3]> {
     let mut filled = 0_usize;
     while filled < result.len() {
         let (value, count) = match *view.unread().first()? {
-            head @ (0xe4 | 0xe5) => {
+            0xe4 | 0xe5 => {
+                let (count, _) = crate::psb::repeat_run(view.unread(), 0, |_, _| None)?;
                 view.skip(1)?;
-                (
-                    *result.get(filled.checked_sub(1)?)?,
-                    usize::from(head.checked_sub(0xe3)?),
-                )
+                (*result.get(filled.checked_sub(1)?)?, count)
             }
             _ => (
                 scalar(view, name)?

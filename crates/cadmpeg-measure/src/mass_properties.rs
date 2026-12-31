@@ -9,10 +9,14 @@
 //! (`K^-1`). Absent units, reference points, environment conditions, or tensor
 //! components are never defaulted or replaced with zero.
 
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::physics::material_data::{
     MaterialConditions, MaterialValue, TemperatureApplicability,
 };
-use cadmpeg_ir::physics::{PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3};
+use cadmpeg_ir::physics::{
+    PhysicsTarget, CUBIC_MM_PER_CUBIC_M, G_PER_CM3_TO_KG_PER_MM3, KG_MM2_PER_KG_M2,
+    KG_PER_M3_TO_KG_PER_MM3,
+};
 
 use crate::report::BodyMeasures;
 use crate::value::Quantity;
@@ -33,9 +37,9 @@ impl MassUnit {
     #[must_use]
     pub const fn to_kg(self) -> f64 {
         match self {
-            Self::Kilogram => 1.0,
-            Self::Gram => 1.0e-3,
-            Self::Pound => 0.453_592_37,
+            Self::Kilogram => UnitSymbol::Kg.canonical().0,
+            Self::Gram => UnitSymbol::G.canonical().0,
+            Self::Pound => UnitSymbol::Lb.canonical().0,
         }
     }
 
@@ -68,10 +72,10 @@ impl LengthUnit {
     #[must_use]
     pub const fn to_mm(self) -> f64 {
         match self {
-            Self::Millimetre => 1.0,
-            Self::Metre => 1.0e3,
-            Self::Centimetre => 10.0,
-            Self::Inch => 25.4,
+            Self::Millimetre => UnitSymbol::Mm.canonical().0,
+            Self::Metre => UnitSymbol::M.canonical().0,
+            Self::Centimetre => UnitSymbol::Cm.canonical().0,
+            Self::Inch => UnitSymbol::In.canonical().0,
         }
     }
 
@@ -104,11 +108,12 @@ impl VolumeUnit {
     /// Canonical factor converting a value in this unit to `mm3`.
     #[must_use]
     pub const fn to_mm3(self) -> f64 {
+        let inch = UnitSymbol::In.canonical().0;
         match self {
             Self::CubicMillimetre => 1.0,
-            Self::CubicMetre => 1.0e9,
+            Self::CubicMetre => CUBIC_MM_PER_CUBIC_M,
             Self::CubicCentimetre => 1.0e3,
-            Self::CubicInch => 25.4 * 25.4 * 25.4,
+            Self::CubicInch => inch * inch * inch,
         }
     }
 
@@ -139,8 +144,6 @@ pub enum DensityUnit {
     LbPerIn3,
 }
 
-/// Conversion factor from `g/cm3` to `kg/mm3`.
-const G_PER_CM3_TO_KG_PER_MM3: f64 = 1.0e-6;
 /// Minimum positional tolerance when comparing inertia reference points (`mm`).
 const MIN_REFERENCE_POINT_TOLERANCE_MM: f64 = 1.0e-9;
 
@@ -148,12 +151,14 @@ impl DensityUnit {
     /// Canonical factor converting a value in this unit to `kg/mm3`.
     #[must_use]
     pub const fn to_kg_per_mm3(self) -> f64 {
+        let inch = UnitSymbol::In.canonical().0;
+        let in3 = inch * inch * inch;
         match self {
             Self::KgPerMm3 => 1.0,
             Self::KgPerM3 => KG_PER_M3_TO_KG_PER_MM3,
             Self::GPerCm3 => G_PER_CM3_TO_KG_PER_MM3,
-            Self::KgPerIn3 => 1.0 / (25.4 * 25.4 * 25.4),
-            Self::LbPerIn3 => 0.453_592_37 / (25.4 * 25.4 * 25.4),
+            Self::KgPerIn3 => 1.0 / in3,
+            Self::LbPerIn3 => UnitSymbol::Lb.canonical().0 / in3,
         }
     }
 
@@ -189,7 +194,7 @@ impl InertiaUnit {
     pub const fn to_kg_mm2(self) -> f64 {
         match self {
             Self::KgMm2 => 1.0,
-            Self::KgM2 => 1.0e6,
+            Self::KgM2 => KG_MM2_PER_KG_M2,
             Self::KgCm2 => 100.0,
             Self::GCm2 => 0.1,
         }

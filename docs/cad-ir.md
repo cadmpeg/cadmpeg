@@ -2,11 +2,11 @@
 
 # cadmpeg IR (`.cadir.json`)
 
-`CadIr` is the versioned product representation shared across decoders, validators, diffing, measurement, and encoders. The wire version is `"12"` and changes independently of crate versions ([version policy](cadir-v11.md#36-version-policy)).
+`CadIr` is the versioned product representation shared across decoders, validators, diffing, measurement, and encoders. The wire version is `"11"` and changes independently of crate versions ([version policy](cadir-v11.md#36-version-policy)).
 
-- [CADIR v12 specification](cadir-v11.md) defines the wire contract.
+- [CADIR v11 specification](cadir-v11.md) defines the wire contract.
 - [Annex A](cadir-v11-annex-a.md) and [Annex B](cadir-v11-annex-b.md) define record and sidecar schemas.
-- [Upgrading from CADIR 11](#upgrading-from-cadir-11) and [upgrading from CADIR 10](upgrading-to-cadir-11.md) summarize breaking changes for saved documents and callers.
+- [Upgrading from CADIR 10](upgrading-to-cadir-11.md) summarizes breaking changes for saved documents and callers.
 
 ## Document layers
 
@@ -35,18 +35,6 @@ Entity IDs use the form `<format>:<scope>:<kind>#<key>`, and every arena is sort
 The topology hierarchy descends through body, region, shell, face, loop, coedge, edge, vertex, and point, with topology records referencing geometric carriers by ID. Current geometry is stored in `geometry`, while stored historical states are stored in `design.evaluations` as base-plus-delta records. Design record invariants are specified in [part 5](cadir-v11.md#5-the-design-layer) and the feature vocabulary in [part 6](cadir-v11.md#6-feature-vocabulary).
 
 Canonical units are millimetres, radians, kilograms, and seconds. Document tolerances and per-entity overrides specify geometric deviation ([section 2.3](cadir-v11.md#23-units-and-tolerances); validation rules are in [part 10](cadir-v11.md#10-validation)).
-
-## Upgrading from CADIR 11
-
-CADIR 12 adds seven lists: `design.welds`, `design.cable_routes`, `design.motion_studies`, `design.motion_traces`, `design.contact_sets`, `design.configuration_rules`, and `model.saved_views` ([version policy](cadir-v11.md#36-version-policy)). No other arena path changes.
-
-cadmpeg reads version 12 only. It refuses `.cadir.json` files and command reports of version 11, ignores `<stem>.fidelity.json` sidecars of version 11, and has no migration. Keep the source CAD files and decode them again:
-
-```sh
-cadmpeg dump bracket.f3d -o bracket.cadir.json
-```
-
-A release that reads version 11 refuses version 12 documents. Use one release to write and to read them.
 
 ## JSON Schema
 
