@@ -329,16 +329,14 @@ pub(super) fn extended_selector44_indexed_line(payload: &[u8], offset: usize) ->
     {
         return false;
     }
-    let endpoint = |relative| u16_at(payload, offset, relative);
-    let endpoints = [
-        endpoint(sel44_cont::ENDPOINT_FIRST),
-        endpoint(sel44_cont::ENDPOINT_SECOND),
-    ];
-    if !matches!(
-        endpoints,
-        [Some(first), Some(second)]
-            if first != second && first != u16::MAX && second != u16::MAX
-    ) {
+    if distinct_u16_endpoints(
+        payload,
+        offset,
+        [sel44_cont::ENDPOINT_FIRST, sel44_cont::ENDPOINT_SECOND],
+        |id| id != u16::MAX,
+    )
+    .is_none()
+    {
         return false;
     }
     let counted_terminal = slice_at(payload, offset, 39, 48) == Some(&[0; 9])
@@ -411,7 +409,6 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
     if !(marker_head(payload, offset, SKETCH_MARKER)
         || marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER))
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 94, 100) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || slice_at(payload, offset, 100, 136) != Some(&[0; 36])
         || slice_at(payload, offset, 140, 142) != Some(&[0; 2])
@@ -419,6 +416,7 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
     {
         return None;
     }
+    let inline = super::markers::tagged_point_body(payload, offset, false)?;
     let endpoint = |relative| {
         let cell = slice_at(payload, offset, relative, relative.checked_add(8)?)?;
         let kind = operand_kind(cell[..2].try_into().ok()?)?;
@@ -432,7 +430,7 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
         return None;
     }
     Some(LinkedProfileCurveRecord {
-        inline: finite_coordinate_pair_at(payload, offset, 58)?,
+        inline,
         references,
         state: u16_at(payload, offset, 74)?,
         reference_count: u16_at(payload, offset, 76)?,
@@ -477,7 +475,7 @@ pub(super) fn extended_tagged_indexed_curve_endpoint_indices(
         || CurveHead::at(payload, offset) != Some(CurveHead(0, Locus::Geometry, 1, 1, 0x04))
         || !curve_body(payload, offset, 56, 1)
         || !matches!(ArcTail::at(payload, offset, 56), Some(ArcTail(1, _, 0)))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
+        || !super::markers::tagged_point_tag_at(payload, offset, 56)
         || !extended_tagged_indexed_curve_record_ends(payload, offset)
     {
         return None;
@@ -893,41 +891,34 @@ fn extended_compact_endpoint_markers<'a>(
     if first == second {
         return Vec::new();
     }
-    let endpoint_by_object = |id| {
-        sole_point_marker(source.markers(), curve, |marker| {
-            marker.object_index() == (id != 0).then_some(id)
-        })
-    };
-    match (endpoint_by_object(first), endpoint_by_object(second)) {
-        (Some(first), Some(second))
-            if super::typed_relations::distinct_endpoints([first, second]).is_some() =>
-        {
-            vec![first, second]
-        }
-        _ => {
-            if compact_indexed_curve_record_end(payload, offset)
-                == Some(CompactIndexedCurveRecordEnd::Terminal116)
-            {
-                let owned = point_roster(source.markers(), curve);
-                let endpoint = |id: u32| {
-                    let index = usize::try_from(id.checked_sub(1)?).ok()?;
-                    owned.get(index).copied()
-                };
-                if let (Some(first), Some(second)) = (endpoint(first), endpoint(second)) {
-                    if let Some(pair) = super::typed_relations::distinct_endpoints([first, second])
-                    {
-                        return pair.to_vec();
-                    }
-                }
-            }
-            if marker_profile_curve_role(payload, offset) != Some(1) {
-                return Vec::new();
-            }
-            match roster_ends(source, curve, ids.map(usize::from), is_placed_point) {
-                [Some(first), Some(second)] => vec![first, second],
-                _ => Vec::new(),
+    if let Some([first, second]) = super::typed_relations::resolve_object_index_endpoints(
+        curve,
+        source.markers(),
+        [first, second],
+        true,
+    ) {
+        return vec![first, second];
+    }
+    if compact_indexed_curve_record_end(payload, offset)
+        == Some(CompactIndexedCurveRecordEnd::Terminal116)
+    {
+        let owned = point_roster(source.markers(), curve);
+        let endpoint = |id: u32| {
+            let index = usize::try_from(id.checked_sub(1)?).ok()?;
+            owned.get(index).copied()
+        };
+        if let (Some(first), Some(second)) = (endpoint(first), endpoint(second)) {
+            if let Some(pair) = super::typed_relations::distinct_endpoints([first, second]) {
+                return pair.to_vec();
             }
         }
+    }
+    if marker_profile_curve_role(payload, offset) != Some(1) {
+        return Vec::new();
+    }
+    match roster_ends(source, curve, ids.map(usize::from), is_placed_point) {
+        [Some(first), Some(second)] => vec![first, second],
+        _ => Vec::new(),
     }
 }
 
@@ -945,26 +936,11 @@ fn legacy_compact_direct_endpoint_markers<'a>(
     {
         return Vec::new();
     }
-    let endpoint = |relative: usize| u16_at(payload, offset, relative).map(u32::from);
-    let Some(indices) = endpoint(56).zip(endpoint(58)) else {
+    let Some(indices) = distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0) else {
         return Vec::new();
     };
-    if indices.0 == 0 || indices.0 == indices.1 {
-        return Vec::new();
-    }
-    let endpoints = [indices.0, indices.1]
-        .into_iter()
-        .filter_map(|index| {
-            sole_point_marker(markers, curve, |marker| {
-                marker.object_index() == Some(index)
-            })
-        })
-        .collect::<Vec<_>>();
-    if endpoints.len() == 2 {
-        endpoints
-    } else {
-        Vec::new()
-    }
+    super::typed_relations::resolve_object_index_endpoints(curve, markers, indices, false)
+        .map_or_else(Vec::new, |pair| pair.to_vec())
 }
 
 #[derive(Debug)]
@@ -984,35 +960,11 @@ fn current_wide_arc_direct_markers<'a>(
         {
             return None;
         }
-        let endpoint = |relative: usize| u16_at(payload, offset, relative).map(u32::from);
-        let raw = [endpoint(64)?, endpoint(66)?];
-        if raw[0] == 0 || raw[1] == 0 || raw[0] == raw[1] {
-            return None;
-        }
-        Some(raw)
+        distinct_u16_endpoints(payload, offset, [64, 66], |id| id != 0)
     })();
     let raw = raw?;
-    let mut direct = [None, None];
-    for &marker in markers {
-        let Some(index) = raw.iter().position(|id| marker.object_index() == Some(*id)) else {
-            continue;
-        };
-        if marker.coordinates_m.is_none()
-            || !matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-        {
-            continue;
-        }
-        if marker.feature_ref == curve.feature_ref && direct[index].replace(marker).is_some() {
-            return None;
-        }
-    }
-    let [Some(first), Some(second)] = direct else {
-        return None;
-    };
-    let direct = [first, second];
+    let direct =
+        super::typed_relations::resolve_object_index_endpoints(curve, markers, raw, false)?;
     let [Some(start), Some(end)] = direct.map(|marker| {
         marker
             .coordinates_m
@@ -1059,21 +1011,8 @@ fn wide_direct_line_endpoint_markers<'a>(
     {
         return None;
     }
-    let endpoint_id = |relative| Some(u32::from(u16_at(payload, offset, relative)?));
-    let endpoint_ids = [endpoint_id(64)?, endpoint_id(66)?];
-    if endpoint_ids[0] == endpoint_ids[1] {
-        return None;
-    }
-    let resolve = |id| {
-        sole_point_marker(markers, curve, |marker| {
-            marker.object_index() == (id != 0).then_some(id)
-        })
-    };
-    let endpoints = endpoint_ids.map(resolve);
-    let [Some(first), Some(second)] = endpoints else {
-        return None;
-    };
-    super::typed_relations::distinct_endpoints([first, second])
+    let endpoint_ids = distinct_u16_endpoints(payload, offset, [64, 66], |_| true)?;
+    super::typed_relations::resolve_object_index_endpoints(curve, markers, endpoint_ids, true)
 }
 
 pub(super) fn compact_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
@@ -1654,7 +1593,7 @@ fn current_referenced_compact_curve_uses_marker_roster(payload: &[u8], offset: u
         |first, second| distinct_identities_at(payload, offset, first, second);
     let referenced_ending = match compact_indexed_curve_record_end(payload, offset) {
         Some(CompactIndexedCurveRecordEnd::Marker84) => {
-            slice_at(payload, offset, 72, 76) == Some(&[0; 4]) && distinct_identities(76, 80)
+            has_distinct_identity_84_trailer(payload, offset, 1)
         }
         Some(CompactIndexedCurveRecordEnd::Marker96) => distinct_identities(88, 92),
         Some(CompactIndexedCurveRecordEnd::Marker104) => {
@@ -1970,7 +1909,6 @@ pub(super) fn extended_declared_inline_line_endpoints(
     let declaration_id = View::u16_le_at(declaration, 0)?;
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice_at(payload, offset, 56, 58) != Some(&[0x1e, 0x00])
         || slice_at(payload, offset, 74, 78) != Some(&[0x00, 0x00, 0x02, 0x00])
         || slice_at(payload, offset, 78, 84) != Some(&[0xff, 0xff, 0x01, 0x00, 0x0c, 0x00])
         || slice_at(payload, offset, 84, 96) != Some(b"sgLineHandle")
@@ -1986,6 +1924,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
     {
         return None;
     }
+    let inline = super::markers::tagged_point_body(payload, offset, false)?;
     let cell = slice_at(payload, offset, 106, 114)?;
     let kind = operand_kind(cell[..2].try_into().ok()?)?;
     if !operand_accepts_marker(kind, SketchInputKind::Point) {
@@ -2000,7 +1939,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
         Some(external) => external.coordinates_m?,
         _ => return None,
     };
-    Some([external, finite_coordinate_pair_at(payload, offset, 58)?])
+    Some([external, inline])
 }
 
 pub(super) fn extended_linked_inline_line_endpoints(
@@ -2063,7 +2002,7 @@ pub(super) fn extended_identity_inline_line_endpoints(
             && is_placed_locus(marker)
     }))?;
     Some([
-        finite_coordinate_pair_at(payload, offset, 58)?,
+        super::markers::tagged_point_body(payload, offset, false)?,
         endpoint.coordinates_m?,
     ])
 }
@@ -2085,7 +2024,7 @@ pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize
         |state| state == 0x0001_0000,
         [0, 0, 0, 0, 1, 0],
     );
-    let direct = slice_at(payload, offset, 56, 58) == Some(&[0x1e, 0x00])
+    let direct = super::markers::tagged_point_tag_at(payload, offset, 56)
         && slice_at(payload, offset, 74, 84)
             == Some(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
         && slice_at(payload, offset, 84, 88) == Some(&(-2i32).to_le_bytes())
@@ -2298,7 +2237,7 @@ pub(super) fn coordinate_circle_radius(
         let offset = usize::try_from(circle.offset()).ok()?;
         if !marker_head(payload, offset, SKETCH_MARKER)
             || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-            || slice_at(payload, offset, 64, 66) != Some(&[0x1e, 0x00])
+            || !super::markers::tagged_point_tag_at(payload, offset, 64)
             || slice_at(payload, offset, 82, 86) != Some(&1u32.to_le_bytes())
             || slice_at(payload, offset, 86, 92) != Some(&[0; 6])
             || slice_at(payload, offset, 92, 96) != Some(&(-2i32).to_le_bytes())
@@ -2392,8 +2331,7 @@ pub(super) fn legacy_coordinate_circle_radius(
         let offset = usize::try_from(circle.offset()).ok()?;
         if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
             || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Geometry, 1, 0, 0x04))
-            || slice_at(payload, offset, 56, 64) != Some(&[0; 8])
-            || slice_at(payload, offset, 64, 66) != Some(&[0x1e, 0x00])
+            || super::markers::tagged_point_body(payload, offset, true).is_none()
             || slice_at(payload, offset, 82, 84) != Some(&[0; 2])
             || slice_at(payload, offset, 84, 86) != Some(&2u16.to_le_bytes())
             || slice_at(payload, offset, 90, 94) != Some(&[0xff; 4])
@@ -2473,6 +2411,68 @@ pub(super) fn indexed_full_circle(
     circle_between(at(center)?, at(rim)?)
 }
 
+/// Fallback for a 104-byte compact profile-locus full circle whose `+76` center
+/// index is `0` when zero-based indexing yields no pair (`sldprt.md` §2).
+pub(super) fn compact_profile_full_circle(
+    payload: &[u8],
+    circle: &SketchInputEntity,
+    markers: &[&SketchInputEntity],
+) -> Option<([f64; 2], f64)> {
+    let eligibility = (|| {
+        let offset = usize::try_from(circle.offset()).ok()?;
+        let prefix = slice_at(payload, offset, 0, SKETCH_MARKER.len())?;
+        let kind = marker_native_code(payload, offset)?;
+        let supported_kind = if kind == 1 && circle.kind() == SketchInputKind::LineOrCircle {
+            prefix == LEGACY_EXTENDED_SKETCH_MARKER || prefix == SKETCH_MARKER
+        } else {
+            prefix == SKETCH_MARKER && kind == 2 && circle.kind() == SketchInputKind::Arc
+        };
+        if !supported_kind
+            || !matches!(
+                CurveHead::at(payload, offset),
+                Some(CurveHead(_, Locus::Profile, 1, 1, 0x04))
+            )
+            || !curve_body(payload, offset, 56, 1)
+            || !matches!(
+                ArcTail::at(payload, offset, 56),
+                Some(ArcTail(-1 | 1, 0, 0))
+            )
+            || !matches!(
+                compact_indexed_curve_record_end(payload, offset),
+                Some(
+                    CompactIndexedCurveRecordEnd::Marker104
+                        | CompactIndexedCurveRecordEnd::Terminal102
+                )
+            )
+        {
+            return None;
+        }
+        let radial_index = u16_at(payload, offset, profile_circle_104::RADIAL_INDEX)?;
+        if radial_index == 0
+            || u16_at(payload, offset, geom_104::CENTER_INDEX) != Some(0)
+            || slice_at(
+                payload,
+                offset,
+                profile_circle_104::RADIAL_INDEX_REPEAT,
+                profile_circle_104::RADIAL_INDEX_REPEAT + 2,
+            ) != Some(&radial_index.to_le_bytes())
+        {
+            return None;
+        }
+        Some(radial_index)
+    })();
+    let radial_index = eligibility?;
+    let points = point_roster(markers, circle);
+    let named = points
+        .iter()
+        .copied()
+        .filter(|marker| marker.object_index() == Some(u32::from(radial_index)));
+    let placed = points
+        .get(usize::from(radial_index).checked_sub(1)?)
+        .copied();
+    circle_through(points.first()?, named.chain(placed))
+}
+
 pub(super) fn current_long_full_circle(
     payload: &[u8],
     circle: &SketchInputEntity,
@@ -2545,65 +2545,6 @@ pub(super) fn extended_dimensioned_full_circle(
         points.get(radial_index.checked_sub(1)?)?,
         points.get(radial_index)?,
     )
-}
-
-pub(super) fn compact_profile_full_circle(
-    payload: &[u8],
-    circle: &SketchInputEntity,
-    markers: &[&SketchInputEntity],
-) -> Option<([f64; 2], f64)> {
-    let eligibility = (|| {
-        let offset = usize::try_from(circle.offset()).ok()?;
-        let prefix = slice_at(payload, offset, 0, SKETCH_MARKER.len())?;
-        let kind = marker_native_code(payload, offset)?;
-        let supported_kind = if kind == 1 && circle.kind() == SketchInputKind::LineOrCircle {
-            prefix == LEGACY_EXTENDED_SKETCH_MARKER || prefix == SKETCH_MARKER
-        } else {
-            prefix == SKETCH_MARKER && kind == 2 && circle.kind() == SketchInputKind::Arc
-        };
-        if !supported_kind
-            || !matches!(
-                CurveHead::at(payload, offset),
-                Some(CurveHead(_, Locus::Profile, 1, 1, 0x04))
-            )
-            || !curve_body(payload, offset, 56, 1)
-            || !matches!(
-                ArcTail::at(payload, offset, 56),
-                Some(ArcTail(-1 | 1, 0, 0))
-            )
-            || !matches!(
-                compact_indexed_curve_record_end(payload, offset),
-                Some(
-                    CompactIndexedCurveRecordEnd::Marker104
-                        | CompactIndexedCurveRecordEnd::Terminal102
-                )
-            )
-        {
-            return None;
-        }
-        let radial_index = u16_at(payload, offset, profile_circle_104::RADIAL_INDEX)?;
-        if radial_index == 0
-            || slice_at(
-                payload,
-                offset,
-                profile_circle_104::RADIAL_INDEX_REPEAT,
-                profile_circle_104::RADIAL_INDEX_REPEAT + 2,
-            ) != Some(&radial_index.to_le_bytes())
-        {
-            return None;
-        }
-        Some(radial_index)
-    })();
-    let radial_index = eligibility?;
-    let points = point_roster(markers, circle);
-    let named = points
-        .iter()
-        .copied()
-        .filter(|marker| marker.object_index() == Some(u32::from(radial_index)));
-    let placed = points
-        .get(usize::from(radial_index).checked_sub(1)?)
-        .copied();
-    circle_through(points.first()?, named.chain(placed))
 }
 
 pub(super) fn compact_legacy_terminal_diameter_circle(
@@ -2904,6 +2845,15 @@ fn extended_terminal_wide_repeated_circle_record(payload: &[u8], offset: usize) 
                 .is_some_and(|at| class_declaration_at(payload, at)))
 }
 
+pub(super) fn marker_position_key(marker: &SketchInputEntity) -> (u64, u32, &str) {
+    (marker.offset(), marker.ordinal(), marker.id())
+}
+
+pub(super) fn sort_markers_by_position(markers: &mut [&SketchInputEntity]) {
+    markers
+        .sort_unstable_by(|left, right| marker_position_key(left).cmp(&marker_position_key(right)));
+}
+
 /// The markers of `feature` that `keep` accepts, in stored order.
 pub(super) fn sorted_markers<'a>(
     markers: impl IntoIterator<Item = &'a SketchInputEntity>,
@@ -2914,12 +2864,7 @@ pub(super) fn sorted_markers<'a>(
         .into_iter()
         .filter(|marker| marker.feature_ref.as_deref() == feature && keep(marker))
         .collect();
-    markers.sort_unstable_by(|left, right| {
-        left.offset()
-            .cmp(&right.offset())
-            .then_with(|| left.ordinal().cmp(&right.ordinal()))
-            .then_with(|| left.id().cmp(right.id()))
-    });
+    sort_markers_by_position(&mut markers);
     markers
 }
 
@@ -3179,20 +3124,24 @@ fn selector_08_compact_84_line(payload: &[u8], offset: usize) -> bool {
         && sketch_marker_follows(payload, offset, 84)
 }
 
+fn legacy_state_five_body_offset(payload: &[u8], offset: usize, locus: Locus) -> Option<usize> {
+    if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
+        || CurveHead::at(payload, offset) != Some(CurveHead(0, locus, 1, 0, 0x05))
+    {
+        return None;
+    }
+    Some(if slice_at(payload, offset, 56, 64) == Some(&[0; 8]) {
+        64
+    } else {
+        56
+    })
+}
+
 pub(super) fn legacy_terminal_profile_endpoint_offset(
     payload: &[u8],
     offset: usize,
 ) -> Option<usize> {
-    if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(0, Locus::Profile, 1, 0, 0x05))
-    {
-        return None;
-    }
-    let at: usize = if slice_at(payload, offset, 56, 64) == Some(&[0; 8]) {
-        64
-    } else {
-        56
-    };
+    let at = legacy_state_five_body_offset(payload, offset, Locus::Profile)?;
     (zero_selector_record(payload, offset, at, &[0x00, 0x00, 0x02, 0x00])
         && at
             .checked_add(20)
@@ -3203,29 +3152,30 @@ pub(super) fn legacy_terminal_profile_endpoint_offset(
 }
 
 pub(super) fn legacy_unlocated_geometry_handle(payload: &[u8], offset: usize) -> bool {
-    if !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(0, Locus::Geometry, 1, 0, 0x05))
-    {
+    let Some(tag_offset) = legacy_state_five_body_offset(payload, offset, Locus::Geometry) else {
         return false;
-    }
-    let layout = |tag_offset: usize, sentinel_offset: usize, end: usize| {
-        let Some(tag_end) = tag_offset.checked_add(2) else {
-            return false;
-        };
-        let Some(sentinel_end) = sentinel_offset.checked_add(4) else {
-            return false;
-        };
-        let Some(zeros_end) = end.checked_sub(4) else {
-            return false;
-        };
-        slice_at(payload, offset, tag_offset, tag_end) == Some(&[0x12, 0x00])
-            && slice_at(payload, offset, tag_end, sentinel_offset) == Some(&[0; 26])
-            && slice_at(payload, offset, sentinel_offset, sentinel_end)
-                == Some(&[0xfe, 0xff, 0xff, 0xff])
-            && slice_at(payload, offset, sentinel_end, zeros_end) == Some(&[0; 42])
-            && sketch_marker_follows(payload, offset, end)
     };
-    slice_at(payload, offset, 56, 64) == Some(&[0; 8]) && layout(64, 92, 142) || layout(56, 84, 134)
+    let Some(tag_end) = tag_offset.checked_add(2) else {
+        return false;
+    };
+    let Some(sentinel_offset) = tag_offset.checked_add(28) else {
+        return false;
+    };
+    let Some(sentinel_end) = sentinel_offset.checked_add(4) else {
+        return false;
+    };
+    let Some(end) = tag_offset.checked_add(78) else {
+        return false;
+    };
+    let Some(zeros_end) = end.checked_sub(4) else {
+        return false;
+    };
+    slice_at(payload, offset, tag_offset, tag_end) == Some(&[0x12, 0x00])
+        && slice_at(payload, offset, tag_end, sentinel_offset) == Some(&[0; 26])
+        && slice_at(payload, offset, sentinel_offset, sentinel_end)
+            == Some(&[0xfe, 0xff, 0xff, 0xff])
+        && slice_at(payload, offset, sentinel_end, zeros_end) == Some(&[0; 42])
+        && sketch_marker_follows(payload, offset, end)
 }
 
 fn coordinate_roster_endpoint_offset(payload: &[u8], offset: usize) -> Option<usize> {
@@ -3269,10 +3219,6 @@ fn compact_legacy_96_profile_roster_curve_uses_complete_roster(
     payload: &[u8],
     offset: usize,
 ) -> bool {
-    let endpoints = [
-        u16_at(payload, offset, legacy_96_roster::ENDPOINT_FIRST),
-        u16_at(payload, offset, legacy_96_roster::ENDPOINT_SECOND),
-    ];
     slice_at(
         payload,
         offset,
@@ -3300,7 +3246,16 @@ fn compact_legacy_96_profile_roster_curve_uses_complete_roster(
             const { legacy_96_roster::SELECTOR + std::mem::size_of::<[u8; 8]>() },
             legacy_96_roster::STATE_VALUE,
         ) == Some(&[0; 9])
-        && matches!(endpoints, [Some(first), Some(second)] if first != second && first != u16::MAX && second != u16::MAX)
+        && distinct_u16_endpoints(
+            payload,
+            offset,
+            [
+                legacy_96_roster::ENDPOINT_FIRST,
+                legacy_96_roster::ENDPOINT_SECOND,
+            ],
+            |id| id != u16::MAX,
+        )
+        .is_some()
         && slice_at(
             payload,
             offset,
@@ -3691,6 +3646,13 @@ pub(super) fn legacy_referenced_wide_arc_endpoint_indices(
     distinct_one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
+fn has_distinct_identity_84_trailer(payload: &[u8], offset: usize, selector: u32) -> bool {
+    curve_body(payload, offset, 56, selector)
+        && slice_at(payload, offset, 72, 76) == Some(&[0; 4])
+        && distinct_identities_at(payload, offset, 76, 80)
+        && sketch_marker_follows(payload, offset, 84)
+}
+
 fn legacy_state_five_curve_endpoint_offset(payload: &[u8], offset: usize) -> Option<usize> {
     if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || !matches!(
@@ -3703,11 +3665,7 @@ fn legacy_state_five_curve_endpoint_offset(payload: &[u8], offset: usize) -> Opt
     if legacy_terminal_profile_endpoint_offset(payload, offset).is_some() {
         return None;
     }
-    let identity_trailer = curve_body(payload, offset, 56, 0)
-        && slice_at(payload, offset, 72, 76) == Some(&[0; 4])
-        && distinct_identities_at(payload, offset, 76, 80)
-        && sketch_marker_follows(payload, offset, 84);
-    if identity_trailer {
+    if has_distinct_identity_84_trailer(payload, offset, 0) {
         Some(56)
     } else if slice_at(payload, offset, 60, 64) == Some(&0u32.to_le_bytes())
         && slice_at(payload, offset, 70, 72) == Some(&0u16.to_le_bytes())
@@ -3737,15 +3695,11 @@ pub(super) fn legacy_undetailed_profile_line(payload: &[u8], offset: usize) -> b
             || legacy_terminal_profile_endpoint_offset(payload, offset).is_some());
     let geometry_locus_84 = marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 2, 0x04))
-        && curve_body(payload, offset, 56, 1)
         && slice_at(payload, offset, 21, 23) == Some(&[0; 2])
         && slice_at(payload, offset, 39, 48) == Some(&[0; 9])
         && compact_indexed_curve_endpoint_indices(payload, offset)
             .is_some_and(|endpoints| endpoints[0] != endpoints[1])
-        && slice_at(payload, offset, 72, 76) == Some(&[0; 4])
-        && distinct_identities_at(payload, offset, 76, 80)
-        && compact_indexed_curve_record_end(payload, offset)
-            == Some(CompactIndexedCurveRecordEnd::Marker84);
+        && has_distinct_identity_84_trailer(payload, offset, 1);
     (standard || geometry_locus_84) && compact_bounded_curve_tangent(payload, offset).is_none()
 }
 
@@ -4625,14 +4579,7 @@ pub(super) fn legacy_wide_profile_roster_curve(payload: &[u8], offset: usize) ->
             Some(CurveHead(0..=2, Locus::Profile, 1, 1, 0x04))
         )
         && wide_curve_body(payload, offset, 1)
-        && matches!(
-            [
-                u16_at(payload, offset, 64),
-                u16_at(payload, offset, 66),
-            ],
-            [Some(first), Some(second)]
-                if first != second && first != u16::MAX && second != u16::MAX
-        );
+        && distinct_u16_endpoints(payload, offset, [64, 66], |id| id != u16::MAX).is_some();
     if !common {
         return false;
     }
@@ -4823,18 +4770,8 @@ fn legacy_compact_92_profile_line(payload: &[u8], offset: usize) -> bool {
         )
         && wide_curve_body(payload, offset, 1)
         && slice_at(payload, offset, 39, 48) == Some(&[0; 9])
-        && matches!(
-            [
-                u16_at(payload, offset, 64),
-                u16_at(payload, offset, 66),
-            ],
-            [Some(first), Some(second)]
-                if first != second
-                    && first != 0
-                    && second != 0
-                    && first != u16::MAX
-                    && second != u16::MAX
-        )
+        && distinct_u16_endpoints(payload, offset, [64, 66], |id| !matches!(id, 0 | u16::MAX))
+            .is_some()
         && slice_at(payload, offset, 80, 84) == Some(&[0; 4])
         && (slice_at(payload, offset, 84, 92) == Some(&[0; 8])
             || identity_at(payload, offset, 84).is_some()

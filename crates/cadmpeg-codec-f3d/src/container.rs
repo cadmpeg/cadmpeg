@@ -1110,18 +1110,44 @@ impl BrepSource<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SolvedEnd {
+    /// The bytes reach the real end of the stream (so save format >= 106
+    /// requires an end record).
+    StreamEnd,
+    /// The bytes were cut at the construction history boundary; the real
+    /// stream continues with history and ends with its end record.
+    History,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SolvedBytes {
-    Owned(Box<[u8]>),
-    Slice { bytes: Arc<[u8]>, len: usize },
+    Owned {
+        bytes: Box<[u8]>,
+        end: SolvedEnd,
+    },
+    Slice {
+        bytes: Arc<[u8]>,
+        len: usize,
+        end: SolvedEnd,
+    },
+}
+
+impl SolvedBytes {
+    #[inline]
+    pub(crate) const fn end(&self) -> SolvedEnd {
+        match self {
+            Self::Owned { end, .. } | Self::Slice { end, .. } => *end,
+        }
+    }
 }
 
 impl AsRef<[u8]> for SolvedBytes {
     #[inline]
     fn as_ref(&self) -> &[u8] {
         match self {
-            Self::Owned(bytes) => bytes,
-            Self::Slice { bytes, len } => &bytes[..*len],
+            Self::Owned { bytes, .. } => bytes,
+            Self::Slice { bytes, len, .. } => &bytes[..*len],
         }
     }
 }
@@ -1132,12 +1158,6 @@ impl std::ops::Deref for SolvedBytes {
     #[inline]
     fn deref(&self) -> &Self::Target {
         self.as_ref()
-    }
-}
-
-impl From<Box<[u8]>> for SolvedBytes {
-    fn from(bytes: Box<[u8]>) -> Self {
-        Self::Owned(bytes)
     }
 }
 
@@ -1191,12 +1211,16 @@ impl InspectedBrep {
             .is_some_and(|header| header.metadata.has_history_partition())
     }
 
-    fn solved<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
-        self.kernel
+    fn solved<'a>(&self, bytes: &'a [u8]) -> (&'a [u8], SolvedEnd) {
+        match self
+            .kernel
             .as_ref()
             .and_then(KernelFraming::solved_record_limit)
-            .and_then(|limit| bytes.get(..limit))
-            .unwrap_or(bytes)
+            .and_then(|limit| (limit < bytes.len()).then(|| bytes.get(..limit)).flatten())
+        {
+            Some(slice) => (slice, SolvedEnd::History),
+            None => (bytes, SolvedEnd::StreamEnd),
+        }
     }
 }
 
@@ -1346,7 +1370,7 @@ fn store_retained_history<'h>(
     buffers: &mut ProjectionBuffers<'_, 'h>,
     (name, checkpoint): (&str, &DecodeCheckpoint),
     full: Arc<[u8]>,
-    solved_len: usize,
+    (solved_len, end): (usize, SolvedEnd),
 ) -> SolvedBytes {
     let len = full.len();
     let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, name);
@@ -1355,9 +1379,13 @@ fn store_retained_history<'h>(
         SolvedBytes::Slice {
             bytes: full,
             len: solved_len,
+            end,
         }
     } else {
-        SolvedBytes::Owned(full[..solved_len].into())
+        SolvedBytes::Owned {
+            bytes: full[..solved_len].into(),
+            end,
+        }
     };
     buffers.breps.insert(
         name.to_owned(),
@@ -1444,8 +1472,20 @@ enum Payload<'a> {
     LazyBrep,
     Stored(&'a [u8]),
     Expanded(Box<[u8]>),
-    DeferredHistory { solved: Box<[u8]>, len: usize },
-    RetainedHistory { full: Arc<[u8]>, solved_len: usize },
+    ExpandedSolved {
+        bytes: Box<[u8]>,
+        end: SolvedEnd,
+    },
+    DeferredHistory {
+        solved: Box<[u8]>,
+        end: SolvedEnd,
+        len: usize,
+    },
+    RetainedHistory {
+        full: Arc<[u8]>,
+        solved_len: usize,
+        end: SolvedEnd,
+    },
     PooledMemberHistory(Arc<[u8]>),
     PooledMemberHistoryResident,
 }
@@ -1657,18 +1697,25 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         let bytes = view.window();
                         match &framing {
                             Some(facts) if geometry => {
-                                Payload::Expanded(facts.solved(bytes).into())
+                                let (solved, end) = facts.solved(bytes);
+                                Payload::ExpandedSolved {
+                                    bytes: solved.into(),
+                                    end,
+                                }
                             }
                             Some(facts) if defer_history && facts.has_history() => {
-                                let solved_len = facts.solved(bytes).len();
+                                let (solved, end) = facts.solved(bytes);
+                                let solved_len = solved.len();
                                 if wants_history {
                                     Payload::RetainedHistory {
                                         full: Arc::from(bytes),
                                         solved_len,
+                                        end,
                                     }
                                 } else {
                                     Payload::DeferredHistory {
-                                        solved: bytes[..solved_len].into(),
+                                        solved: solved.into(),
+                                        end,
                                         len: bytes.len(),
                                     }
                                 }
@@ -1760,7 +1807,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         None
                     }
                     Payload::Stored(bytes) => Some(bytes),
-                    Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
+                    Payload::Expanded(bytes) | Payload::ExpandedSolved { bytes, .. } => {
+                        Some(target_arena.alloc(bytes))
+                    }
                     Payload::PooledMemberHistory(full) => {
                         let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
                         history_pool.cache_raw_bytes(raw_key, full);
@@ -1811,21 +1860,36 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         }
                         Some(bytes)
                     }
+                    Payload::ExpandedSolved { bytes, end } if is_brep => {
+                        solved = Some(SolvedBytes::Owned { bytes, end });
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
+                        None
+                    }
                     Payload::Expanded(bytes) if is_brep && geometry => {
-                        solved = Some(SolvedBytes::Owned(bytes));
+                        solved = Some(SolvedBytes::Owned {
+                            bytes,
+                            end: SolvedEnd::StreamEnd,
+                        });
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
                     Payload::Expanded(bytes) if is_brep && defer_history => {
-                        solved = Some(SolvedBytes::Owned(bytes));
+                        solved = Some(SolvedBytes::Owned {
+                            bytes,
+                            end: SolvedEnd::StreamEnd,
+                        });
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
                     Payload::DeferredHistory {
                         solved: solved_bytes,
+                        end,
                         len,
                     } => {
-                        solved = Some(SolvedBytes::Owned(solved_bytes));
+                        solved = Some(SolvedBytes::Owned {
+                            bytes: solved_bytes,
+                            end,
+                        });
                         buffers.breps.insert(
                             name.clone(),
                             BrepSource::deferred(
@@ -1838,18 +1902,24 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
-                    Payload::RetainedHistory { full, solved_len } => {
+                    Payload::RetainedHistory {
+                        full,
+                        solved_len,
+                        end,
+                    } => {
                         solved = Some(store_retained_history(
                             (&archive, &history_pool, pool_scope),
                             buffers,
                             (&name, &checkpoint),
                             full,
-                            solved_len,
+                            (solved_len, end),
                         ));
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
-                    Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
+                    Payload::Expanded(bytes) | Payload::ExpandedSolved { bytes, .. } => {
+                        Some(buffers.design.alloc(bytes))
+                    }
                     Payload::PooledMemberHistory(_) | Payload::PooledMemberHistoryResident => None,
                 };
                 Ok(retained(bytes)?)
@@ -1869,7 +1939,11 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         ctx.with_arena(&temporary, |local| {
                             let view = archive.open(local, &name)?;
                             let facts = inspect_brep(view.window());
-                            solved = Some(SolvedBytes::Owned(facts.solved(view.window()).into()));
+                            let (solved_slice, end) = facts.solved(view.window());
+                            solved = Some(SolvedBytes::Owned {
+                                bytes: solved_slice.into(),
+                                end,
+                            });
                             deferred_breps.insert(name.clone(), checkpoint.clone());
                             framing = Some(facts);
                             Ok(None)
@@ -1989,18 +2063,21 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                                 if facts.has_history() {
                                     let bytes = view.window();
                                     let len = bytes.len();
-                                    let solved_len = facts.solved(bytes).len();
+                                    let (solved_slice, end) = facts.solved(bytes);
+                                    let solved_len = solved_slice.len();
                                     if wants_history {
                                         solved = Some(store_retained_history(
                                             (&archive, &history_pool, pool_scope),
                                             buffers,
                                             (&name, &checkpoint),
                                             Arc::from(bytes),
-                                            solved_len,
+                                            (solved_len, end),
                                         ));
                                     } else {
-                                        solved =
-                                            Some(SolvedBytes::Owned(bytes[..solved_len].into()));
+                                        solved = Some(SolvedBytes::Owned {
+                                            bytes: solved_slice.into(),
+                                            end,
+                                        });
                                         buffers.breps.insert(
                                             name.clone(),
                                             BrepSource::deferred(
@@ -2015,7 +2092,10 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                                     framing = Some(facts);
                                     Ok(None)
                                 } else if defer_history {
-                                    solved = Some(SolvedBytes::Owned(view.window().into()));
+                                    solved = Some(SolvedBytes::Owned {
+                                        bytes: view.window().into(),
+                                        end: SolvedEnd::StreamEnd,
+                                    });
                                     deferred_breps.insert(name.clone(), checkpoint.clone());
                                     framing = Some(facts);
                                     Ok(None)

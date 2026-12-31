@@ -7,7 +7,7 @@ use super::super::sketch_lists::{
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
-use crate::stored::{self, NATIVE_TO_IR};
+use crate::stored;
 use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -195,7 +195,7 @@ pub(super) fn planar(
             &lists,
             offset,
             &|_| true,
-            &|[u, v]| Some(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR)),
+            &super::super::grid::native_millimetres,
             ChordTest::Waived,
             classes,
         )?

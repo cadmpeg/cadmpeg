@@ -4,8 +4,7 @@
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{
-    before_named_string, class_ends_with, is_version, isclass, objat, two_handle_at, M12345,
-    TWO_HANDLE_RUN,
+    before_named_string, is_version, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN,
 };
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
@@ -14,7 +13,6 @@ use cadmpeg_core::mfc_string::text_range;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
-const REFERENCE_HOP_LIMIT: u32 = 4096;
 
 pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
     let (Some(form), Some(zero_word), Some(hop_count), Some(marker), Some(zero_tail)) = (
@@ -29,17 +27,18 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu32(form).ok() == Some(header::FORM_VALUE)
         && r.pu32(zero_word).ok() == Some(header::ZERO_WORD_VALUE)
         && r.pu32(hop_count)
-            .is_ok_and(|count| count <= REFERENCE_HOP_LIMIT)
+            .is_ok_and(|count| count <= crate::word::REFERENCE_HOP_LIMIT)
         && r.eq(marker, &header::MARKER_VALUE)
         && r.pu16(zero_tail).ok() == Some(header::ZERO_TAIL_VALUE)
 }
 
-pub(crate) fn is_id_rep_class(class: &str) -> bool {
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
-}
+use crate::word::is_id_rep_class;
 
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
-    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
+    super::feature::class_name_at(r, at)
+        .ok()
+        .flatten()
+        .is_some_and(|class| is_id_rep_class(&class))
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
@@ -174,7 +173,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         return Err(bad("no marker"));
     }
     let cnt = r.pu32(cnt_at)?;
-    if cnt > REFERENCE_HOP_LIMIT {
+    if cnt > crate::word::REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }
     if kind2 {

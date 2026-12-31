@@ -814,3 +814,138 @@ fn projects_symmetric_constraints_and_passes_validation() {
         .collect::<Vec<_>>();
     assert!(findings.is_empty(), "unexpected findings: {findings:?}");
 }
+
+#[test]
+fn projects_frame_origin_offset_and_pattern_constraints_and_passes_validation() {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::{
+        Angle, FinitePoint2, FinitePoint3, Length, NonNegativeLength, PositiveLength, UnitVector3,
+    };
+
+    use crate::native::operation::{
+        SketchConstraintKind, SketchConstraintOperand, SketchConstraintRecord,
+        SketchPatternInstanceRecord, SketchPatternLayoutRecord,
+    };
+    use crate::om::sketch_constraints::DistanceDirection;
+
+    let plane = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let l0 = SketchEntityId::mint("nx:feature-history:sketch-entity#l0").unwrap();
+    let l1 = SketchEntityId::mint("nx:feature-history:sketch-entity#l1").unwrap();
+    let c0 = SketchEntityId::mint("nx:feature-history:sketch-entity#c0").unwrap();
+    let c1 = SketchEntityId::mint("nx:feature-history:sketch-entity#c1").unwrap();
+    let c2 = SketchEntityId::mint("nx:feature-history:sketch-entity#c2").unwrap();
+    let mk_line = |id: &SketchEntityId, y: f64, off: u64| SketchEntityRecord {
+        id: id.clone(),
+        content: SketchEntityContent::Solved(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2 { u: 0.0, v: y }).unwrap(),
+            end: FinitePoint2::new(Point2 { u: 4.0, v: y }).unwrap(),
+        }),
+        roles: Vec::new(),
+        native_ref: None,
+        source_offset: off,
+    };
+    let mk_circ = |id: &SketchEntityId, x: f64, y: f64, off: u64| SketchEntityRecord {
+        id: id.clone(),
+        content: SketchEntityContent::Solved(PlanarCurve::Circle {
+            center: FinitePoint2::new(Point2 { u: x, v: y }).unwrap(),
+            radius: PositiveLength::new(0.5).unwrap(),
+        }),
+        roles: Vec::new(),
+        native_ref: None,
+        source_offset: off,
+    };
+    let entities = vec![
+        mk_line(&l0, 0.0, 100),
+        mk_line(&l1, 1.0, 101),
+        mk_circ(&c0, 2.0, 0.0, 102),
+        mk_circ(&c1, 4.0, 0.0, 103),
+        mk_circ(&c2, 0.0, 2.0, 104),
+    ];
+    let mk_con = |tag: &str, kind: SketchConstraintKind| SketchConstraintRecord {
+        id: SketchConstraintId::mint(format!("nx:feature-history:sketch-constraint#{tag}"))
+            .unwrap(),
+        kind,
+        source_offset: 200,
+    };
+    let constraints = vec![
+        mk_con(
+            "dist-origin",
+            SketchConstraintKind::Distance {
+                a: SketchConstraintOperand::Entity(l1.clone()),
+                b: SketchConstraintOperand::FrameOrigin,
+                along: DistanceDirection::Aligned,
+                value: NonNegativeLength::new(1.0).unwrap(),
+            },
+        ),
+        mk_con(
+            "offset",
+            SketchConstraintKind::Offset {
+                pairs: vec![[l0, l1]],
+                distance: Length::new(1.0).unwrap(),
+            },
+        ),
+        mk_con(
+            "pat-lin",
+            SketchConstraintKind::Pattern {
+                seeds: vec![c0.clone()],
+                layout: SketchPatternLayoutRecord::Linear {
+                    angle: Angle::new(0.0).unwrap(),
+                    pitch: PositiveLength::new(2.0).unwrap(),
+                    count: 2,
+                },
+                instances: vec![SketchPatternInstanceRecord {
+                    index: 1,
+                    entities: vec![c1],
+                }],
+            },
+        ),
+        mk_con(
+            "pat-circ",
+            SketchConstraintKind::Pattern {
+                seeds: vec![c0],
+                layout: SketchPatternLayoutRecord::Circular {
+                    center: SketchConstraintOperand::FrameOrigin,
+                    pitch: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+                    count: 2,
+                },
+                instances: vec![SketchPatternInstanceRecord {
+                    index: 1,
+                    entities: vec![c2],
+                }],
+            },
+        ),
+    ];
+    let record = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: None,
+        plane: Some(plane),
+        native_ref: "nx:feature-history:operation-label#w14".to_owned(),
+        entities,
+        entities_unprojected: false,
+        constraints,
+        constraint_list_decoded: true,
+        unread_constraint_count: 0,
+        frame: None,
+    };
+    let (ir, losses) = projected(operation("w14", "SKETCH", Definition::Sketch(record)));
+    assert_eq!(ir.design.sketch_constraints.len(), 4);
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::SketchConstraintsUnread.kind()),
+        Vec::<&str>::new()
+    );
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|f| f.check == cadmpeg_ir::report::check::Check::Design)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+}

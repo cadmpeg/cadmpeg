@@ -27,7 +27,7 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
-const MM_PER_INCH: f64 = 25.4;
+const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// The value of a decimal number, a fraction or a whole number and a fraction, as a dimension in
 /// inches shows it: `0.5`, `25/32` or `1 1/4`.

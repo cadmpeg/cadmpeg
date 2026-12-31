@@ -637,12 +637,7 @@ fn identity_heads(payload: &[u8], before: usize) -> BTreeMap<u32, usize> {
 }
 
 fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
-    let Some(end) = at.checked_add(len) else {
-        return false;
-    };
-    payload
-        .get(at..end)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    crate::word::zeros_at(payload, at, len)
 }
 
 /// Stores each scale that the feature-input streams name on its history feature.

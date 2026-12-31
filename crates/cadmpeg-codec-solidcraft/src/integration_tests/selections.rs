@@ -202,6 +202,84 @@ fn fillet_edge_radii_are_decoded_per_edge() {
 }
 
 #[test]
+fn fillet_and_chamfer_with_tangent_chain_true_stay_native() {
+    for (kind, extra) in [
+        ("fillet", ("radius", json!("2 mm"))),
+        ("chamfer", ("distance", json!("2 mm"))),
+    ] {
+        let mut feature = json!({
+            "id": 3,
+            "name": kind,
+            "type": kind,
+            "edges": [[10.0, 0.0, 5.0]],
+            "edge_names": ["F2:side:c1|F2:top"],
+            "tangent_chain": true
+        });
+        feature[extra.0] = extra.1;
+        let (operations, codes) = dressed(&[feature]);
+        assert_eq!(operations[2]["kind"], "native", "{kind}: {operations:?}");
+        assert!(operations[2]["value"]["native_options"]
+            .as_object()
+            .unwrap()
+            .contains_key("solidcraft:tangent_chain"));
+        assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
+    }
+}
+
+#[test]
+fn fillet_keeps_valid_edges_when_one_edge_name_is_unreadable() {
+    let (operations, codes) = dressed(&[json!({
+        "id": 3,
+        "name": "Fillet",
+        "type": "fillet",
+        "edges": [[10.0, 0.0, 5.0], [20.0, 5.0, 5.0]],
+        "edge_names": ["F2:side:c1|F2:top", "bad_edge"],
+        "radius": "2 mm",
+        "tangent_chain": false
+    })]);
+    let picks = &operations[2]["value"]["sets"][0]["edges"]["picks"];
+    assert_eq!(picks["kind"], "named", "{picks}");
+    let members = picks["value"].as_array().unwrap();
+    assert_eq!(members.len(), 2, "{members:?}");
+    assert_eq!(members[0]["target"]["kind"], "entity");
+    assert_eq!(members[1]["target"]["kind"], "native");
+    assert_eq!(members[1]["native"]["value"]["value"], "bad_edge");
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
+fn loft_keeps_unread_slot_for_unreadable_section() {
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "PartialLoft",
+        "units": "mm",
+        "params": [],
+        "features": [
+            {"id": 1, "name": "S1", "suppressed": false, "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [{"id": "p1", "pos": [0.0, 0.0]}],
+                        "curves": [{"id": "c1", "type": "circle", "center": 0, "radius": 5.0}]}},
+            {"id": 2, "name": "S2", "suppressed": false, "type": "sketch",
+             "plane": {"type": "offset", "base": "XY", "offset": 10.0},
+             "sketch": {"points": [{"id": "p1", "pos": [0.0, 0.0]}],
+                        "curves": [{"id": "c1", "type": "circle", "center": 0, "radius": 3.0}]}},
+            {"id": 3, "name": "Loft1", "suppressed": false, "type": "loft",
+             "sections": [
+                 {"sketch": 1, "profiles": {"type": "all"}},
+                 {"sketch": 999, "profiles": {"type": "all"}},
+                 {"sketch": 2, "profiles": {"type": "all"}}
+             ]}
+        ]
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let op = &features(&bytes)[2]["definition"]["operation"];
+    assert_eq!(op["kind"], "loft", "{op}");
+    let sections = op["value"]["sections"].as_array().unwrap();
+    assert_eq!(sections.len(), 3, "{sections:?}");
+    assert_eq!(sections[1]["form"]["picks"]["kind"], "unread");
+}
+
+#[test]
 fn extrude_fillet_regenerates_after_stripping_source() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let document = json!({"format": "solidcraft/87", "name": "Regen", "units": "mm",

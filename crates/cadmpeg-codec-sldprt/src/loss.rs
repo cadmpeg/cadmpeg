@@ -149,6 +149,9 @@ pub(crate) enum SldprtLossCode {
     /// gives it the family and the two sketch points of a kept relation
     /// forms no second relation instance (open item EV-05).
     SketchDimensionRepeated => ("sketch.dimension-repeated", Info, FeatureHistoryRetained),
+    /// A spatial sketch whose configuration lanes state different points, vertex
+    /// lines, or framed curves leaves the disagreeing reading out.
+    SketchSpatialLaneDisagreement => ("sketch.spatial-lane-disagreement", Info, FeatureHistoryRetained),
     FeatureNativeKindRetained => ("feature.native-kind-retained", Warning, FeatureHistoryRetained),
     FeatureSplitOperandsUnread => ("feature.split-operands-unread", Warning, FeatureHistoryRetained),
     FeatureSplitSurfacePrefixAssumed => ("feature.split-surface-prefix-assumed", Warning, FeatureHistoryRetained),
@@ -430,6 +433,10 @@ pub(crate) enum SldprtLossCode {
     /// A sheet-metal base flange is typed from its side word alone: its first
     /// tail flag word is unread (EV-23).
     DesignSheetWallFirstFlagUnread => ("design.sheet-wall-first-flag-unread", Info, ParametricRecordOmitted),
+    /// A base flange without a template before it is taken as a wall of the existing sheet.
+    DesignSheetWallAttachmentAssumed => ("design.sheet-wall-attachment-assumed", Info, ParametricRecordOmitted),
+    /// A base flange picks its whole sketch, which is not compared to the stored profile loops.
+    DesignSheetWallProfileUnchecked => ("design.sheet-wall-profile-unchecked", Info, ParametricRecordOmitted),
     DesignSheetFlangeUnread => ("design.sheet-flange-unread", Info, ParametricRecordOmitted),
     DesignSheetFlangeReliefUnread => ("design.sheet-flange-relief-unread", Info, ParametricRecordOmitted),
     /// A flange over a part of its edge states the two setbacks of its bend
@@ -586,6 +593,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternAxisContradicted => ("design.pattern-axis-contradicted", Warning, DecodeDiagnostic),
     DesignPatternAxisFromCopies => ("design.pattern-axis-from-copies", Warning, DecodeDiagnostic),
     DesignPlanarBoundaryDefiningPaths => ("design.planar-boundary-defining-paths", Warning, DecodeDiagnostic),
+    /// The members of a composite curve come from the first of two different lists.
+    DesignCompositeCurveListAssumed => ("design.composite-curve-list-assumed", Warning, DecodeDiagnostic),
     DesignExtensionMethodAssumed => ("design.extension-method-assumed", Warning, DecodeDiagnostic),
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
@@ -828,6 +837,7 @@ mod tests {
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
+                "sketch.spatial-lane-disagreement",
                 "feature.native-kind-retained",
                 "feature.split-operands-unread",
                 "feature.split-surface-prefix-assumed",
@@ -1055,6 +1065,8 @@ mod tests {
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
+                "design.sheet-wall-attachment-assumed",
+                "design.sheet-wall-profile-unchecked",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
@@ -1153,6 +1165,7 @@ mod tests {
                 "design.pattern-axis-contradicted",
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
+                "design.composite-curve-list-assumed",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",

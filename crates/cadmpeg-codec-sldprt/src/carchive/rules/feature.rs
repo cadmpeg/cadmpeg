@@ -5112,24 +5112,23 @@ fn sew_keeper_names_at(r: &Reader<'_>, outputs: &[V]) -> Option<(usize, usize)> 
 
 /// Reads the two groups of counted u16 identifier lists that open a surface-identity keeper.
 fn keeper_groups(r: &mut Reader<'_>, what: &str) -> Res<Vec<V>> {
-    let mut groups = Vec::new();
-    for _ in 0..2 {
-        let g = r.u32()?;
-        if g > KEEPER_ENTRIES {
-            return Err(bad(what));
-        }
-        let mut lists = Vec::new();
-        for _ in 0..g {
-            let n = r.u16()?;
-            let mut ids = Vec::new();
-            for _ in 0..n {
-                ids.push(V::from(r.u16()?));
-            }
-            lists.push(V::List(ids));
-        }
-        groups.push(V::List(lists));
-    }
-    Ok(groups)
+    let mut groups = [Vec::new(), Vec::new()];
+    let end = super::idrep::walk_keeper_groups(
+        r,
+        r.p,
+        0..=KEEPER_ENTRIES,
+        0..=u32::from(u16::MAX),
+        |group, span| {
+            let ids = span
+                .step_by(2)
+                .filter_map(|at| r.pu16(at).ok().map(V::from))
+                .collect();
+            groups[group].push(V::List(ids));
+        },
+    )
+    .ok_or_else(|| bad(what))?;
+    r.p = end;
+    Ok(groups.into_iter().map(V::List).collect())
 }
 
 /// `moSewRefSurfIdKeeper_c`: two groups of u16 identifier lists, u16 `0`, a
@@ -6102,7 +6101,7 @@ const FILLET_HEAD_REACH: usize = 256;
 const FILLET_REP_LIMIT: u16 = 64;
 
 pub(crate) fn rep_declared_at(r: &Reader<'_>, at: usize) -> bool {
-    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
+    super::refs::hop_at(r, at)
 }
 
 pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
@@ -7161,7 +7160,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
                 && q.checked_add(2).is_some_and(|q2| {
                     reader
                         .tagged_class_at(q2)
-                        .is_some_and(|c| super::refs::is_id_rep_class(c))
+                        .is_some_and(|c| crate::word::is_id_rep_class(c))
                         && id_rep_body_at(reader, reader.tag_end(q2))
                         || declared_id_rep_body_at(reader, q2)
                 })
@@ -9700,12 +9699,18 @@ pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `moCompEntGroup_c`: a `moUnitComponent_c`, a u32, a u16 count and that
-/// many objects.
+/// many objects. A multiple-edge member has a tail before the next member.
 pub(crate) fn compentgroup(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     r.u32()?;
-    let n = r.u16()?;
-    Ok(V::from(ptrs(r, usize::from(n))?))
+    let mut members = Vec::new();
+    for _ in 0..r.u16()? {
+        if let Some(next) = loft::next_group_member(r) {
+            r.jump(next)?;
+        }
+        members.push(r.ptr(None)?);
+    }
+    Ok(V::from(members))
 }
 
 /// `moPosGroupFolder_c`: a named head and feature block, the configuration

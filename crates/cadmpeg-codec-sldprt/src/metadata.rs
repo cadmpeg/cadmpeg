@@ -382,19 +382,9 @@ fn scan_vectors(
         all_lengths,
     } = *scan;
     let payload = section.payload();
-    let finder = memchr::memmem::Finder::new(token);
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&payload[cursor..]) {
-        let Some(offset) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
-        if !declares_class(payload, offset, token) && !undeclared.contains(&offset) {
-            continue;
-        }
+    for offset in crate::word::matching_offsets(payload, token, 0..payload.len(), |offset| {
+        declares_class(payload, offset, token) || undeclared.contains(&offset)
+    }) {
         let Some(start) = offset
             .checked_add(token.len())
             .and_then(|end| end.checked_add(skip))

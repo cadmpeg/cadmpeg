@@ -33,7 +33,7 @@ const MARKER_SLOTS: u32 = 5;
 const THREAD_INTERNAL: u32 = 0;
 const THREAD_EXTERNAL: u32 = 1;
 /// Millimetres per inch for inch-unit thread tables (§7.2).
-const MM_PER_IN: f64 = 25.4;
+const MM_PER_IN: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 /// Byte offsets after the end of `JMThreadFunction\0` (§7.2).
 const PROP_SLOT: usize = 60;
 const FACE_SLOT: usize = 88;

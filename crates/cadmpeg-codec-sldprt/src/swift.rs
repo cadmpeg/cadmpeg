@@ -17,6 +17,7 @@ use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
@@ -38,18 +39,17 @@ use crate::sole::{sole, unanimous_by};
 use cadmpeg_core::mfc_string::text_range;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
-const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
 const EPS_SWIFT_APPROXIMATELY_EQUAL_E9: f64 = 1.0e-9;
 const SWIFT_RENDERED_LENGTH_SCALES_MM: &[f64] = &[
     EPS_SWIFT_RENDERED_NOMINAL_E7,
-    EPS_SWIFT_RENDERED_NOMINAL_E6,
-    1.0e-3,
+    UnitSymbol::Nm.canonical().0,
+    UnitSymbol::Um.canonical().0,
     0.0254,
-    1.0,
-    10.0,
-    25.4,
-    304.8,
-    1000.0,
+    UnitSymbol::Mm.canonical().0,
+    UnitSymbol::Cm.canonical().0,
+    UnitSymbol::In.canonical().0,
+    UnitSymbol::Ft.canonical().0,
+    UnitSymbol::M.canonical().0,
 ];
 
 const ROOT_CLASS: &str = "PrizMetrik.GdtAnalysisSupport.GdtPart";
