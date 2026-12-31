@@ -3771,17 +3771,20 @@ fn transfer_intersection_pcurve_with_budget(
     let mut coarse = vec![(first, false)];
     let mut uniform_seed = first.1;
     for (parameter, corner) in parameters {
-        let nearest = coarse.last().map(|(sample, _)| sample.1);
-        let mut sample = sample_at(
-            parameter,
-            nearest,
-            &mut contact_seeds,
-            blend_parameter_grids,
-        )?;
-        if sample.is_none() && !corner && coarse.last().is_some_and(|(_, corner)| *corner) {
+        // A uniform sample starts from the uniform sample before it, so that the
+        // corners do not move it. Where that start finds nothing, a corner just
+        // before it is the nearer one.
+        let nearest = coarse.last().map(|(sample, corner)| (sample.1, *corner));
+        let seed = if corner {
+            nearest.map(|(uv, _)| uv)
+        } else {
+            Some(uniform_seed)
+        };
+        let mut sample = sample_at(parameter, seed, &mut contact_seeds, blend_parameter_grids)?;
+        if let (None, false, Some((uv, true))) = (&sample, corner, nearest) {
             sample = sample_at(
                 parameter,
-                Some(uniform_seed),
+                Some(uv),
                 &mut contact_seeds,
                 blend_parameter_grids,
             )?;
