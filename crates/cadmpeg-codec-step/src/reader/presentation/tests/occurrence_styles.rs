@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-scoped `PRESENTATION_STYLE_BY_CONTEXT` and override suppression.
 
+use super::super::context::path_covers;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -1048,4 +1049,11 @@ fn enclosing_subassembly_override_suppresses_free_curve_shuo_base() {
         ir.model.appearance_bindings
     );
     assert_eq!(binding_rgb(ir, &ir.model.appearance_bindings[0]), Some(RED));
+}
+
+#[test]
+fn an_override_on_a_middle_subassembly_covers_the_paths_through_it() {
+    let base = occ_path(&[1, 2, 3]);
+    assert!(path_covers(Some(&occ_path(&[2])), Some(&base)));
+    assert!(!path_covers(Some(&occ_path(&[1, 3])), Some(&base)));
 }
