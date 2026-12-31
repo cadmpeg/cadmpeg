@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_is_simple;
 use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
@@ -317,22 +317,6 @@ pub(super) fn linear_nurbs_parameters(
             .chain(interior)
             .chain(std::iter::once(range[1])),
     )
-}
-
-fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
-    let scale = [point[0], point[1], start[0], start[1], end[0], end[1]]
-        .into_iter()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max);
-    let tolerance = 16.0 * f64::EPSILON * scale;
-    let (Some(point), Some(start), Some(end)) = (
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
-    ) else {
-        return false;
-    };
-    cadmpeg_ir::numeric::planar::point_segment_distance(point, start, end) <= tolerance
 }
 
 fn point_display_symbol_type_allowed(entity_type: i64, global_table: GlobalTable) -> bool {

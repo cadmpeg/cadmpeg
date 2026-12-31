@@ -1179,12 +1179,3 @@ fn full_circle_free_arc_uses_one_shared_vertex_and_point() {
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
 }
-
-#[test]
-fn planar_segment_contact_handles_collinear_rounding() {
-    assert!(super::planar_point_on_segment(
-        [0.3, 0.1],
-        [0.0, 0.0],
-        [3.0, 1.0]
-    ));
-}
