@@ -120,8 +120,8 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 /// Where a spline's u32 knot count stands after its second f64 `-1000`.
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
-/// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
-const KNOT_WORDS: [u32; 4] = [9, 11, 13, 15];
+/// `-1000`: `13` where the spline has tangency controls. Bits 1 and 3 are open item DI-5389.
+const KNOT_WORDS: [u32; 5] = [1, 9, 11, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -819,13 +819,19 @@ fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
 /// Whether the curve fields at `fields` are those of a spline with a list of its fit points: a
 /// positive f64, the curve type, u16 `4`, and a class declaration or a class reference.
 fn spline_fields(payload: &[u8], fields: usize) -> Option<bool> {
-    let u16_at = |field: usize| View::u16_le_at(payload, fields.checked_add(field)?);
     let value = View::f64_le_at(payload, fields.checked_add(MINUS_ONE)?)?;
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let list = fit_point_list(payload, fields)?;
+    Some(value.is_normal() && value > 0.0 && sense == SPLINE_SENSE && list)
+}
+
+/// Whether u16 `4` and a class declaration or a class reference follow the curve type of the curve
+/// fields at `fields`.
+fn fit_point_list(payload: &[u8], fields: usize) -> Option<bool> {
+    let u16_at = |field: usize| View::u16_le_at(payload, fields.checked_add(field)?);
     let list = u16_at(SPLINE_POINT_LIST)?;
     let list = list & CLASS_TAG_BIT != 0 || list == LONG_TAG_WORD;
-    let marked = u16_at(SPLINE_LIST_MARK)? == SPLINE_MARK;
-    Some(value.is_normal() && value > 0.0 && sense == SPLINE_SENSE && marked && list)
+    Some(u16_at(SPLINE_LIST_MARK)? == SPLINE_MARK && list)
 }
 
 /// Whether the record at `offset` is a spline with a positive value in place of the f64 `-1`.
@@ -863,9 +869,13 @@ fn arc_tail(payload: &[u8], fields: usize) -> bool {
 /// which writes no curve type: its sense word is `0` where its 68 bytes end
 /// at a record head (`ff ff`), at a curve list header or the zero bytes that
 /// close the list (`00 00`), or at a u32 count of the records of a list and
-/// u16 `0`, and `None` elsewhere.
+/// u16 `0`, and `None` elsewhere. A record of curve type `0` with a list of fit
+/// points is a spline, and has the sense word of one.
 fn sense_word(payload: &[u8], offset: usize, fields: usize) -> Option<i32> {
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    if sense == 0 && fit_point_list(payload, fields)? {
+        return Some(SPLINE_SENSE);
+    }
     let class = View::u16_le_at(payload, fields.checked_add(SENSE)?)?;
     if RecordHead::at(payload, offset).form != HeadForm::Head42
         || (matches!(sense, COUNTERCLOCKWISE | CLOCKWISE) && arc_tail(payload, fields))
@@ -1455,7 +1465,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     let (fit, mut at) = spline_points(payload, fields)?;
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9, 11, 13 or 15 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 1, 9, 11, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;

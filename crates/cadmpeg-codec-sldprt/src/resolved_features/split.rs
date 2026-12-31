@@ -303,16 +303,6 @@ pub(crate) fn enrich(
             losses.push(SldprtLossCode::FeatureSplitSurfacePrefixAssumed.note("Split prefix is read as a counted surface-reference list; reference roles remain native"));
         }
     }
-    for _feature in histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| feature.input_class.as_deref() == Some("moSplit_c"))
-    {
-        losses.push(
-            SldprtLossCode::FeatureSplitOperandsUnread
-                .note("The surface identities before the tools of a Split and the faces that state its pieces remain native"),
-        );
-    }
 }
 
 #[cfg(test)]

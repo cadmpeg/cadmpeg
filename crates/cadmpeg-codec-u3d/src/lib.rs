@@ -18,7 +18,6 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
-mod pdf;
 mod pdf_views;
 #[cfg(test)]
 mod review;
