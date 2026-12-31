@@ -876,7 +876,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (feature_order, is_built) = timeline_positions(ir);
+    let (feature_order, marker) = timeline_positions(ir);
     let blend_features: BTreeSet<FeatureId> = ir
         .design
         .features
