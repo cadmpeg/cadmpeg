@@ -564,7 +564,7 @@ The text states one reference twice, with `:?/` between the two:
 
 In all 16 public assemblies, the set of the records equals the set of the `REPOSITORYVERSIONREFERENCE` entities that the inclusions reference, in the drive (attribute 1), the path (2), the document GUID (3), `<kind>` (6), and `<n>` (7). `<kind>` and `<n>` of each reference equal those that the `VERSION` stream of the component file states. No public file shows another `<n>`, so its meaning is open (ALB-10).
 
-The decoder reads the stream and compares it with the references. It follows the references, and reports a difference as `assembly.reference-mismatch`. A record that does not read is left out, and the decoder reports the count: `assembly.record-unreadable` for an assembly, `drawing.stream-unread` for a drawing. A cut frame ends the stream. A stream with such a record, or with another repository GUID than the `VERSION` stream, stays in `source.streams-undecoded`.
+The decoder reads the stream and compares it with the references. It follows the references, and reports a difference as `assembly.reference-mismatch`. A record that does not read is left out, and the decoder reports the count: `assembly.record-unreadable` for an assembly, `drawing.stream-unread` for a drawing. A cut frame ends the stream. A damaged record may state a reference that no whole record states, so the decoder then does not report the references that the stream lacks. A stream with such a record, or with another repository GUID than the `VERSION` stream, stays in `source.streams-undecoded`.
 
 ### 5.4 Decode
 

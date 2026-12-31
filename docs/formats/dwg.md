@@ -30,7 +30,7 @@ All multi-byte integers are little-endian unless explicitly noted as big-endian.
 | `AC1027` | `dwg:ac1027` | AutoCAD 2013–2017 | R2004 paged | UTF-16LE |
 | `AC1032` | `dwg:ac1032` | AutoCAD 2018+ | R2004 paged | UTF-16LE |
 
-A UTF-16LE string (`TU`) with an unpaired surrogate keeps its text with U+FFFD in that place, and the decoder reports `dwg/text.replaced`.
+A UTF-16LE string (`TU`) with an unpaired surrogate keeps its text with U+FFFD in that place, and the decoder reports `dwg/text.replaced`. The same applies to line type, table and proxy graphics texts, file metadata, and section names. An extended entity data string reads the same way and is not reported.
 
 Bytes `0x06..0x0B` are five zero bytes. In R13 onward, byte `0x0B` stores the maintenance release version, byte `0x0C` takes value `0x00`, `0x01`, or `0x03`, bytes `0x0D..0x11` store the `u32` LE preview seeker address, and bytes `0x13..0x15` store the `u16` LE drawing codepage (`DWGCODEPAGE`).
 

@@ -323,9 +323,17 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         "p3",
         &mut native_options,
     ) {
+        let is_list = ctx
+            .param_literal(step, 3)
+            .and_then(TypedValue::as_list)
+            .is_some();
         extra_losses.push(step.note(
             Shapr3dLossCode::HistoryExtrudeOptionPartial,
-            "carries non-empty context body list p[3]",
+            if is_list {
+                "carries non-empty context body list p[3]"
+            } else {
+                "carries a value at p[3] that is no context body list"
+            },
         ));
     }
     if let Some(p4) = ctx.param_literal(step, 4).and_then(TypedValue::as_int) {

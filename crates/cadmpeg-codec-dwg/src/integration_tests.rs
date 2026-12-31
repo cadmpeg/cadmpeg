@@ -1158,3 +1158,23 @@ fn a_preview_image_without_its_signature_is_reported() {
         .iter()
         .any(|loss| DwgLossCode::MetadataUnreadable.matches(loss)));
 }
+
+#[test]
+fn text_with_an_unpaired_surrogate_is_reported() {
+    let replaced = |bytes: &[u8]| {
+        let code = crate::loss::DwgLossCode::TextReplaced.kind();
+        let decoded = DwgCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let losses = &decoded.report().losses;
+        losses.iter().filter(|loss| loss.code == code).count()
+    };
+    let classes = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::UnpairedClassName);
+    assert_eq!(replaced(&classes), 1);
+    let summary = build_r2004_dwg(&R2004FixtureSpec {
+        title: "Bracket \u{e000}",
+        ..R2004FixtureSpec::default()
+    });
+    assert_eq!(replaced(&summary), 1);
+    assert_eq!(replaced(&build_r2004_dwg(&R2004FixtureSpec::default())), 0);
+}

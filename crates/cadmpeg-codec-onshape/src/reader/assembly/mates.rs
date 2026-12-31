@@ -121,6 +121,14 @@ pub(super) fn project(
                     continue;
                 }
                 kept.insert(mate.id.clone(), feature);
+                if let Err(reason) = super::super::boolean_field(feature, "suppressed") {
+                    structure.mate_loss(
+                        &mut notes,
+                        native,
+                        OnshapeLossCode::AssemblyRecordUnsupported,
+                        format!("{reason}; the mate is stated as not suppressed by its own record"),
+                    )?;
+                }
                 if mate.nested {
                     structure.mate_loss(
                         &mut notes,
@@ -253,7 +261,7 @@ fn mate(
         .try_into()
         .map_err(|e| unsupported(format!("{e}")))?;
     let suppressed =
-        super::super::boolean_field(feature, "suppressed").map_err(unsupported)? || suppressed;
+        super::super::boolean_field(feature, "suppressed").unwrap_or(false) || suppressed;
     let nested = first.nested || second.nested;
     Ok(Mate {
         id: joint,

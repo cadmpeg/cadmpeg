@@ -80,6 +80,8 @@ pub(crate) struct ProxyGraphicsSummary {
     pub(crate) texts_emitted: usize,
     pub(crate) rays_seen: usize,
     pub(crate) malformed: bool,
+    /// A UTF-16 text chunk holds an unpaired surrogate.
+    pub(crate) replaced_text: bool,
     pub(crate) unsupported_opcodes: BTreeMap<u32, usize>,
 }
 
@@ -440,9 +442,13 @@ pub(crate) fn decode_proxy_graphics(
             10 | 11 | 36 | 38 => {
                 let is_utf16 = matches!(opcode, 36 | 38);
                 let is_v2 = matches!(opcode, 11 | 38);
-                if let Some((text, pos, normal, dir, height)) =
-                    decode_text_chunk(payload, is_utf16, is_v2, codepage)
-                {
+                if let Some((text, pos, normal, dir, height)) = decode_text_chunk(
+                    payload,
+                    is_utf16,
+                    is_v2,
+                    codepage,
+                    &mut emit.summary.replaced_text,
+                ) {
                     let world_pos = xform_pt(&cur_xform, pos, emit.unit_scale);
                     let world_dir = normalize(xform_vec(&cur_xform, dir));
                     let world_normal = normalize(xform_vec(&cur_xform, normal));
@@ -1701,6 +1707,7 @@ fn decode_text_chunk(
     is_utf16: bool,
     is_v2: bool,
     codepage: u16,
+    replaced_text: &mut bool,
 ) -> Option<DecodedTextChunk> {
     let pos = read_pt3(payload, 0)?;
     let normal = read_pt3(payload, 24)?;
@@ -1722,7 +1729,9 @@ fn decode_text_chunk(
         if !saw_nul {
             return None;
         }
-        let s = cadmpeg_core::decode::utf16le_lossy_text(tail.get(..end)?, units, true).ok()?;
+        let raw = tail.get(..end)?;
+        *replaced_text |= cadmpeg_core::decode::utf16le_text(raw, units, true).is_err();
+        let s = cadmpeg_core::decode::utf16le_lossy_text(raw, units, true).ok()?;
         let padded = end.checked_add(2)?.checked_add(3)? & !3;
         off = off.checked_add(padded)?;
         s

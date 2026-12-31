@@ -226,7 +226,7 @@ pub(crate) fn decode_assembly<'a>(
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
     let constituents =
-        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.map(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_ref()
@@ -250,10 +250,7 @@ pub(crate) fn decode_assembly<'a>(
             .and_then(references::Constituents::note)
             .map(|message| AlibreLossCode::AssemblyRecordUnreadable.note(message)),
     );
-    losses.extend(reference_losses(
-        &model,
-        constituents.as_ref().map(|read| read.records.as_slice()),
-    ));
+    losses.extend(reference_losses(&model, constituents.as_ref()));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
     }
@@ -511,16 +508,14 @@ fn own_reference<'a>(
 
 fn reference_losses(
     model: &Assembly,
-    constituents: Option<&[references::Record]>,
+    constituents: Option<&references::Constituents>,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let stated = model
         .inclusions
         .iter()
         .filter_map(|inclusion| inclusion.reference.as_ref());
-    if let Some(difference) =
-        constituents.and_then(|records| references::difference(records, stated))
-    {
+    if let Some(difference) = constituents.and_then(|read| references::difference(read, stated)) {
         losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
             "the CONSTITUENTS stream differs from the references of the inclusions, which the decode follows: {difference}"
         )));

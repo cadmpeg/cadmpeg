@@ -121,9 +121,8 @@ impl Constituents {
     }
 }
 
-/// Reads every record that is whole. A damaged record costs itself. `None` when
-/// the stream holds damage and no record at all.
-pub(crate) fn constituents(mut stream: View<'_>) -> Option<Constituents> {
+/// Reads every record that is whole. A damaged record costs itself.
+pub(crate) fn constituents(mut stream: View<'_>) -> Constituents {
     let mut read = Constituents {
         records: Vec::new(),
         damaged: 0,
@@ -141,7 +140,7 @@ pub(crate) fn constituents(mut stream: View<'_>) -> Option<Constituents> {
             None => read.damaged = read.damaged.checked_add(1).unwrap_or(read.damaged),
         }
     }
-    (read.damaged == 0 || !read.records.is_empty()).then_some(read)
+    read
 }
 
 /// One `CONSTITUENTS` record, which holds two copies of one reference.
@@ -193,11 +192,14 @@ pub(crate) fn repeats(records: &[Record], own: Option<&Record>) -> bool {
     })
 }
 
+/// How the records differ from `references`. A damaged record may state a
+/// reference that no whole record states, so damage hides the lacking ones.
 pub(crate) fn difference<'r>(
-    records: &[Record],
+    constituents: &Constituents,
     references: impl Iterator<Item = &'r Reference>,
 ) -> Option<String> {
-    let listed = records
+    let listed = constituents
+        .records
         .iter()
         .map(|record| &record.reference)
         .collect::<BTreeSet<_>>();
@@ -209,7 +211,11 @@ pub(crate) fn difference<'r>(
         }))
     };
     let extra = listed.difference(&placed).collect::<Vec<_>>();
-    let missing = placed.difference(&listed).collect::<Vec<_>>();
+    let missing = if constituents.damaged == 0 {
+        placed.difference(&listed).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     if extra.is_empty() && missing.is_empty() {
         return None;
     }
@@ -319,11 +325,26 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_record_may_state_a_reference_that_the_others_lack() {
+        let references = [entity("pin", PIN), entity("box", BOX)]
+            .iter()
+            .map(|entity| stated(entity).unwrap())
+            .collect::<Vec<_>>();
+        let mut bytes = twice("box", BOX);
+        let whole = constituents(View::over_retained(&bytes));
+        assert!(difference(&whole, references.iter()).is_some());
+        bytes.extend(framed("damaged"));
+        let damaged = constituents(View::over_retained(&bytes));
+        assert_eq!(difference(&damaged, references.iter()), None);
+        assert!(difference(&damaged, references[..0].iter()).is_some());
+    }
+
+    #[test]
     fn a_record_is_a_big_endian_length_and_two_copies_of_one_reference() {
         let mut bytes = twice("box", BOX);
         bytes.extend(twice("pin", PIN));
-        let records = constituents(View::over_retained(&bytes)).unwrap().records;
-        assert_eq!(records.len(), 2);
+        let records = constituents(View::over_retained(&bytes));
+        assert_eq!(records.records.len(), 2);
         let references = [entity("pin", PIN), entity("box", BOX)]
             .iter()
             .map(|entity| stated(entity).unwrap())
@@ -331,21 +352,25 @@ mod tests {
         assert_eq!(difference(&records, references.iter()), None);
 
         bytes.pop();
-        let cut = constituents(View::over_retained(&bytes)).unwrap();
+        let cut = constituents(View::over_retained(&bytes));
         assert_eq!((cut.records.len(), cut.damaged), (1, 1));
         let odd = framed(&format!(
             "{}:?/{}",
             one("box", BOX, "|"),
             one("pin", BOX, "||||")
         ));
-        assert_eq!(constituents(View::over_retained(&odd)), None);
+        let none = constituents(View::over_retained(&odd));
+        assert_eq!((none.records.len(), none.damaged), (0, 1));
         let mut after = odd;
         after.extend(twice("box", BOX));
-        let after = constituents(View::over_retained(&after)).unwrap();
+        let after = constituents(View::over_retained(&after));
         assert_eq!((after.records.len(), after.damaged), (1, 1));
         assert_eq!(
-            constituents(View::over_retained(&[])).map(|read| (read.records.len(), read.damaged)),
-            Some((0, 0))
+            constituents(View::over_retained(&[])),
+            super::Constituents {
+                records: Vec::new(),
+                damaged: 0
+            }
         );
     }
 
@@ -362,7 +387,6 @@ mod tests {
         );
 
         let records = constituents(View::over_retained(&twice("box", BOX)))
-            .unwrap()
             .records;
         assert!(repeats(&records, Some(&own)));
         assert!(!repeats(&records, None));

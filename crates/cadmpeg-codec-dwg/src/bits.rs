@@ -707,11 +707,17 @@ impl<'a> BitReader<'a> {
         }
         let byte_len = units.checked_mul(2).ok_or(BitError::LengthOverflow)?;
         let raw = self.read_bytes(byte_len)?;
-        if let Ok(text) = cadmpeg_core::decode::utf16le_text(&raw, units, true) {
+        self.utf16_text(&raw, units)
+    }
+
+    /// The UTF-16LE text of `units` code units of `raw`, up to the first NUL.
+    /// An unpaired surrogate reads as U+FFFD and marks the reader.
+    pub(crate) fn utf16_text(&mut self, raw: &[u8], units: usize) -> Result<String, BitError> {
+        if let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, true) {
             return Ok(text);
         }
         self.replaced_text = true;
-        cadmpeg_core::decode::utf16le_lossy_text(&raw, units, true)
+        cadmpeg_core::decode::utf16le_lossy_text(raw, units, true)
             .map_err(|_| BitError::InvalidLength)
     }
 

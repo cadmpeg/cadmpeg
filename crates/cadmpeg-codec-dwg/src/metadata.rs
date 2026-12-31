@@ -190,7 +190,11 @@ pub(crate) fn extract_preview(
             };
             let best_rank = best_entry.map_or(0, |e| e.0);
             if rank > 0 && size > 0 {
-                if !preview_entry_has_valid_payload(root, code, start_abs, size) {
+                if index_from_u32(size) > MAX_PREVIEW_ASSET_BYTES {
+                    losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                        "AcDb:Preview entry with code {code} ({size} bytes) is too large to keep"
+                    )));
+                } else if !preview_entry_has_valid_payload(root, code, start_abs, size) {
                     losses.push(DwgLossCode::MetadataUnreadable.note(format!(
                         "AcDb:Preview entry with code {code} does not hold the image that its \
                          code states"
@@ -641,7 +645,7 @@ fn extract_preview_payload(
 }
 
 fn read_length_prefixed_string(
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     cursor: &mut View<'_>,
     utf16: bool,
     codepage: u16,
@@ -668,7 +672,7 @@ fn read_length_prefixed_string(
         return Ok(MetaString::Truncated);
     };
     let decoded = if utf16 {
-        cadmpeg_core::decode::utf16le_lossy_text(raw, count, true)?
+        ctx.utf16le_kept_text(raw, count, true)?
     } else {
         decode_codepage_bytes(raw, codepage)
     };

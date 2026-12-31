@@ -382,7 +382,7 @@ pub(crate) fn inspect_notes(
         _ => None,
     };
     let constituents = match readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))? {
-        Some(Some(stream)) => references::constituents(stream).map(|read| read.records),
+        Some(Some(stream)) => Some(references::constituents(stream).records),
         _ => None,
     };
     let referenced = collect_referenced_models(
@@ -479,7 +479,7 @@ pub(crate) fn decode_drawing<'a>(
 
     let constituents = readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))?
         .flatten()
-        .and_then(references::constituents);
+        .map(references::constituents);
     losses.extend(
         constituents
             .as_ref()
