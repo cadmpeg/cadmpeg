@@ -11,6 +11,8 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, OccurrenceId, ProductDefinitionId};
@@ -1217,4 +1219,64 @@ fn precedence_library_id_and_unplaced_occurrence_charge_accurate_losses() {
         losses.iter().any(|l| l.message.contains(occ_id.as_str())),
         "unplaced occurrence must charge loss naming its id: {losses:?}"
     );
+}
+
+#[test]
+fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    let definition =
+        |key: &str| ProductDefinitionId::mint(format!("cadir:model:product#{key}")).expect("id");
+    let occurrence =
+        |key: &str| OccurrenceId::mint(format!("cadir:model:occurrence#{key}")).expect("id");
+    let translation = |x, y, z| {
+        Transform::identity()
+            .with_translation(FiniteVector3::new(Vector3::new(x, y, z)).expect("finite"))
+    };
+    let mut part = empty_definition(definition("part"), "Part");
+    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+    let mut unit = empty_definition(definition("unit"), "Unit");
+    unit.occurrences = vec![occurrence("cube")];
+    let mut root = ProductDefinition::root(definition("root"), ExternalDocument::default());
+    root.occurrences = vec![occurrence("low"), occurrence("high")];
+    ir.model.product_definitions = vec![part, unit, root];
+    ir.model.occurrences = vec![
+        Occurrence::new(
+            occurrence("cube"),
+            definition("part"),
+            Some(translation(1.0, 2.0, 3.0)),
+        ),
+        Occurrence::new(
+            occurrence("low"),
+            definition("unit"),
+            Some(translation(0.0, 100.0, 0.0)),
+        ),
+        Occurrence {
+            overrides: vec![NestedOverride {
+                path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence("cube")))]),
+                transform: Some(translation(-30.0, 0.0, 0.0)),
+                suppressed: None,
+                visible: None,
+                representation: None,
+            }],
+            ..Occurrence::new(
+                occurrence("high"),
+                definition("unit"),
+                Some(translation(0.0, 0.0, 200.0)),
+            )
+        },
+    ];
+    ir.finalize();
+
+    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+    let mut corners = cadmpeg_measure::body_boxes(decoded.ir())
+        .expect("boxes")
+        .iter()
+        .map(|row| {
+            let min = row.bbox().measured().expect("measured").value().min.get();
+            [min.x, min.y, min.z].map(|value| value.round())
+        })
+        .collect::<Vec<_>>();
+    corners.sort_by(|a, b| a.partial_cmp(b).expect("finite corners"));
+    assert_eq!(corners, [[-30.0, 0.0, 200.0], [1.0, 102.0, 3.0]]);
 }

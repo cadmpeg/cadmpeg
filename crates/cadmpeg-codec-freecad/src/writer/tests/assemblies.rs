@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -292,6 +293,37 @@ fn a_subassembly_placed_twice_shows_its_content_twice() {
         ],
     );
     assert_eq!(top_objects(&write(&ir).0), ["Product0"]);
+}
+
+#[test]
+fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
+    let mut ir = box_and_pin();
+    ir.model
+        .product_definitions
+        .push(part_definition(&definition("unit"), Vec::new()));
+    place(&mut ir, "low", "top", "unit", translation(0.0, 100.0, 0.0));
+    place(&mut ir, "box", "unit", "box", translation(1.0, 2.0, 3.0));
+    let high = place(&mut ir, "high", "top", "unit", translation(0.0, 0.0, 200.0));
+    high.overrides.push(NestedOverride {
+        path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            OccurrenceId::mint("test:model:occurrence#box").unwrap(),
+        ))]),
+        transform: Some(translation(-30.0, 0.0, 0.0)),
+        suppressed: None,
+        visible: None,
+        representation: None,
+    });
+
+    let (bytes, _) = write(&ir);
+    // The written document holds the two placements in two definitions, so
+    // its paths differ from those of the source; the bodies stand as stated.
+    assert_placed(
+        &read(bytes),
+        &[
+            (cube_at(-30.0, 0.0, 200.0), SHOWN),
+            (cube_at(1.0, 102.0, 3.0), SHOWN),
+        ],
+    );
 }
 
 #[test]

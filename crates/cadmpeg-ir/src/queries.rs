@@ -31,6 +31,7 @@ pub mod entities;
 pub mod followers;
 pub mod formulas;
 pub mod history;
+pub mod instances;
 pub mod joint_sides;
 pub mod joint_trees;
 pub mod listed;

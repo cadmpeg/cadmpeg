@@ -16,6 +16,7 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{Occurrence, Storage};
+use cadmpeg_ir::queries::instances::without_nested_overrides;
 use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
@@ -268,7 +269,9 @@ fn component_provider(name: &str, home: Option<&Occurrence>) -> String {
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
 fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
-    let ir = input.ir();
+    // An `App::Link` places a component and states nothing inside it.
+    let expanded = without_nested_overrides(input.ir());
+    let ir = expanded.as_ref().unwrap_or(input.ir());
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
     let absent = presence.absent_parts();

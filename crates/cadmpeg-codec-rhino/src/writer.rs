@@ -32,6 +32,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::instances::without_nested_overrides;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -1544,7 +1545,9 @@ fn prepare_write(
     let loose =
         LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
 
-    let mut product_plan = product::ProductPlan::prepare(ir);
+    // A 3DM instance reference places a definition and states nothing inside it.
+    let expanded = without_nested_overrides(ir);
+    let mut product_plan = product::ProductPlan::prepare(expanded.as_ref().unwrap_or(ir));
     let mut records = Records {
         file: std::io::Cursor::new(Vec::new()),
         omitted: Vec::new(),
