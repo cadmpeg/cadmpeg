@@ -33,15 +33,13 @@ pub(crate) struct Own {
 
 impl Rebased {
     pub(crate) fn apply(&self, parameters: &mut BTreeMap<ParameterId, OwnParameter>) {
-        for (id, own) in &self.parameters {
-            let Some(parameter) = parameters.get_mut(id) else {
-                continue;
-            };
-            if let Some(text) = &own.expression {
-                parameter.cell.expression.clone_from(text);
-            }
-            parameter.cell.value.clone_from(&own.value);
-        }
+        crate::design::configurations::apply_cell_updates(
+            parameters,
+            self.parameters
+                .iter()
+                .map(|(id, own)| (id, own.expression.as_deref(), own.value.as_ref())),
+            true,
+        );
     }
 }
 

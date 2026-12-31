@@ -293,6 +293,49 @@ fn an_extrusion_without_a_closed_section_or_an_extent_names_the_refused_body() {
 }
 
 #[test]
+fn dropped_open_inner_outline_with_generated_side_refuses_extrusion_body() {
+    let (mut scan, mut ir, mut section) = admitted_extrusion_fixture();
+    let inner_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:21".to_string())
+        .expect("sketch entity identity");
+    // Open inner segment lives in `section.curves` (not `section.profiles`),
+    // as when `resolved_segment_profile_chains` drops an open inner chain.
+    section.curves.push(crate::decode::section::SectionCurve {
+        stored: entity(
+            &inner_id,
+            SectionGeometry::line(Point2::new(0.2, 0.2), Point2::new(0.8, 0.2)).expect("line"),
+        ),
+        millimetres: SectionGeometry::line(Point2::new(0.2, 0.2), Point2::new(0.8, 0.2))
+            .expect("line"),
+    });
+    scan.features.entity_tables[0]
+        .entries
+        .push(table_entry(37, 200, Some(21)));
+    scan.features.entity_tables[0].mark_surface_ids([31, 32, 33, 34, 35, 36, 37]);
+    scan.surfaces
+        .rows
+        .push(surface_row(37, crate::surface::SurfaceKind::Plane, 7, 0));
+
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers(section),
+        )
+    })
+    .expect("admitted transfer");
+    assert_eq!(count, 0);
+    assert!(ir.geometry.bodies.is_empty());
+    let reasons: Vec<_> = diagnostics.rejected_extrusion_bodies.into_iter().collect();
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].0.as_str().contains('7'));
+    assert!(reasons[0].1.contains("generated side surfaces"));
+}
+
+#[test]
 fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
     let (scan, mut ir, mut section) = admitted_extrusion_fixture();
     section.curves[2].stored.geometry = SectionGeometry::arc(

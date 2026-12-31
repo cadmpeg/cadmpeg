@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -40,7 +41,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) operands: &'a mut [DesignFaceOperand],
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -109,7 +110,7 @@ pub(crate) fn bind(
         }
         let Some(state) = super::face_selections::extrude_selection_state(
             extrusion.scope,
-            input.scope_histories,
+            input.scope_histories.of(&extrusion.scope.id),
             input.histories,
         ) else {
             continue;
@@ -785,7 +786,7 @@ fn reconciled(
     }
     let Some(state) = super::face_selections::extrude_selection_state(
         scope,
-        input.scope_histories,
+        input.scope_histories.of(&scope.id),
         input.histories,
     ) else {
         return Ok(None);

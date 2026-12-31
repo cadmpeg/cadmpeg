@@ -7,7 +7,6 @@ use cadmpeg_f3d_native::history_records::states::{
     scope_state_pair,
 };
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(super) struct FaceSelectionState {
@@ -19,10 +18,10 @@ pub(super) struct FaceSelectionState {
 
 pub(super) fn unbound_selection_candidates(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    bound: Option<&str>,
     histories: &[AsmHistory],
 ) -> Vec<FaceSelectionState> {
-    if scope_histories.contains_key(&scope.id) {
+    if bound.is_some() {
         return Vec::new();
     }
     let (Some(state_id), Some(previous_state_id)) = (
@@ -60,28 +59,23 @@ pub(super) fn unbound_selection_candidates(
 
 pub(super) fn extrude_selection_state(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    bound: Option<&str>,
     histories: &[AsmHistory],
 ) -> Option<FaceSelectionState> {
-    scope_selection_state(
-        scope,
-        scope_histories,
-        histories,
-        |history, (state, previous)| {
-            history
-                .interval(state, previous)
-                .is_some_and(|interval| !interval.is_empty())
-        },
-    )
+    scope_selection_state(scope, bound, histories, |history, (state, previous)| {
+        history
+            .interval(state, previous)
+            .is_some_and(|interval| !interval.is_empty())
+    })
 }
 
 pub(super) fn scope_selection_state(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    bound: Option<&str>,
     histories: &[AsmHistory],
     spans: impl Fn(&AsmHistory, (&AsmDeltaState, i64)) -> bool,
 ) -> Option<FaceSelectionState> {
-    let held = histories_of_scope(&scope.id, scope_histories, histories);
+    let held = histories_of_scope(bound, histories);
     let (history, state, previous) = scope_state_pair(scope, held)?;
     let previous_state_id = previous.state_id;
     if state

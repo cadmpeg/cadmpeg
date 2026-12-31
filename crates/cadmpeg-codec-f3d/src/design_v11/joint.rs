@@ -322,13 +322,14 @@ impl<'a> Places<'a> {
         if let Some(stated) = stated {
             if stated == owner {
                 placements.push(Transform::identity());
-            }
-            for occurrence in self
-                .occurrences
-                .iter()
-                .filter(|occurrence| &occurrence.prototype == stated)
-            {
-                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            } else {
+                for occurrence in self
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| &occurrence.prototype == stated)
+                {
+                    placements.push(self.reached(&occurrence.id, owner)?.placement?);
+                }
             }
         }
         (!placements.is_empty()).then_some(placements)
@@ -1981,7 +1982,7 @@ fn axis_limits(
     }
 }
 
-fn axis_bounds<Q: PartialOrd>(
+fn axis_bounds<Q: Copy + PartialOrd>(
     (min, max): (f64, f64),
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {

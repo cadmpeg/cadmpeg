@@ -1121,3 +1121,81 @@ fn earth_anchor_unset_zero_cutoff_applies_at_writer_version_boundary() {
     assert_eq!(new_attrs["earth_anchor"]["longitude"], 0.0);
     assert_eq!(new_attrs["earth_anchor"]["elevation"], 0.0);
 }
+
+#[test]
+fn embedded_section_style_rejects_negative_minor_version() {
+    let body = [1_i32.to_le_bytes(), (-1_i32).to_le_bytes()].concat();
+    let chunk = crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &body);
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("reader");
+    let mut warnings = crate::loss::Diagnostics::new();
+    let error = crate::settings::parse_direct_section_style(
+        &chunk,
+        &mut reader,
+        ArchiveVersion::V8,
+        &mut warnings,
+    )
+    .expect_err("minor -1 must be refused");
+    assert!(
+        matches!(error, crate::chunks::FramingError::Unsupported { .. }),
+        "expected Unsupported error, got {error:?}"
+    );
+}
+
+#[test]
+fn rendering_channel_nan_transform_anchors_error_at_transform_field() {
+    let mut channel_body = Vec::new();
+    channel_body.extend_from_slice(&1_i32.to_le_bytes());
+    channel_body.extend_from_slice(&1_i32.to_le_bytes());
+    channel_body.extend_from_slice(&1_i32.to_le_bytes()); // mapping_channel_id
+    channel_body.extend_from_slice(&[0_u8; 16]); // mapping uuid
+    let transform_in_channel_body = channel_body.len();
+    for i in 0..16 {
+        let value = if i == 15 { f64::NAN } else { 0.0 };
+        channel_body.extend_from_slice(&value.to_le_bytes());
+    }
+    let channel =
+        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &channel_body);
+
+    let mut mapping_body = Vec::new();
+    mapping_body.extend_from_slice(&1_i32.to_le_bytes());
+    mapping_body.extend_from_slice(&0_i32.to_le_bytes());
+    mapping_body.extend_from_slice(&[0_u8; 16]); // plugin uuid
+    mapping_body.extend_from_slice(&1_i32.to_le_bytes()); // channel count
+    let channel_in_mapping = mapping_body.len();
+    mapping_body.extend_from_slice(&channel);
+    let mapping =
+        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &mapping_body);
+
+    let mut attrs_body = Vec::new();
+    attrs_body.extend_from_slice(&1_i32.to_le_bytes());
+    attrs_body.extend_from_slice(&1_i32.to_le_bytes());
+    attrs_body.extend_from_slice(&0_i32.to_le_bytes()); // material count
+    attrs_body.extend_from_slice(&1_i32.to_le_bytes()); // mapping count
+    let mapping_in_attrs = attrs_body.len();
+    attrs_body.extend_from_slice(&mapping);
+    let attrs_chunk =
+        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &attrs_body);
+
+    let expected_offset =
+        12 + mapping_in_attrs + 12 + channel_in_mapping + 12 + transform_in_channel_body;
+    let mut reader =
+        crate::chunks::BoundedReader::new(&attrs_chunk, 0, attrs_chunk.len()).expect("reader");
+    let mut warnings = crate::loss::Diagnostics::new();
+    let attrs = crate::settings::parse_rendering_attributes(
+        &attrs_chunk,
+        &mut reader,
+        ArchiveVersion::V8,
+        crate::settings::RenderingAttributesKind::Object,
+        &mut warnings,
+    )
+    .expect("NaN mapping transform must keep object attributes");
+    let error = attrs.values.expect_err("NaN transform must fail values");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset, ref message }
+                if offset == expected_offset && message == "texture transform is not finite"
+        ),
+        "expected offset {expected_offset}, got {error:?}"
+    );
+}
