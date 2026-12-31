@@ -590,6 +590,8 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
 pub(crate) const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 /// The zero bytes between that back-reference and the handle run.
 const HANDLE_ONLY_ZEROS: usize = 14;
+/// Those bytes when u32 `0`, u32 `1` and u32 `0` follow their first two, as in [`refblock`].
+const HANDLE_ONLY_WORDS: [u8; HANDLE_ONLY_ZEROS] = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 /// The bytes from the start of a handle-only reference to its handle run.
 const HANDLE_ONLY_RUN: usize = 26;
 
@@ -601,12 +603,16 @@ pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
 }
 
 /// The handle block of a reference that writes no reference object: u16 `0`,
-/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32
+/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes or [`HANDLE_ONLY_WORDS`], three i32
 /// `-12345`, u32 `0` and the version with its tail.
 pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
     r.skip(HANDLE_ONLY_LEAD.len());
     r.ptr(None)?;
-    r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    if r.eq(r.p, &HANDLE_ONLY_WORDS) {
+        r.skip(HANDLE_ONLY_ZEROS);
+    } else {
+        r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    }
     handle_run(r)
 }
 

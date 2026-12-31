@@ -1,6 +1,7 @@
 //! Byte-level tests of the reference rules.
 
-use super::ref_;
+use super::{handle_only, handle_only_at, ref_};
+use crate::carchive::reader::Stop;
 use crate::layout::identity_reference_header as header;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
@@ -26,5 +27,29 @@ fn a_reference_trailer_holds_a_version_from_3000_up() {
             });
             assert_eq!(left.expect("the reference"), 10, "{version} {trailer}");
         }
+    }
+}
+
+/// u32 `1` can stand between two zero words before the handle run.
+#[test]
+fn a_handle_only_reference_can_hold_a_word_before_its_run() {
+    let end = |gap: &str| {
+        let mut bytes = Vec::new();
+        push_fields(
+            &mut bytes,
+            &format!(
+                "00 00 01 00*7 00 00 {gap} i32:-12345 i32:-12345 i32:-12345 00*4 u32:16000 00*12 \
+                 ff*4 f64:0.5"
+            ),
+        );
+        read_with_classes(&bytes, HashMap::new(), 2, Some(16_000), |reader| {
+            assert!(handle_only_at(reader));
+            handle_only(reader).map(|()| bytes.len() - reader.p)
+        })
+    };
+    assert_eq!(end("00*14"), Ok(8));
+    assert_eq!(end("00*2 00*4 u32:1 00*4"), Ok(8));
+    for gap in ["00*4 u32:1 00*6", "00*2 00*4 u32:2 00*4"] {
+        assert!(matches!(end(gap), Err(Stop::Bad(_))));
     }
 }

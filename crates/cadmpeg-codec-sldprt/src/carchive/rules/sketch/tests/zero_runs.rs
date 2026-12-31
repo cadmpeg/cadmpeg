@@ -2,7 +2,8 @@
 //! are zero.
 
 use super::super::{
-    group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end, versioned_name_at,
+    cseh_tail, group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end,
+    versioned_name_at,
 };
 use crate::carchive::reader::V;
 use crate::test_support::carchive::read_with_classes;
@@ -145,4 +146,29 @@ fn an_offset_profile_with_bodies_can_name_256_loops() {
             assert_eq!(reader.p, bytes.len());
         });
     }
+}
+
+/// The point of a plane's reference stands after eight zero bytes, and its first coordinates are
+/// zero.
+#[test]
+fn a_plane_reference_holds_its_point_after_two_sentinels() {
+    let block = "00*2 00*2 00*10 u32:7 00*6 i32:-12345 i32:-12345 00*4 u32:9000 00*8";
+    let left = |point: &str, by_reference: bool| {
+        let bytes = field_bytes(&format!("{block} {point} 01 80 11*8"));
+        let classes = HashMap::from([(1, "moLineRef_w".into())]);
+        read_with_classes(&bytes, classes, 2, Some(9000), |reader| {
+            reader.st.sk.set_byref(by_reference);
+            let read = cseh_tail(reader, true).expect("the handle block");
+            let V::List(items) = read else {
+                panic!("the block and its point")
+            };
+            (bytes.len() - reader.p, items[1] != V::None)
+        })
+    };
+    assert_eq!(left("f64:0 f64:0 f64:-0.25", true), (10, true));
+    assert_eq!(left("f64:0 f64:0.5 f64:-0.25", true), (10, true));
+    // Twelve more zero bytes, then the plane's tail.
+    assert_eq!(left("00*12 00*4 u32:1 00*4", true), (22, false));
+    // No plane reads its references.
+    assert_eq!(left("f64:0 f64:0 f64:-0.25", false), (22, false));
 }

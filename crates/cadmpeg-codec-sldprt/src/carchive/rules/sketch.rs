@@ -4360,6 +4360,33 @@ fn curve_range_at(r: &Reader<'_>, at: usize) -> bool {
             || (r.eq(flag_at, &[1]) && super::feature::isblob(r, tail_at).unwrap_or(false)))
 }
 
+/// The bytes of a sketch entity's handle block with two i32 `-12345` before its point.
+const TWO_SENTINEL_POINT: usize = 44;
+
+/// Whether the handle block at `block`, with two i32 `-12345`, ends with a point whose first
+/// twelve bytes are zero: the version, eight zero bytes and three f64 before the next object. The
+/// zero bytes of that point otherwise read as those of the block.
+fn plane_point_at(r: &Reader<'_>, block: usize) -> bool {
+    const VERSION: usize = 32;
+    const ZEROS: usize = 8 + 12;
+    let coordinate = |index: usize| {
+        8_usize
+            .checked_mul(index)
+            .and_then(|delta| delta.checked_add(TWO_SENTINEL_POINT))
+            .and_then(|delta| off(block, delta))
+            .is_some_and(|at| {
+                r.pf64(at).is_ok_and(|value| {
+                    value == 0.0 || (CSEH_POINT_MIN..FACE_FORM_BOX_LIMIT).contains(&value.abs())
+                })
+            })
+    };
+    off(block, VERSION).is_some_and(|at| handle_version(r, at))
+        && off(block, VERSION + 4).is_some_and(|at| r.zeros(at, ZEROS))
+        && (0..3).all(coordinate)
+        && off(block, TWO_SENTINEL_POINT + 12).is_some_and(|at| !objat(r, at))
+        && off(block, TWO_SENTINEL_POINT + POINT_BYTES).is_some_and(|at| objat(r, at))
+}
+
 pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
     if !nok {
         r.u32()?;
@@ -4456,6 +4483,12 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             // Eight zero bytes after the version, then a plane geometry's point form.
             r.skip(44);
             return Ok(V::List(vec![V::None, V::None]));
+        }
+        if two && r.st.sk.byref() && plane_point_at(r, p) {
+            // Eight zero bytes after the version, then the point of a plane's reference.
+            r.skip(TWO_SENTINEL_POINT);
+            let point = f64s(r, 3)?;
+            return Ok(V::List(vec![V::None, point]));
         }
         if two
             && off(p, 32).is_some_and(|q| handle_version(r, q) || r.zeros(q, 4))
