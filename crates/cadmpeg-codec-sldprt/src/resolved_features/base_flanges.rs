@@ -170,9 +170,7 @@ fn words_at(window: &[u8], at: usize) -> Option<(u32, u32)> {
 }
 
 fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
-    at.checked_add(len)
-        .and_then(|end| bytes.get(at..end))
-        .is_some_and(|run| run.iter().all(|&byte| byte == 0))
+    crate::word::zeros_at(bytes, at, len)
 }
 
 /// The side the flag words state. The second word is the side: `1` along the

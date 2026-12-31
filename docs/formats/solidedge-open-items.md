@@ -781,9 +781,9 @@ part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
 distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
 inputs driven by `0M` relations, and contour-flange neutral factor,
 deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
-the driving state for 38-byte sketch dimension operands and the parameters of
-formula inputs that are readable sketch dimensions. The state and selectors
-of shorter operands remain open in DR-5496.
+the driving state of the sketch dimension forms and the parameters of
+formula inputs that are readable sketch dimensions. The points of 22-byte
+operands remain open in DR-5496.
 
 **Need.** Change the profile plane distance of one extrusion and compare the
 tag `5` words. Save a part with a radial/diameter dimension and change only
@@ -834,9 +834,16 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
 embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
-`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, or `0x04 vv 41 06` resolve to derived sketch
-entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
-distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
+`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, `0x04 vv 41 06` or one of the
+further headers of section 5.5 resolve to derived sketch
+entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
+either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Section 5.5 states the three record lengths, and the `LinkCns` and
+`CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
+A sketch curve with other ends than its projected curve states the shared line
+or circle with `sketch.projection-ends-differ`. The embedded marker of an
+elliptical arc or a spline is not known, and the value `4` at offset 26 of a
+30-byte link has no stated meaning. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
@@ -859,8 +866,6 @@ marker) resolve to `Operand::Model` with a point witness in the sketch plane.
 The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
 `TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
-and conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral
-IR `SketchOffset` carries one signed distance along each source's left normal)
 also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
@@ -1111,19 +1116,32 @@ Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5496. State and selectors of shorter sketch dimensions
 
-**Question.** Which fields state driving status and point selectors for the
-30-byte and 22-byte sketch dimension operands?
+**Question.** Which field states the measured points of a sketch dimension with
+22-byte operands? When does a record with the count at offset 112 use the point
+index at entry offset 18, and when the keypoint selector at entry offset 26?
+Does the word eight bytes after the last operand name a reference line in a
+record with the count at offset 100? Does bit `0x01` at header offset 15 state
+the driving state in the records with the count at offset 92 or 88?
 
 **Known.** The operand count is a `u32` at offset 92 for 30-byte operands and
 at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
-identifier. The measured `f64` is 16 bytes after the last operand. Single-curve
-lengths and radii read from these fields. The state bit at header offset 15
-is settled for 38-byte operands. The shorter forms use an assumed driving
-state.
+identifier. The measured `f64` is 16 bytes after the last operand. In the
+records with the count at 92 or 88, bit `0x01` at header offset 15 is read as
+the driving state with `sketch.dimension-driving-assumed`. A 30-byte operand
+stores the keypoint selector at entry offset 26. A 22-byte operand stores no selector,
+so only whole curves read: the length or extent of one line, one arc or circle,
+and the distance between two parallel lines. For the count at offset 112, the
+decoder tries the point indices first and uses the selectors only if the indices
+do not give the stored value. If both give it at different points, the decoder
+charges `sketch.dimension-points-assumed`. For the count at offset 100, the decoder does not
+read the word eight bytes after the last operand.
 
-**Need.** Save a sketch with a linear dimension and a circular dimension in
-each shorter form. Change only driving status, then only the selected point.
-Compare the header state and operand fields with an unchanged second save.
+**Need.** Save a sketch with a two-point linear dimension in the 22-byte form.
+Change only the selected point and compare the full record with an unchanged
+second save. Do the same for a record with the count at offset 112. Save a
+point-to-line dimension with the count at offset 100. Save one driving and one
+driven diameter dimension with the count at offset 92, and the same pair with
+the count at offset 88.
 
 ### DR-5426. `Attachments` stream of a drawing
 

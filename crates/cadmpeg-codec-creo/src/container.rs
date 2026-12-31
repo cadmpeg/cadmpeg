@@ -59,8 +59,9 @@ use crate::reference::{
     self, ReferenceCircle, ReferenceConic, ReferenceEllipse, ReferenceLine, UnreadRow,
 };
 use crate::surface::{
-    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, SurfaceContourRecord,
-    SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, TabulatedCylinderCurveReplay,
+    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, PrototypeFieldRefusal,
+    SurfaceContourRecord, SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow,
+    TabulatedCylinderCurveReplay,
 };
 use crate::topology::{
     self, FaceComponent, HalfEdge, HalfEdgeVertexIncidence, Loop, TopologicalVertex,
@@ -384,8 +385,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) prototype_count: usize,
     pub(crate) prototype_records: Vec<SurfacePrototypeRecord>,
     pub(crate) nonvisible_prototype_records: Vec<SurfacePrototypeRecord>,
-    pub(crate) prototype_field_refusals: Vec<String>,
-    pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
+    pub(crate) prototype_field_refusals: Vec<PrototypeFieldRefusal>,
+    pub(crate) nonvisible_prototype_field_refusals: Vec<PrototypeFieldRefusal>,
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
@@ -1679,7 +1680,7 @@ fn surface_prototype_count(sections: &[ScannedSection<'_>]) -> usize {
 fn surface_prototypes_per_section<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    refusals: &mut crate::lane_refusal::LaneRefusals,
+    refusals: &mut Vec<PrototypeFieldRefusal>,
 ) -> Result<Vec<Vec<SurfacePrototypeRecord>>, CodecError> {
     sections
         .map(|section| surface::named_prototype_records(ctx, section.region, refusals))
@@ -2211,6 +2212,33 @@ fn feature_row_has_model_identity(
                     || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
                         && name == "PRT_CSYS_DEF"))
         })
+}
+
+/// The features that a datum definition row or an active-entity group names,
+/// each with the schema class of its feature row.
+fn datum_feature_owners(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<(u32, crate::feature::schema::SchemaClass)> {
+    use crate::feature::schema::SchemaClass;
+    let regions = |name: &'static str| {
+        sections
+            .iter()
+            .filter(move |section| section.section.name() == name)
+            .map(|section| section.region)
+    };
+    let mut owners = BTreeSet::new();
+    for region in regions("FeatDefsDtm") {
+        for (feature, class) in datum::definitions::owners(region, losses) {
+            owners.insert((feature, SchemaClass::from(class)));
+        }
+    }
+    for group in regions("ActEntity").flat_map(datum::entities::groups) {
+        for class in group.classes() {
+            owners.insert((group.feature, SchemaClass::from(*class)));
+        }
+    }
+    owners
 }
 
 fn feature_entity_tables(
@@ -3198,13 +3226,13 @@ pub(crate) fn scan_bytes<'a>(
         surface::cross_section_rows_with_packed_readings,
         &mut local_work_cap_losses,
     );
-    let mut nonvisible_prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut nonvisible_prototype_refusals = Vec::new();
     let nonvisible_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         nonvisible_geometry_sections.iter(),
         &mut nonvisible_prototype_refusals,
     )?;
-    let mut prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut prototype_refusals = Vec::new();
     let model_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         model_geometry_sections.iter(),
@@ -3498,6 +3526,7 @@ pub(crate) fn scan_bytes<'a>(
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
+    let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
     let candidate_feature_ids = candidate_feature_ids(
         &structural_feature_ids,
         feature_operations
@@ -3507,6 +3536,11 @@ pub(crate) fn scan_bytes<'a>(
                 feature_reference_names
                     .iter()
                     .map(|reference| reference.feature_id),
+            )
+            .chain(
+                datum_feature_owners
+                    .iter()
+                    .map(|(feature_id, _)| *feature_id),
             ),
     );
     let unlisted_feature_rows = rows_of_streams(
@@ -3516,12 +3550,14 @@ pub(crate) fn scan_bytes<'a>(
     );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
-        feature_row_has_model_identity(
-            row,
-            &structural_feature_ids,
-            &feature_operations,
-            &feature_reference_names,
-        )
+        row.root_schema_class
+            .is_some_and(|class| datum_feature_owners.contains(&(row.feature_id, class)))
+            || feature_row_has_model_identity(
+                row,
+                &structural_feature_ids,
+                &feature_operations,
+                &feature_reference_names,
+            )
     });
     let feature_ids = complete_feature_ids(
         structural_feature_ids,
@@ -3797,8 +3833,8 @@ pub(crate) fn scan_bytes<'a>(
             prototype_count: surface_prototype_count,
             prototype_records: surface_prototype_records,
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
-            prototype_field_refusals: prototype_refusals.take_records(),
-            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
+            prototype_field_refusals: prototype_refusals,
+            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals,
             legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns::new(
                 &legacy_geometry.carriers,
             ),

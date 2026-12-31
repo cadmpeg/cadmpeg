@@ -3881,7 +3881,8 @@ fn parsed_named_surface_value(
                         slots
                     }
                     Err(reason) => {
-                        refusal.state(reason.to_owned());
+                        refusal.0 =
+                            Some((PrototypeFieldRefusalCause::CompactPlane, reason.to_owned()));
                         return None;
                     }
                 }
@@ -4418,7 +4419,7 @@ fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Op
 pub(crate) fn named_prototype_records(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
-    refusals: &mut crate::lane_refusal::LaneRefusals,
+    refusals: &mut Vec<PrototypeFieldRefusal>,
 ) -> Result<Vec<SurfacePrototypeRecord>, CodecError> {
     let cache = scalar::ScalarCache::from_section(payload);
     let mut records = Vec::new();
@@ -4438,15 +4439,16 @@ pub(crate) fn named_prototype_records(
             )
             .transpose()?;
             let value = parsed.unwrap_or_else(|| {
-                if let Some(reason) = refusal.reason() {
-                    refusals.note(
-                        format_args!(
-                            "creo surface prototype {} at offset {}",
+                if let Some((cause, reason)) = refusal.0 {
+                    refusals.push(PrototypeFieldRefusal {
+                        cause,
+                        text: format!(
+                            "creo surface prototype {} at offset {}: named field `{}` {reason}",
                             frame.family.name(),
-                            frame.offset
+                            frame.offset,
+                            range.name
                         ),
-                        &format_args!("named field `{}` {reason}", range.name),
-                    );
+                    });
                 }
                 SurfaceNamedValue::Opaque(body.clone())
             });
@@ -4922,7 +4924,7 @@ pub(crate) fn parameter_records_with_losses(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let prototypes = named_prototype_records(ctx, payload, &mut refusals)?;
     parameter_records_for_rows_cached(
         ctx,
@@ -7732,16 +7734,26 @@ fn named_positive_dict(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     scalar::decode_positive_dict_head_or_continuation(body, offset)
 }
 
+/// The reader that refused a named prototype field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrototypeFieldRefusalCause {
+    CompactPlane,
+    ScalarBody,
+}
+
+/// A named prototype field that keeps its bytes because a reader refused them.
+#[derive(Debug)]
+pub(crate) struct PrototypeFieldRefusal {
+    pub(crate) cause: PrototypeFieldRefusalCause,
+    pub(crate) text: String,
+}
+
 #[derive(Debug, Default)]
-struct ScalarBodyRefusal(Option<String>);
+struct ScalarBodyRefusal(Option<(PrototypeFieldRefusalCause, String)>);
 
 impl ScalarBodyRefusal {
     fn state(&mut self, reason: String) {
-        self.0 = Some(reason);
-    }
-
-    fn reason(&self) -> Option<&str> {
-        self.0.as_deref()
+        self.0 = Some((PrototypeFieldRefusalCause::ScalarBody, reason));
     }
 }
 
