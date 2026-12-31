@@ -81,7 +81,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Vectorworks `.vwx`                                            | L2    |
 | 3DXML (`.3dxml`)                                              | L0    |
 | SketchUp `.skp`                                               | L3    |
-| PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                              | L3    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L3    |
 | Siemens JT `.jt`                                              | L1    |
 | AutoCAD `.dwg`                                                | L3    |
@@ -490,7 +490,7 @@ Incomplete model-space coverage across analytic and spline carrier families bloc
 - **Geometry and topology (Partial):** Transfers model-space ActDatums/VisibGeom planes, finite `MdlRefInfo` lines/circles, placed ND plane/torus/sphere instances, topology-bound cylinders, evaluated linear and rotational sweep carriers, analytic surface intersections, exact surface-chart pcurves, and connected B-rep topology for resolved base sweeps, full-turn revolutions, and uniquely solved analytic vertex components. Unresolved prototype templates stay attached as unknown carriers.
 - **Tessellation (Partial):** Complete `prim_tristripsetwithatt` position arrays transfer as triangle strips.
 - **Design intent (Partial):** Transfers ordered feature states, `AllFeatur` reference graphs, placed and unplaced section sketches with constraints and dimensions, curve-equation programs, helix semantics, and typed linear/rotational sweep, datum, draft, fill, merge, and protrusion/cut families.
-- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes and coverage censuses transfer; materials and display attributes remain open.
+- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes, coverage censuses, and `NeuPrtSld` part and face colors with a resolved owner and side transfer; materials and other display attributes remain open.
 - **Write:** None.
 
 See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md`](formats/creo_prt-coverage.md), and [`formats/creo_prt-open-items.md`](formats/creo_prt-open-items.md).
@@ -1023,7 +1023,7 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- generated: dialects prc -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -1033,13 +1033,21 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- /generated: dialects prc -->
 
-Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` metadata establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. The decoder reads each section into typed records and maps the product structure, geometry, display meshes, appearance, views, and markups into the neutral model. Connected B-rep transfer from bodies through vertices, with ownership, orientation, trimming, placement, and transforms, establishes L3 for `prc:stream` and `prc:pdf-3d`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
-- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents that carry PRC payloads, with encrypted and filtered streams as section 1 of the format specification states. Reads the file header, file-structure tables, uncompressed file blocks, and model-file data. Attached files are named and not decoded.
+- **Geometry (Partial):** Plain and compressed B-rep bodies, wire bodies, and their analytic, NURBS, and procedural surfaces and curves, in millimetres. A carrier that the reader cannot build is a typed `prc:*` loss.
+- **Topology (Partial):** Bodies, regions, shells, faces, loops, coedges, edges, and vertices with face and coedge senses. A face that the file stores without a loop is bounded by its surface; a face on an unbounded surface without a loop is a loss. A compressed shell whose stored directions leave a shared edge used twice in one direction is resolved by reversing the fewest loops.
+- **Tessellation (Partial):** Plain and compressed triangle meshes and wire meshes. An item that has exact geometry and a mesh is one body with the mesh as its display form.
+- **Product structure (Partial):** Part definitions, occurrences, placements, visibility, names, attributes, and layers.
+- **Appearance (Partial):** Colours, materials, textures, and line styles of items and faces. A style per primitive and a mapped texture are losses.
+- **Views and markups (Partial):** PRC views, 3D PDF views, markups, leaders, and annotation sets.
+- **Design history:** None. PRC stores no feature history.
 - **Write:** None.
+
+Open proof criteria: no evaluation is recorded in [`evaluations.toml`](evaluations.toml); some compressed edge and vertex positions lie off their carriers by more than the stated tolerance ([open items](formats/prc-open-items.md)).
 
 See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
 

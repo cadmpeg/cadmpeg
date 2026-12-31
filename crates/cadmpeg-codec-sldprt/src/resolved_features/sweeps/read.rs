@@ -2,6 +2,7 @@
 
 use super::super::is_class_token;
 use super::super::selections::component_profile_path_record_at;
+use crate::carchive::reader::{SweepTwist, WalkedSweepOptions};
 use crate::carchive::rules::feature::sweep_options;
 use crate::declaration::declaration_at;
 use crate::layout::{
@@ -18,6 +19,8 @@ pub(super) struct Operand {
     pub(super) offset: usize,
     pub(super) source: Option<u32>,
     pub(super) radius_mm: Option<f64>,
+    /// `None` where the options do not read.
+    pub(super) twist: Option<SweepTwist>,
     pub(super) header_assumed: bool,
 }
 
@@ -77,8 +80,7 @@ fn component_end(payload: &[u8], source_end: usize) -> Option<usize> {
     (sentinel == suffix::SENTINEL_VALUE).then_some(sentinel_end)
 }
 
-fn circular_radius(payload: &[u8], offset: usize) -> Option<f64> {
-    let (_, options) = sweep_options::at_slice(payload, offset)?;
+fn circular_radius(options: WalkedSweepOptions) -> Option<f64> {
     let radius_mm = options.diameter_m? * 500.0;
     (radius_mm.is_finite() && radius_mm > 0.0).then_some(radius_mm)
 }
@@ -222,13 +224,15 @@ pub(super) fn path(lane: &FeatureInputLane, object: Range<usize>) -> Read {
         Placement::Absent => return Read::Absent,
     };
     let record = component_profile_path_record_at(payload, prefix);
-    let radius_mm = record
+    let options = record
         .and_then(|(_, end, _)| component_end(payload, end))
-        .and_then(|options| circular_radius(payload, options));
+        .and_then(|offset| sweep_options::at_slice(payload, offset))
+        .map(|(_, options)| options);
     let operand = Operand {
         offset,
         source: record.map(|(source, _, _)| source),
-        radius_mm,
+        radius_mm: options.and_then(circular_radius),
+        twist: options.map(|options| options.twist),
         header_assumed: record.is_some_and(|(_, _, assumed)| assumed),
     };
     if stored {

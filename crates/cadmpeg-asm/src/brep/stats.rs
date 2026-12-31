@@ -369,64 +369,63 @@ impl Serialize for Stats {
 }
 impl<'de> Deserialize<'de> for Stats {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = StatsWire::deserialize(deserializer)?;
-        for (field, map_field, count, kinds) in [
-            (
-                "missing_face_surfaces",
-                "missing_face_surface_kinds",
-                wire.missing_face_surfaces,
-                &wire.missing_face_surface_kinds,
-            ),
-            (
-                "unknown_surface_faces",
-                "unknown_surface_kinds",
-                wire.unknown_surface_faces,
-                &wire.unknown_surface_kinds,
-            ),
-            (
-                "procedural_curve_edges",
-                "procedural_curve_kinds",
-                wire.procedural_curve_edges,
-                &wire.procedural_curve_kinds,
-            ),
-            (
-                "undecoded_pcurve_refs",
-                "undecoded_pcurve_kinds",
-                wire.undecoded_pcurve_refs,
-                &wire.undecoded_pcurve_kinds,
-            ),
-            (
-                "other_records",
-                "other_record_kinds",
-                wire.other_records,
-                &wire.other_record_kinds,
-            ),
-        ] {
-            if kinds
-                .values()
-                .try_fold(0_usize, |sum, value| sum.checked_add(*value))
-                != Some(count)
-            {
-                return Err(serde::de::Error::custom(format!(
-                    "{field} must equal the sum of {map_field}"
-                )));
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: StatsWire| {
+            for (field, map_field, count, kinds) in [
+                (
+                    "missing_face_surfaces",
+                    "missing_face_surface_kinds",
+                    wire.missing_face_surfaces,
+                    &wire.missing_face_surface_kinds,
+                ),
+                (
+                    "unknown_surface_faces",
+                    "unknown_surface_kinds",
+                    wire.unknown_surface_faces,
+                    &wire.unknown_surface_kinds,
+                ),
+                (
+                    "procedural_curve_edges",
+                    "procedural_curve_kinds",
+                    wire.procedural_curve_edges,
+                    &wire.procedural_curve_kinds,
+                ),
+                (
+                    "undecoded_pcurve_refs",
+                    "undecoded_pcurve_kinds",
+                    wire.undecoded_pcurve_refs,
+                    &wire.undecoded_pcurve_kinds,
+                ),
+                (
+                    "other_records",
+                    "other_record_kinds",
+                    wire.other_records,
+                    &wire.other_record_kinds,
+                ),
+            ] {
+                if kinds
+                    .values()
+                    .try_fold(0_usize, |sum, value| sum.checked_add(*value))
+                    != Some(count)
+                {
+                    return Err(format!("{field} must equal the sum of {map_field}"));
+                }
             }
-        }
-        Ok(Self {
-            missing_face_surface_kinds: wire.missing_face_surface_kinds,
-            unknown_surface_kinds: wire.unknown_surface_kinds,
-            mesh_surface_faces: wire.mesh_surface_faces,
-            nurbs_surfaces: wire.nurbs_surfaces,
-            nurbs_curves: wire.nurbs_curves,
-            procedural_curve_kinds: wire.procedural_curve_kinds,
-            undecoded_pcurve_kinds: wire.undecoded_pcurve_kinds,
-            partial_procedural_supports: wire.partial_procedural_supports,
-            helix_axes_assumed: wire.helix_axes_assumed,
-            other_record_kinds: wire.other_record_kinds,
-            unread_record_kinds: wire.unread_record_kinds,
-            duplicate_record_indices: wire.duplicate_record_indices,
-            pcurve_tail_flags_dropped: wire.pcurve_tail_flags_dropped,
-            pcurve_interval_fallbacks: wire.pcurve_interval_fallbacks,
+            Ok(Self {
+                missing_face_surface_kinds: wire.missing_face_surface_kinds,
+                unknown_surface_kinds: wire.unknown_surface_kinds,
+                mesh_surface_faces: wire.mesh_surface_faces,
+                nurbs_surfaces: wire.nurbs_surfaces,
+                nurbs_curves: wire.nurbs_curves,
+                procedural_curve_kinds: wire.procedural_curve_kinds,
+                undecoded_pcurve_kinds: wire.undecoded_pcurve_kinds,
+                partial_procedural_supports: wire.partial_procedural_supports,
+                helix_axes_assumed: wire.helix_axes_assumed,
+                other_record_kinds: wire.other_record_kinds,
+                unread_record_kinds: wire.unread_record_kinds,
+                duplicate_record_indices: wire.duplicate_record_indices,
+                pcurve_tail_flags_dropped: wire.pcurve_tail_flags_dropped,
+                pcurve_interval_fallbacks: wire.pcurve_interval_fallbacks,
+            })
         })
     }
 }

@@ -3,6 +3,7 @@
 
 #![allow(clippy::doc_markdown)]
 
+use cadmpeg_core::bytes::{splice, Splice};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -493,17 +494,13 @@ fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
     const HEADER: usize = 13;
     const BOUNDARY_SUFFIX: usize = 3 + 16 + 12;
     let source = e5_torus_topology_stream();
-    let mut stream = Vec::new();
-    let mut copied = 0;
-    let mut rewritten = 0;
+    let mut records = Vec::new();
     for span in crate::container::all_e5_record_spans(&source) {
         let record = &source[span.clone()];
         let payload = &record[HEADER..];
         if record[3] != 0xc0 || payload.first() != Some(&0x81) {
             continue;
         }
-        stream.extend_from_slice(&source[copied..span.start]);
-        copied = span.end;
         let reference = &payload[1..payload.len() - BOUNDARY_SUFFIX];
         let limits = &payload[payload.len() - 28..payload.len() - 12];
         let mut mode_two = vec![0x82];
@@ -513,10 +510,15 @@ fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
         mode_two.extend_from_slice(limits);
         mode_two.extend_from_slice(&[0; 52]);
         let id = u32::from_le_bytes(record[9..HEADER].try_into().unwrap());
-        append_e5_record(&mut stream, 0xc0, id, &mode_two);
-        rewritten += 1;
+        let mut with = Vec::new();
+        append_e5_record(&mut with, 0xc0, id, &mode_two);
+        records.push(Splice {
+            range: span,
+            with: with.into(),
+        });
     }
-    stream.extend_from_slice(&source[copied..]);
+    let rewritten = records.len();
+    let mut stream = splice(&source, &mut records).expect("disjoint record spans");
     if co_facet.is_some() {
         let mut line = vec![0x80];
         for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0] {
@@ -878,19 +880,20 @@ fn rewritten_stream(
     rewrite: impl Fn(u8, u32, &[u8]) -> Option<(u8, Vec<u8>)>,
 ) -> Vec<u8> {
     const HEADER: usize = 13;
-    let mut stream = Vec::new();
-    let mut copied = 0;
+    let mut records = Vec::new();
     for span in crate::container::all_e5_record_spans(source) {
         let record = &source[span.clone()];
         let id = u32::from_le_bytes(record[9..HEADER].try_into().unwrap());
         if let Some((class, payload)) = rewrite(record[3], id, &record[HEADER..]) {
-            stream.extend_from_slice(&source[copied..span.start]);
-            append_e5_record(&mut stream, class, id, &payload);
-            copied = span.end;
+            let mut with = Vec::new();
+            append_e5_record(&mut with, class, id, &payload);
+            records.push(Splice {
+                range: span,
+                with: with.into(),
+            });
         }
     }
-    stream.extend_from_slice(&source[copied..]);
-    stream
+    splice(source, &mut records).expect("disjoint record spans")
 }
 
 fn decode_part(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {

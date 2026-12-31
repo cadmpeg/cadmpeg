@@ -5,6 +5,7 @@ use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
 use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -1787,12 +1788,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let metadata_record = u32::try_from(View::u64_le_at(bytes, metadata_at)?).ok()?;
         let metadata_record_offset = u64::try_from(metadata_at).ok()?;
         let metadata_field_width = ordinary_metadata_width.unwrap_or(2_usize);
-        let metadata_field_start = cursor.checked_add(9)?;
-        let metadata_field_end = metadata_field_start.checked_add(metadata_field_width)?;
-        let metadata_field = bytes
-            .get(metadata_field_start..metadata_field_end)?
-            .to_vec();
-        cursor = metadata_field_end;
+        cursor = cursor.checked_add(9)?;
+        let metadata_field = take_at(bytes, &mut cursor, metadata_field_width)?.to_vec();
         if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
             return None;
         }

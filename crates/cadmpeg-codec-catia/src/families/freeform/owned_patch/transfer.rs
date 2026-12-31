@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
@@ -237,29 +238,19 @@ pub(super) fn append_with_wires(
             }
         }
         let patches = &*patches;
-        let mut by_edge = BTreeMap::<_, Vec<_>>::new();
-        for &index in &selected {
-            for side in &patches[index].sides {
-                by_edge.entry(side.edge).or_default().push(index);
-            }
-        }
-        let mut pending = selected;
-        while let Some(start) = pending.pop_first() {
-            let mut component = vec![start];
-            let mut next = 0_usize;
-            while let Some(&index) = component.get(next) {
-                next = next
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("CATIA component cursor overflow"))?;
-                for side in &patches[index].sides {
-                    for &neighbor in &by_edge[&side.edge] {
-                        if pending.remove(&neighbor) {
-                            component.push(neighbor);
-                        }
-                    }
-                }
-            }
-            component.sort_unstable();
+        let selected = selected.into_iter().collect::<Vec<_>>();
+        let uses = selected.iter().enumerate().flat_map(|(position, &index)| {
+            patches[index]
+                .sides
+                .iter()
+                .map(move |side| (position, side.edge))
+        });
+        let labels = disjoint_set::labels(selected.len(), uses);
+        for component in disjoint_set::groups(&labels) {
+            let component = component
+                .into_iter()
+                .map(|position| selected[position])
+                .collect::<Vec<_>>();
             let members = component.iter().map(|&i| &patches[i]).collect();
             let Some(read) = Component::read(members)? else {
                 continue;

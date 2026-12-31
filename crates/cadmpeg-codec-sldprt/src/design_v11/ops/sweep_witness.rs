@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the solid shows of the law that orients the section of a sweep.
 //!
-//! No field of the sweep record that states the law is known. Along a helix
-//! the laws differ in the solid. A section that follows the path turns about
-//! the axis of the helix with it, so two lines of the swept surface keep the
-//! ratio of their distances from the axis, the angle between them and their
-//! distance along the axis. A section of fixed orientation moves without a
-//! turn, and a section that twists turns by another angle: each changes one
-//! of the three.
+//! One form of the sweep options states a twist. No field that states another
+//! law is known. Along a helix the laws differ in the solid. A section that
+//! follows the path turns about the axis of the helix with it, so two lines of
+//! the swept surface keep the ratio of their distances from the axis, the
+//! angle between them and their distance along the axis. A section of fixed
+//! orientation moves without a turn, and a section that twists turns by
+//! another angle: each changes one of the three.
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -18,7 +18,7 @@ use crate::records;
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
 
 const EPS_PAIR_LENGTH_MM: f64 = 1.0e-4;
-const EPS_PAIR_ANGLE_RAD: f64 = 1.0e-4;
+pub(super) const EPS_PAIR_ANGLE_RAD: f64 = 1.0e-4;
 const MIN_APART_LENGTH_MM: f64 = 1.0e-2;
 const MIN_APART_ANGLE_RAD: f64 = 1.0e-2;
 const MIN_LINE_RATIO: f64 = 1.0e-2;

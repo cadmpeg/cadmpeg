@@ -1516,13 +1516,18 @@ For a shorter record, the decoder also makes these tests:
   with its whole ellipse.
 - A line that is perpendicular to an arc or a circle passes through the centre.
 - Two curves whose tangency their circles, lines and ellipses do not decide
-  have parallel tangents at an end that they share.
+  have parallel tangents at an end that they share. The ends of the line of a
+  reference plane are not compared, because they have no meaning.
 
 A shorter record stays unread in `sketch.relations-unread` when the saved
 geometry does not decide the relation, when the table gives no point for the
 number on that curve, when the point number and the selector of a 46-byte
-record do not agree, when a zero byte is not zero, or when an operand is not a
-curve of the sketch.
+record do not agree, or when a zero byte is not zero. One of the two operands of
+a shorter shared-point, alignment, point-on-curve or pair record can be a
+topology proxy, whose embedded curve then takes the place of the sketch curve as
+stated below. A record with another operand that is not a curve of the sketch
+stays unread, and so does a shorter orientation record that does not name a line
+of the sketch.
 
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:
@@ -1566,8 +1571,8 @@ When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
 `0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
 `0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
-set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
-0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
+set, with bit `0x80` of `vv` set) and one unique embedded 2D line, circle or arc
+marker (`0x02 0xC0 0x13 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
 start/end angle `f64` pair), the decoder compares each destination sketch curve
 with its projected curve. When every pair matches its destination curve within tolerance
@@ -1608,10 +1613,12 @@ projected curve to one sketch curve at distance zero:
 | 5 | elliptical arc |
 
 The source proxy has one of the tags above and one embedded 2D marker. The
-decoder states the link as it states a pair of source kind `1` with a zero
-distance. The decoder assumes that a full circle can have kind `4`. No embedded
-marker of an ellipse or a spline is known, so a link from such a source stays
-unread. Another kind, another length and another value after offset 20 stay
+source proxy of a link or of an offset pair can also have a variant byte of an
+older save, with one of the tags of the relation operands below. Such a record
+charges `sketch.proxy-tag-assumed`. The decoder states the link as it states a
+pair of source kind `1` with a zero distance. The decoder assumes that a full
+circle can have kind `4`. No embedded marker of an ellipse or a spline is known,
+so a link from such a source stays unread. Another kind, another length and another value after offset 20 stay
 unread.
 
 The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
@@ -1637,6 +1644,7 @@ and its state flags at offset 15:
 | 3 | angle between two lines |
 | 4 | diameter |
 | 5 | diameter, single-operand extended form |
+| 9 | distance from a reference line |
 
 Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 `124`, `120` or `104`). `n` operand entries of 38 bytes follow at `b + 4`:
@@ -1690,10 +1698,31 @@ of these two readings is an assumption (DR-5496). If both readings give the
 stored value at different points, the decoder uses the point indices and charges
 `sketch.dimension-points-assumed`.
 
-At the count offsets `112`, `92` and `88`, the `u32` eight bytes after the last
-operand names a reference line, or is zero. With a reference line, the value is
-the distance from that line to the selected point of the other operand. A
+At the count offsets `144`, `124`, `112`, `100`, `92` and `88`, the `u32` eight
+bytes after the last operand names a reference line, or is zero. With a reference
+line, the value is the perpendicular distance from that line to the selected
+point of the other operand. The orientation flags do not give that distance. A
 nonzero reference must name one of the two operands.
+
+In a dimension of kind `1` between two sketch curves at the count offsets `144`,
+`124` and `100`, this use of the word is an assumption (DR-5496). The decoder first
+reads the parallel lines and the two selected points. Only if neither gives the
+stored value, and the word names a line of which the selected point of the other
+operand has that distance, the decoder states that distance and charges
+`sketch.dimension-reference-assumed`. Without that distance, the refusal of the
+two selected points stays.
+
+A dimension of kind `9` with a reference word occurs between a reference plane
+seen edge-on and a sketch line. The word names the plane, and the value is the
+perpendicular distance from the plane to the selected point of the sketch line.
+The orientation byte is then `0x06` or `0x0E`. With a zero reference word, the
+orientation byte is `0x04` or `0x08`, and the value is the distance of the two
+selected points along the axis of the orientation flags. The decoder reads kind
+`9` as this distance of kind `1` when the saved geometry has it, and states the
+doubled distance: the trailing value of the record is twice the header value. An
+older record has no trailing value. That its kind `9` also states the doubled
+distance is an assumption (DR-6415), and the decoder charges
+`sketch.dimension-kind-assumed`.
 
 A linear dimension with one operand states the length of the line. In an older
 record it can also state the extent of the line along x or y, which the
@@ -1712,8 +1741,8 @@ two forms.
 
 The decoder selects a form only if `n` is from 1 to 4, each identifier names an
 object, each object is a curve of the sketch, and the value is a finite number
-inside the record. A linear dimension with two operands can name one topology
-proxy. The decoder first tests the offsets `144`, `140`, `136`, `124`, `120`
+inside the record. A dimension of kind `1`, `3` or `9` with two operands can name
+one topology proxy. The decoder first tests the offsets `144`, `140`, `136`, `124`, `120`
 and `104` in this order. The first of these forms that fits is the only
 reading. If none fits, the decoder tests the offsets `112`, `92`, `88` and
 `100` in this order. It uses the first form whose value agrees with the saved geometry. If no value agrees, the first form
@@ -1750,6 +1779,19 @@ fifth byte has no effect on the embedded curve in these saves is an assumption
 (DR-5922). The decoder reads such a proxy only when it holds one valid embedded
 marker, and charges `sketch.proxy-tag-assumed`.
 
+Older saves also store a variant byte below `0x80`: `00` in the tags with the
+kinds `04` and `0B`, and `01` in the tags with the kind `02`. The shorter
+relation records name proxies with these variants. The current relation records
+and the `LinkCns` and offset records can name them too. The embedded marker and
+its values have the same layout as with a variant of `0x80` or more. The decoder
+reads the embedded curve of a proxy with any variant below `0x80` when the tag is
+one of the table, with a fifth byte of either column, and the proxy holds exactly
+one valid embedded marker. It charges `sketch.proxy-tag-assumed` for each
+relation, dimension, link or offset that uses such a proxy. The moniker nodes and the source
+slots of these variants are not known. Thus the relation states a reference plane
+or a coordinate system with an older variant as its embedded curve and not as the
+resolved source (DR-5922). A dimension to such a proxy reads in the same way.
+
 The relations use the embedded curve in this way:
 
 - `CLSID_JPointOn2d`: the keypoint of the curve at offset 8 lies on the
@@ -1757,22 +1799,34 @@ The relations use the embedded curve in this way:
 - `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d`: the selector
   of the proxy operand names a point of the embedded curve. On a line, `0x1` is
   the first point, `0x2` is the second point and `0x20` is the middle. The
-  selectors of a circle and an arc are those of a sketch curve.
+  selectors of a circle and an arc are those of a sketch curve. In a shorter
+  record, the point number names the point of the embedded line by the table of
+  the shorter records: `0` is the first point, `1` is the second point and `2` is
+  the middle. This applies also to a reference plane seen edge-on.
 - `CLSID_JParallel2d`, `CLSID_JPerpendicular2d` and `CLSID_JTangent2d`: the
   relation holds between the sketch curve and the embedded curve. A line that
   is perpendicular to a circle passes through its centre.
 - `CLSID_JSymmetric2d`: the axis at offset 8 is the embedded line, and the
   sketch curves at offsets 12 and 16 are mirror images in it.
+- `CLSID_JDim`: the operand entry has the same layout for a proxy as for a
+  sketch curve. An angle of kind `3` is between the sketch line and the embedded
+  line. The rules for a distance follow below.
 
 These uses of the embedded curve are an assumption (DR-4523):
 
+- `CLSID_JDim`: the selected point is of an embedded circle or arc, or a record
+  without a reference line gives the distance from the sketch line to the
+  selected point of the embedded line.
 - `CLSID_JColinear2d`, `CLSID_JConcentric2d` and `CLSID_JEqual2d`: the relation
   holds between the sketch curve and the embedded curve. Equal lines have the
   same length and equal circles or arcs have the same radius. An equal relation
   to a reference plane stays unread, because the ends of its line have no
   meaning.
 - `CLSID_JPointOn2d`: the proxy is the curve at offset 8, and the selector names
-  a point of its embedded curve that lies on the sketch curve at offset 12.
+  a point of its embedded curve that lies on the sketch curve at offset 12. In a
+  shorter record, the point number at offset 16 names that point.
+- A point number of a shorter record on an embedded arc or circle: it names the
+  point that it names on a sketch arc or circle.
 - `CLSID_JIntersect2d`: one or both intersecting curves are embedded curves. The
   keypoint lies on both curves.
 - `CLSID_JSymmetric2d`: one or both mirrored curves are embedded curves. A
@@ -1783,6 +1837,36 @@ These uses of the embedded curve are an assumption (DR-4523):
 
 The decoder states such a relation only when the saved geometry has it, and
 charges `sketch.projected-operand-assumed`.
+
+A `CLSID_JDim` that names a proxy can have each tag of the table. The decoder
+states the distance between a sketch curve and the embedded curve by the first
+of these rules that gives the stored value:
+
+1. The sketch line and the embedded line are parallel at that distance.
+2. The selected point of the sketch curve is at that distance from the embedded
+   line. This rule does not apply when the reference word names the sketch line
+   in a dimension of kind `9`, or in an older record that also selects a point of
+   the embedded curve.
+3. The reference word names the sketch line, and the selected point of the
+   embedded curve is at that distance from it.
+4. The record names no reference line, and the two selected points have that
+   distance along the axis of the orientation flags.
+5. The record names no reference line, and the selected point of the embedded
+   curve is at that distance from the sketch line.
+
+The keypoint selector of the proxy entry names a point of the embedded curve as
+it does for `CLSID_JKeyPoint2d`. A point index of a record with the count at
+`112` names a point of the embedded curve by the same table as a point of a
+sketch curve. For a record with a proxy operand, the decoder tries the keypoint
+selectors before the point indices. This order is an assumption (DR-5496), with
+`sketch.dimension-points-assumed` when both give the value at different points.
+
+The ends of the embedded line of a reference plane are the extents of its
+display and have no lasting meaning. The decoder states no distance to such an
+end: a dimension whose value only that end gives stays unread. A selector
+`0x100` on an arc has no known meaning, so its dimension stays unread. A
+dimension with a readable proxy whose value no rule gives is counted in
+`sketch.relation-disagrees`.
 
 A proxy with the tag `C8 04 vv 48` is of a reference plane, with each fifth byte
 of the table, also when the plane does not resolve or the embedded line is not
@@ -1813,7 +1897,7 @@ plane is a principal plane or an earlier listed datum plane perpendicular to the
 plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
 coincident with a sketch axis and to `Operand::Model` otherwise, projecting
 geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
-`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. A `CLSID_JMTopologyProxy`
+`CLSID_JTangent2d`, and `CLSID_JDim` relations. A `CLSID_JMTopologyProxy`
 with header `C8 02 vv 42 02` (at offset `16`, or `20` when flag bit 31 is set)
 can also embed a projected 2D curve in sketch coordinates (metres) after a
 unique 19-byte marker ending in `00 00`: marker
@@ -1825,8 +1909,8 @@ header `C8 0E vv 20 00` embeds a unique 19-byte marker
 `02 10 BC F8 98 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` preceding two `f64`
 coordinates `(u, v)` in metres. When the referenced curve matches the stored
 constraint geometry, `CLSID_JKeyPoint2d` (using selectors `0x1`, `0x2`, `0x20`
-on a line, `0x4` on a circle, or `0x40` on a pierce point) and linear
-`CLSID_JDim` (parallel line or keypoint-to-line distance) emit an
+on a line, `0x4` on a circle, or `0x40` on a pierce point) and `CLSID_JDim`
+(by the rules above) emit an
 `Operand::Model` with a native pick carrying a 3D witness in the sketch frame. Any other member whose
 operand is not a stated curve of the same sketch (including the topology proxy
 operands that no rule of this section reads, and relations across separate
@@ -6735,14 +6819,18 @@ flag bit `0x0200` marks a numeric sheet-metal quantity inside owner group
 A `CLSID_JDim` object stores a `u8` dimension kind at object offset `8` (a
 9-byte fixed prefix including the object frame):
 `1` (linear), `2` (radius), `4` (radial/diameter), and `5` (circle diameter)
-are lengths in metres; `3` and `7` are angles in radians. When a §7.1
+are lengths in metres, as is `9` (doubled distance); `3` and `7` are angles in
+radians. When a §7.1
 header value is absent, the trailing record stores the `f64` value
 immediately before `0x01 0x00 <kind: 0x01|0x0F> <string_flags>`, followed by
 counted UTF-16LE strings for each set bit in order `0x10`, `0x04`, `0x02`,
 `0x01`, `0x08` (bit `0x10` is a comment string) and a zero-filled tail
 starting with a `u32` word in `0..=3`. When both header and tail carry a
-value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
-Their trailing value is the diameter, and their header value is the radius or
+value, the §7.1 header value is authoritative, except for kinds `4`, `5` and
+`9`. A variable of kind `9` has the trailing value, or twice the header value
+without one (§5.5). The second case is an assumption (DR-6415):
+`parameters.doubled-distance-assumed` names the variables. For kinds `4` and
+`5` the trailing value is the diameter, and the header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
 that the sketch dimension of the same object states. Without such a dimension,
 the driving state of the header decides, which is an inference for these

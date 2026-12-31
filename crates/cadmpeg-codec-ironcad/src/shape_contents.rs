@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item};
@@ -72,19 +73,17 @@ fn object_at(payload: &[u8], name: usize) -> Option<SceneObject> {
 fn item_kinds(payload: &[u8], mut at: usize) -> Option<Vec<u16>> {
     let mut kinds = Vec::new();
     loop {
-        let next = at.checked_add(item::LEN)?;
-        payload.get(at..next)?;
-        if View::u32_le_at(payload, at.checked_add(item::TAG)?)? != item::TAG_VALUE {
+        let bytes = take_at(payload, &mut at, item::LEN)?;
+        if View::u32_le_at(bytes, item::TAG)? != item::TAG_VALUE {
             return None;
         }
-        if View::u64_le_at(payload, at.checked_add(item::HANDLE)?)? == u64::MAX {
+        if View::u64_le_at(bytes, item::HANDLE)? == u64::MAX {
             return Some(kinds);
         }
-        if View::u16_le_at(payload, at.checked_add(item::COUNT)?)? != item::COUNT_VALUE {
+        if View::u16_le_at(bytes, item::COUNT)? != item::COUNT_VALUE {
             return None;
         }
-        kinds.push(View::u16_le_at(payload, at.checked_add(item::KIND)?)?);
-        at = next;
+        kinds.push(View::u16_le_at(bytes, item::KIND)?);
     }
 }
 

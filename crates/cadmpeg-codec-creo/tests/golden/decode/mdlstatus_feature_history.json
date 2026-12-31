@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -186,8 +183,6 @@
           "name": "ySurface id 45"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -224,8 +219,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -277,7 +271,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -881,6 +874,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#43",
         "message": "Datum plane features state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread: creo:model:feature#43",
         "severity": "warning"
       },
@@ -893,7 +887,21 @@
             "namespace": "creo"
           }
         },
-        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#41, creo:model:feature#44",
+        "entity": "creo:model:feature#41",
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#41",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.recognized-incomplete",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "entity": "creo:model:feature#44",
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#44",
         "severity": "warning"
       },
       {
@@ -905,7 +913,21 @@
             "namespace": "creo"
           }
         },
-        "message": "Features retain only source-native semantics: creo:model:feature#42, creo:model:feature#45",
+        "entity": "creo:model:feature#42",
+        "message": "Features retain only source-native semantics: creo:model:feature#42",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.native-semantics",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "entity": "creo:model:feature#45",
+        "message": "Features retain only source-native semantics: creo:model:feature#45",
         "severity": "warning"
       },
       {
@@ -917,6 +939,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#43",
         "message": "Typed features retain an explicitly unresolved model-space construction: creo:model:feature#43",
         "severity": "warning"
       },
@@ -942,6 +965,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#41",
         "message": "Blend creo:model:feature#41 has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread",
         "severity": "warning"
       }
