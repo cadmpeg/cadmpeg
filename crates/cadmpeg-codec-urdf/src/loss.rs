@@ -24,12 +24,22 @@ pub(crate) enum UrdfLossCode {
     ContactFrictionOmitted,
     /// A gravity that a simulator does not assume is left out.
     SceneGravityOmitted,
+    /// An external `<mesh filename="..."/>` asset was not read.
+    ExternalMeshNotRead,
+    /// An external `<texture filename="..."/>` asset was not read.
+    ExternalTextureNotRead,
+    /// A URDF element or geometry primitive is not lowered to CADIR.
+    UnsupportedElement,
+    /// A numeric, orientation, or material attribute could not be parsed cleanly.
+    InvalidAttribute,
+    /// The kinematic graph contains a cycle, duplicate link/child, or missing link reference.
+    InvalidGraph,
 }
 }
 
 impl UrdfLossCode {
     const fn descriptor(self) -> (&'static str, LossTaxonomy) {
-        use LossTaxonomy::{GeometryNotTransferred, MetadataNotTransferred};
+        use LossTaxonomy::{DecodeDiagnostic, GeometryNotTransferred, MetadataNotTransferred};
         match self {
             Self::ModelDecodePending => ("model.decode-pending", GeometryNotTransferred),
             Self::LinkFreeOmitted => ("link.free-omitted", MetadataNotTransferred),
@@ -39,6 +49,11 @@ impl UrdfLossCode {
             Self::CouplingOmitted => ("coupling.omitted", MetadataNotTransferred),
             Self::ContactFrictionOmitted => ("contact.friction-omitted", MetadataNotTransferred),
             Self::SceneGravityOmitted => ("scene.gravity-omitted", MetadataNotTransferred),
+            Self::ExternalMeshNotRead => ("mesh.external-not-read", GeometryNotTransferred),
+            Self::ExternalTextureNotRead => ("texture.external-not-read", MetadataNotTransferred),
+            Self::UnsupportedElement => ("element.unsupported", DecodeDiagnostic),
+            Self::InvalidAttribute => ("attribute.invalid", DecodeDiagnostic),
+            Self::InvalidGraph => ("graph.invalid", DecodeDiagnostic),
         }
     }
 
@@ -66,6 +81,14 @@ mod tests {
                 "contact.friction-omitted",
             ),
             (UrdfLossCode::SceneGravityOmitted, "scene.gravity-omitted"),
+            (UrdfLossCode::ExternalMeshNotRead, "mesh.external-not-read"),
+            (
+                UrdfLossCode::ExternalTextureNotRead,
+                "texture.external-not-read",
+            ),
+            (UrdfLossCode::UnsupportedElement, "element.unsupported"),
+            (UrdfLossCode::InvalidAttribute, "attribute.invalid"),
+            (UrdfLossCode::InvalidGraph, "graph.invalid"),
         ];
         assert_eq!(UrdfLossCode::ALL.len(), expected.len());
         for (variant, text) in expected {
