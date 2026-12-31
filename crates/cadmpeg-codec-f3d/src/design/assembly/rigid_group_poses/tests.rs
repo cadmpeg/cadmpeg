@@ -97,6 +97,7 @@ fn local_carrier(rec: u32, with_current_pose: bool) -> DesignComponentOccurrence
             carrier_record_index: u64::from(rec) + 1000,
             frame_bytes: Vec::new().into(),
             transform: None,
+            last_operation_record_index: None,
             superseded: false,
         });
     }
@@ -111,6 +112,7 @@ fn xref_record(idx: u32, with_pose: bool) -> XrefReference {
         carrier_record_index: 600 + idx_u64,
         frame_bytes: Vec::new().into(),
         transform: None,
+        last_operation_record_index: None,
         superseded: false,
     });
     reference
