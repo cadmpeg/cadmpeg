@@ -1238,6 +1238,7 @@ fn a_property_with_two_value_elements_is_not_read() {
     let read = Read::new(
         "",
         &document(&[
+            SOLID,
             ("Path::FeaturePython", "Job", &job),
             ("App::DocumentObjectGroup", "Operations", &list),
             ("Path::FeaturePython", "One", &one),
