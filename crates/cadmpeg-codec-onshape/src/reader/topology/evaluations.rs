@@ -10,6 +10,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
@@ -152,7 +153,7 @@ impl Inputs<'_> {
                 }
             }
             if decoded_state.as_ref() == Some(&previous) && !effective_current.contains(&previous) {
-                resolve_feature_picks(&mut ir.design.features[feature_index], &name_index)?;
+                resolve_feature_picks(ctx, &mut ir.design.features[feature_index], &name_index)?;
             }
             if changes_state {
                 previous = Position::After(Member::Feature(feature_id));
@@ -185,66 +186,41 @@ impl Inputs<'_> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum EntityKind {
-    Body,
-    Face,
-    Edge,
-}
-
 #[derive(Default)]
 struct NameIndex {
-    entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>>,
+    entries: BTreeMap<NativeName, Option<EntityRef>>,
 }
 
 impl NameIndex {
+    /// The bodies, faces, and edges by their stored names. A name that two
+    /// entities hold resolves to neither.
     fn from_names(names: &BTreeMap<EntityRef, NameEntry>) -> Self {
-        let mut entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>> = BTreeMap::new();
+        let mut entries = BTreeMap::<NativeName, Option<EntityRef>>::new();
         for (entity, entry) in names {
             let Some(native) = entry.native.as_ref() else {
                 continue;
             };
-            let kind = match entity {
-                EntityRef::Body(_) => EntityKind::Body,
-                EntityRef::Face(_) => EntityKind::Face,
-                EntityRef::Edge(_) => EntityKind::Edge,
-                _ => continue,
-            };
+            if !matches!(
+                entity,
+                EntityRef::Body(_) | EntityRef::Face(_) | EntityRef::Edge(_)
+            ) {
+                continue;
+            }
             entries
-                .entry((kind, native.clone()))
+                .entry(native.clone())
                 .and_modify(|slot| *slot = None)
                 .or_insert_with(|| Some(entity.clone()));
         }
         Self { entries }
     }
 
-    fn unique(&self, kind: Option<EntityKind>, native: &NativeName) -> Option<EntityRef> {
-        if let Some(kind) = kind {
-            return self
-                .entries
-                .get(&(kind, native.clone()))
-                .and_then(Clone::clone);
-        }
-        let mut found: Option<EntityRef> = None;
-        for kind in [EntityKind::Body, EntityKind::Face, EntityKind::Edge] {
-            match self.entries.get(&(kind, native.clone())) {
-                Some(None) => return None,
-                Some(Some(entity)) => {
-                    if found.is_some() {
-                        return None;
-                    }
-                    found = Some(entity.clone());
-                }
-                None => {}
-            }
-        }
-        found
+    fn unique(&self, native: &NativeName) -> Option<EntityRef> {
+        self.entries.get(native).and_then(Clone::clone)
     }
 }
 
 fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
     members: &mut cadmpeg_ir::design::selection::Members<cadmpeg_ir::design::selection::Picked, O>,
-    kind: Option<EntityKind>,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::selection::Members;
@@ -257,7 +233,7 @@ fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
         let Some(native) = picked.native.as_ref() else {
             continue;
         };
-        if let Some(entity) = names.unique(kind, native) {
+        if let Some(entity) = names.unique(native) {
             picked.resolved = Some(vec![entity]);
             changed = true;
         }
@@ -270,7 +246,6 @@ fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
 
 fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
     selection: &mut cadmpeg_ir::design::selection::Selection<O>,
-    kind: Option<EntityKind>,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::selection::{Anchor, Picks};
@@ -278,12 +253,12 @@ fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
         return Ok(());
     }
     match &mut selection.picks {
-        Picks::Named(members) => resolve_members(members, kind, names)?,
+        Picks::Named(members) => resolve_members(members, names)?,
         Picks::Rule {
             terms, excluded, ..
         } => {
             for term in terms.iter_mut().chain(excluded.iter_mut()) {
-                resolve_members(&mut term.seeds, kind, names)?;
+                resolve_members(&mut term.seeds, names)?;
             }
         }
         Picks::Unread => {}
@@ -291,271 +266,27 @@ fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
     Ok(())
 }
 
-fn resolve_boolean(
-    boolean: &mut cadmpeg_ir::design::options::Boolean,
-    names: &NameIndex,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::options::{Boolean, Targets};
-    if let Boolean::Apply {
-        targets: Some(Targets::Selected(targets)),
-        ..
-    } = boolean
-    {
-        resolve_selection(targets, Some(EntityKind::Body), names)?;
+struct ResolvePicks<'a>(&'a NameIndex);
+
+impl VisitMut for ResolvePicks<'_> {
+    fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+        &mut self,
+        selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    ) -> Result<(), CodecError> {
+        resolve_selection(selection, self.0)
     }
-    Ok(())
 }
 
-fn resolve_inputs(
-    inputs: &mut [cadmpeg_ir::design::construction::ConstructionInput],
-    names: &NameIndex,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::construction::InputReference;
-    for input in inputs {
-        if let Some(InputReference::Picks(picks)) = &mut input.reference {
-            resolve_selection(picks, None, names)?;
-        }
-    }
-    Ok(())
-}
-
-fn resolve_limit<Q>(
-    limit: &mut cadmpeg_ir::design::ops::shared::Limit<Q>,
-    names: &NameIndex,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::ops::shared::Limit;
-    match limit {
-        Limit::ToGeometry { target, .. } => resolve_selection(target, None, names)?,
-        Limit::ToPlane(plane) => resolve_inputs(&mut plane.inputs, names)?,
-        Limit::ToPoint(point) => resolve_inputs(&mut point.inputs, names)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn resolve_span<Q>(
-    span: &mut Option<cadmpeg_ir::design::ops::shared::Span<Q>>,
-    names: &NameIndex,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::ops::shared::Span;
-    if let Some(Span::Between { start, end }) = span {
-        resolve_limit(start, names)?;
-        resolve_limit(end, names)?;
-    }
-    Ok(())
-}
-
+/// Resolves every pick of the entering state that `feature` holds.
 fn resolve_feature_picks(
+    ctx: &DecodeContext<'_>,
     feature: &mut cadmpeg_ir::design::feature::Feature,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
-    use cadmpeg_ir::design::ops::datum::DatumElement;
-    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
-    use cadmpeg_ir::design::ops::shared::PatternLayout;
-    use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
-    use cadmpeg_ir::design::ops::swept::SweepOrientation;
-    use cadmpeg_ir::design::options::{NativeOption, Targets};
-    match &mut feature.definition.operation {
-        FeatureOperation::Datum(datum) => {
-            if let DatumElement::Plane(plane) = &mut datum.element {
-                resolve_inputs(&mut plane.inputs, names)?;
-            }
-        }
-        FeatureOperation::Extrude(extrude) => {
-            use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-            resolve_selection(&mut extrude.profile, None, names)?;
-            match &mut extrude.origin {
-                Some(ExtrudeOrigin::Faces { faces, .. }) => {
-                    resolve_selection(faces, Some(EntityKind::Face), names)?;
-                }
-                Some(ExtrudeOrigin::Plane(plane)) => resolve_inputs(&mut plane.inputs, names)?,
-                Some(ExtrudeOrigin::Point(point)) => resolve_inputs(&mut point.inputs, names)?,
-                _ => {}
-            }
-            resolve_span(&mut extrude.span, names)?;
-            if let Some(boolean) = &mut extrude.output.boolean {
-                resolve_boolean(boolean, names)?;
-            }
-        }
-        FeatureOperation::Revolve(revolve) => {
-            resolve_selection(&mut revolve.profile, None, names)?;
-            if let Some(axis) = &mut revolve.axis {
-                resolve_inputs(&mut axis.inputs, names)?;
-            }
-            resolve_span(&mut revolve.span, names)?;
-            if let Some(boolean) = &mut revolve.output.boolean {
-                resolve_boolean(boolean, names)?;
-            }
-        }
-        FeatureOperation::Sweep(sweep) => {
-            if let Some(SweepOrientation::Surface(faces)) = &mut sweep.controls.orientation {
-                resolve_selection(faces, Some(EntityKind::Face), names)?;
-            } else if let Some(SweepOrientation::Direction(direction)) =
-                &mut sweep.controls.orientation
-            {
-                resolve_inputs(&mut direction.inputs, names)?;
-            }
-            if let Some(boolean) = &mut sweep.output.boolean {
-                resolve_boolean(boolean, names)?;
-            }
-        }
-        FeatureOperation::Loft(loft) => {
-            if let Some(boolean) = &mut loft.output.boolean {
-                resolve_boolean(boolean, names)?;
-            }
-        }
-        FeatureOperation::Combine(combine) => {
-            if let Some(target) = &mut combine.target {
-                resolve_selection(target, Some(EntityKind::Body), names)?;
-            }
-            resolve_selection(&mut combine.tools, Some(EntityKind::Body), names)?;
-        }
-        FeatureOperation::Shell(shell) => {
-            resolve_selection(&mut shell.removed, Some(EntityKind::Face), names)?;
-            if let Some(bodies) = &mut shell.bodies {
-                resolve_selection(bodies, Some(EntityKind::Body), names)?;
-            }
-        }
-        FeatureOperation::Fillet(fillet) => {
-            if let Some(keep) = &mut fillet.controls.keep {
-                resolve_selection(keep, Some(EntityKind::Edge), names)?;
-            }
-            for set in &mut fillet.sets {
-                match set {
-                    FilletSet::Edges { edges, hold, .. } => {
-                        resolve_selection(edges, Some(EntityKind::Edge), names)?;
-                        for line in hold.iter_mut().flatten() {
-                            resolve_selection(line, Some(EntityKind::Edge), names)?;
-                        }
-                    }
-                    FilletSet::Faces { first, second, .. } => {
-                        resolve_selection(&mut first.faces, Some(EntityKind::Face), names)?;
-                        resolve_selection(&mut second.faces, Some(EntityKind::Face), names)?;
-                    }
-                    FilletSet::FullRound {
-                        first,
-                        center,
-                        second,
-                    } => {
-                        resolve_selection(center, Some(EntityKind::Face), names)?;
-                        for side in [first, second] {
-                            if let RoundSide::Faces(faces) = side {
-                                resolve_selection(faces, Some(EntityKind::Face), names)?;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        FeatureOperation::Chamfer(chamfer) => {
-            for set in &mut chamfer.sets {
-                resolve_selection(&mut set.edges, Some(EntityKind::Edge), names)?;
-                if let Some(reference) = &mut set.reference {
-                    resolve_selection(reference, Some(EntityKind::Face), names)?;
-                }
-            }
-            if let Some(NativeOption::OrderedSelection(order)) =
-                chamfer.native_options.get_mut("chamfer_seed_order")
-            {
-                resolve_selection(order, Some(EntityKind::Edge), names)?;
-            }
-        }
-        FeatureOperation::Hole(hole) => {
-            if let Some(Targets::Selected(targets)) = &mut hole.targets {
-                resolve_selection(targets, Some(EntityKind::Body), names)?;
-            }
-        }
-        FeatureOperation::Split(split) => {
-            if let SplitMode::ByTools { targets, tools, .. } = &mut split.mode {
-                if let Some(targets) = targets {
-                    resolve_selection(targets, None, names)?;
-                }
-                if let SplitTool::Geometry { tools, .. } = tools {
-                    resolve_selection(tools, None, names)?;
-                }
-            }
-        }
-        FeatureOperation::Pattern(pattern) => {
-            match &mut pattern.seeds {
-                PatternSeeds::Bodies { bodies, .. } => {
-                    resolve_selection(bodies, Some(EntityKind::Body), names)?;
-                }
-                PatternSeeds::Faces(faces) => {
-                    resolve_selection(faces, Some(EntityKind::Face), names)?;
-                }
-                PatternSeeds::Features { .. } => {}
-            }
-            if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
-                resolve_inputs(&mut mirror.plane.inputs, names)?;
-            }
-        }
-        FeatureOperation::Extend(extend) => {
-            resolve_selection(&mut extend.edges, Some(EntityKind::Edge), names)?;
-        }
-        FeatureOperation::SheetMetal(sheet_metal) => match &mut sheet_metal.kind {
-            SheetMetalKind::Flange(flange) => {
-                resolve_selection(&mut flange.edges, Some(EntityKind::Edge), names)?;
-            }
-            SheetMetalKind::Hem(hem) => {
-                resolve_selection(&mut hem.edges, Some(EntityKind::Edge), names)?;
-            }
-            SheetMetalKind::BreakCorner { corners, .. } => {
-                resolve_selection(corners, Some(EntityKind::Edge), names)?;
-            }
-            SheetMetalKind::Refold {
-                bends: Some(BendSet::Selected(bends)),
-            } => {
-                resolve_selection(bends, None, names)?;
-            }
-            SheetMetalKind::Unfold {
-                fixed: Some(fixed), ..
-            } => {
-                resolve_selection(fixed, None, names)?;
-            }
-            SheetMetalKind::Convert(convert) => {
-                resolve_selection(&mut convert.body, Some(EntityKind::Body), names)?;
-                resolve_selection(&mut convert.fixed, Some(EntityKind::Face), names)?;
-            }
-            _ => {}
-        },
-        FeatureOperation::Draft(draft) => {
-            for set in &mut draft.sets {
-                if let Some(faces) = &mut set.faces {
-                    resolve_selection(faces, Some(EntityKind::Face), names)?;
-                }
-                if let Some(fixed) = &mut set.fixed {
-                    resolve_selection(fixed, Some(EntityKind::Edge), names)?;
-                }
-            }
-        }
-        FeatureOperation::Offset(offset) => {
-            for set in &mut offset.sets {
-                resolve_selection(&mut set.faces, Some(EntityKind::Face), names)?;
-            }
-        }
-        FeatureOperation::Thicken(thicken) => {
-            resolve_selection(&mut thicken.faces, Some(EntityKind::Face), names)?;
-            if let Some(boolean) = &mut thicken.boolean {
-                resolve_boolean(boolean, names)?;
-            }
-        }
-        FeatureOperation::MoveFaces(move_faces) => {
-            resolve_selection(&mut move_faces.faces, Some(EntityKind::Face), names)?;
-        }
-        FeatureOperation::DeleteFaces(delete_faces) => {
-            resolve_selection(&mut delete_faces.faces, Some(EntityKind::Face), names)?;
-        }
-        FeatureOperation::DeleteBodies(delete_bodies) => {
-            resolve_selection(&mut delete_bodies.bodies, Some(EntityKind::Body), names)?;
-        }
-        FeatureOperation::TransformBodies(transform) => {
-            resolve_selection(&mut transform.bodies, Some(EntityKind::Body), names)?;
-        }
-        _ => {}
-    }
-    Ok(())
+    feature
+        .definition
+        .operation
+        .walk_mut(ctx, &mut ResolvePicks(names))
 }
 
 type Owners = BTreeMap<BodyId, ProductDefinitionId>;
@@ -950,6 +681,142 @@ mod tests {
         assert_eq!(state.records.edges.len(), 1);
     }
 
+    fn resolve(feature: &mut cadmpeg_ir::design::feature::Feature, names: &NameIndex) {
+        cadmpeg_core::decode::test_support::with_decode_context(
+            &[],
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            |ctx| resolve_feature_picks(ctx, feature, names),
+        )
+        .unwrap();
+    }
+
+    /// The operation after the resolver ran over `picks`, a name index of one
+    /// entity, and a pick of its stored name.
+    fn resolves(
+        entity: EntityRef,
+        operation: impl FnOnce(
+            cadmpeg_ir::design::selection::Picked,
+        ) -> cadmpeg_ir::design::feature::FeatureOperation,
+    ) {
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::selection::{PickTarget, Picked};
+
+        let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+        let native = NonBlankString::new("picked").unwrap();
+        let names = NameIndex::from_names(&BTreeMap::from([(
+            entity.clone(),
+            NameEntry {
+                native: Some(NativeName::text(codec.clone(), native.clone())),
+                ..NameEntry::new()
+            },
+        )]));
+        let mut pick = Picked::new(PickTarget::Native { within: None });
+        pick.native = Some(NativeName::text(codec, native));
+        let mut feature = Feature::new(
+            FeatureId::mint("onshape:model:feature#picks").unwrap(),
+            FeatureDefinition::new(operation(pick)),
+        );
+        resolve(&mut feature, &names);
+        let written = serde_json::to_value(&feature).unwrap().to_string();
+        let resolved = serde_json::to_string(&[entity]).unwrap();
+        assert!(
+            written.contains(&format!("\"resolved\":{resolved}")),
+            "{written}"
+        );
+    }
+
+    fn face() -> EntityRef {
+        EntityRef::Face(cadmpeg_ir::ids::FaceId::mint("onshape:model:face#picked").unwrap())
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_the_edges_of_variable_fillet_stations() {
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ops::dressup::{
+            Along, Fillet, FilletSection, FilletSet, FilletSize, Stations,
+        };
+        use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+        let edge =
+            EntityRef::Edge(cadmpeg_ir::ids::EdgeId::mint("onshape:model:edge#picked").unwrap());
+        resolves(edge, |pick| {
+            let along = Along::Edge(Selection::named(Anchor::Input, vec![pick]).unwrap());
+            FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                edges: Selection::new(Anchor::Input, Picks::Unread),
+                section: FilletSection {
+                    size: Some(FilletSize::Variable(Stations::between(along, [None, None]))),
+                    ..FilletSection::new()
+                },
+                spine: None,
+                hold: [None, None],
+            })))
+        });
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_the_face_a_hole_starts_on() {
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
+        use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+        resolves(face(), |pick| {
+            FeatureOperation::Hole(Box::new(Hole {
+                start: Some(Selection::named(Anchor::Input, vec![pick]).unwrap()),
+                ..Hole::new(
+                    HolePositions::Points {
+                        points: Selection::new(Anchor::Input, Picks::Unread),
+                        centers: None,
+                    },
+                    HoleShape::Bore(Bore::new()),
+                )
+            }))
+        });
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_the_plane_a_split_cuts_with() {
+        use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
+        use cadmpeg_ir::design::selection::{Anchor, Selection};
+
+        resolves(face(), |pick| {
+            let input =
+                ConstructionInput::coincident(Selection::named(Anchor::Input, vec![pick]).unwrap());
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: None,
+                tools: SplitTool::Plane(Box::new(Construction::new(vec![input], None))),
+                method: None,
+                kept: None,
+            })))
+        });
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_the_direction_a_split_projects_along() {
+        use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ops::body::{Split, SplitMethod, SplitMode, SplitTool};
+        use cadmpeg_ir::design::options::ProjectionDirection;
+        use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+
+        resolves(face(), |pick| {
+            let input =
+                ConstructionInput::coincident(Selection::named(Anchor::Input, vec![pick]).unwrap());
+            let direction = ProjectionDirection::Along(Construction::new(vec![input], None));
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: None,
+                tools: SplitTool::Geometry {
+                    tools: Selection::new(Anchor::Input, Picks::Unread),
+                    extend: None,
+                },
+                method: Some(SplitMethod::Project(Box::new(direction))),
+                kept: None,
+            })))
+        });
+    }
+
     #[test]
     fn resolve_feature_picks_resolves_revolve_span_limits() {
         use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -991,7 +858,7 @@ mod tests {
                 )
             }))),
         );
-        resolve_feature_picks(&mut feature, &names).unwrap();
+        resolve(&mut feature, &names);
         let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
             panic!("expected revolve");
         };
@@ -1040,7 +907,7 @@ mod tests {
             FeatureId::mint("onshape:model:feature#fillet").unwrap(),
             FeatureDefinition::new(FeatureOperation::Fillet(Box::new(fillet))),
         );
-        resolve_feature_picks(&mut feature, &names).unwrap();
+        resolve(&mut feature, &names);
         let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
             panic!("expected fillet");
         };

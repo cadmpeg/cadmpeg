@@ -10,7 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::additive_manufacturing::{validate_additive_build, StepAdditiveManufacturingRecord};
 use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::writer::{push_ref, push_refs, string, Ref, StepEmit};
+use crate::writer::{push_ref, push_refs, string, Emitter, Ref, StepEmit};
 
 const META_PREFIX: &str = "cadmpeg.additive.v1:";
 
@@ -30,15 +30,6 @@ fn escape_field(raw: &str) -> String {
     out
 }
 
-fn fmt_real(value: f64) -> String {
-    let text = value.to_string();
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
 fn fmt_vec2(v: &[f64; 2]) -> String {
     format!("{},{}", v[0], v[1])
 }
@@ -55,11 +46,11 @@ fn fmt_mat4(m: &[f64; 16]) -> String {
 }
 
 fn push_triple(out: &mut String, x: f64, y: f64, z: f64) {
-    out.push_str(&fmt_real(x));
+    Emitter::push_real(out, x);
     out.push(',');
-    out.push_str(&fmt_real(y));
+    Emitter::push_real(out, y);
     out.push(',');
-    out.push_str(&fmt_real(z));
+    Emitter::push_real(out, z);
 }
 
 fn emit_axis2(emitter: &mut impl StepEmit, name: &str, m: &[f64; 16]) -> Ref {

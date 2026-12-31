@@ -14,7 +14,7 @@ use crate::kinematics::{
     validate_kinematics, StepJointKind, StepKinematicsRecord, StepMatingConstraintKind,
 };
 use crate::loss::StepLossCode;
-use crate::writer::{push_ref, push_refs, string, Ref, StepEmit};
+use crate::writer::{push_ref, push_refs, string, Emitter, Ref, StepEmit};
 
 const META_PREFIX: &str = "cadmpeg.kinematics.v1:";
 
@@ -156,21 +156,12 @@ pub(crate) fn plan_losses(
     Ok(losses)
 }
 
-fn fmt_real(value: f64) -> String {
-    let text = value.to_string();
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
 fn push_triple(out: &mut String, x: f64, y: f64, z: f64) {
-    out.push_str(&fmt_real(x));
+    Emitter::push_real(out, x);
     out.push(',');
-    out.push_str(&fmt_real(y));
+    Emitter::push_real(out, y);
     out.push(',');
-    out.push_str(&fmt_real(z));
+    Emitter::push_real(out, z);
 }
 
 fn emit_axis2(emitter: &mut impl StepEmit, name: &str, m: &[f64; 16]) -> Ref {
@@ -392,12 +383,12 @@ pub(crate) fn emit_records(
                 if let Some(lim) = &joint.limits {
                     out.push(',');
                     match lim.lower {
-                        Some(lo) => out.push_str(&fmt_real(lo)),
+                        Some(lo) => Emitter::push_real(out, lo),
                         None => out.push('$'),
                     }
                     out.push(',');
                     match lim.upper {
-                        Some(hi) => out.push_str(&fmt_real(hi)),
+                        Some(hi) => Emitter::push_real(out, hi),
                         None => out.push('$'),
                     }
                 }

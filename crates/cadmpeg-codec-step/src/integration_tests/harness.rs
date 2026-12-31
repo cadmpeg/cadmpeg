@@ -686,3 +686,19 @@ fn standalone_ap242_validation_checks_harness_without_source_sidecar() {
         "expected failure naming W1 and J2.2, got {fails:?}"
     );
 }
+
+#[test]
+fn a_non_finite_coordinate_leaves_its_point_out_of_the_export() {
+    let mut record = fixture_5573();
+    record.route_nodes[0].position_mm[0] = f64::NAN;
+    let mut emitter = crate::writer::Emitter::for_schema(StepSchema::Ap242Edition3);
+    crate::export::harness::emit_records(
+        &mut emitter,
+        std::slice::from_ref(&record),
+        StepSchema::Ap242Edition3,
+    );
+    assert!(!emitter.drop_non_finite().is_empty());
+    let mut data = Vec::new();
+    emitter.write_data(&mut data).unwrap();
+    assert!(!String::from_utf8(data).unwrap().contains("NaN.0"));
+}
