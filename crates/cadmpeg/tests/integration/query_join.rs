@@ -8,14 +8,14 @@ use crate::binary_support::{assert_refused, cadmpeg, success_json};
 use crate::query_support::write;
 
 const CHECK_REPORT: &str = r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "command": "check",
   "status": "ok",
   "refusal": null
 }"#;
 
 const JOIN_DOC: &str = r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "design": {
     "features": [
       {"id": "f1", "native_ref": "n1"},
@@ -33,7 +33,7 @@ const JOIN_DOC: &str = r#"{
 }"#;
 
 const RIGHT_DOC: &str = r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "native": {
     "rhino": {
       "unknowns": [
@@ -195,7 +195,7 @@ fn numbers_of_one_value_join_and_a_text_joins_no_number() {
         dir.path(),
         "doc.json",
         r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "native": {"rhino": {
     "left": [{"id": "l", "index": 1}],
     "right": [{"id": "real", "index": 1.0}, {"id": "text", "index": "1"}]
