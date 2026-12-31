@@ -22,6 +22,7 @@ use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
+use crate::resolved_features::stream_votes::StreamVotes;
 
 /// The revolutions without a wall. Their own dimensions are angles.
 const TURNED_CLASSES: [&str; 3] = ["moRevolution_c", "moRevCut_c", "moRevolvRefSurf_c"];
@@ -196,36 +197,40 @@ impl<'a> Decoded<'a> {
         lanes: &[FeatureInputLane],
         exact: &ExactProfiles,
     ) {
-        for lane in lanes {
-            let objects = FeatureObjects::new(histories, lane);
-            for record in histories.iter().flat_map(|history| &history.features) {
-                let mut missing = record
-                    .parameters
-                    .keys()
-                    .map(|name| (record.id.as_str(), name.as_str()))
-                    .filter(|dimension| !self.named.contains_key(dimension))
-                    .peekable();
-                if missing.peek().is_none() {
-                    continue;
-                }
+        let lane_objects = lanes
+            .iter()
+            .map(|lane| (lane, FeatureObjects::new(histories, lane)))
+            .collect::<Vec<_>>();
+        for record in histories.iter().flat_map(|history| &history.features) {
+            let mut missing = record
+                .parameters
+                .keys()
+                .map(|name| (record.id.as_str(), name.as_str()))
+                .filter(|dimension| !self.named.contains_key(dimension))
+                .peekable();
+            if missing.peek().is_none() {
+                continue;
+            }
+            let readings = lane_objects.iter().map(|(lane, objects)| {
                 let lengths = objects
                     .span(record)
                     .and_then(|span| exact.displayed_lengths(&lane.id, &span))
-                    .unwrap_or_default();
-                if lengths.is_empty() {
-                    continue;
-                }
-                let scalars = lengths.iter().map(|&length| NamedScalar {
-                    stated: Some(Statement::Parameter(StatedParameter::Length(length))),
-                    driving: false,
-                    value: Some(length),
-                    class: Some(ArchiveParameterClass::Length),
-                });
-                let scalars = scalars.collect::<Vec<_>>();
-                for dimension in missing.collect::<Vec<_>>() {
-                    self.named.insert(dimension, scalars.clone());
-                    self.shown.insert(dimension);
-                }
+                    .filter(|lengths| !lengths.is_empty());
+                (*lane, lengths)
+            });
+            let Some(lengths) = votes.stored(readings) else {
+                continue;
+            };
+            let scalars = lengths.iter().map(|&length| NamedScalar {
+                stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                driving: false,
+                value: Some(length),
+                class: Some(ArchiveParameterClass::Length),
+            });
+            let scalars = scalars.collect::<Vec<_>>();
+            for dimension in missing.collect::<Vec<_>>() {
+                self.named.insert(dimension, scalars.clone());
+                self.shown.insert(dimension);
             }
         }
     }

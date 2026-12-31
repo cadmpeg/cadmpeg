@@ -158,6 +158,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
             &[lane],
             &mut bodies,
             |_| Some(17000),
+            &Default::default(),
             &mut losses,
         )
         .unwrap();

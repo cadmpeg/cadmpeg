@@ -160,7 +160,7 @@ fn walked_boundary(
     let histories = &native.feature_histories;
     let lanes = &native.feature_input_lanes;
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(histories, &datums, lanes, &Default::default()).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };

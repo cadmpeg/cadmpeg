@@ -88,6 +88,7 @@ fn hole(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
+            &Default::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -271,6 +272,7 @@ fn hole_before_serialized_profile(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
+            &Default::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -1382,6 +1384,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
                 &native.feature_histories,
                 &datums,
                 &native.feature_input_lanes,
+                &Default::default(),
             )
             .unwrap(),
             ..Default::default()
@@ -1536,6 +1539,7 @@ fn marked_position_picks(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
+            &Default::default(),
         )
         .unwrap(),
         ..Default::default()
