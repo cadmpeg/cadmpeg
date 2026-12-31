@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -21,7 +22,7 @@ pub(crate) struct CatiaConsolidatedA5Chart {
     pub(super) id: String,
     pub(super) source_index: u64,
     pub(super) source_offset: u64,
-    carrier_byte_offset: u64,
+    pub(super) carrier_byte_offset: u64,
     carrier_source_len: u64,
     sides: [ChartSideFrame; 4],
 }
@@ -32,7 +33,7 @@ struct ChartBoundaryWire {
     id: String,
     source_index: u64,
     source_offset: u64,
-    carrier_byte_offset: u64,
+    pub(super) carrier_byte_offset: u64,
     carrier_source_len: u64,
     sides: [ChartSideFrame; 4],
 }
@@ -124,6 +125,7 @@ impl TryFrom<ChartBoundaryWire> for CatiaConsolidatedA5Chart {
 }
 
 pub(super) fn derive(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedA5Chart>, CodecError> {
@@ -180,13 +182,14 @@ pub(super) fn derive(
             .try_into()
             .map_err(|_| CodecError::malformed("chart requires four source sides"))?;
         let wire = ChartBoundaryWire {
-            id: format!("catia:consolidated:a5-chart#{:00}", result.len()),
+            id: super::consolidated_id("a5-chart", u64_from_index(chart.carrier_pos)),
             source_index: u64_from_index(chart.source_index),
             source_offset: u64_from_index(carrier.source_range().start),
             carrier_byte_offset: u64_from_index(chart.carrier_pos),
             carrier_source_len: u64_from_index(carrier.source_range().len()),
             sides,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         result.push(CatiaConsolidatedA5Chart::try_from(wire).map_err(CodecError::malformed)?);
     }
     Ok(result)

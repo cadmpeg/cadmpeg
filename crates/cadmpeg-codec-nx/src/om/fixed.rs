@@ -88,12 +88,10 @@ pub(crate) mod pair_wire {
     pub(crate) fn deserialize<'de, T: Fixed7Scalar, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<[T; 2], D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        let [a, b] = std::array::from_fn(|i| T::from_wire(wire.values[i], *wire.raw_values[i]));
-        Ok([
-            a.map_err(serde::de::Error::custom)?,
-            b.map_err(serde::de::Error::custom)?,
-        ])
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            let [a, b] = std::array::from_fn(|i| T::from_wire(wire.values[i], *wire.raw_values[i]));
+            a.and_then(|a| Ok([a, b?]))
+        })
     }
 }
 

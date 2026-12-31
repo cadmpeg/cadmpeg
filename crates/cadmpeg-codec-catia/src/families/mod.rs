@@ -5,6 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Annotations, CadIr};
 
@@ -181,6 +182,98 @@ pub(in crate::families) fn attach_unbound_point_owner(
         free_vertices,
     );
     Ok(())
+}
+
+pub(crate) type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
+
+pub(crate) struct EntityIds<'a, 'b, 'c> {
+    pub(crate) ctx: &'a DecodeContext<'b>,
+    pub(crate) map: &'a mut MapId<'c>,
+}
+
+impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
+    type Error = CodecError;
+
+    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
+        &mut self,
+        entity: T,
+    ) -> Result<T, Self::Error> {
+        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, &mut self.map)
+    }
+}
+
+/// Passes each id of the records and annotations of `output` through `map`.
+pub(crate) fn map_ids(
+    ctx: &DecodeContext<'_>,
+    output: &mut FamilyOutput,
+    map: &mut MapId<'_>,
+) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
+    let geometry = std::mem::take(&mut output.ir.geometry);
+    let model = std::mem::take(&mut output.ir.model);
+    let mut entities = EntityIds { ctx, map };
+    output
+        .ir
+        .geometry
+        .extend_rewritten(geometry, &mut entities)?;
+    output.ir.model.extend_rewritten(model, &mut entities)?;
+    let unknowns = std::mem::take(&mut output.unknowns);
+    output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
+    // A link names a record by its id in plain text, which the walk above
+    // does not take for one.
+    for record in &mut output.unknowns {
+        for link in record.links_mut() {
+            *link = map(link)?;
+        }
+    }
+    output.annotations.map_ids(map)
+}
+
+/// Moves the records of `from`, whose ids [`map_ids`] has passed, into `into`.
+/// `renamed` states the new id of each old one for the losses and the parts
+/// given up, and `loss_of_file` the form of every other loss, or `None` for a
+/// loss that `into` states already. An annotation collision leaves `into` as it
+/// was.
+pub(crate) fn join(
+    ctx: &DecodeContext<'_>,
+    into: &mut FamilyOutput,
+    from: &mut FamilyOutput,
+    renamed: &dyn Fn(&str) -> String,
+    mut loss_of_file: impl FnMut(LossNote) -> Option<LossNote>,
+) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
+    if let Err(error) = into
+        .annotations
+        .append(std::mem::take(&mut from.annotations))
+    {
+        return Ok(Err(error));
+    }
+    into.ir
+        .geometry
+        .append(std::mem::take(&mut from.ir.geometry));
+    into.ir.model.append(std::mem::take(&mut from.ir.model));
+    into.admitted_model_entities = into
+        .admitted_model_entities
+        .checked_add(from.admitted_model_entities)
+        .ok_or_else(|| CodecError::malformed("admitted model entity count overflows usize"))?;
+    into.face_families
+        .extend(std::mem::take(&mut from.face_families));
+    for mut loss in std::mem::take(&mut from.report.losses) {
+        if cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            || cadmpeg_ir::unknown::part::needs(&loss).is_some()
+        {
+            cadmpeg_ir::unknown::part::rescope_give_up(&mut loss, |id| Ok(renamed(id)))?;
+        } else {
+            let Some(stated) = loss_of_file(loss) else {
+                continue;
+            };
+            loss = stated;
+        }
+        into.report.losses.push(loss);
+    }
+    for mut part in std::mem::take(&mut from.given_up) {
+        part.rename_released(ctx, renamed)?;
+        into.given_up.push(part);
+    }
+    Ok(Ok(()))
 }
 
 #[cfg(test)]

@@ -813,18 +813,16 @@ where
         .serialize(serializer)
 }
 
-fn deserialize_face_recipe_postlude<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<i32>, D::Error> {
-    let words = Vec::<i32>::deserialize(deserializer)?;
-    match words.as_slice() {
-        [] => Ok(None),
-        [-1, value, -1, 0, 0, -1] => Ok(Some(*value)),
-        _ => Err(serde::de::Error::custom(
-            "postlude must be empty or [-1, value, -1, 0, 0, -1]",
-        )),
-    }
-}
+cadmpeg_core::validated_field!(
+    deserialize_face_recipe_postlude,
+    Vec<i32> => Option<i32>,
+    |words| match words.as_slice() {
+        [] => Some(None),
+        [-1, value, -1, 0, 0, -1] => Some(Some(*value)),
+        _ => None,
+    },
+    "postlude must be empty or [-1, value, -1, 0, 0, -1]"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_registered_recipe_frame,

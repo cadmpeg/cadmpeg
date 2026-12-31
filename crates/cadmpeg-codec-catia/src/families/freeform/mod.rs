@@ -3114,7 +3114,9 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
     let mut complete_runs = HashMap::new();
     for run in crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
         data, records,
-    )? {
+    )?
+    .runs
+    {
         complete_runs.insert(run.edge.pcurves[0].pos, run);
     }
 

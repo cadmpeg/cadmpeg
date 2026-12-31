@@ -11,6 +11,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
@@ -87,13 +88,7 @@ fn insert_unique<'b>(
     key: String,
     entry: &'b EntryRecord,
 ) {
-    map.entry(key)
-        .and_modify(|slot| {
-            if slot.is_some_and(|prev| prev.name != entry.name) {
-                *slot = None;
-            }
-        })
-        .or_insert(Some(entry));
+    insert_agreeing(map, key, entry, |held, next| held.name == next.name);
 }
 
 /// Transfers `preview.jpg`/`preview.png`, `attachments.xml` /

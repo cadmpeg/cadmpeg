@@ -3,6 +3,7 @@
 //! operations stated from theirs, and what their dimensions state of the
 //! parameters they bind.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -412,14 +413,7 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(*quantity)));
     let kinds = operations.bound.iter();
     for (parameter, kind) in quantities.chain(kinds.map(|(id, kind)| (id, kind.clone()))) {
-        bound
-            .entry(parameter.clone())
-            .and_modify(|known| {
-                if known.as_ref() != Some(&kind) {
-                    *known = None;
-                }
-            })
-            .or_insert(Some(kind));
+        insert_consistent(&mut bound, parameter.clone(), kind);
     }
     for (parameter, kind) in configured_kinds {
         bound.entry(parameter).or_insert(Some(kind));

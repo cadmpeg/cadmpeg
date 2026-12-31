@@ -6,6 +6,7 @@
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{ControlFlow, Range};
 
@@ -3919,11 +3920,9 @@ fn parse_surface_curve_directrix(
             .then_some(())?;
         let mut position = 1;
         let pcurve = wire::tokens::object_ref(&record.payload, &mut position)?;
-        let tag_end = position.checked_add(2)?;
-        if record.payload.get(position..tag_end) != Some(&[0x81, 0x01]) {
+        if take_at(&record.payload, &mut position, 2)? != [0x81, 0x01] {
             return None;
         }
-        position = tag_end;
         let [start, end, zero] = read_f64_array::<3>(&record.payload, position)?;
         position = position.checked_add(24)?;
         let interval = IncreasingParameterInterval::new([start.get(), end.get()])?;

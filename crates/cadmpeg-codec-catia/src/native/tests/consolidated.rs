@@ -253,10 +253,10 @@ fn native_namespace_retains_two_support_chamfers() {
     assert_eq!(
         face.parameter_points,
         [
-            "catia:consolidated:parameter-point#0",
-            "catia:consolidated:parameter-point#1",
-            "catia:consolidated:parameter-point#2",
-            "catia:consolidated:parameter-point#3",
+            "catia:consolidated:parameter-point#0000000226",
+            "catia:consolidated:parameter-point#0000000257",
+            "catia:consolidated:parameter-point#0000000288",
+            "catia:consolidated:parameter-point#0000000319",
         ]
     );
 
@@ -316,7 +316,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
     assert_eq!(revolution.profile_range.endpoints(), [-4.0, 9.0]);
     assert_eq!(
         revolution.profile_circle.as_deref(),
-        Some("catia:consolidated:circle#0")
+        Some("catia:consolidated:circle#0000000000")
     );
 
     crate::test_support::assert_native_round_trip(&native);
@@ -763,6 +763,17 @@ fn native_namespace_retains_count_framed_owner_packet_and_face_node_relation() {
 }
 
 #[test]
+fn an_edge_run_with_its_senses_in_the_other_order_is_retained() {
+    let mut bytes = a5_native_edge_run_stream(6, 139, 142);
+    let identity = crate::test_support::test_a5a8::a5_native_edge_identity_stream(6, 139, 142);
+    let at = bytes.len() - identity.len();
+    bytes[at + 8] = 0x84;
+    bytes[at + 17] = 0x88;
+    let native = crate::native::CatiaNative::decode(&bytes);
+    assert_eq!(native.consolidated_edge_runs.len(), 1);
+}
+
+#[test]
 fn native_namespace_retains_consolidated_historical_edge_runs() {
     let bytes = a5_native_edge_run_stream(6, 139, 142);
     let native = crate::native::CatiaNative::decode(&bytes);
@@ -771,12 +782,16 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     let run = &native.consolidated_edge_runs[0];
     assert_eq!(
         run.pcurves,
-        ["catia:consolidated:pcurve#0", "catia:consolidated:pcurve#1"]
+        [
+            "catia:consolidated:pcurve#0000000000",
+            "catia:consolidated:pcurve#0000000147"
+        ]
     );
-    assert_eq!(run.node, "catia:consolidated:edge-node#0");
     let [node] = native.consolidated_edge_nodes.as_slice() else {
         panic!("one consolidated edge node");
     };
+    let node_id = crate::native::consolidated_id("edge-node", node.byte_offset);
+    assert_eq!(run.node, node_id);
     assert_eq!(node.vertex_refs, [139, 142]);
     assert_eq!(
         native.vertex_identity_ids(node),
@@ -795,7 +810,7 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     assert_eq!(native.consolidated_vertex_identities[0].identity, 139);
     assert_eq!(
         native.consolidated_vertex_identities[0].incident_edge_nodes,
-        ["catia:consolidated:edge-node#0"]
+        [node_id]
     );
 
     let file = standard_catpart_with_outer_body(bytes.clone());
@@ -921,3 +936,110 @@ fn compact_vertex_identity_uses_resolved_endpoint_records() {
 mod vertex_identity;
 
 mod admission;
+
+#[test]
+fn consolidated_tables_are_charged_one_record_at_a_time() {
+    let mut stream = a5_native_edge_run_stream(6, 139, 142);
+    // One record of each raw class, 0x60 and 0x61.
+    stream.extend_from_slice(&[0xb2, 0x03, 0x60, 5, 0x49, 0x84, 0x03, 0x07, 0x0b, 0x0f]);
+    stream.extend_from_slice(&[0xb2, 0x03, 0x61, 4, 0x05, 0x81, 0x03, 0x13, 0x03]);
+    let (limit, operations, native) = crate::test_support::entity_refusals(&stream);
+    assert_eq!(native.consolidated_class60_records.len(), 1);
+    assert_eq!(native.consolidated_class61_records.len(), 1);
+    let records = [
+        native.consolidated_a5_charts.len(),
+        native.consolidated_a_class25_maps.len(),
+        native.consolidated_chamfers.len(),
+        native.consolidated_circles.len(),
+        native.consolidated_class5b5c_records.len(),
+        native.consolidated_class60_records.len(),
+        native.consolidated_class61_records.len(),
+        native.consolidated_cones.len(),
+        native.consolidated_cylinders.len(),
+        native.consolidated_domain_relations.len(),
+        native.consolidated_edge_nodes.len(),
+        native.consolidated_edge_runs.len(),
+        native.consolidated_four_reference_edges.len(),
+        native.consolidated_line_profiles.len(),
+        native.consolidated_owner_packets.len(),
+        native.consolidated_parameter_points.len(),
+        native.consolidated_pcurves.len(),
+        native.consolidated_plane_carriers.len(),
+        native.consolidated_reference_lists.len(),
+        native.consolidated_revolutions.len(),
+        native.consolidated_rolling_ball_constructions.len(),
+        native.consolidated_rolling_ball_continuations.len(),
+        native.consolidated_spheres.len(),
+        native.consolidated_tori.len(),
+        native.consolidated_vertex_identities.len(),
+    ];
+    assert!(operations.contains(&"admit CATIA consolidated record"));
+    assert_eq!(limit, u64_from_index(records.iter().sum()));
+}
+
+#[test]
+fn an_edge_run_without_typed_side_uses_is_reported() {
+    let typed = a5_native_edge_run_stream(6, 139, 142);
+    let mut untyped = typed.clone();
+    let use_head = [0xb2, 0x03, 0x06, 0x04, 0x05, 0x82];
+    let first_use = untyped
+        .windows(use_head.len())
+        .position(|window| window == use_head)
+        .expect("the first side use");
+    // The byte after the two references states the sense of the use.
+    let sense = first_use + use_head.len() + 2;
+    assert_eq!(untyped[sense], 0x88);
+    untyped[sense] = 0x8c;
+    let reports = |stream: &[u8]| {
+        crate::test_support::decode_catpart(
+            crate::test_support::test_container::standard_catpart_from_streams(stream, &[]),
+        )
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.consolidated-edge-run-unread")
+    };
+    assert!(!reports(&typed));
+    assert!(reports(&untyped));
+}
+
+#[test]
+fn an_edge_run_whose_pcurve_ranges_differ_is_reported() {
+    let agreeing = a5_native_edge_run_stream(6, 139, 142);
+    let mut differing = agreeing.clone();
+    // The second pcurve states its range as its two knots and again before its
+    // closing byte; both change, so that the pcurve itself stays readable.
+    let knots: Vec<u8> = [0.0_f64, 1.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    let record_len = crate::test_support::test_a5a8::a5_pcurve_stream_with_support_and_uv(
+        0x1234,
+        [0.0, 1.0],
+        [0.0, 1.0],
+    )
+    .len();
+    for follows in [&[9_u8, 2][..], &[0x07][..]] {
+        let pattern = [knots.as_slice(), follows].concat();
+        let at = differing[record_len..]
+            .windows(pattern.len())
+            .position(|window| window == pattern)
+            .expect("a range of the second pcurve");
+        let upper = record_len + at + 8;
+        differing[upper..upper + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    }
+    let native = crate::native::CatiaNative::decode(&differing);
+    assert_eq!(native.consolidated_pcurves.len(), 2);
+    assert!(native.consolidated_edge_runs.is_empty());
+    let reports = |stream: &[u8]| {
+        crate::test_support::decode_catpart(
+            crate::test_support::test_container::standard_catpart_from_streams(stream, &[]),
+        )
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.consolidated-edge-run-unread")
+    };
+    assert!(!reports(&agreeing));
+    assert!(reports(&differing));
+}

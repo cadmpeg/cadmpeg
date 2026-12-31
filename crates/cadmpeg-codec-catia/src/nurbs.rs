@@ -411,6 +411,20 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_zero_entity_closed_edges_assumed(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.push_counted(
+            crate::loss::CatiaLossCode::TopologyZeroEntityClosedEdgeAssumed,
+            cadmpeg_core::decode::u64_from_index(count),
+            format!(
+                "{count} zero-entity edge(s) have one vertex owner for both uses and are read as \
+                 closed edges, on the reader's assumption."
+            ),
+        );
+    }
+
     pub(crate) fn push_owned_patch_sense_inferred(&mut self, count: usize) {
         self.push_note(crate::loss::CatiaLossCode::TopologyOwnedPatchSenseInferred, format!(
                 "Inferred the face sense of {count} non-rolling-ball sheet faces from their roster member bits and carrier chart parity."
@@ -834,6 +848,46 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_value_block_catalogs_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.push_note(
+            crate::loss::CatiaLossCode::SourceValueBlockCatalogUnread,
+            format!(
+                "{unread} value block(s) have no readable schema catalog directly after them; \
+                 their values are absent.",
+            ),
+        );
+    }
+
+    pub(crate) fn push_edge_curves_unreversed(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.push_counted(
+            crate::loss::CatiaLossCode::GeometryEdgeCurveNotTransferred,
+            cadmpeg_core::decode::u64_from_index(count),
+            format!(
+                "{count} stored edge curve(s) have no orientation on their coedges; each is \
+                 transferred as an unknown curve without its procedural construction."
+            ),
+        );
+    }
+
+    pub(crate) fn push_edge_runs_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyConsolidatedEdgeRunUnread,
+            format!(
+                "{unread} consolidated edge run(s) lack typed side uses, or readable and agreeing \
+                 pcurves and parameters, and are absent from the edge-run table.",
+            ),
+        );
+    }
+
     /// One report for each class-`30` record.
     pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
         let object = cadmpeg_core::decode::index_from_u32(surface_object_id);
@@ -852,7 +906,7 @@ impl LaneRefusals {
         self.push_note(
             crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded,
             format!(
-                "The planar face with loop {first_loop} states {points} boundary points, past \
+                "The face with loop {first_loop} states {points} boundary points, past \
                  the bound of {} points for classifying loops by containment; its outer and \
                  inner loops stay unclassified.",
                 crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS

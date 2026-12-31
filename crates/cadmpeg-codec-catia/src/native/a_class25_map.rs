@@ -2,6 +2,7 @@
 //! Complete A-family class-25 parameter maps.
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +18,7 @@ pub(crate) struct CatiaConsolidatedAClass25Map {
     pub(super) id: String,
     pub(super) source_index: u64,
     pub(super) source_offset: u64,
-    frame: ConsolidatedRawFrame<u64>,
+    pub(super) frame: ConsolidatedRawFrame<u64>,
     data: Class25ParameterMap,
 }
 
@@ -51,6 +52,7 @@ impl TryFrom<AClass25MapWire> for CatiaConsolidatedAClass25Map {
 }
 
 pub(super) fn derive(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedAClass25Map>, CodecError> {
@@ -69,8 +71,9 @@ pub(super) fn derive(
         let Some(data) = class25::parse(&bytes[payload.clone()]) else {
             continue;
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         maps.push(CatiaConsolidatedAClass25Map {
-            id: format!("catia:consolidated:a-class25-map#{:00}", maps.len()),
+            id: super::consolidated_id("a-class25-map", u64_from_index(record.byte_offset())),
             source_index: u64_from_index(record.source_index()),
             source_offset: u64_from_index(record.source_range().start),
             frame: ConsolidatedRawFrame::from_record(record, bytes[payload].to_vec())?.into(),

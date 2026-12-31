@@ -1764,8 +1764,9 @@ graph or partial neutral output does not certify correct closed bodies.
 
 ### TP-13. Element-color side and instance ownership
 
-**Question.** Which serialized slot convention binds the two `color_inds`
-values to an oriented model-item side, and which owner-qualified reference
+**Question.** Which side does each `color_inds` slot select on a face that
+does not belong to a solid, what does a defined second slot that differs from
+the first state on a face of a solid, and which owner-qualified reference
 resolves item identifiers outside the established topology-reference match?
 
 **Known.** Complete two-empty-property `element_colors` rows store one item
@@ -1773,15 +1774,21 @@ identifier, two ordered color indices, and two empty `surfprop_ptr` bodies.
 The row contains no contour, loop, boundary-role, or bounded-face selector.
 Exact item identifiers can occur in topology face-reference pairs without a
 materialized surface row. Such a reference can support several bounded faces.
+On a face of a solid, the first slot is the side outside the material for
+either direction of the carrier normal (`creo_prt.md` §8.6). The decoder binds
+a defined first slot with an undefined second slot on such a face.
 PTC's side-appearance API accepts a model item and side zero along the normal
 or side one on the other side; that API alone does not establish serialized
-array order. A selected-set graph with the same counts and degrees as an
-exported appearance set does not prove unique individual face identity under
-symmetry. Nonempty property pointers are outside the empty-body grammar.
+array order on an open surface or quilt. A selected-set graph with the same
+counts and degrees as an exported appearance set does not prove unique
+individual face identity under symmetry. Nonempty property pointers are
+outside the empty-body grammar.
 
-**Need.** We must know the directional slot convention, additional item
-namespaces, and complete carrier-to-instance ownership before transferring
-these appearances onto bounded face sides.
+**Need.** We must know the slot order on open surfaces and quilts, the use of
+a second slot that differs from the first, additional item namespaces, and
+complete carrier-to-instance ownership before transferring the remaining
+appearances onto bounded face sides. A controlled save of a quilt with a
+different color on each side can show the slot order.
 
 ### TP-14. Unresolved `NeuPrtSld` appearance references
 
@@ -1798,7 +1805,8 @@ feature-row sets. Those nonmatches establish unresolved references; they do
 not prove a different model-item class or exclude an unmaterialized or stale
 reference. The public appearance API supports multiple model-item classes,
 but does not identify the class of an unmatched serialized value. Slot-to-side
-ordering and nonempty property pointees remain separate unresolved contracts.
+ordering outside solids (TP-13) and nonempty property pointees remain
+separate unresolved contracts.
 
 **Need.** We must know those identity and side contracts before promoting
 unresolved native appearances onto model faces. A nearest ID, table ordinal,
@@ -1826,17 +1834,16 @@ transferring display metadata onto final bounded face uses.
 
 ### TP-16. Unresolved RGB constants and appearance projection
 
-**Question.** Which RGB-lane evidence fixes `0d` and `18`, and which owned
-row grammar binds the channels to an appearance and its model-item uses?
+**Question.** Which RGB-lane evidence fixes `0d`, and which owned row
+grammar binds the channels to an appearance and its model-item uses?
 
-**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1` and bounded predecessor
-replay within three channels. The non-RGB transmission field stores
-`18 = 0`; that field does not define RGB `18`. Complete `NeuPrtSld` bytes
+**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1`, `18 = 0`, and bounded
+predecessor replay within three channels. Complete `NeuPrtSld` bytes
 are retained with a typed `color_tab` parser and reference-based appearance
-bindings (§1.2, §8.6). The RGB constants remain unresolved in those rows.
+bindings (§1.2, §8.6). RGB `0d` remains unresolved in those rows.
 Explicit positive RGB values remain separate from unresolved compact constants.
 
-**Need.** Establish each unresolved constant with independently paired RGB
+**Need.** Establish the unresolved constant with independently paired RGB
 definitions or controlled RGB changes. Compare all three channels and their
 physical tokens without using a shading lane to supply an RGB constant.
 

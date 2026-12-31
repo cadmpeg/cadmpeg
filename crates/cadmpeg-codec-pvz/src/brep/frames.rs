@@ -27,7 +27,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
 /// Neutral length unit per metre (§8.21).
-pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub(crate) const MILLIMETRES_PER_METRE: f64 =
+    cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const EPS_FRAME_RELATIVE: f64 = 1.0e-5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
