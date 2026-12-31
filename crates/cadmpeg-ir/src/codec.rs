@@ -98,7 +98,7 @@ pub enum ContentDigest {
 /// `#[non_exhaustive]` blocks external struct literals so callers cannot skip
 /// finalization. Read through [`Self::ir`] and [`Self::report`]. Consume with
 /// [`Self::into_parts`] to obtain the source fidelity or edit either document.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct DecodeResult {
     ir: CadIr,
@@ -106,6 +106,29 @@ pub struct DecodeResult {
     source_fidelity: SourceFidelity,
     rendering: Option<crate::document_digest::Rendering>,
     bounds_clean: bool,
+}
+
+/// Copies the document and what its decode proved of it. The copy has no
+/// rendering ([`DecodeResult::take_rendering`]), which serves one export.
+impl Clone for DecodeResult {
+    fn clone(&self) -> Self {
+        Self {
+            ir: self.ir.clone(),
+            report: self.report.clone(),
+            source_fidelity: self.source_fidelity.clone(),
+            rendering: None,
+            bounds_clean: self.bounds_clean,
+        }
+    }
+}
+
+/// Compares the document, its report and its fidelity.
+impl PartialEq for DecodeResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.ir == other.ir
+            && self.report == other.report
+            && self.source_fidelity == other.source_fidelity
+    }
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -564,9 +587,9 @@ impl DecodeResult {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
             let (digest, mut measured) = match content {
                 ContentDigest::Record => {
-                    let (rendering, measured) =
+                    let (digest, measured) =
                         crate::document_digest::measured_content_digest(&ctx, ir, spool);
-                    (rendering.map(Some), measured)
+                    (digest.map(Some), measured)
                 }
                 ContentDigest::Omit => {
                     let (walked, measured) = crate::document_digest::measured_bounds(&ctx, ir);
@@ -631,14 +654,11 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        let Some(rendering) = digest.map_err(CodecError::from)? else {
-            self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-            return Ok(());
-        };
-        self.source_fidelity.content_digest = Some(rendering.content_digest());
+        let digest = digest.map_err(CodecError::from)?;
         self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-        if spool.is_some() && self.bounds_clean {
-            self.rendering = Some(rendering);
+        if let Some((content_digest, rendering)) = digest {
+            self.source_fidelity.content_digest = Some(content_digest);
+            self.rendering = rendering.filter(|_| self.bounds_clean);
         }
         Ok(())
     }
@@ -723,12 +743,14 @@ impl DecodeResult {
         &self.source_fidelity
     }
 
-    /// The rendering of [`Self::ir`] that the decode left in the spool of
-    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
-    /// and where the document holds a record or value past a bound of §2.5,
-    /// which a CADIR write does not write as the decode rendered it.
-    pub fn rendering(&self) -> Option<&crate::document_digest::Rendering> {
-        self.rendering.as_ref()
+    /// Takes the rendering of [`Self::ir`] that the decode wrote to the spool
+    /// of its context ([`DecodeContext::with_spool`]), for one CADIR export
+    /// ([`write::CadirEncoder::plan_rendered`]): `None` without a spool,
+    /// where it was taken, and where the document holds a record or value
+    /// past a bound of §2.5, which a CADIR write does not write as the decode
+    /// rendered it.
+    pub fn take_rendering(&mut self) -> Option<crate::document_digest::Rendering> {
+        self.rendering.take()
     }
 
     /// Whether the decode's canonical-bounds walk succeeded with no records or
