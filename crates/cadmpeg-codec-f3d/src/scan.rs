@@ -237,7 +237,7 @@ fn document(
         }
         *unread |= meta.unregistered;
         for (ordinal, record) in parsed.records.iter().enumerate() {
-            let (id, offset) = (record.entity_id, record.bulk_offset);
+            let id = record.entity_id;
             budget.check()?;
             let Some(class) = meta.timelines.get(&id) else {
                 continue;
@@ -246,15 +246,9 @@ fn document(
                 *unread = true;
                 continue;
             }
-            let end = ordinal
-                .checked_add(1)
-                .and_then(|next| parsed.records.get(next))
-                .map_or(u64_from_index(bytes.len()), |row| row.bulk_offset);
-            let frame = usize::try_from(offset)
-                .ok()
-                .zip(usize::try_from(end).ok())
-                .filter(|(start, end)| start < end)
-                .and_then(|(start, end)| source.child(start, end));
+            let frame =
+                crate::metastream::primary_record_extent(&parsed.records, ordinal, bytes.len())
+                    .and_then(|extent| source.child(extent.start, extent.end));
             let Some(frame) = frame else {
                 *unread = true;
                 continue;

@@ -1966,15 +1966,6 @@ pub(crate) fn decode_feature_timelines(
         if !meta.types.iter().any(is_timeline_type) {
             continue;
         }
-        if meta
-            .records
-            .windows(2)
-            .any(|pair| pair[0].bulk_offset >= pair[1].bulk_offset)
-        {
-            return Err(CodecError::Malformed(
-                "Design MetaStream record offsets are not strictly increasing".into(),
-            ));
-        }
         let bulk_name = paired_bulk_entry_name(scan, &entry.name)?;
         let bytes = scan.entry_bytes(bulk_name)?;
         let types = meta.registered_types();

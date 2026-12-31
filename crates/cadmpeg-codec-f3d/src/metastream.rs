@@ -242,6 +242,22 @@ impl MetaStream {
     }
 }
 
+/// The bytes of primary record `ordinal`: from its index offset to the next
+/// offset, and the last record to the end of the stream. `None` where that is
+/// empty or leaves the stream.
+pub(crate) fn primary_record_extent(
+    records: &[RecordIndexEntry],
+    ordinal: usize,
+    bulk_len: usize,
+) -> Option<std::ops::Range<usize>> {
+    let start = usize::try_from(records.get(ordinal)?.bulk_offset).ok()?;
+    let end = match ordinal.checked_add(1).and_then(|next| records.get(next)) {
+        Some(next) => usize::try_from(next.bulk_offset).ok()?,
+        None => bulk_len,
+    };
+    (start < end && end <= bulk_len).then_some(start..end)
+}
+
 pub(crate) fn primary_record_frames(
     meta: &MetaStream,
     bulk_len: usize,
@@ -269,25 +285,13 @@ fn index_frames(
                 "F3D primary record index repeats an entity ID".into(),
             ));
         }
-        let start = usize::try_from(record.bulk_offset)
-            .map_err(|_| CodecError::Malformed("F3D primary record offset exceeds usize".into()))?;
-        let end = ordinal
-            .checked_add(1)
-            .and_then(|next| meta.records.get(next))
-            .map_or_else(
-                || Ok(bulk_len),
-                |next| {
-                    usize::try_from(next.bulk_offset).map_err(|_| {
-                        CodecError::Malformed("F3D primary record end exceeds usize".into())
-                    })
-                },
-            )?;
-        if start >= end || end > bulk_len {
-            return Err(CodecError::Malformed(
-                "F3D primary record extents are not nonempty and strictly increasing within the BulkStream"
-                    .into(),
-            ));
-        }
+        let std::ops::Range { start, end } =
+            primary_record_extent(&meta.records, ordinal, bulk_len).ok_or_else(|| {
+                CodecError::Malformed(
+                    "F3D primary record extents are not nonempty and strictly increasing within the BulkStream"
+                        .into(),
+                )
+            })?;
         frames.push(PrimaryRecordFrame {
             entity_id: record.entity_id,
             start,
