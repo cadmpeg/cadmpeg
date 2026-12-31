@@ -982,15 +982,42 @@ impl<'a> Site<'_, 'a> {
         self.stated.or(member).unwrap_or(self.home)
     }
 
+    /// The datum feature that `connector` names, and the component of that
+    /// feature. A joint origin without a feature leaves a root path on its
+    /// component.
     fn datum(
         &self,
-        operand: &Operand,
+        connector: &Connector,
         root: &ProductDefinitionId,
     ) -> Option<(&str, &ProductDefinitionId)> {
-        let object = operand.object.as_str();
-        if !operand.subelements.is_empty() {
-            return None;
+        let origin = self.joint_origin(connector, root);
+        if origin.is_some() || !connector.operand.subelements.is_empty() {
+            return origin;
         }
+        self.definition(&connector.operand.object, root)
+    }
+
+    fn on_root(&self, connector: &Connector, member_root: Option<&ProductDefinitionId>) -> bool {
+        member_root.is_some()
+            || connector.operand.container == OperandContainer::Root
+            || self
+                .joint_origin(connector, self.root(member_root))
+                .is_some()
+    }
+
+    fn joint_origin(
+        &self,
+        connector: &Connector,
+        root: &ProductDefinitionId,
+    ) -> Option<(&str, &ProductDefinitionId)> {
+        self.definition(connector.joint_origin.as_deref()?, root)
+    }
+
+    fn definition(
+        &self,
+        object: &str,
+        root: &ProductDefinitionId,
+    ) -> Option<(&str, &ProductDefinitionId)> {
         let qualified = cadmpeg_f3d_native::ids::member_definition_key(root.as_str())
             .filter(|_| cadmpeg_f3d_native::ids::member_key(object).is_none())
             .and_then(|key| cadmpeg_f3d_native::ids::qualify(object, key));
@@ -1007,24 +1034,24 @@ impl<'a> Site<'_, 'a> {
                 .member_root
                 .as_ref()
                 .filter(|_| !group || connector.names_origin());
-            match (&operand.container, member_root) {
-                (OperandContainer::Root, _) | (_, Some(_)) => {
+            match &operand.container {
+                _ if self.on_root(connector, member_root) => {
                     let root = self.root(member_root);
                     let home = self
-                        .datum(operand, member_root.unwrap_or(root))
+                        .datum(connector, member_root.unwrap_or(root))
                         .map_or(root, |(_, home)| home);
                     group
                         || home == self.home
                         || self.inputs.places.placement(home, self.owner).is_ok()
                 }
-                (OperandContainer::Occurrence { .. }, None) => self
+                OperandContainer::Occurrence { .. } => self
                     .inputs
                     .places
                     .reach(operand)
                     .is_none_or(|(occurrence, _)| {
                         self.inputs.places.path(&occurrence, self.owner).is_some()
                     }),
-                (OperandContainer::External { .. }, None) => true,
+                OperandContainer::Root | OperandContainer::External { .. } => true,
             }
         })
     }
@@ -1161,10 +1188,10 @@ impl<'a> Site<'_, 'a> {
             ..Picked::new(target)
         };
         let member_root = connector.member_root.as_ref();
-        let (pick, after, resolved) = match (&operand.container, member_root) {
-            (OperandContainer::Root, _) | (_, Some(_)) => {
-                let root = self.root(member_root);
-                let datum = self.datum(operand, member_root.unwrap_or(root));
+        let root = self.root(member_root);
+        let (pick, after, resolved) = match &operand.container {
+            _ if self.on_root(connector, member_root) => {
+                let datum = self.datum(connector, member_root.unwrap_or(root));
                 let (target, native) = match datum {
                     Some((object, _)) => (
                         PickTarget::Datum {
@@ -1191,7 +1218,7 @@ impl<'a> Site<'_, 'a> {
                 }
                 (pick(target, context, native), Vec::new(), true)
             }
-            (OperandContainer::Occurrence { .. }, None) => {
+            OperandContainer::Occurrence { .. } => {
                 let (occurrence, below) = self.inputs.places.reach(operand)?;
                 (
                     pick(
@@ -1203,7 +1230,7 @@ impl<'a> Site<'_, 'a> {
                     true,
                 )
             }
-            (OperandContainer::External { .. }, None) => (
+            OperandContainer::Root | OperandContainer::External { .. } => (
                 pick(
                     PickTarget::Native { within: None },
                     None,
