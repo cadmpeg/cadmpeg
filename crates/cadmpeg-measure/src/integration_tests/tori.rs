@@ -360,7 +360,7 @@ fn a_torus_face_sweeps_the_angle_its_meridians_bound() {
 #[test]
 fn a_hole_stored_one_period_away_stays_clear_of_the_membership_point() {
     let (u0, u1, v0, v1) = (0.0, 2.0, -0.5, 0.5);
-    let (h0, h1, k0, k1) = (0.4, 1.6, v0 + 5.0e-7, v1 - 5.0e-7);
+    let (h0, h1, k0, k1) = (u0 + 1.0e-3, u1 - 1.0e-3, v0 + 5.0e-7, v1 - 5.0e-7);
     let at = |u: f64, v: f64| {
         let reach = MAJOR + MINOR * v.cos();
         [reach * u.cos(), reach * u.sin(), MINOR * v.sin()]
