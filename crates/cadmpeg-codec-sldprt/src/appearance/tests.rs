@@ -684,11 +684,10 @@ fn conflicting_statements_of_a_higher_layer_leave_the_face_without_a_colour() {
     .unwrap();
     let (section, faces) = scan
         .sections()
-        .filter_map(|section| {
+        .find_map(|section| {
             let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
             (!faces.is_empty()).then_some((section, faces))
         })
-        .next()
         .unwrap();
     let features = super::feature_assignments(&ctx, &scan, &[]).unwrap();
     let eligible = [crate::brep::feature_source::FeatureSourceId::try_from(36_u32).unwrap()].into();

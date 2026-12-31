@@ -94,11 +94,18 @@ fn instance_path(text: &str) -> Option<InstancePath> {
 
 fn record_placement(bytes: &[u8], at: usize) -> Option<Transform> {
     let frame = stored_frame(bytes, at)?;
-    let [a, b, c, d, e, f, g, h, i] = frame
+    let columns = frame
         .rotation
         .unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    let [x, y, z] = frame.translation.map(|metres| metres * NATIVE_TO_IR);
-    let rows = [[a, d, g, x], [b, e, h, y], [c, f, i, z]];
+    let [first, second, third] = [0, 3, 6].map(|at| columns.get(at..).unwrap_or_default());
+    let rows = std::array::from_fn(|row| {
+        [
+            first[row],
+            second[row],
+            third[row],
+            frame.translation[row] * NATIVE_TO_IR,
+        ]
+    });
     Transform::affine(rows).filter(Transform::is_proper_rigid)
 }
 
