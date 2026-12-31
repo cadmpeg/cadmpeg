@@ -538,13 +538,7 @@ fn existing_curve(
         }),
         Sense::Reversed => {
             let mut geometry = curve.geometry.solved()?.clone();
-            match &mut geometry {
-                SolvedCurveGeometry::Line(line) => line.reverse_parameterization(),
-                SolvedCurveGeometry::Circle(circle) => circle.reverse_parameterization(),
-                SolvedCurveGeometry::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-                SolvedCurveGeometry::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-                _ => return None,
-            }
+            geometry.reverse_parameterization()?;
             Some(Recovery::Solved {
                 geometry,
                 range: [-range[1], -range[0]],

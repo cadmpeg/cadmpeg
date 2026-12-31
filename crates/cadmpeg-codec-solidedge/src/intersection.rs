@@ -128,12 +128,9 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Result<CurveGeometry, 
     let witnesses = chart_direction(nodes, node).ok();
     let mut geometry = solve_supports(&first, &second, witnesses)?;
     if witnesses.is_none() && support_reversed {
-        match &mut geometry {
-            SolvedCurveGeometry::Line(curve) => curve.reverse_parameterization(),
-            SolvedCurveGeometry::Circle(curve) => curve.reverse_parameterization(),
-            SolvedCurveGeometry::Ellipse(curve) => curve.reverse_parameterization(),
-            _ => return Err("section parameter reversal is unsupported"),
-        }
+        geometry
+            .reverse_parameterization()
+            .ok_or("section parameter reversal is unsupported")?;
     }
     Ok(CurveGeometry::Solved(geometry))
 }
