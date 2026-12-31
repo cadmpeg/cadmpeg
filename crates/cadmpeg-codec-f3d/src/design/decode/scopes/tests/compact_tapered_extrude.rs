@@ -8,6 +8,7 @@ use crate::layout::compact_shifted_extrude_extent_and_table_prefix as extent;
 use crate::layout::compact_shifted_extrude_prologue as compact;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_operation_fields as fields;
+use crate::layout::shifted_extrude_prologue as shifted;
 use crate::test_support::{indexed_header, push_marked_reference, write_indexed_header};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -45,12 +46,18 @@ fn frame([direction, second_side]: [u32; 2], measurement: u32, taper: Option<u32
     let mut bytes = vec![0; compact::OPERATION + fields::LEN];
     write_indexed_header(&mut bytes, *b"340", 90);
     let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
-    put(compact::PREFIX_CONSTANT, &1_u32.to_le_bytes());
+    put(shifted::PREFIX_CONSTANT, &1_u32.to_le_bytes());
     put(compact::OPERATION, &2_u32.to_le_bytes());
-    put(compact::DIRECTION, &direction.to_le_bytes());
-    put(compact::FACE_EXTEND, &2_u32.to_le_bytes());
-    put(compact::GEOMETRY_KIND, &[1]);
-    put(compact::START_SUPPORT, &[2]);
+    put(
+        compact::OPERATION + fields::DIRECTION,
+        &direction.to_le_bytes(),
+    );
+    put(
+        compact::OPERATION + fields::FACE_EXTEND,
+        &2_u32.to_le_bytes(),
+    );
+    put(compact::OPERATION + fields::GEOMETRY_KIND, &[1]);
+    put(compact::OPERATION + fields::START_SUPPORT, &[2]);
     put(
         compact::OPERATION + fields::PROFILE_NORMAL + 16,
         &1.0_f64.to_le_bytes(),
