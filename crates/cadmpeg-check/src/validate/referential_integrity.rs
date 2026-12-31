@@ -1272,14 +1272,12 @@ mod tests {
                 ir.model.presentation_layers.push(record);
             },
         );
-        for (label, missing, make_item) in [
-            (
-                "layer.body",
-                "test:model:body#missing",
-                (|id: &str| PresentationItem::Body {
+        let layer_items: &[(&str, &str, fn(&str) -> PresentationItem)] = &[
+            ("layer.body", "test:model:body#missing", |id| {
+                PresentationItem::Body {
                     body: BodyId::mint(id).unwrap(),
-                }) as fn(&str) -> PresentationItem,
-            ),
+                }
+            }),
             ("layer.face", "test:model:face#missing", |id| {
                 PresentationItem::Face {
                     face: FaceId::mint(id).unwrap(),
@@ -1339,7 +1337,8 @@ mod tests {
                     point_cloud: PointCloudId::mint(id).unwrap(),
                 },
             ),
-        ] {
+        ];
+        for &(label, missing, make_item) in layer_items {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             add_layer(&mut ir, None, Some(make_item(missing)));
             ir.finalize();
@@ -1387,19 +1386,19 @@ mod tests {
                 native_ref: None,
             });
         };
-        for (label, missing, make_target) in [
+        let appearance_targets: &[(&str, &str, fn(&str) -> AppearanceTarget)] = &[
             (
                 "appearance.occurrence",
                 "test:model:occurrence#missing",
-                (|id: &str| AppearanceTarget::Occurrence(OccurrenceId::mint(id).unwrap()))
-                    as fn(&str) -> AppearanceTarget,
+                |id| AppearanceTarget::Occurrence(OccurrenceId::mint(id).unwrap()),
             ),
             (
                 "appearance.definition",
                 "test:model:product#missing",
                 |id| AppearanceTarget::Definition(ProductDefinitionId::mint(id).unwrap()),
             ),
-        ] {
+        ];
+        for &(label, missing, make_target) in appearance_targets {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             add_binding(&mut ir, make_target(missing));
             ir.finalize();
@@ -1421,13 +1420,10 @@ mod tests {
         }
 
         let attribute = "test:model:attribute#1";
-        for (label, missing, make_target) in [
-            (
-                "attr.shell",
-                "test:model:shell#missing",
-                (|id: &str| AttributeTarget::Shell(ShellId::mint(id).unwrap()))
-                    as fn(&str) -> AttributeTarget,
-            ),
+        let attribute_targets: &[(&str, &str, fn(&str) -> AttributeTarget)] = &[
+            ("attr.shell", "test:model:shell#missing", |id| {
+                AttributeTarget::Shell(ShellId::mint(id).unwrap())
+            }),
             ("attr.loop", "test:model:loop#missing", |id| {
                 AttributeTarget::Loop(LoopId::mint(id).unwrap())
             }),
@@ -1469,7 +1465,8 @@ mod tests {
             ("attr.drawing", "test:model:drawing#missing", |id| {
                 AttributeTarget::Drawing(DrawingId::mint(id).unwrap())
             }),
-        ] {
+        ];
+        for &(label, missing, make_target) in attribute_targets {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             ir.model.attributes.push(SourceAttribute::new(
                 AttributeId::mint(attribute).unwrap(),
@@ -1487,22 +1484,16 @@ mod tests {
                 })
                 .map(|finding| finding.rule.as_str())
                 .collect();
-            assert_eq!(
-                rules,
-                ["referential_integrity.unresolved-typed-reference"],
-                "{label}: {rules:?}"
-            );
+            assert_eq!(rules, ["topology.references-missing"], "{label}: {rules:?}");
         }
 
         let pmi = "test:model:pmi#1";
-        for (label, missing, make_target) in [
-            (
-                "pmi.body",
-                "test:model:body#missing",
-                (|id: &str| PmiTarget::Body {
+        let pmi_targets: &[(&str, &str, fn(&str) -> PmiTarget)] = &[
+            ("pmi.body", "test:model:body#missing", |id| {
+                PmiTarget::Body {
                     body: BodyId::mint(id).unwrap(),
-                }) as fn(&str) -> PmiTarget,
-            ),
+                }
+            }),
             ("pmi.face", "test:model:face#missing", |id| {
                 PmiTarget::Face {
                     face: FaceId::mint(id).unwrap(),
@@ -1565,7 +1556,8 @@ mod tests {
                     feature: FeatureId::mint(id).unwrap(),
                 }
             }),
-        ] {
+        ];
+        for &(label, missing, make_target) in pmi_targets {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             ir.model.pmi.push(PmiAnnotation::new(
                 PmiId::mint(pmi).unwrap(),

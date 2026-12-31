@@ -117,6 +117,18 @@ mod tests {
         );
         let mut placed = first;
         placed.definition = Some("test:model:product-definition#9".try_into().unwrap());
-        assert!(rules(vec![placed]).is_empty());
+        assert!(rules(vec![placed.clone()]).is_empty());
+        let mut ir = CadIr::empty();
+        ir.model.saved_views = vec![placed];
+        let missing: Vec<_> = crate::validate::validate_neutral(&ir)
+            .expect("validate")
+            .findings
+            .into_iter()
+            .filter(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.missing.as_deref() == Some("test:model:product-definition#9")
+            })
+            .collect();
+        assert_eq!(missing.len(), 1, "{missing:#?}");
     }
 }

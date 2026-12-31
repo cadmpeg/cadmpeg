@@ -237,3 +237,44 @@ fn an_articulation_names_an_existing_joint() {
         "references missing feature `test:design:feature#missing`"
     );
 }
+
+#[test]
+fn mass_properties_and_rigid_body_missing_targets_are_reported_once() {
+    use cadmpeg_ir::ids::{MassPropertiesId, RigidBodyId};
+    use cadmpeg_ir::physics::{MassProperties, RigidBody};
+
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let mut mass = MassProperties::new(
+        MassPropertiesId::mint("test:model:mass#0").unwrap(),
+        PhysicsTarget::Body {
+            body: cadmpeg_ir::ids::BodyId::mint("test:model:body#missing-mass").unwrap(),
+        }
+        .into(),
+    );
+    mass.material = Some(PhysicalMaterialId::mint("test:model:material#missing-mass").unwrap());
+    ir.model.mass_properties.push(mass);
+    ir.model.rigid_bodies.push(RigidBody::new(
+        RigidBodyId::mint("test:model:rigid#0").unwrap(),
+        PhysicsTarget::Body {
+            body: cadmpeg_ir::ids::BodyId::mint("test:model:body#missing-rigid").unwrap(),
+        }
+        .into(),
+    ));
+    let findings = referential_findings(&ir);
+    let missing: Vec<_> = findings
+        .iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+        })
+        .filter_map(|finding| finding.missing.as_deref())
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            "test:model:body#missing-mass",
+            "test:model:material#missing-mass",
+            "test:model:body#missing-rigid",
+        ],
+        "{findings:#?}"
+    );
+}
