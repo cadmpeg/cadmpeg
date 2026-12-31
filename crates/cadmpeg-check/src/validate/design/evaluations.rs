@@ -531,8 +531,8 @@ pub(super) fn is_stateless(
     Some(definition.operation.cannot_change_state())
 }
 
-pub(super) fn check_current_geometry<'a>(
-    index: &DesignRecords<'a>,
+pub(super) fn check_current_geometry(
+    index: &DesignRecords<'_>,
     ids: &cadmpeg_ir::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
@@ -719,8 +719,8 @@ fn check_current_position(
 /// A stored-geometry definition's tessellations exist, and a current state
 /// after a feature whose definition in its scope's active configuration is
 /// stored holds each body that definition names (§5.10).
-fn check_stored_features<'a>(
-    index: &DesignRecords<'a>,
+fn check_stored_features(
+    index: &DesignRecords<'_>,
     ids: &cadmpeg_ir::index::ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {

@@ -1794,6 +1794,7 @@ fn curve_domain_prefers_edge_arc_over_full_circle_turn() {
 fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
     use crate::geometry::analytic::CircleCurve;
     use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use crate::math::portable::Portable;
     use crate::math::Vector3;
     use crate::scalar::FinitePoint3;
     use crate::topology::EdgeCarrier;
@@ -1904,7 +1905,6 @@ fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
         refusal: std::cell::Cell::new(None),
         ahead: None,
     };
-    use crate::math::portable::Portable;
     let mut cyl_eval = |u: f64, v: f64| {
         Some(Point3::new(
             radius * u.portable_cos(),

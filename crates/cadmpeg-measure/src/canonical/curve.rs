@@ -304,7 +304,7 @@ impl<'ir> CurveChart<'ir> {
             .geometry
             .solved()
             .map(leaf)
-            .and_then(|res| res.ok())
+            .and_then(std::result::Result::ok)
             .and_then(|(solved, _)| match solved {
                 SolvedCurveGeometry::Nurbs(_) => solved
                     .closed_traversal_range()
