@@ -914,6 +914,32 @@ mod tests {
     }
 
     #[test]
+    fn a_full_circle_is_the_outer_loop_of_a_hole_of_nearly_its_radius() {
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        let circle = vec![Segment::Arc {
+            center: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            radius: 1.0,
+            start: Point3::new(1.0, 0.0, 0.0),
+            sweep: std::f64::consts::TAU,
+        }];
+        let corner = |index: u32| {
+            let angle = std::f64::consts::TAU * f64::from(index % 64) / 64.0;
+            [0.995 * angle.cos(), 0.995 * angle.sin(), 0.0]
+        };
+        let hole = (0..64)
+            .map(|index| line(corner(index), corner(index + 1)))
+            .collect();
+        let (_, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![circle, hole],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, [vec![0, 1]]);
+    }
+
+    #[test]
     fn an_arc_ends_at_its_parameter_and_a_line_keeps_the_stored_end() {
         let arc = Segment::Arc {
             center: Point3::new(0.0, 0.0, 0.0),
