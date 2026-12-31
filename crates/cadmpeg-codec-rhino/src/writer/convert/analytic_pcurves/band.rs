@@ -15,6 +15,8 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, Sense,
 };
 
+use cadmpeg_lower::parameter_line::ParameterLine;
+
 use super::{is_bare_ring, position, stated_write_tolerance, FaceChart, Path, Trace};
 
 pub(in crate::writer) struct Seam {

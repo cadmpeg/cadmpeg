@@ -313,7 +313,6 @@ impl SeamReader<'_, '_, '_> {
                 &pcurve.geometry,
                 point,
                 parameter + step,
-                0.0,
             )?
             else {
                 return Ok(None);

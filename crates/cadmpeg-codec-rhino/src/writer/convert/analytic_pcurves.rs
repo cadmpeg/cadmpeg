@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};

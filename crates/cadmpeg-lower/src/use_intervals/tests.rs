@@ -404,7 +404,6 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),

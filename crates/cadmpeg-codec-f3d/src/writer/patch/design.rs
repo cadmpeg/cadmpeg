@@ -79,7 +79,7 @@ pub(super) fn edits<'a>(
         let refused = replay_expressions(&mut replayed, expressions)?;
         (Some(replayed.design), refused)
     };
-    let mut refused = refused
+    let refused = refused
         .into_iter()
         .map(|(id, why)| DesignEdit::refused(PARAMETERS, id.as_str(), "", why.to_string()))
         .collect::<Vec<_>>();

@@ -73,7 +73,6 @@ use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
 use crate::writer::digests::{brep_digest, LocalDigest};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
