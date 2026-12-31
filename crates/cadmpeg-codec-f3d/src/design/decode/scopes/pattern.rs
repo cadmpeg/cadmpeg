@@ -1870,15 +1870,8 @@ fn exact_circular_pattern_payload(
                 typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, angle_at)
                     .is_some(),
             };
-            let ref_len = form.reference_len();
-            let widening = if ref_len >= PLAIN_REFERENCE_LEN {
-                ref_len.abs_diff(PLAIN_REFERENCE_LEN)
-            } else {
-                0_usize
-            };
-            let Some(axis_at) = start
-                .checked_add(prefix::AXIS)
-                .and_then(|at| at.checked_add(widening))
+            let Some(axis_at) =
+                start.checked_add(form.widened(prefix::AXIS, &[prefix::ANGLE_OWNER]))
             else {
                 continue;
             };
@@ -1887,9 +1880,8 @@ fn exact_circular_pattern_payload(
             {
                 continue;
             }
-            let Some(prefix_end) = widening
-                .checked_mul(2_usize)
-                .and_then(|delta| start.checked_add(prefix::LEN)?.checked_add(delta))
+            let Some(prefix_end) =
+                start.checked_add(form.widened(prefix::LEN, &[prefix::ANGLE_OWNER, prefix::AXIS]))
             else {
                 continue;
             };
