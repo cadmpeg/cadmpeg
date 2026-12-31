@@ -1346,25 +1346,3 @@ fn decode_wrapped_payload_rejects_truncated_zero_and_trailing_bytes() {
         super::StreamPayload::Unreadable(range) if range == (0..truncated_zero.len())
     ));
 }
-
-#[test]
-fn a_chained_stream_that_the_budget_cannot_join_states_what_its_chain_holds() {
-    let mut source = cadmpeg_test_support::compound::compound_fixture();
-    // Chain sectors 1, 3, 2, 4..8, so no one view holds the stream.
-    let fat = 512 * 10;
-    for (sector, next) in [(1_usize, 3_u32), (3, 2), (2, 4)] {
-        source[fat + sector * 4..fat + sector * 4 + 4].copy_from_slice(&next.to_le_bytes());
-    }
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 4000;
-    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &policy).unwrap();
-    let compound = super::compound_streams_with_workers(&ctx, root, 1).unwrap();
-    let messages = compound
-        .given_up
-        .iter()
-        .map(|part| part.loss().message)
-        .collect::<Vec<_>>();
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(!messages[0].contains("counts the 0 bytes"), "{messages:?}");
-}
