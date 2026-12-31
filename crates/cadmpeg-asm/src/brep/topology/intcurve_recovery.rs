@@ -838,7 +838,9 @@ fn plane_cylinder_intersection(
     let limits = CylinderSectionLimits {
         parallel: EPS_ANALYTIC_PARALLEL,
         perpendicular: EPS_ANALYTIC_PARALLEL,
-        contact: EPS_TANGENT_CONTACT,
+        // A stored radius that is rounded by less than the edge tolerance
+        // does not remove the line of contact.
+        contact: EPS_TANGENT_CONTACT.max(span.tol / radius),
     };
     let section = plane_cylinder(
         (plane.origin().get(), normal),
@@ -847,13 +849,14 @@ fn plane_cylinder_intersection(
         limits,
     )?;
     if let CylinderSection::Rulings { middle, across } = section {
-        return [1.0, -1.0].into_iter().find_map(|side| {
-            let base = middle.translated(across, side);
-            Some((
-                line_over_span(base, *axis.as_raw(), span)?,
-                WayRound::Stated,
-            ))
-        });
+        // The middle line is on the cylinder too where it is that close.
+        let touching = radius - middle.vector_from(cyl.origin().get()).norm() <= span.tol;
+        let sides = [1.0, -1.0].map(|side| middle.translated(across, side));
+        return sides
+            .into_iter()
+            .chain(touching.then_some(middle))
+            .find_map(|base| line_over_span(base, *axis.as_raw(), span))
+            .map(|line| (line, WayRound::Stated));
     }
     let curve = section.conic(*normal.as_raw(), *cyl.frame().reference().as_raw(), radius)?;
     conic_arc_about(*axis.as_raw(), &curve, span, mid_hint)

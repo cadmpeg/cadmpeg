@@ -54,7 +54,7 @@ pub(crate) struct Outcome<'a> {
     pub(crate) bodies: usize,
     pub(crate) losses: Vec<LossNote>,
     /// The losses of the `appearances` section, where the bodies were read.
-    pub(crate) looks: Option<Vec<LossNote>>,
+    pub(crate) looks: Option<Vec<(&'static str, LossNote)>>,
     /// The classes of the cache content that no neutral record states.
     pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,

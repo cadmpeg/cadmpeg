@@ -58,7 +58,7 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
 
 /// The first id `iges:writer:pcurve#{source}@{use_}{n}` that is neither
 /// `stated` nor in `made`, which then holds it.
-fn copy_id(
+pub(super) fn copy_id(
     source: &str,
     use_: &str,
     stated: &TopologyRecords<'_>,

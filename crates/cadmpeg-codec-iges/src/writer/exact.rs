@@ -21,7 +21,7 @@ use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
-use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Coedge, Face, LoopBoundaryRole, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::parameter_line::ParameterLine;
 use cadmpeg_lower::revolved_trace::revolved_trace;
@@ -734,17 +734,57 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
             surface.geometry = geometry;
         }
     }
-    let exchanged_pcurves = geometry
+    let is_exchanged = |face: &Face| {
+        senses
+            .get(face.id.as_str())
+            .is_some_and(|(_, exchanged)| *exchanged)
+    };
+    // A curve that a face that keeps its chart also uses is exchanged as a copy.
+    let kept_pcurves = geometry
         .faces
         .iter()
-        .filter(|face| {
-            senses
-                .get(face.id.as_str())
-                .is_some_and(|(_, exchanged)| *exchanged)
-        })
+        .filter(|face| !is_exchanged(face))
         .flat_map(|face| index.face_pcurves(face))
         .map(|pcurve| pcurve.id.as_str())
         .collect::<BTreeSet<_>>();
+    let mut exchanged_pcurves = BTreeSet::new();
+    let mut copies = BTreeMap::<&str, PcurveId>::new();
+    let mut made = BTreeSet::new();
+    let mut exchanged_loops = BTreeSet::new();
+    for face in geometry.faces.iter().filter(|face| is_exchanged(face)) {
+        exchanged_loops.extend(face.loops.stated());
+        for pcurve in index.face_pcurves(face) {
+            let id = pcurve.id.as_str();
+            if !kept_pcurves.contains(id) {
+                exchanged_pcurves.insert(id);
+            } else if !copies.contains_key(id) {
+                let copy =
+                    super::covered_uses::copy_id(id, "transposed", &index.records, &mut made);
+                if let (Some(copy), Some(exchanged)) = (copy, exchanged_pcurve(pcurve)) {
+                    restated.geometry.pcurves.push(Pcurve {
+                        id: copy.clone(),
+                        ..exchanged
+                    });
+                    copies.insert(id, copy);
+                }
+            }
+        }
+    }
+    let repoint = |pcurve_use: &mut PcurveUse| {
+        if let Some(copy) = copies.get(pcurve_use.pcurve.as_str()) {
+            pcurve_use.pcurve = copy.clone();
+        }
+    };
+    for coedge in &mut restated.geometry.coedges {
+        if exchanged_loops.contains(&coedge.owner_loop) {
+            coedge.pcurves.iter_mut().for_each(repoint);
+        }
+    }
+    for loop_ in &mut restated.geometry.loops {
+        if exchanged_loops.contains(&loop_.id) {
+            loop_.boundary.vertex_pcurves_mut().for_each(repoint);
+        }
+    }
     for face in &mut restated.geometry.faces {
         if let Some((sense, _)) = senses.get(face.id.as_str()) {
             face.sense = *sense;

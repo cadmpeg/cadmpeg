@@ -919,6 +919,7 @@ fn restated_support(
             }
         }
     }
+    let mut made = BTreeSet::new();
     for (face, loops, reach) in images_of_faces {
         let face_key = face.id.as_str().replace('#', "/");
         let mut own = BTreeSet::new();
@@ -930,11 +931,14 @@ fn restated_support(
             for mut image in loop_images.images {
                 let source = image.id.clone();
                 if let Some(piece) = image.piece {
-                    image.id = crate::ids::writer_id(
-                        "pcurve",
+                    image.id = super::covered_uses::copy_id(
                         &source,
-                        format_args!("@{face_key}/{piece}"),
-                    );
+                        &format!("{face_key}/{piece}/"),
+                        &index.records,
+                        &mut made,
+                    )?
+                    .as_str()
+                    .to_owned();
                 }
                 if chain.len() < loop_images.chain {
                     chain.push((image.id.clone(), image.traversed_ends(), image.turned));
@@ -961,12 +965,12 @@ fn restated_support(
                     }
                     Some(first) if same_ends(*first, ends) => {}
                     Some(_) => {
-                        let id = PcurveId::try_from(crate::ids::writer_id(
-                            "pcurve",
+                        let id = super::covered_uses::copy_id(
                             &image.id,
-                            format_args!("@{face_key}"),
-                        ))
-                        .ok()?;
+                            &format!("{face_key}/"),
+                            &index.records,
+                            &mut made,
+                        )?;
                         copies.push(FaceCopy {
                             source: image.id.clone(),
                             id: id.clone(),

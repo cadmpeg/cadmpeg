@@ -821,8 +821,8 @@ fn generated_datum_plane_equation(
     )
 }
 
-/// The plane that the face `id` states. A face that states none gives one plane
-/// for each coordinate on which the corners of its envelope are equal.
+/// The plane that the face `id` states. A face that states none gives the plane
+/// of the one coordinate that each of its envelopes holds.
 fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<SignedPlaneEquation> {
     if let Some(equation) = plane_equation(id, sources) {
         return vec![equation];
@@ -831,13 +831,12 @@ fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<Signe
         .plane_envelopes
         .iter()
         .filter(|record| record.surface_id == id)
-        .flat_map(|record| {
-            (0..3).filter_map(|axis| {
-                let plane = record.plane_on(axis)?;
-                Some(SignedPlaneEquation {
-                    normal: plane.normal(),
-                    offset: plane.origin[axis],
-                })
+        .filter_map(|record| {
+            let axis = sole_held_axis(record.corner_coordinate_equal)?;
+            let plane = record.plane_on(axis)?;
+            Some(SignedPlaneEquation {
+                normal: plane.normal(),
+                offset: plane.origin[axis],
             })
         })
         .collect()

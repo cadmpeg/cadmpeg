@@ -175,23 +175,37 @@ impl<'a> Looks<'a> {
                 .or_default()
                 .push((index, look));
         }
+        let materials = get("materials").and_then(Value::as_object);
+        let hidden: BTreeSet<&str> = visibility
+            .and_then(|visibility| visibility.get("hidden_bodies"))
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut unplaced = appearances.map(paths).unwrap_or_default();
+        unplaced.extend(
+            materials
+                .into_iter()
+                .flat_map(Map::keys)
+                .map(|name| format!("materials/{name}")),
+        );
+        unplaced.extend(
+            hidden
+                .iter()
+                .map(|name| format!("visibility/hidden_bodies/{name}")),
+        );
         Self {
             appearances,
             faces,
-            materials: get("materials").and_then(Value::as_object),
+            materials,
             user_materials: get("user_materials")
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice),
-            hidden: visibility
-                .and_then(|visibility| visibility.get("hidden_bodies"))
-                .and_then(Value::as_array)
-                .map(|names| names.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default(),
+            hidden,
             visibility: visibility.is_some(),
             records: BTreeMap::new(),
             bindings: Vec::new(),
             assigned: Vec::new(),
-            unplaced: appearances.map(paths).unwrap_or_default(),
+            unplaced,
             unread_opacities: BTreeSet::new(),
             unread_fields: BTreeSet::new(),
             unread_data: BTreeSet::new(),
@@ -304,11 +318,16 @@ impl<'a> Looks<'a> {
         let Some(name) = name else {
             return;
         };
+        self.unplaced
+            .remove(&format!("visibility/hidden_bodies/{name}"));
         let material = self
             .materials
             .and_then(|materials| materials.get(&name))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        if material.is_some() {
+            self.unplaced.remove(&format!("materials/{name}"));
+        }
         let look = self
             .appearances
             .and_then(|appearances| appearances.get("bodies")?.get(&name))
@@ -373,7 +392,7 @@ impl<'a> Looks<'a> {
         migrated_looks: &BTreeSet<String>,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
-    ) -> Result<Vec<LossNote>, CodecError> {
+    ) -> Result<Vec<(&'static str, LossNote)>, CodecError> {
         let mut looks = Self::new(Some(object)).with_migrated_looks(migrated_looks);
         if let Some(bodies) = object
             .get("appearances")
@@ -430,48 +449,73 @@ impl<'a> Looks<'a> {
         Ok(())
     }
 
-    /// The looks and their fields that no neutral record states.
-    fn losses(self) -> Vec<LossNote> {
+    /// The looks and their fields that no neutral record states, each with the
+    /// section that holds them.
+    fn losses(self) -> Vec<(&'static str, LossNote)> {
+        let (materials, rest): (BTreeSet<_>, BTreeSet<_>) = self
+            .unplaced
+            .into_iter()
+            .partition(|path| path.starts_with("materials/"));
+        let (visibility, looks): (BTreeSet<_>, BTreeSet<_>) = rest
+            .into_iter()
+            .partition(|path| path.starts_with("visibility/"));
+        let unplaced = "looks that do not read, or that name no decoded body or face, stay in the \
+                        retained section";
         [
             (
+                "appearances",
                 SolidcraftLossCode::LookOpacityUnread,
                 self.unread_opacities,
                 "looks whose opacity is not in 0 to 1 are read as opaque",
             ),
             (
+                "appearances",
                 SolidcraftLossCode::LookUnplaced,
-                self.unplaced,
-                "looks that do not read, or that name no decoded body or face, stay in the \
-                 retained section",
+                looks,
+                unplaced,
             ),
             (
+                "materials",
+                SolidcraftLossCode::LookUnplaced,
+                materials,
+                unplaced,
+            ),
+            (
+                "visibility",
+                SolidcraftLossCode::LookUnplaced,
+                visibility,
+                unplaced,
+            ),
+            (
+                "appearances",
                 SolidcraftLossCode::LookParameterUnread,
                 self.unread_fields,
                 "look fields that are not numbers stay in the retained section",
             ),
             (
+                "user_materials",
                 SolidcraftLossCode::MaterialDataUndecoded,
                 self.unread_data,
                 "material data that does not read stays in the retained section",
             ),
         ]
         .into_iter()
-        .filter(|(_, items, _)| !items.is_empty())
-        .map(|(code, items, text)| {
+        .filter(|(_, _, items, _)| !items.is_empty())
+        .map(|(section, code, items, text)| {
             let items: Vec<_> = items.into_iter().collect();
-            code.note(format!("{text}: {}", items.join(", ")))
+            (section, code.note(format!("{text}: {}", items.join(", "))))
         })
         .collect()
     }
 
-    /// Adds the looks and materials to `ir`, and gives the losses of the
-    /// `appearances` section.
+    /// Adds the looks and materials to `ir`, and gives the losses with their
+    /// sections.
     pub(crate) fn finish(
         mut self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
-    ) -> Result<Vec<LossNote>, CodecError> {
+    ) -> Result<Vec<(&'static str, LossNote)>, CodecError> {
         for appearance_id in self.records.keys() {
             let identity = Identity::new(appearance_id.clone()).map_err(malformed)?;
             annotations.field_exactness(&identity, "schema", cadmpeg_ir::Exactness::Inferred)?;

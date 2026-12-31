@@ -172,16 +172,10 @@ pub(crate) fn decode_source<'a>(
                     losses
                 }
             };
-            let of_material = SolidcraftLossCode::MaterialDataUndecoded.kind();
-            for loss in &looks {
-                let section = if loss.code == of_material {
-                    "user_materials"
-                } else {
-                    "appearances"
-                };
+            for (section, loss) in looks {
                 unread.sections.insert(section, ArenaClass::Model);
+                losses.push(loss);
             }
-            losses.extend(looks);
             unread.document = history.unread;
             if decodes_history {
                 crate::cache::name_final_faces(&mut ir, &final_face_names, &history.face_names);
