@@ -5,7 +5,6 @@
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use crate::framed_string::MARKER as STRING_MARKER;
-use crate::layout::three_int_identity_own as three_int;
 use crate::word::LONG_TAG_WORD;
 
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -78,79 +77,11 @@ const MACRO_FEATURE_REP_WORDS: u32 = 64;
 const MACRO_FEATURE_REP_FIXED: usize = 2;
 
 fn own(c: &str) -> Option<usize> {
-    Some(match c {
-        "moSimpleSurfIdRep_c"
-        | "moDraftSurfIdRep_c"
-        | "moFromSktEntSurfIdRep_c"
-        | "moFromSktTopSurfIdRep_c"
-        | "moFilletSurfIdRep_c"
-        | "moThinOffsetSurfIdRep_c"
-        | "moWireEdgeIdRep_c"
-        | "moSimpleEdgeIdRep_c"
-        | "moEndEdgeIdRep_c"
-        | "moBottomEdgeIdRep_c"
-        | "moTopEdgeIdRep_c"
-        | "moStartEdgeIdRep_c"
-        | "moSegmEdgeIdRep_c"
-        | "moSimpleCoreSurfIdRep_c"
-        | "moSimpleCavitySurfIdRep_c"
-        | "moFaceBlendSurfIdRep_c" => 4,
-        "moMoldPartingGeomSurfIdRep_c"
-        | "moMoldPartingGeomEdgeIdRep_c"
-        | "moMoldPartingGeomStartEdgeIdRep_c"
-        | "moMoldPartingGeomEndEdgeIdRep_c" => 8,
-        "moCornerRelief3IntSurfIdRep_c"
-        | "moFromSktEnt3IntSurfIdRep_c"
-        | "moEndFace3IntSurfIdRep_c"
-        | "moSideFace3IntSurfIdRep_c"
-        | "moPenetratedFace3IntSurfIdRep_c" => three_int::LEN,
-        "moExtensionSurfIdRep_c" | "moMacroFeatEdgeIdRep_c" => 12,
-        "moEndFaceSurfIdRep_c"
-        | "moFormFeatureSurfIdRep_c"
-        | "moThinClosingSurfIdRep_c"
-        | "moUnBendSurfIdRep_c"
-        | "moBendEndSurfIdRep_c"
-        | "moRadiateSurfIdRep_c"
-        | "moSegmLeftTrimEdgeIdRep_c"
-        | "moSegmRightTrimEdgeIdRep_c"
-        | "moSweepSideSurfIdRep_c"
-        | "moRadiateEdgeIdRep_c"
-        | "moWzdHoleSurfIdRep_c"
-        | "moTrimWireExtEdgeIdRep_c"
-        | "moNetSideSurfIdRep_c" => 8,
-        "moSurfaceIdRep_c" => 0,
-        _ => return None,
-    })
+    crate::word::identity_own_words(c).and_then(|words| words.checked_mul(4))
 }
 
 fn wrap(c: &str) -> Option<usize> {
-    Some(match c {
-        "moDerivedSurfIdRep_c"
-        | "moDerivedEdgeIdRep_c"
-        | "moLeftTrimEdgeIdRep_c"
-        | "moRightTrimEdgeIdRep_c"
-        | "moTrimExtEdgeIdRep_c"
-        | "moSurfExtNeighborIdRep_c"
-        | "moMoldPartingLineSurfIdRep_c"
-        | "moPLineProjIdRep_c"
-        | "moPLineSurfIdRep_c"
-        | "moPunchSurfIdRep_c"
-        | "moMirPatternSurfIdRep2_c"
-        | "moCopySurfIdRep_c" => 1,
-        "moLPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep2_c"
-        | "moDerivedSurfIdRep2_c"
-        | "moSurfExtTrimmedEdgeIdRep_c"
-        | "moPttnBodyEdgeIdRep_c"
-        | "moLeftSculptEdgeIdRep_c"
-        | "moRightSculptEdgeIdRep_c" => 2,
-        "moMacroFeatRefSurfIdRep_c" => 3,
-        "moPLineInterSurfIdRep_c" => 2,
-        "moIndirectSurfIdRep2_c" => 1,
-        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => 0,
-        _ => return None,
-    })
+    crate::word::wrapper_identity_words(c).map(|(lane_words, _)| lane_words)
 }
 
 const EXTENSION_SHORT_OWN: usize = 8;
@@ -327,26 +258,42 @@ pub(crate) const KEEPER_GROUPS_LEAD: usize = 4;
 const KEEPER_GROUP_ITEMS: u32 = 64;
 
 /// Where an identifier keeper's groups written in place at `at` end: two groups of a u32 count
-/// and that many lists (a u16 count and that many u16 identifiers), u16 `0`, a u32 count and that
-/// many u32 identifiers.
-pub(crate) fn keeper_groups_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let mut q = at;
-    for _ in 0..2 {
+/// Walks the two groups of counted u16 identifier lists at `at`, returning the offset after them.
+pub(crate) fn walk_keeper_groups(
+    r: &Reader<'_>,
+    mut q: usize,
+    counts: std::ops::RangeInclusive<u32>,
+    items: std::ops::RangeInclusive<u32>,
+    mut list: impl FnMut(usize, std::ops::Range<usize>),
+) -> Option<usize> {
+    for group in 0..2 {
         let g = r.pu32(q).ok()?;
-        if !(1..=KEEPER_GROUP_ITEMS).contains(&g) {
+        if !counts.contains(&g) {
             return None;
         }
         q = q.checked_add(4)?;
         for _ in 0..g {
             let n = r.pu16(q).ok()?;
-            if !(1..=KEEPER_GROUP_ITEMS).contains(&u32::from(n)) {
+            if !items.contains(&u32::from(n)) {
                 return None;
             }
-            q = q
-                .checked_add(2)?
-                .checked_add(2_usize.checked_mul(usize::from(n))?)?;
+            let start = q.checked_add(2)?;
+            let end = start.checked_add(2_usize.checked_mul(usize::from(n))?)?;
+            if end > r.len() {
+                return None;
+            }
+            list(group, start..end);
+            q = end;
         }
     }
+    Some(q)
+}
+
+/// and that many lists (a u16 count and that many u16 identifiers), u16 `0`, a u32 count and that
+/// many u32 identifiers.
+pub(crate) fn keeper_groups_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let range = 1..=KEEPER_GROUP_ITEMS;
+    let q = walk_keeper_groups(r, at, range.clone(), range, |_, _| {})?;
     if !r.zeros(q, 2) {
         return None;
     }
