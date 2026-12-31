@@ -79,6 +79,16 @@ fn a_linked_scope_that_does_not_state_the_operation_leaves_the_item_its_feature(
     unread_tail[0].tail_flags = None;
     assert_eq!(features(&unread_tail, &[10]), [10]);
 
+    let mut after_a_state = pair.clone();
+    after_a_state[0]
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(2);
+            draft.layout_fixture_tail();
+            draft.history_state_id = None;
+        })
+        .expect("the preceding state alone");
+    assert_eq!(features(&after_a_state, &[10]), [10]);
+
     let unread_link = [unstated_item(&[11, 12]), operation_scope(11)];
     assert_eq!(features(&unread_link, &[10]), [10]);
 }
