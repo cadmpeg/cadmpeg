@@ -19,6 +19,7 @@ use crate::CadIr;
 struct Sweep {
     records: usize,
     reading: usize,
+    failed: usize,
 }
 
 impl Arenas for Sweep {
@@ -29,33 +30,41 @@ impl Arenas for Sweep {
         records: &mut Vec<T>,
     ) {
         for record in records.iter() {
-            self.records += 1;
-            let reads = record_reads(record);
-            let gone: BTreeSet<String> = reads.all_mentions().cloned().collect();
-            self.reading += usize::from(!gone.is_empty());
-            let _ = targets(record);
-            let empty = BTreeSet::new();
-            let _ = names_deleted(record, &gone, &empty);
-            let _ = names_deleted(record, &empty, &gone);
-            let _ = clear_resolved(&mut record.clone(), &gone);
-            let _ = clear_transformations(&mut record.clone(), &gone);
-            let _ =
-                exchange_constructions(&mut record.clone(), &configuration(1), &configuration(2));
-            let _ = clear_measures(&mut record.clone(), &mut |_| true);
-            let _ = clear_choices(&mut record.clone(), &gone);
-            let from: Vec<Position> = reads
-                .states
-                .iter()
-                .filter_map(|state| match state {
-                    StateRead::At(at) => Some(at.clone()),
-                    _ => None,
-                })
-                .collect();
-            if let (Some(first), Some(last)) = (from.first(), from.last()) {
-                let _ = retarget(&mut record.clone(), std::slice::from_ref(first), last);
-                let _ = retarget(&mut record.clone(), &from, first);
-                let _ = re_anchor(&mut record.clone(), &from);
+            let run = std::panic::AssertUnwindSafe(|| self.one(record));
+            if std::panic::catch_unwind(run).is_err() {
+                self.failed += 1;
             }
+        }
+    }
+}
+
+impl Sweep {
+    fn one<T: Nodes + Clone + Serialize + DeserializeOwned>(&mut self, record: &T) {
+        self.records += 1;
+        let reads = record_reads(record);
+        let gone: BTreeSet<String> = reads.all_mentions().cloned().collect();
+        self.reading += usize::from(!gone.is_empty());
+        let _ = targets(record);
+        let empty = BTreeSet::new();
+        let _ = names_deleted(record, &gone, &empty);
+        let _ = names_deleted(record, &empty, &gone);
+        let _ = clear_resolved(&mut record.clone(), &gone);
+        let _ = clear_transformations(&mut record.clone(), &gone);
+        let _ = exchange_constructions(&mut record.clone(), &configuration(1), &configuration(2));
+        let _ = clear_measures(&mut record.clone(), &mut |_| true);
+        let _ = clear_choices(&mut record.clone(), &gone);
+        let from: Vec<Position> = reads
+            .states
+            .iter()
+            .filter_map(|state| match state {
+                StateRead::At(at) => Some(at.clone()),
+                _ => None,
+            })
+            .collect();
+        if let (Some(first), Some(last)) = (from.first(), from.last()) {
+            let _ = retarget(&mut record.clone(), std::slice::from_ref(first), last);
+            let _ = retarget(&mut record.clone(), &from, first);
+            let _ = re_anchor(&mut record.clone(), &from);
         }
     }
 }
@@ -103,7 +112,8 @@ fn sweep_goldens() {
         }
     }
     eprintln!(
-        "SWEPT documents {read} refused {refused} records {} reading {}",
-        sweep.records, sweep.reading
+        "SWEPT documents {read} refused {refused} records {} reading {} failed {}",
+        sweep.records, sweep.reading, sweep.failed
     );
+    assert_eq!(sweep.failed, 0);
 }

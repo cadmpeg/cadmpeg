@@ -92,8 +92,35 @@ pub(crate) fn record_reads<T: Nodes + Clone + Serialize>(record: &T) -> Reads {
     reader.found
 }
 
+/// Temporary: hides source object names, which the old walk took for ids.
+fn masked(mut value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match &mut value {
+        Value::Array(items) => {
+            for item in items {
+                *item = masked(item.take());
+            }
+        }
+        Value::Object(object) => {
+            if object.get("kind").and_then(Value::as_str) == Some("reference") {
+                if let Some(Value::String(name)) = object.get_mut("value") {
+                    *name = "source".into();
+                }
+            }
+            for (_, item) in object.iter_mut() {
+                *item = masked(item.take());
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
 fn compare_reads<T: Serialize>(record: &T, new: &Reads) {
-    let Some(json) = crate::hash::finite_json::to_json_value(record).ok() else {
+    let Some(json) = crate::hash::finite_json::to_json_value(record)
+        .ok()
+        .map(masked)
+    else {
         eprintln!("UNCOMPARED reads {}", std::any::type_name::<T>());
         return;
     };
@@ -135,12 +162,13 @@ fn edit<T: Nodes + Serialize + DeserializeOwned>(
     mut visit: impl Edit,
     old: impl FnOnce(&mut serde_json::Value) -> bool,
 ) -> Result<bool, EditError> {
-    let mut expected = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
+    let mut expected =
+        masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
     let old_changed = old(&mut expected);
     record.nodes(&mut visit);
     assert_eq!(visit.changed(), old_changed, "DIFF changed {expected}");
     {
-        let now = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
+        let now = masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
         assert_eq!(now, expected, "DIFF edit");
     }
     if !visit.changed() {
@@ -447,7 +475,8 @@ pub(crate) fn clear_measures<T: Nodes + Serialize + DeserializeOwned>(
     record: &mut T,
     stale: &mut dyn FnMut(&Reads) -> bool,
 ) -> Result<bool, EditError> {
-    let mut expected = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
+    let mut expected =
+        masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
     let old_changed = crate::queries::oldwire::clear_measures(&mut expected, &mut |measure| {
         let measure: Measure = cadmpeg_core::serde_erase::from_json_value(measure).unwrap();
         stale(&record_reads(&measure))
@@ -459,7 +488,7 @@ pub(crate) fn clear_measures<T: Nodes + Serialize + DeserializeOwned>(
     record.nodes(&mut visit);
     assert_eq!(visit.changed, old_changed, "DIFF measures changed");
     let now = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
-    assert_eq!(now, expected, "DIFF measures");
+    assert_eq!(masked(now.clone()), expected, "DIFF measures");
     if visit.changed {
         *record = cadmpeg_core::serde_erase::from_json_value(&now).map_err(malformed)?;
     }
@@ -603,7 +632,9 @@ pub(crate) fn targets<T: Nodes + Clone + Serialize>(record: &T) -> Vec<Target> {
     record.clone().nodes(&mut found);
     let any: &dyn Any = record;
     if any.downcast_ref::<Tessellation>().is_none() {
-        let json = crate::hash::finite_json::to_json_value(record).ok();
+        let json = crate::hash::finite_json::to_json_value(record)
+            .ok()
+            .map(masked);
         if let Some(json) = json {
             let text = |ids: &[String], state: Option<serde_json::Value>| {
                 let mut ids = ids.to_vec();
@@ -708,7 +739,7 @@ pub(crate) fn names_deleted<T: Nodes + Clone + Serialize>(
         found: false,
     };
     record.clone().nodes(&mut visit);
-    if let Ok(json) = crate::hash::finite_json::to_json_value(record) {
+    if let Ok(json) = crate::hash::finite_json::to_json_value(record).map(masked) {
         if !json.is_null() {
             assert_eq!(
                 visit.found,
