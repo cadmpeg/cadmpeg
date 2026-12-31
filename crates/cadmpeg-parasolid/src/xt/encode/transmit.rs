@@ -2615,7 +2615,7 @@ fn offset_plan(
         support: offset.support().clone(),
         distance: distance
             * crate::xt::carrier::offset::serialized_offset_distance_factor(
-                sources.ir,
+                &sources.owners.records,
                 offset.support(),
             ),
         sense,

@@ -14,6 +14,8 @@ use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use super::CurveLookup;
+
 pub(super) trait ModelRecords {
     /// The model that holds the records.
     fn ir(&self) -> &CadIr;
@@ -88,6 +90,7 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) pcurve_supports: BTreeMap<&'ir str, &'ir SurfaceId>,
     /// The Global field 19 of the model, once it is computed.
     pub(super) resolution: OnceLock<f64>,
+    curve_lookup: OnceLock<CurveLookup<'ir>>,
 }
 
 impl<'ir> TopologyIndex<'ir> {
@@ -99,6 +102,7 @@ impl<'ir> TopologyIndex<'ir> {
             records: TopologyRecords::new(geometry),
             pcurve_supports: BTreeMap::new(),
             resolution: OnceLock::new(),
+            curve_lookup: OnceLock::new(),
         };
         let mut supports = BTreeMap::new();
         for face in &geometry.faces {
@@ -108,6 +112,10 @@ impl<'ir> TopologyIndex<'ir> {
         }
         index.pcurve_supports = supports;
         index
+    }
+
+    pub(super) fn curve_lookup(&self) -> &CurveLookup<'ir> {
+        self.curve_lookup.get_or_init(|| CurveLookup::new(self.ir))
     }
 
     pub(super) fn coedge_face(&self, coedge: &Coedge) -> Option<&'ir Face> {

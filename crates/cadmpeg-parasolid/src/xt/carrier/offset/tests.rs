@@ -554,7 +554,10 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
         -1.0
     );
     assert_eq!(
-        super::serialized_offset_distance_factor(&ir, &plane_offset),
+        super::serialized_offset_distance_factor(
+            &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
+            &plane_offset
+        ),
         1.0
     );
 }

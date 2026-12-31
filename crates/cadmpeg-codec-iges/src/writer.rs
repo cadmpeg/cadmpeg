@@ -1692,12 +1692,11 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     {
         return true;
     }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     if ir.geometry.faces.iter().any(|face| {
         face.loops.stated().any(|loop_id| {
-            ir.geometry
-                .loops
-                .iter()
-                .find(|loop_| loop_.id == *loop_id)
+            records
+                .loops(loop_id.as_str())
                 .is_some_and(|loop_| loop_.vertices().next().is_some())
         })
     }) {
@@ -4774,12 +4773,7 @@ fn procedural_pcurve_source_map(
     else {
         return Ok(None);
     };
-    let Some(procedural) = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| procedural.id == *construction)
-    else {
+    let Some(procedural) = index.records.procedural_surfaces(construction.as_str()) else {
         return Ok(None);
     };
     let (directrix, stated) = match procedural.definition() {
@@ -4803,11 +4797,10 @@ fn procedural_pcurve_source_map(
         ))
     })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
-    let lookup = CurveLookup::new(ir);
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        &lookup,
+        index.curve_lookup(),
         (directrix, &geometry),
         procedural,
         stated.unwrap_or([0.0, 1.0]),
@@ -5938,12 +5931,9 @@ fn surface_entities_for_ir(
     let geometry = &surface.geometry;
     if let Some(solved) = geometry.solved() {
         if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
-            let construction = geometry.procedural_construction().and_then(|id| {
-                ir.geometry
-                    .procedural_surfaces
-                    .iter()
-                    .find(|row| row.id == *id)
-            });
+            let construction = geometry
+                .procedural_construction()
+                .and_then(|id| lookup.records.procedural_surfaces(id.as_str()));
             let ranges = construction.and_then(|row| match row.definition() {
                 ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
@@ -5954,11 +5944,9 @@ fn surface_entities_for_ir(
     }
     match geometry {
         SurfaceGeometry::Procedural { construction, .. } => {
-            let procedural = ir
-                .geometry
-                .procedural_surfaces
-                .iter()
-                .find(|candidate| candidate.id == *construction)
+            let procedural = lookup
+                .records
+                .procedural_surfaces(construction.as_str())
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "IGES procedural surface construction {construction} is missing"
@@ -6098,11 +6086,9 @@ fn extrusion_surface_entities(
     base_index: usize,
     version: crate::IgesVersion,
 ) -> Result<Vec<Entity>, CodecError> {
-    let procedural = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    let procedural = lookup
+        .records
+        .procedural_surfaces(construction.as_str())
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES procedural surface construction {construction} is missing"
@@ -6134,16 +6120,11 @@ fn extrusion_surface_entities(
             "IGES Type 122 sweep direction must be finite and non-zero".into(),
         ));
     }
-    let source_curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES Type 122 directrix {directrix} is missing"
-            ))
-        })?;
+    let source_curve = lookup.curve(directrix).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES Type 122 directrix {directrix} is missing"
+        ))
+    })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
     let carrier_interval = construction_carrier_interval(
         ctx,
@@ -6255,11 +6236,9 @@ fn revolution_surface_entities(
     base_index: usize,
     version: crate::IgesVersion,
 ) -> Result<Vec<Entity>, CodecError> {
-    let procedural = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    let procedural = lookup
+        .records
+        .procedural_surfaces(construction.as_str())
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES procedural surface construction {construction} is missing"
@@ -6292,16 +6271,11 @@ fn revolution_surface_entities(
         )
     })?;
     let [start_parameter, terminate_parameter] = parameter_interval.endpoints();
-    let source_curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES Type 120 generatrix {directrix} is missing"
-            ))
-        })?;
+    let source_curve = lookup.curve(directrix).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES Type 120 generatrix {directrix} is missing"
+        ))
+    })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
     let carrier_interval = construction_carrier_interval(
         ctx,

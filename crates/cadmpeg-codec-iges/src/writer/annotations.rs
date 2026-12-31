@@ -577,12 +577,10 @@ fn validate_witness_curves(
     if expected.len() != presentation.curves.len() {
         return Err("neutral display curves disagree with witness paths");
     }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     for id in &presentation.curves {
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|c| c.id == *id)
+        let curve = records
+            .curves(id.as_str())
             .ok_or("display curve is absent")?;
         let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved()
         else {

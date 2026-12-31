@@ -34,6 +34,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};
@@ -2367,18 +2368,20 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
 /// serialized parameters, which reverses `∂u × ∂v`.
 /// Convert a serialized offset sign to the neutral support normal.
 pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
+    distance_factor(&TopologyRecords::new(&ir.geometry), support, reversed)
+}
+
+/// [`offset_distance_factor`] for a caller that holds the records of the
+/// model and asks for more than one support.
+fn distance_factor(records: &TopologyRecords<'_>, support: &SurfaceId, reversed: bool) -> f64 {
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .find(|procedural| &procedural.id == construction)
+        records
+            .procedural_surfaces(construction.as_str())
             .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     };
     let surface_of = |id: &SurfaceId| {
-        ir.geometry
-            .surfaces
-            .iter()
-            .find(|surface| &surface.id == id)
+        records
+            .surfaces(id.as_str())
             .map(|surface| &surface.geometry)
     };
     let Some(terminal) = surface_of(support)
@@ -2491,8 +2494,11 @@ fn surfaces_with_terminal<'a>(
         .collect()
 }
 
-pub(crate) fn serialized_offset_distance_factor(ir: &CadIr, support: &SurfaceId) -> f64 {
-    offset_distance_factor(ir, support, false)
+pub(crate) fn serialized_offset_distance_factor(
+    records: &TopologyRecords<'_>,
+    support: &SurfaceId,
+) -> f64 {
+    distance_factor(records, support, false)
 }
 
 pub(super) fn support_parameter_map_with_index(
