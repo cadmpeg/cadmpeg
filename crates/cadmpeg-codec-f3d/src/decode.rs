@@ -2583,6 +2583,15 @@ impl<'a> F3dDecodeSession<'a> {
                 &local.occurrences,
                 &mut self.report.losses,
             );
+            crate::xref_compose::superseded::mark_nested_paths(
+                scan,
+                &mut table.references,
+                prereqs
+                    .design_feature_timelines
+                    .as_deref()
+                    .unwrap_or_default(),
+                &prereqs.design_parameter_scopes,
+            )?;
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
             self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
@@ -4324,6 +4333,17 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    let unbound_nested_poses = table
+        .unbound_nested_poses
+        .iter()
+        .map(|(stream, carrier)| crate::xref_compose::own_path::carrier_name(stream, *carrier))
+        .collect::<Vec<_>>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefContainedPoseNative,
+        &unbound_nested_poses.iter().map(String::as_str).collect(),
+        "component-path carrier(s) state the pose of an occurrence several placements inside an external occurrence that no placement of this document names; those poses stay native.",
+    );
     for source in table
         .references
         .iter()
