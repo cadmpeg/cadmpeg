@@ -41,7 +41,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, FaceId, Identity, PointId, ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, FaceId, Identity, LoopId, PointId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
@@ -3207,10 +3207,10 @@ fn append_shell<'a>(
 }
 
 /// Appends the Type 186 entity of one solid body.
-fn append_solid(
-    index: &TopologyIndex<'_>,
+fn append_solid<'a>(
+    index: &TopologyIndex<'a>,
     body: &cadmpeg_ir::topology::Body,
-    region: &Region,
+    region: &'a Region,
     shell_indices: &BTreeMap<&str, usize>,
     entities: &mut Vec<Entity>,
 ) -> Result<usize, CodecError> {

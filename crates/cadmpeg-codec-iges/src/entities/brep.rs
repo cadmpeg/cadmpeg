@@ -563,7 +563,10 @@ fn resolve_pcurve_uses<'a>(
     ctx: &DecodeContext<'_>,
     indexes: &mut BrepPcurveLookup<'a, '_>,
     cache: &mut PcurveCache<'_>,
-) -> Result<Option<(ResolvedPcurveUses, Sense, bool)>, super::composite::CompositeCurveError> {
+) -> Result<
+    Option<(ResolvedPcurveUses, Sense, super::trimming::PcurveBounds)>,
+    super::composite::CompositeCurveError,
+> {
     let source = shared.ir;
     let PcurveEndpointCheck {
         start: expected_start,

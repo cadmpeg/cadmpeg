@@ -661,8 +661,8 @@ fn classify_single_region<'a>(
                         if let ClosedBound::Spindle(spindle) = bound.as_ref() {
                             starts.extend(
                                 (spindle.vertices().iter())
-                                    .filter(|vid| tables.vertices.index_of(vid.as_str()).is_some())
-                                    .map(UsedRecord::Vertex),
+                                    .filter_map(|vid| tables.vertices.get(vid))
+                                    .map(|vertex| UsedRecord::Vertex(&vertex.id)),
                             );
                         }
                     }

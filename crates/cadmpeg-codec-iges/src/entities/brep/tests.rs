@@ -1504,6 +1504,7 @@ fn loop_vertex_use_with_non_finite_point_reports_loss() {
     let faces = BTreeMap::from([(
         7,
         FaceDefinition {
+            partial: false,
             surface: 1,
             loops: FaceLoopPointers::Unclassified {
                 first: 5,
