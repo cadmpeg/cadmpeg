@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use crate::geom_math::{
-    bridge_holes_2d, cartesian_point_3d, cross, cut_ring, dot, ear_clip_2d, normalize,
-    one_based_index, one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list,
-    signed_area_2d, sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3,
-    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+    cartesian_point_3d, cross, cut_ring, dot, ear_clip_holed, normalize, one_based_index,
+    one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
+    sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES,
+    MAX_MESH_VERTICES,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -493,17 +493,22 @@ fn triangulate_indexed_face(
         }
     }
 
-    let (merged_2d, merged_idx) = if holes_2d.is_empty() {
-        (outer_2d, outer_clean)
-    } else {
-        bridge_holes_2d(outer_2d, outer_clean, holes_2d)
-    };
+    let mut points = outer_2d;
+    let mut ids = outer_clean;
+    let outer_ring = (0..points.len()).collect();
+    let mut hole_rings = Vec::with_capacity(holes_2d.len());
+    for (hole_pts, hole_ids) in holes_2d {
+        let base = points.len();
+        points.extend(hole_pts);
+        ids.extend(hole_ids);
+        hole_rings.push((base..points.len()).collect());
+    }
 
-    let tris = ear_clip_2d(&merged_2d, off_outline);
+    let tris = ear_clip_holed(&points, outer_ring, hole_rings, off_outline);
     for [a, b, c] in tris {
-        let ia = u32::try_from(merged_idx[a]).map_err(|_| "vertex index overflow")?;
-        let ib = u32::try_from(merged_idx[b]).map_err(|_| "vertex index overflow")?;
-        let ic = u32::try_from(merged_idx[c]).map_err(|_| "vertex index overflow")?;
+        let ia = u32::try_from(ids[a]).map_err(|_| "vertex index overflow")?;
+        let ib = u32::try_from(ids[b]).map_err(|_| "vertex index overflow")?;
+        let ic = u32::try_from(ids[c]).map_err(|_| "vertex index overflow")?;
         if flip_winding {
             out_tris.push([ia, ic, ib]);
         } else {

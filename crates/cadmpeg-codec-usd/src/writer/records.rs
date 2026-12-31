@@ -595,6 +595,8 @@ struct Exporter<'t, 'ir> {
     unwritten: Unwritten,
     placed: bool,
     placed_skipped: bool,
+    /// The limit that stopped the check of a pcurve. It ends the write.
+    refusal: Option<cadmpeg_core::decode::ResourceLimit>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -604,8 +606,6 @@ pub(super) struct Unwritten {
     pub(super) pole_uses: usize,
     pub(super) outside_pcurve_ranges: usize,
     pub(super) unmeshed: Vec<String>,
-    /// The limit that stopped the check of a pcurve. It ends the write.
-    pub(super) refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     /// Faces that do not tell which of their loops is the outer one.
     pub(super) outer_loops: usize,
 }
@@ -656,6 +656,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             unwritten: Unwritten::default(),
             placed: false,
             placed_skipped: false,
+            refusal: None,
         }
     }
 
@@ -1306,7 +1307,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             match self.pcurve(&face.surface, coedge, chart, planar) {
                                 Ok(pcurve) => pcurve,
                                 Err(limit) => {
-                                    self.unwritten.refusal.get_or_insert(limit);
+                                    self.refusal.get_or_insert(limit);
                                     None
                                 }
                             }
@@ -1609,8 +1610,10 @@ pub(super) fn export<'ir>(
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut FaceBatch<'_, 'ir>,
-) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(complete) = complete_faces(index, body) else {
+        return Ok(None);
+    };
     let meshed = meshed_faces(index, &complete);
     let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
     let trims: BTreeSet<&FaceId> = meshed
@@ -1630,8 +1633,10 @@ pub(super) fn export_placed(
     index: &ModelIndex<'_>,
     body: &Body,
     meshes: FaceMeshes,
-) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(complete) = complete_faces(index, body) else {
+        return Ok(None);
+    };
     export_from(index, body, complete, meshes, true)
 }
 
@@ -1641,7 +1646,7 @@ fn export_from<'ir>(
     complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
     pending: FaceMeshes,
     placed: bool,
-) -> Option<Exported> {
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
     let mut exporter = Exporter::new(index);
     exporter.placed = placed;
     exporter.pending = pending;
@@ -1671,8 +1676,11 @@ fn export_from<'ir>(
             }
         }
     }
+    if let Some(limit) = exporter.refusal {
+        return Err(limit);
+    }
     if exporter.brep.faces.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut tolerance = exporter.brep.tolerance;
     for face in &exporter.faces {
@@ -1703,7 +1711,7 @@ fn export_from<'ir>(
     for edge in &mut exporter.brep.edges {
         edge.tolerance = edge.tolerance.filter(|value| *value > tolerance);
     }
-    Some(Exported {
+    Ok(Some(Exported {
         brep: exporter.brep,
         faces: exporter.faces,
         edges: exporter
@@ -1715,7 +1723,7 @@ fn export_from<'ir>(
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
         placed_skipped: exporter.placed_skipped,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

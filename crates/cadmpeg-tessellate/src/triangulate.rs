@@ -101,8 +101,22 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
     }
 }
 
-fn bridge(
-    points: &[Uv],
+/// The one ring that joins each hole to `outer` by a bridge to a visible
+/// vertex, as indices into `points`. The ring repeats both ends of each
+/// bridge, so a triangulation of it covers the outline without the holes.
+///
+/// `outer` runs counterclockwise and each hole clockwise. A hole with no
+/// vertex is passed over.
+///
+/// # Errors
+///
+/// Refuses a hole that no vertex of the ring can see.
+///
+/// # Panics
+///
+/// Panics on an index past `points`.
+pub fn bridge_holes(
+    points: &[[f64; 2]],
     mut outer: Vec<usize>,
     holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
@@ -118,6 +132,7 @@ fn bridge(
     };
     let mut holes: Vec<_> = holes
         .into_iter()
+        .filter(|ring| !ring.is_empty())
         .map(|ring| {
             let at = rightmost(&ring);
             (ring, at)
@@ -224,7 +239,7 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
             hole
         })
         .collect();
-    let mut ring = bridge(points, outer, holes)?;
+    let mut ring = bridge_holes(points, outer, holes)?;
     ring.dedup_by(|a, b| points[*a] == points[*b]);
     while ring.len() > 3
         && ring

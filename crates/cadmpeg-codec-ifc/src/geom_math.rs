@@ -106,90 +106,47 @@ pub(crate) fn axis2_placement_2d(
     (origin, x, y)
 }
 
-/// Bridges CW hole rings into a CCW outer ring using rightmost-vertex visibility.
-pub(crate) fn bridge_holes_2d(
-    mut outer: Vec<Vec2>,
-    mut outer_ids: Vec<usize>,
-    mut holes: Vec<(Vec<Vec2>, Vec<usize>)>,
-) -> (Vec<Vec2>, Vec<usize>) {
-    holes.sort_by(|a, b| {
-        let max_a = a.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        let max_b = b.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        max_b.total_cmp(&max_a)
-    });
-
-    for (hole, hole_ids) in holes {
-        let Some((h_max_idx, _)) = hole
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1[0].total_cmp(&b.1[0]))
-        else {
-            continue;
-        };
-        let m = hole[h_max_idx];
-        let bridge_idx = outer
-            .iter()
-            .enumerate()
-            .min_by(|(_, p1), (_, p2)| {
-                let d1 = dist_sq_2d(m, **p1);
-                let d2 = dist_sq_2d(m, **p2);
-                d1.total_cmp(&d2)
-            })
-            .map(|(idx, _)| idx);
-        let Some(b_idx) = bridge_idx else {
-            continue;
-        };
-        let Some(insert_pos) = b_idx.checked_add(1) else {
-            continue;
-        };
-        let mut new_outer = Vec::with_capacity(
-            outer
-                .len()
-                .checked_add(hole.len())
-                .and_then(|v| v.checked_add(2))
-                .unwrap_or(outer.len()),
-        );
-        let mut new_ids = Vec::with_capacity(new_outer.capacity());
-        new_outer.extend_from_slice(&outer[..insert_pos]);
-        new_ids.extend_from_slice(&outer_ids[..insert_pos]);
-        for offset in 0..hole.len() {
-            let Some(idx) = h_max_idx
-                .checked_add(offset)
-                .and_then(|s| s.checked_rem(hole.len()))
-            else {
-                continue;
-            };
-            new_outer.push(hole[idx]);
-            new_ids.push(hole_ids[idx]);
-        }
-        new_outer.push(hole[h_max_idx]);
-        new_ids.push(hole_ids[h_max_idx]);
-        new_outer.push(outer[b_idx]);
-        new_ids.push(outer_ids[b_idx]);
-        new_outer.extend_from_slice(&outer[insert_pos..]);
-        new_ids.extend_from_slice(&outer_ids[insert_pos..]);
-        outer = new_outer;
-        outer_ids = new_ids;
-    }
-    (outer, outer_ids)
-}
-
 /// [`cadmpeg_tessellate::polygon`] of `ring`, counting in `off_outline` a ring
 /// whose triangles leave its outline.
 pub(crate) fn cut_ring(ring: &[Point3], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
     let mut tris = Vec::new();
     if !cadmpeg_tessellate::polygon(ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut tris) {
-        if let Some(next) = off_outline.get().checked_add(1) {
-            off_outline.set(next);
-        }
+        count_off_outline(off_outline);
     }
     tris
+}
+
+fn count_off_outline(off_outline: &Cell<usize>) {
+    if let Some(next) = off_outline.get().checked_add(1) {
+        off_outline.set(next);
+    }
 }
 
 /// [`cut_ring`] of a CCW polygon in a plane.
 pub(crate) fn ear_clip_2d(pts: &[Vec2], off_outline: &Cell<usize>) -> Vec<[usize; 3]> {
     let ring: Vec<Point3> = pts.iter().map(|p| Point3::new(p[0], p[1], 0.0)).collect();
     cut_ring(&ring, off_outline)
+}
+
+/// [`ear_clip_2d`] of a CCW ring with CW holes, as indices into `points`. A
+/// hole that the outline cannot be joined to is counted in `off_outline`, and
+/// the outline is cut alone.
+pub(crate) fn ear_clip_holed(
+    points: &[Vec2],
+    outer: Vec<usize>,
+    holes: Vec<Vec<usize>>,
+    off_outline: &Cell<usize>,
+) -> Vec<[usize; 3]> {
+    let ring =
+        cadmpeg_tessellate::bridge_holes(points, outer.clone(), holes).unwrap_or_else(|_| {
+            count_off_outline(off_outline);
+            outer
+        });
+    let joined: Vec<Vec2> = ring.iter().map(|&at| points[at]).collect();
+    ear_clip_2d(&joined, off_outline)
+        .into_iter()
+        .map(|corners| corners.map(|at| ring[at]))
+        .collect()
 }
 
 pub(crate) fn project_polygon_to_2d(pts: &[Vec3]) -> Option<(Vec<Vec2>, Vec3, Vec3, Vec3)> {

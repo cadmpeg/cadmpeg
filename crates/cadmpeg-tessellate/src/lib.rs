@@ -42,7 +42,7 @@ pub use display::display_options;
 pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
 pub use refusal::Refusal;
-pub use triangulate::polygon;
+pub use triangulate::{bridge_holes, polygon};
 
 /// What a decoder reports for the `count` rings that [`polygon`] returned
 /// `false` for, and nothing for none.

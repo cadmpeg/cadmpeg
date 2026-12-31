@@ -2098,7 +2098,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.unwritten.unprojected_guides += prepared.unprojected_guides;
                 self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
-                self.unwritten.refusal = self.unwritten.refusal.or(prepared.faults.refusal);
+                self.unwritten.refusal = self.unwritten.refusal.or(prepared.refusal);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
                 self.unwritten
                     .fallback_normals

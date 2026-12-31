@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::geom_math::{
-    bridge_holes_2d, cross, cross_2d, dot, ear_clip_2d, fallback_x_for_z, normalize,
+    cross, cross_2d, dot, ear_clip_2d, ear_clip_holed, fallback_x_for_z, normalize,
     orthonormal_xy_from_z, signed_area_2d, strip_closing_duplicate_2d, sub, RawMesh, Vec2, Vec3,
 };
 
@@ -314,16 +314,21 @@ fn append_cap_loops(
     }
 
     for ((outer_pts, outer_ids, _), outer_holes) in outers.into_iter().zip(holes_by_outer) {
-        let (merged_2d, merged_ids) = if outer_holes.is_empty() {
-            (outer_pts, outer_ids)
-        } else {
-            bridge_holes_2d(outer_pts, outer_ids, outer_holes)
-        };
-        for [a, b, c] in ear_clip_2d(&merged_2d, off_outline) {
+        let mut points = outer_pts;
+        let mut ids = outer_ids;
+        let outer_ring = (0..points.len()).collect();
+        let mut hole_rings = Vec::with_capacity(outer_holes.len());
+        for (hole_pts, hole_ids) in outer_holes {
+            let base = points.len();
+            points.extend(hole_pts);
+            ids.extend(hole_ids);
+            hole_rings.push((base..points.len()).collect());
+        }
+        for [a, b, c] in ear_clip_holed(&points, outer_ring, hole_rings, off_outline) {
             let (Ok(ia), Ok(ib), Ok(ic)) = (
-                u32::try_from(merged_ids[a]),
-                u32::try_from(merged_ids[b]),
-                u32::try_from(merged_ids[c]),
+                u32::try_from(ids[a]),
+                u32::try_from(ids[b]),
+                u32::try_from(ids[c]),
             ) else {
                 continue;
             };

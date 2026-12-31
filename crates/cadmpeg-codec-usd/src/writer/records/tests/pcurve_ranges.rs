@@ -366,3 +366,62 @@ fn unranged_pcurve_on_reversed_coedge_is_accepted_in_either_direction() {
         report.losses
     );
 }
+
+#[test]
+fn a_pcurve_past_the_evaluation_nesting_limit_ends_the_write() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::geometry::{
+        PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
+    };
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let surface_id = face.surface.clone();
+    let loop_id = face.loops.stated().next().expect("loop").clone();
+    let pcurve_id = PcurveId::mint("test:model:pcurve#deep").expect("id");
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: spline(),
+        metadata: PcurveMetadata::general(None, None, None),
+    });
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves = vec![PcurveUse::new(pcurve_id)];
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == surface_id)
+        .expect("surface");
+    let mut placed: SolvedSurfaceGeometry = surface.geometry.solved().expect("solved").clone();
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(
+                Box::new(placed),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .expect("an admitted depth"),
+        );
+    }
+    surface.geometry = SurfaceGeometry::Solved(placed);
+
+    let written = crate::UsdCodec
+        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("usda-1.0")));
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = written else {
+        panic!("the limit ends the write");
+    };
+    assert_eq!(limit.operation, "independent geometry evaluation nesting");
+}
