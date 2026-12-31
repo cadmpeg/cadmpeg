@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The states of a scope that the chains of its evaluations give.
 
-use super::super::{BaseGeometry, PosKey, ScopeMeta, ScopeStates};
+use super::super::{BaseGeometry, ScopeMeta, ScopeStates};
 use super::*;
 
 #[test]
@@ -113,7 +113,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
 
     let live_list = states
         .evaluations
-        .get(&(PosKey::of(&dup_pos), None))
+        .get(&(dup_pos.clone(), None))
         .expect("first-wins duplicate base should resolve");
     assert_eq!(live_list.len(), 1);
     let live_faces: BTreeSet<&str> = live_list[0]
@@ -126,9 +126,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
         BTreeSet::from([face_first.as_str(), face_child.as_str()])
     );
     assert!(
-        !states
-            .evaluations
-            .contains_key(&(PosKey::of(&deep_pos), None)),
+        !states.evaluations.contains_key(&(deep_pos.clone(), None)),
         "chain deeper than max_state_chain_depth must not resolve"
     );
 
@@ -146,7 +144,5 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
         &raised,
     )
     .unwrap();
-    assert!(states
-        .evaluations
-        .contains_key(&(PosKey::of(&deep_pos), None)));
+    assert!(states.evaluations.contains_key(&(deep_pos.clone(), None)));
 }

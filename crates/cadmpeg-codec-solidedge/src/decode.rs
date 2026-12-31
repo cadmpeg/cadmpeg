@@ -356,7 +356,9 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        face_names::project(ctx, &body_names, &producer_links, &mut ir, &mut body.losses)?;
+        project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
+            face_names::project(ctx, &body_names, &producer_links, ir, losses)
+        })?;
         extent_proofs::charge_unproved(&ir, &mut body.losses);
         let root_id = root_definition();
         let display_targets = crate::display::Targets {

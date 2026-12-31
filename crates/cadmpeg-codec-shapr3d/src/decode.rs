@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
@@ -148,7 +149,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     || db.has_table("ConstructionGeometryLines");
                 if summary.has_sketch_tables || has_construction_tables {
                     if design {
-                        sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
+                        project_layer(
+                            ctx,
+                            &cadmpeg_ir::codec_id!("shapr3d"),
+                            &mut ir,
+                            &mut losses,
+                            |ir, losses| sketch::decode_into(ctx, &db, ir, losses),
+                        )?;
                     } else {
                         holds_design = true;
                     }
@@ -169,21 +176,30 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                         ))
                                     })
                                     .collect();
-                                let loaded = history::decode_into(
-                                    &db,
-                                    &summary.settings,
-                                    &history::HistoryInputs {
-                                        names,
-                                        calls: shared.calls.as_ref(),
-                                        replay: shared.replay.as_ref(),
-                                        bodies_by_instance: &bodies_by_instance,
-                                        partition_topologies: &partition_topologies,
-                                        imported_topologies: &imported_topologies,
-                                    },
+                                let inputs = history::HistoryInputs {
+                                    names,
+                                    calls: shared.calls.as_ref(),
+                                    replay: shared.replay.as_ref(),
+                                    bodies_by_instance: &bodies_by_instance,
+                                    partition_topologies: &partition_topologies,
+                                    imported_topologies: &imported_topologies,
+                                };
+                                let loaded = project_layer(
+                                    ctx,
+                                    &cadmpeg_ir::codec_id!("shapr3d"),
                                     &mut ir,
                                     &mut losses,
+                                    |ir, losses| {
+                                        history::decode_into(
+                                            &db,
+                                            &summary.settings,
+                                            &inputs,
+                                            ir,
+                                            losses,
+                                        )
+                                    },
                                 )?;
-                                if !loaded {
+                                if loaded == Some(false) {
                                     losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                             "HistoryTreeNodes table could not be decoded into a timeline",
                                         ));

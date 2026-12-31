@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{PosKey, ScopeMeta, ScopeStates};
+use super::super::{ScopeMeta, ScopeStates};
 use super::{BaseGeometry, TopoIndex};
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
@@ -147,8 +147,8 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
         Point3::new(f64::from(eval_count - 1), 1.0, 2.0)
     );
     assert_eq!(
-        parallel.evaluations.contains_key(&(PosKey::of(&pos), None)),
-        serial.evaluations.contains_key(&(PosKey::of(&pos), None))
+        parallel.evaluations.contains_key(&(pos.clone(), None)),
+        serial.evaluations.contains_key(&(pos.clone(), None))
     );
     assert_eq!(parallel.pool.faces.len(), serial.pool.faces.len());
 }
