@@ -28,8 +28,9 @@ use crate::design::geometry::counted_incidence::leaves_out_pieces;
 use crate::design::geometry::entity_positions::EntityPositions;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    arrangement_region_containing_points, point_on_sketch_curve, profile_loops_are_independent,
-    region_containing_points, sketch_entity_endpoints, ProfileGeometryWork,
+    any_curve_passes, arrangement_region_containing_points, point_on_sketch_curve,
+    profile_loops_are_independent, region_containing_points, sketch_entity_endpoints,
+    ProfileGeometryWork,
 };
 use crate::design::scope_members::ScopeGroups;
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
@@ -5666,14 +5667,8 @@ pub(in crate::design) fn selection_containing_points(
             .collect::<Vec<_>>();
         let mut matches = true;
         for point in &projected {
-            let mut on_boundary = false;
-            for &entity in profile_entities.iter().flatten() {
-                if point_on_sketch_curve(*point, &entity.geometry, tolerance) {
-                    on_boundary = true;
-                    break;
-                }
-            }
-            if !on_boundary {
+            let curves = profile_entities.iter().flatten().copied();
+            if !any_curve_passes(*point, curves, tolerance) {
                 matches = false;
                 break;
             }

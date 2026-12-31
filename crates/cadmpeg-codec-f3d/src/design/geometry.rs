@@ -5781,14 +5781,14 @@ pub(super) fn region_containing_points(
             if profile.bounds.is_some_and(excludes) {
                 continue;
             }
-            for &(entity, bounds) in &profile.members {
-                if bounds.is_none_or(|b| !excludes(b))
-                    && point_on_sketch_curve(*point, &entities[entity].geometry, tolerance)
-                {
-                    incident[index] = true;
-                    any_incident = true;
-                    break;
-                }
+            let near = profile
+                .members
+                .iter()
+                .filter(|(_, bounds)| bounds.is_none_or(|bounds| !excludes(bounds)))
+                .map(|&(entity, _)| &entities[entity]);
+            if any_curve_passes(*point, near, tolerance) {
+                incident[index] = true;
+                any_incident = true;
             }
         }
         incidences.push((incident, any_incident));
@@ -6470,6 +6470,17 @@ fn on_same_circle(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -
         ),
         _ => false,
     }
+}
+
+/// Whether the point is on the boundary that whole curves make.
+pub(super) fn any_curve_passes<'a>(
+    point: Point2,
+    curves: impl IntoIterator<Item = &'a crate::design::sketches::SketchEntity>,
+    tolerance: f64,
+) -> bool {
+    curves
+        .into_iter()
+        .any(|curve| point_on_sketch_curve(point, &curve.geometry, tolerance))
 }
 
 pub(super) fn point_on_sketch_curve(
