@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::identity::{located_references, located_referenc
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::FACE_SELECTION_TYPE_GUID;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
@@ -40,8 +41,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
 const EPS_SCOPES_SAME_TRANSFORM_BASIS_E10: f64 = 1.0e-10;
-
-const DIRECTION_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 pub(super) fn exact_rectangular_pattern_construction(
     bytes: &[u8],
@@ -328,12 +327,17 @@ fn selection_entity(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.version_of(record, FACE_SELECTION_TYPE_GUID) != Some(1) {
         return None;
     }
-    let names_curve = match stream_types.get(u64::from(record.checked_add(3)?))? {
-        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0) => false,
-        (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
+    let identity = record.checked_add(3)?;
+    let version = |guid| stream_types.version_of(identity, guid);
+    let names_curve = match (
+        version(TRACKED_ENTITY_IDENTITY_TYPE_GUID),
+        version(PATH_CURVE_IDENTITY_TYPE_GUID),
+    ) {
+        (Some(0), _) => false,
+        (_, Some(0)) => true,
         _ => return None,
     };
     let start = records.sole_start(bytes, record)?;

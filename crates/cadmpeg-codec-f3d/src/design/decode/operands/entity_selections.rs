@@ -333,7 +333,7 @@ pub(in crate::design::decode) fn selection_plane_frame(
     let mut cursor = count_at.checked_add(4)?;
     let (target, _) =
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
-    if stream_types.get(target) != Some(PLANE_FRAME_TYPE) {
+    if stream_types.version_of(target, PLANE_FRAME_TYPE.0) != Some(PLANE_FRAME_TYPE.1) {
         return None;
     }
     let record_index = u32::try_from(target).ok()?;

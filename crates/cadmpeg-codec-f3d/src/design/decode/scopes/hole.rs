@@ -7,6 +7,7 @@ use super::point_data::{exact_point_data, ExactPointData, PointDataVersion};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
+use super::shared_frames::FACE_SELECTION_TYPE_GUID;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -28,8 +29,6 @@ use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
-
-const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 const RECONSTRUCTED_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
@@ -264,25 +263,23 @@ fn reconstructed_plane(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<DesignHolePlane> {
-    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.version_of(selection, FACE_SELECTION_TYPE_GUID) != Some(1) {
         return None;
     }
     let mut found = None;
     for record_index in selection.checked_add(1)?..=selection.checked_add(MAX_SELECTION_CHAIN)? {
-        match stream_types.get(u64::from(record_index)) {
-            Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
-            Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
-                if let &[start] = records.offsets(record_index) {
-                    if let Some(plane) =
-                        reconstructed_plane_at(bytes, start, selection, record_index)
-                    {
-                        if found.replace(plane).is_some() {
-                            return None;
-                        }
-                    }
+        if stream_types.is(record_index, FACE_SELECTION_TYPE_GUID) {
+            break;
+        }
+        if stream_types.version_of(record_index, RECONSTRUCTED_PLANE_TYPE_GUID) != Some(0) {
+            continue;
+        }
+        if let &[start] = records.offsets(record_index) {
+            if let Some(plane) = reconstructed_plane_at(bytes, start, selection, record_index) {
+                if found.replace(plane).is_some() {
+                    return None;
                 }
             }
-            _ => {}
         }
     }
     found
@@ -517,7 +514,7 @@ fn exact_hole_face_selection(
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        if stream_types.get(u64::from(*record_index)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1))
+        if stream_types.version_of(*record_index, FACE_SELECTION_TYPE_GUID) != Some(1)
             || record.is_some_and(|record| record != *record_index)
         {
             continue;

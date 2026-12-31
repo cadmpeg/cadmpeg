@@ -336,6 +336,8 @@ pub(super) fn bind_typed_scope<T>(
     }
 }
 
+pub(super) const FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = local_reference_len(false);
 
 /// The records that a run of marked references names, when it names none twice.

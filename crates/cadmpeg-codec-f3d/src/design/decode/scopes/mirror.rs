@@ -377,7 +377,7 @@ fn mirror_combine(
     let construction = scope.mirror_construction()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let record = marked_record_reference(bytes, empty_prologue_end(bytes, start)?)?;
-    if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
+    if stream_types.version_of(record, MIRROR_SETTINGS_TYPE.0) != Some(MIRROR_SETTINGS_TYPE.1) {
         return None;
     }
     let at = records.sole_start(bytes, record)?;
