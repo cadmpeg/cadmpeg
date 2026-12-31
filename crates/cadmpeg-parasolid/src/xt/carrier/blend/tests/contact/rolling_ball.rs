@@ -928,6 +928,38 @@ fn a_nested_blend_contact_at_a_polyline_spine_vertex_lies_on_the_vertex_ball() {
 }
 
 #[test]
+fn a_blend_whose_spine_leaves_its_locus_recenters_the_ball_on_analytic_supports() {
+    crate::test_support::with_decode_context(|geometry_ctx| {
+        let (mut ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
+        let spine = ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.id.as_str() == "test:model:entity#synthetic:spine")
+            .unwrap();
+        spine.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(2.01, 2.01, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ));
+        for (v, expected) in [
+            (0.0, Point3::new(2.0, 0.0, 3.0)),
+            (1.0, Point3::new(0.0, 2.0, 3.0)),
+        ] {
+            let point = blend_surface_point(geometry_ctx, &ir, &surface, 3.0, v)
+                .expect("evaluation stays within session limits")
+                .expect("analytic supports evaluate the blend");
+            assert!(
+                Point3::distance(point, expected) <= 1.0e-5,
+                "{v}: {point:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_cached_blend_frame_charges_no_work() {
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 
