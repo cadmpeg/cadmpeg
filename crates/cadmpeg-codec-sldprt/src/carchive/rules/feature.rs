@@ -9689,12 +9689,18 @@ pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `moCompEntGroup_c`: a `moUnitComponent_c`, a u32, a u16 count and that
-/// many objects.
+/// many objects. A multiple-edge member has a tail before the next member.
 pub(crate) fn compentgroup(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     r.u32()?;
-    let n = r.u16()?;
-    Ok(V::from(ptrs(r, usize::from(n))?))
+    let mut members = Vec::new();
+    for _ in 0..r.u16()? {
+        if let Some(next) = loft::next_group_member(r) {
+            r.jump(next)?;
+        }
+        members.push(r.ptr(None)?);
+    }
+    Ok(V::from(members))
 }
 
 /// `moPosGroupFolder_c`: a named head and feature block, the configuration

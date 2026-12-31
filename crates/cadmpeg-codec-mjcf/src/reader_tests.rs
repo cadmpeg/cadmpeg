@@ -421,10 +421,12 @@ fn reports_honest_losses_for_unsupported_constructs() {
       <equality>
         <connect body1="a" body2="b" anchor="0 0 0"/>
       </equality>
-      <tendon/>
+      <tendon>
+        <spatial name="unsupported_rope"/>
+      </tendon>
       <sensor/>
       <contact>
-        <pair geom1="a" geom2="b"/>
+        <unknown geom1="a" geom2="b"/>
       </contact>
     </mujoco>"#;
     let decoded = decode(xml.as_bytes()).expect("decode with losses");

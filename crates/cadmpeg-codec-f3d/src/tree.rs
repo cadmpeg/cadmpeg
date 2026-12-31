@@ -1264,12 +1264,25 @@ pub(crate) struct Expanded {
     pub(crate) parents: BTreeMap<OccurrenceId, OccurrenceId>,
 }
 
+#[derive(Debug)]
+pub(crate) enum ExpandError {
+    Cycle,
+    EntityLimit,
+    Codec(CodecError),
+}
+
+impl From<CodecError> for ExpandError {
+    fn from(error: CodecError) -> Self {
+        Self::Codec(error)
+    }
+}
+
 pub(crate) fn expand(
     limits: &cadmpeg_core::decode::ResourceLimits,
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Result<Expanded, CodecError> {
+) -> Result<Expanded, ExpandError> {
     struct Pending<'a> {
         occurrence: &'a OccurrenceId,
         parent: Option<OccurrenceId>,
@@ -1342,9 +1355,7 @@ pub(crate) fn expand(
             continue;
         }
         if cadmpeg_core::decode::u64_from_index(seen.len()) > limits.max_entities {
-            return Err(CodecError::malformed(
-                "the expanded F3D instance tree exceeds the entity limit",
-            ));
+            return Err(ExpandError::EntityLimit);
         }
         let mut copy = occurrence.clone();
         copy.id = instance.clone();
@@ -1381,9 +1392,7 @@ pub(crate) fn expand(
         let top = pending.top.unwrap_or(occurrence);
         if let Some(&prototype) = definition_at.get(occurrence.prototype.as_str()) {
             if pending.ancestors.contains(&prototype) {
-                return Err(CodecError::malformed(
-                    "the F3D instance tree contains a cycle",
-                ));
+                return Err(ExpandError::Cycle);
             }
             for child in definitions[prototype].occurrences.iter().rev() {
                 if !belongs_to_placement(assigned.get(child).copied(), &occurrence.id, None) {

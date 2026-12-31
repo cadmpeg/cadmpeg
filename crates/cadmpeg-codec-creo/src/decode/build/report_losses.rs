@@ -5,6 +5,7 @@
 use crate::container::ContainerScan;
 use crate::decode::surfaces::brep::{BrepTransferDiagnostics, FaceAdmissionRejection};
 use crate::loss::CreoLossCode;
+use crate::surface::PrototypeFieldRefusalCause;
 
 use super::coverage::torus_parameter_coverage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -1120,12 +1121,11 @@ pub(super) fn push_structural_layer_notes(
         .iter()
         .chain(&scan.surfaces.nonvisible_prototype_field_refusals)
     {
-        let code = if refusal.contains(crate::scalar::COMPACT_PLANE_ORIGIN_REFUSAL) {
-            CreoLossCode::PlaneCompactFrameUnresolved
-        } else {
-            CreoLossCode::SurfacePrototypeFieldRetained
+        let code = match refusal.cause {
+            PrototypeFieldRefusalCause::CompactPlane => CreoLossCode::PlaneCompactFrameUnresolved,
+            PrototypeFieldRefusalCause::ScalarBody => CreoLossCode::SurfacePrototypeFieldRetained,
         };
-        code.push(losses, refusal);
+        code.push(losses, &refusal.text);
     }
 
     let has_untransferred_carriers = coverage_count(

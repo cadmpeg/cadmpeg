@@ -1121,3 +1121,39 @@ fn off_contract_support_pcurve_is_cleared_and_reported() {
             && loss.message.starts_with("1 intersection support pcurve(s)")
     }));
 }
+
+#[test]
+fn neutral_binary_user_fields_report_user_fields_loss_once() {
+    let mut stream = cadmpeg_parasolid::test_support::transmit::transmit_header_of(
+        b": TRANSMIT FILE (partition) uf",
+        b"SCH_999_13006",
+        None,
+    );
+    let hlen = stream.len();
+    stream[hlen - 4..hlen].copy_from_slice(&1_u32.to_be_bytes());
+    stream.extend_from_slice(&29_u16.to_be_bytes());
+    stream.extend_from_slice(&[0, 2]);
+    stream.extend_from_slice(&7_u32.to_be_bytes());
+    for _ in 0..4 {
+        stream.extend_from_slice(&[0, 1]);
+    }
+    for value in [1.0_f64, 2.0, 3.0] {
+        stream.extend_from_slice(&value.to_be_bytes());
+    }
+    stream.extend_from_slice(&[0, 0, 0, 9]);
+    stream.extend_from_slice(&[0, 1, 0, 1]);
+
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let losses = &decoded.report().losses;
+    let user_field_losses: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == XtLossCode::SourceUserFieldsNotTransferred.kind())
+        .collect();
+    assert_eq!(user_field_losses.len(), 1, "losses: {losses:?}");
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != XtLossCode::SourceBareStreamUnframed.kind()),
+        "losses: {losses:?}"
+    );
+}

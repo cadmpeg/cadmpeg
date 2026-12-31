@@ -15,7 +15,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::transform::Transform;
 
 use super::emit::MAX_LISTED;
@@ -374,28 +374,23 @@ const fn hides_all(mask: u32, value: u32) -> bool {
 const UNIT_SCALE_REL_TOL: f64 = 1e-6;
 
 fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
-    const KNOWN: [(f64, UnitSymbol); 5] = [
-        (1.0, UnitSymbol::Mm),
-        (10.0, UnitSymbol::Cm),
-        (25.4, UnitSymbol::In),
-        (304.8, UnitSymbol::Ft),
-        (1000.0, UnitSymbol::M),
-    ];
-    KNOWN
-        .into_iter()
-        .find(|&(factor, _)| (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL)
-        .map(|(_, symbol)| symbol)
+    [
+        UnitSymbol::Mm,
+        UnitSymbol::Cm,
+        UnitSymbol::In,
+        UnitSymbol::Ft,
+        UnitSymbol::M,
+    ]
+    .into_iter()
+    .find(|symbol| {
+        let factor = symbol.canonical().0;
+        (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL
+    })
 }
 
-pub(super) const fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
-    match symbol {
-        UnitSymbol::Mm => Some(1.0),
-        UnitSymbol::Cm => Some(10.0),
-        UnitSymbol::In => Some(25.4),
-        UnitSymbol::Ft => Some(304.8),
-        UnitSymbol::M => Some(1000.0),
-        _ => None,
-    }
+pub(super) fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
+    let (factor, quantity) = symbol.canonical();
+    (quantity == Quantity::LENGTH).then_some(factor)
 }
 
 fn unit_symbol_from_length_code(value: &str) -> Option<UnitSymbol> {

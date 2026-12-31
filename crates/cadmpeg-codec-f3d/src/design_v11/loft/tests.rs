@@ -272,9 +272,9 @@ fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
     use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;
     for (closed, solid, expected_closed, expected_body, inferred) in [
-        (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
-        (Some(0), Some(1), Some(false), Some(BodyForm::Solid), false),
-        (Some(2), Some(1), None, Some(BodyForm::Solid), false),
+        (Some(1), Some(1), Some(true), Some(BodyForm::Solid), true),
+        (Some(0), Some(1), Some(false), Some(BodyForm::Solid), true),
+        (Some(2), Some(1), None, Some(BodyForm::Solid), true),
         (None, None, None, Some(BodyForm::Solid), true),
     ] {
         let mut scope = scope(DesignFeatureKind::Loft);

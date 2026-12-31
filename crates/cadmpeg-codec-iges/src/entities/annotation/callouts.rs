@@ -16,6 +16,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::display::NumberFormat;
@@ -723,9 +724,9 @@ impl Callout<'_> {
     fn unit(&self, quantity: PmiQuantity, flag: Option<i64>) -> Option<f64> {
         if quantity == PmiQuantity::Angle {
             return match flag {
-                None | Some(100) => Some(std::f64::consts::PI / 180.0),
-                Some(103) => Some(1.0),
-                Some(104) => Some(std::f64::consts::PI / 200.0),
+                None | Some(100) => Some(UnitSymbol::Deg.canonical().0),
+                Some(103) => Some(UnitSymbol::Rad.canonical().0),
+                Some(104) => Some(UnitSymbol::Grad.canonical().0),
                 Some(_) => None,
             };
         }

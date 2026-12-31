@@ -592,6 +592,12 @@ impl Out {
         notes
     }
 
+    /// Adds the sweep paths that the projection `other` of a configuration retains.
+    pub(super) fn retain_paths_of(&mut self, other: &Self) {
+        let paths = other.retained_paths.iter();
+        self.retained_paths.extend(paths.cloned());
+    }
+
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }

@@ -435,6 +435,10 @@ pub(crate) enum SldprtLossCode {
     /// A sheet-metal base flange is typed from its side word alone: its first
     /// tail flag word is unread (EV-23).
     DesignSheetWallFirstFlagUnread,
+    /// A base flange without a template before it is taken as a wall of the existing sheet.
+    DesignSheetWallAttachmentAssumed,
+    /// A base flange picks its whole sketch, which is not compared to the stored profile loops.
+    DesignSheetWallProfileUnchecked,
     DesignSheetFlangeUnread,
     DesignSheetFlangeReliefUnread,
     /// A flange over a part of its edge states the two setbacks of its bend
@@ -1058,6 +1062,8 @@ impl SldprtLossCode {
             Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
+            Self::DesignSheetWallAttachmentAssumed => "design.sheet-wall-attachment-assumed",
+            Self::DesignSheetWallProfileUnchecked => "design.sheet-wall-profile-unchecked",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
@@ -1667,6 +1673,8 @@ impl SldprtLossCode {
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetWallAttachmentAssumed
+            | Self::DesignSheetWallProfileUnchecked
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
@@ -1818,6 +1826,8 @@ impl SldprtLossCode {
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetWallAttachmentAssumed
+            | Self::DesignSheetWallProfileUnchecked
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
@@ -2572,6 +2582,8 @@ mod tests {
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
+                "design.sheet-wall-attachment-assumed",
+                "design.sheet-wall-profile-unchecked",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",

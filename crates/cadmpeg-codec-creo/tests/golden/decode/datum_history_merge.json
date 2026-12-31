@@ -160,7 +160,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -739,6 +739,18 @@
           }
         },
         "message": "Typed features retain an explicitly unresolved model-space construction: creo:model:feature#4",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.datum-definition-unread",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "creo:model:feature#4: FeatDefsDtm has no unique read plane definition",
         "severity": "warning"
       },
       {
