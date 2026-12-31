@@ -438,6 +438,16 @@ impl Read<'_> {
         self.listed(record, ExactProfiles::member_parts)
     }
 
+    /// What the object of the macro feature `record` holds, where it has one part.
+    pub(in crate::design_v11) fn macro_part(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        self.exact_in_span(record, |exact, lane, _| {
+            exact.macro_part(lane, record.source_value()?)
+        })
+    }
+
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, ExactProfiles::combine_word)
     }

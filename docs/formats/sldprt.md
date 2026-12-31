@@ -3661,6 +3661,12 @@ The data object of a mold feature begins with a reference to its feature: a litt
 
 CADIR has no form for some of these operands, so the decoder keeps them as native options and charges `design.mold-operand-native`: the direction, the edges and the draft of a parting line, the direction of a parting surface, the words of a shut-off surface, and the block sketch, the dimensions and the core and cavity surfaces of a tooling split. The edges of a parting surface are the spine of its sweep. A shut-off surface is one patch whose boundary has a segment for each loop, or for each edge of a sole loop. The core and the cavity surfaces of a tooling split bound the pieces that become bodies of the mold. CADIR names a kept piece by a point in it, and the object stores no such point, so the decoder charges `design.operand-unread` for the kept pieces.
 
+#### Macro features
+
+The part of a macro feature (`moMacroFeature_c`) that adds or cuts a lip, a groove or a mounting boss holds the references that the user selected, its settings and its dimensions. The words `04 00 00 00 10 00 00 00 01 00 00 00`, a little-endian u32 count *n* and *n* little-endian u32 selection marks stand before u16 *n* and the *n* references. The settings follow the references: a little-endian u16 count *m* and *m* names as Unicode `CString`, the same twelve bytes, u32 *m* and *m* little-endian u32 type words, and u16 *m* and *m* values as Unicode `CString`.
+
+CADIR has no form for the section of such a feature and for the part that a reference has in it (`DI-6363`). The decoder keeps the references and their marks in the stored order, a reference to a point or a curve of a sketch as the sketch and the slot of its handle, each setting as its name, type word and value, and each dimension by its name as native options (`design.macro-operand-native`).
+
 ## 3. Parasolid stream
 
 [`parasolid.md`](parasolid.md) gives the transmit-stream grammar that SLDPRT shares with NX: the binary transmit header, the XMT index encoding, and the schema self-description.

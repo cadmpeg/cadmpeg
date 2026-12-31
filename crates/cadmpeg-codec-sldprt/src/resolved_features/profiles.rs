@@ -357,6 +357,17 @@ impl ExactProfiles {
         beads.get(first..last).unwrap_or_default()
     }
 
+    /// The sole part of the macro feature `object`.
+    pub(crate) fn macro_part(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        let parts = self.walks.get(lane)?.macros.iter();
+        let (_, part) = sole::sole(parts.filter(|(number, _)| *number == object))?;
+        Some(part)
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,
