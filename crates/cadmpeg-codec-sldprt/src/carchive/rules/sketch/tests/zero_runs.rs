@@ -3,10 +3,10 @@
 
 use super::super::extref::face_box_at;
 use super::super::{
-    cseh_tail, group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end,
-    versioned_name_at,
+    cseh_tail, group_curve_end, line_behind, meshvertex, pgmprofile, sketchextref, support,
+    synch_group_box_end, versioned_name_at,
 };
-use crate::carchive::reader::V;
+use crate::carchive::reader::{Stop, V};
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
@@ -211,4 +211,40 @@ fn a_sketch_point_leaves_the_offset_of_an_end_to_the_end() {
     assert_eq!(left("f64:0.75", "01 80"), Some(71 + 10));
     assert_eq!(left("f64:0", "01 80"), Some(68 + 10));
     assert_eq!(left("f64:0.75", "02 80"), None);
+}
+
+/// A reference to a sketch line reads four bytes of the line's range.
+#[test]
+fn a_line_is_read_from_the_handle_block_behind_the_reader() {
+    let bytes = field_bytes(&format!(
+        "{HANDLE_RUN} 00*12 ff*4 f64:0 f64:0.5 f64:1 f64:2 f64:3 f64:0 f64:1 f64:0"
+    ));
+    read_with_classes(&bytes, HashMap::new(), 2, Some(14_000), |reader| {
+        reader.p = 40;
+        assert_eq!(line_behind(reader), Some(([0.0, 1.0, 0.0], bytes.len())));
+        for at in [36, 44] {
+            reader.p = at;
+            assert_eq!(line_behind(reader), None);
+        }
+    });
+}
+
+/// The face reference took the first four zero bytes of the handle block.
+#[test]
+fn a_face_support_starts_at_the_first_zero_byte_of_its_block() {
+    let bytes = field_bytes(
+        "00*10 u32:9 00*4 ff*4 00*4 i32:-12345 i32:-12345 00*4 u32:7000 \
+         f64:-1 f64:1 f64:1 f64:-1 00*4 11*8",
+    );
+    for start in [0, 4] {
+        read_with_classes(&bytes, HashMap::new(), 2, Some(7000), |reader| {
+            reader.p = start;
+            support(reader, 1).expect("the support");
+            assert_eq!(bytes.len() - reader.p, 8);
+        });
+    }
+    read_with_classes(&bytes, HashMap::new(), 2, Some(7000), |reader| {
+        reader.p = 3;
+        assert!(matches!(support(reader, 1), Err(Stop::Bad(_))));
+    });
 }

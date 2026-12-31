@@ -576,11 +576,15 @@ fn direction(r: &mut Reader<'_>) -> Res<()> {
         r.p = header;
         return Ok(());
     }
-    if let Some((line, end)) = sketch::line_after_handle(r) {
-        // Words, the handle block of the reference's edge, the line's range, point and direction.
+    // Words, the handle block of the reference's edge, the line's range, point and direction. A
+    // reference to a sketch line reads its handle block itself, and the first four bytes of the
+    // range.
+    let lines = [sketch::line_after_handle(r), sketch::line_behind(r)];
+    for (line, end) in lines.into_iter().flatten() {
         if let Some(header) = directed_header(r, end) {
             r.p = header;
             r.end_direction = Some(line);
+            break;
         }
     }
     Ok(())
@@ -644,11 +648,23 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
             }
         }
         let at = r.p;
+        if second_end(r, place.header, second)? == Some(TO_VERTEX) {
+            // The surface's two identifiers, then the vertex of the second direction.
+            if let Some(vertex) = at.checked_add(SURFACE_IDENTIFIERS) {
+                if isclass(r, vertex, &[POINT_REFERENCE])? {
+                    r.p = vertex;
+                    r.ptr(None)?;
+                    vertex_handle(r)?;
+                    ends_tail(r)?;
+                    return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
+                }
+            }
+        }
         let lead = at
             .checked_add(surface_tail_short::LEAD)
             .is_some_and(|p| r.eq(p, &surface_tail_short::LEAD_VALUE));
         let short_lead = lead && ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION;
-        if short_lead
+        if (short_lead || (lead && sketch::before_handle_gap(r)))
             && at
                 .checked_add(surface_tail_short::SURFACE_OFFSET)
                 .is_some_and(|p| r.pf64(p).is_ok_and(f64::is_finite))
@@ -790,6 +806,9 @@ fn second_end(r: &Reader<'_>, header: usize, second: u32) -> Res<Option<u32>> {
         .ok_or_else(|| bad("endspec direction count offset"))?;
     Ok((r.pu32(count_at)? == 0).then_some(second))
 }
+
+/// The bytes of the two u32 identifiers after the surface of an up-to-surface end.
+const SURFACE_IDENTIFIERS: usize = 8;
 
 /// The bytes that end the target of a first direction before the reference of the second.
 const FIRST_TARGET_END: [u8; 3] = [1, 0, 0];
@@ -1230,6 +1249,9 @@ mod tests {
         )
     }
 
+    /// An up-to-surface end's lead and one face reference, up to its handle block.
+    const SURFACE: &str = "00*4 01 u16:1 03 80 00*2 00*10 u32:9 00*4 ff*4 00*4";
+
     /// The bytes left after the end, and the targets of its directions.
     fn read_end(
         version: u32,
@@ -1242,6 +1264,7 @@ mod tests {
         let classes = HashMap::from([
             (1, "moPointRef_w".into()),
             (2, "moFromEndSpec_c".into()),
+            (3, "moSingleFaceRef_w".into()),
         ]);
         read_with_classes(&bytes, classes, 9, Some(version), |reader| {
             reader.objs.insert(5, "sgPointHandle".into());
@@ -1275,6 +1298,44 @@ mod tests {
         let one = [ONE_DIRECTION, "u32:3 u32:0 00*4", &first, NEXT];
         let (left, targets) = read_end(17_000, &one).expect("the end");
         assert_eq!((left, targets.len()), (10, 1));
+    }
+
+    #[test]
+    fn a_second_direction_can_end_at_a_vertex_after_a_surface() {
+        let block = "i32:-12345 i32:-12345 i32:-12345 00*4 u32:17000 00*12 \
+                     f64:-1 f64:1 f64:1 f64:-1 00*4 u32:78 u32:98";
+        let second = vertex(0.375);
+        let read = |header: &str, tail: &str| {
+            let types = "u32:4 u32:3";
+            let fields = [header, types, SURFACE, block, &second, tail, NEXT];
+            read_end(17_000, &fields)
+        };
+        let (left, targets) = read(TWO_DIRECTIONS, TAIL).expect("the end");
+        assert_eq!((left, targets.len(), vertices(&targets)), (10, 2, 1));
+        for (header, tail) in [
+            (ONE_DIRECTION, TAIL),
+            (TWO_DIRECTIONS, "01 00 00 f64:0.25 00*48 u32:2 00*8"),
+        ] {
+            assert!(matches!(read(header, tail), Err(Stop::Bad(_))));
+        }
+    }
+
+    /// The box follows the version at once before `swVersion` 9000.
+    #[test]
+    fn an_early_surface_end_has_no_bytes_between_version_and_box() {
+        let read = |version: u32, gap: &str, zeros: usize| {
+            let block = format!(
+                "i32:-12345 i32:-12345 00*4 u32:{version} {gap} f64:-1 f64:1 f64:1 f64:-1 00*4 \
+                 u32:120 u32:98 01 00 00 f64:0.25 00*{zeros} u32:1 00*4"
+            );
+            let fields = [ONE_DIRECTION, "u32:4 u32:0", SURFACE, &block, NEXT];
+            read_end(version, &fields).map(|(left, _)| left)
+        };
+        assert_eq!(read(7000, "", 48), Ok(10));
+        assert_eq!(read(9000, "00*8", 48), Ok(10));
+        assert!(matches!(read(12_000, "", 48), Err(Stop::Bad(_))));
+        // Another count of zero bytes is not this tail.
+        assert_ne!(read(7000, "", 47), Ok(10));
     }
 
     #[test]

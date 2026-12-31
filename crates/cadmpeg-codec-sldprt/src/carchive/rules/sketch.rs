@@ -3123,6 +3123,7 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
         // A body selector in place of the u16 gap.
         super::feature::body_selector(r)?;
     } else if st == 1 {
+        super::refs::face_handle_start(r);
         r.expect_bytes(&[0, 0], "support gap")?;
     } else if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0]) {
         // u32 `1` in place of u32 `2`.
@@ -3165,7 +3166,10 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             r.u32()?;
             r.skip(24);
             r.u32()?;
-            r.expect_zeros(8, "support face 8 zero after the version")?;
+            // Before 9000 the box can follow the version at once.
+            if !before_handle_gap(r) || r.zeros(r.p, 8) {
+                r.expect_zeros(8, "support face 8 zero after the version")?;
+            }
         } else if r.zeros(r.p, 8)
             && off(r.p, 12)
                 .is_some_and(|p| r.eq(p, &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]))
@@ -6029,7 +6033,19 @@ fn line_handle_in(r: &Reader<'_>, mut reach: std::ops::Range<usize>) -> Option<u
 /// range, point and direction end.
 pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
     let reach = r.p.checked_add(PLANE_LINE_REACH)?;
-    let run = line_handle_in(r, r.p..reach)?;
+    line_at(r, line_handle_in(r, r.p..reach)?)
+}
+
+/// The unit direction and the end of the line whose handle block ends four bytes before the
+/// reader's position, inside the line's range.
+pub(crate) fn line_behind(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
+    let run = r.p.checked_sub(PLANE_LINE_HANDLE + 4)?;
+    line_at(r, line_handle_in(r, run..run.checked_add(1)?)?)
+}
+
+/// The unit direction of the line whose handle block starts at `run`, and where the line's range,
+/// point and direction end.
+fn line_at(r: &Reader<'_>, run: usize) -> Option<([f64; 3], usize)> {
     let at = run.checked_add(PLANE_LINE_HANDLE)?;
     let value = |index: usize| {
         8_usize
