@@ -31,7 +31,7 @@ use super::named::{
 };
 use super::outputs::{
     feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
-    sweep_output_kind, sweep_solid, CommaList,
+    sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
@@ -51,8 +51,8 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::{local_system_lanes, normalize};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -644,7 +644,7 @@ pub(in super::super) fn schema_operation(
                     output_kind.is_some(),
                     source_carriers.prior_body(),
                 ),
-                sweep_solid(output_kind),
+                output_kind,
             ));
         }
     }
@@ -1021,8 +1021,10 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
 }
 
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    features.iter().any(|feature| {
-        !feature.outputs.is_empty()
+    use cadmpeg_core::body_count::{no_body_before, BodyEffect};
+
+    !no_body_before(features.iter().map(|feature| {
+        if !feature.outputs.is_empty()
             || matches!(
                 feature.operation,
                 Operation::Extrude(Extrude {
@@ -1031,9 +1033,15 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 }) | Operation::Revolve(Revolve {
                     effect: Effect::NewBody,
                     ..
-                })
+                }) | Operation::Native { .. }
+                    | Operation::StoredGeometry
             )
-    })
+        {
+            BodyEffect::Unknown
+        } else {
+            BodyEffect::None
+        }
+    }))
 }
 
 pub(in super::super) fn section_sweep_boolean_operation(
@@ -1061,23 +1069,20 @@ pub(in super::super) fn class_942_boundary_surface_entity_graph(
     tables: &[crate::feature::entity::FeatureEntityTable],
     surface_rows: &[crate::surface::SurfaceRow],
 ) -> bool {
-    let mut generated_surfaces = surface_rows
+    let generated_surfaces = surface_rows
         .iter()
         .filter(|row| row.feature_id == feature_id);
-    let Some(surface) = generated_surfaces.next() else {
+    let Some(surface) = cadmpeg_core::decode::exactly_one(generated_surfaces) else {
         return false;
     };
-    if generated_surfaces.next().is_some()
-        || !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_))
-    {
+    if !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_)) {
         return false;
     }
     let unique_table = |class_id| {
-        let mut matches = tables
+        let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        let table = matches.next()?;
-        matches.next().is_none().then_some(table)
+        cadmpeg_core::decode::exactly_one(matches)
     };
     let Some(generated) = unique_table(29) else {
         return false;

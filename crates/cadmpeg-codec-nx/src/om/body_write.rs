@@ -188,7 +188,7 @@ impl BodyWriteFrame<usize> {
         }
     }
     pub(crate) fn relocated(self, base: u64) -> Option<BodyWriteFrame<u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset()))?;
+        let offset = super::checked_relocate(base, self.offset())?;
         match self.position {
             BodyWritePosition::Nested(_) => BodyWriteFrame::<u64>::new(
                 self.body_identity,
@@ -203,7 +203,7 @@ impl BodyWriteFrame<usize> {
                 self.endpoint_class_index,
                 self.body_image,
                 offset,
-                base.checked_add(cadmpeg_core::decode::u64_from_index(image))?,
+                super::checked_relocate(base, image)?,
             ),
         }
     }

@@ -3,18 +3,20 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     output_empty, stale_current_geometry, without_faces_and_bodies, without_partial_topology,
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody, ListedExportLoss,
     NativeDispositions,
 };
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{Occurrence, Storage};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Face;
@@ -209,7 +211,7 @@ pub(super) fn plan_without_history(
     input: EncodeInput<'_>,
     reason: &str,
 ) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let mut body = plan(ctx, input)?;
     let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
         "FCStd export leaves out the design history: {reason}"
@@ -231,10 +233,42 @@ struct Synthesis {
     first_refused: Option<String>,
 }
 
+/// The first of the `written` occurrences of each definition, at which the
+/// `App::Part` of the definition stands. A definition is not in the map where
+/// each of its occurrences is inside it, because no `FreeCAD` group holds
+/// itself.
+fn homes(
+    model: &Model,
+    written: impl Fn(&Occurrence) -> bool,
+) -> BTreeMap<&ProductDefinitionId, &Occurrence> {
+    let owners: BTreeMap<_, _> = model
+        .product_definitions
+        .iter()
+        .flat_map(|owner| owner.occurrences.iter().map(move |id| (id, &owner.id)))
+        .collect();
+    let mut homes = BTreeMap::<&ProductDefinitionId, &Occurrence>::new();
+    for occurrence in model.occurrences.iter().filter(|row| written(row)) {
+        let part = &occurrence.prototype;
+        let mut groups = std::iter::successors(owners.get(&occurrence.id), |group| {
+            owners.get(&homes.get(*group)?.id)
+        });
+        if !homes.contains_key(part) && !groups.any(|group| *group == part) {
+            homes.insert(part, occurrence);
+        }
+    }
+    homes
+}
+
+/// The view provider of a component. `FreeCAD` 1.1 hides an object without one.
+fn component_provider(name: &str, home: Option<&Occurrence>) -> String {
+    let shown = home.is_none_or(|occurrence| occurrence.visible != Some(false));
+    format!("<ViewProvider name=\"{name}\"><Properties Count=\"1\"><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{shown}\"/></Property></Properties></ViewProvider>")
+}
+
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
 fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
     let absent = presence.absent_parts();
@@ -284,7 +318,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
-    let mut gui = String::new();
+    let mut providers = Vec::new();
     let topology = super::topology::Source::new(ctx, &shaped);
     let mut refused = BTreeSet::new();
     for id in &absent.bodies {
@@ -356,7 +390,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             );
         }
         let packed = cadmpeg_core::bytes::assemble_u32_be([red, green, blue, 255]);
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        providers.push(format!("<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)));
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -384,13 +418,23 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             None
         }
     };
+    let homes = homes(&ir.model, |occurrence| refusal(occurrence).is_none());
+    let is_home = |occurrence: &Occurrence| {
+        (homes.get(&occurrence.prototype)).is_some_and(|home| home.id == occurrence.id)
+    };
     let occurrences = ir
         .model
         .occurrences
         .iter()
         .enumerate()
         .filter(|(_, occurrence)| refusal(occurrence).is_none())
-        .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
+        .map(|(index, occurrence)| {
+            let name = match definitions.get(&occurrence.prototype) {
+                Some((_, part)) if is_home(occurrence) => part.clone(),
+                _ => format!("Occurrence{index}"),
+            };
+            (occurrence.id.clone(), name)
+        })
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
         let Some((index, name)) = definitions.get(&definition.id) else {
@@ -399,7 +443,16 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         };
         builder.add_object(name, "App::Part")?;
         origin(&mut builder, name, *index)?;
-        label(&mut builder, name, definition.name().unwrap_or(name))?;
+        let home = homes.get(&definition.id).copied();
+        let text = definition
+            .name()
+            .or_else(|| home?.name.as_deref())
+            .unwrap_or(name);
+        label(&mut builder, name, text)?;
+        if let Some(transform) = home.and_then(|occurrence| occurrence.transform) {
+            placement(&mut builder, name, "Placement", transform)?;
+        }
+        providers.push(component_provider(name, home));
         let children = definition
             .bodies
             .iter()
@@ -417,6 +470,21 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             definition.id.as_str(),
             "product fields other than label, body membership and occurrence membership",
         );
+        if let Some(home) = home {
+            let written = if definition.name().is_none() {
+                "name, prototype"
+            } else {
+                "prototype"
+            };
+            dropped(
+                &mut losses,
+                home.id.as_str(),
+                &format!(
+                    "occurrence fields other than {written}, placement and visibility; the part \
+                     of its definition stands in its place"
+                ),
+            );
+        }
     }
     for occurrence in &ir.model.occurrences {
         if let Some(reason) = refusal(occurrence) {
@@ -429,6 +497,9 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
                 "occurrence prototype is absent".to_owned(),
             ));
         };
+        if is_home(occurrence) {
+            continue;
+        }
         builder.add_object(name, "App::Link")?;
         label(
             &mut builder,
@@ -442,15 +513,39 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
         )?;
         if let Some(transform) = occurrence.transform {
-            placement(&mut builder, name, "LinkPlacement", transform)?;
+            for property in ["Placement", "LinkPlacement"] {
+                placement(&mut builder, name, property, transform)?;
+            }
         }
+        providers.push(component_provider(name, Some(occurrence)));
         dropped(
             &mut losses,
             occurrence.id.as_str(),
-            "occurrence fields other than name, prototype and placement",
+            "occurrence fields other than name, prototype, placement and visibility",
         );
     }
-    builder.add_side_entry("GuiDocument.xml",format!("<?xml version=\"1.0\"?><Document SchemaVersion=\"1\"><ViewProviderData Count=\"{}\">{gui}</ViewProviderData></Document>",bodies.len()).into_bytes())?;
+    let tops: BTreeSet<_> = top_definitions(&ir.model)
+        .into_iter()
+        .map(|top| &top.id)
+        .collect();
+    losses.extend(
+        ListedExportLoss::DefinitionPlaced.note(
+            "FCStd",
+            "shows each part that it holds, and shows each definition that no written occurrence \
+             places once, at the top of the document",
+            ir.model
+                .product_definitions
+                .iter()
+                .filter(|definition| {
+                    definitions.contains_key(&definition.id)
+                        && !homes.contains_key(&definition.id)
+                        && !tops.contains(&definition.id)
+                        && !matches!(definition.storage, Storage::External(_))
+                })
+                .map(|definition| definition.id.as_str()),
+        ),
+    );
+    builder.add_side_entry("GuiDocument.xml",format!("<?xml version=\"1.0\"?><Document SchemaVersion=\"1\"><ViewProviderData Count=\"{}\">{}</ViewProviderData></Document>",providers.len(),providers.concat()).into_bytes())?;
     let mut coverage = omitted_coverage();
     macro_rules! topology_coverage {
         ($($arena:ident),*) => {$({

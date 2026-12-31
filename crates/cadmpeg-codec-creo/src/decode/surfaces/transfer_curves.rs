@@ -35,8 +35,9 @@ use crate::decode::analytic::vertices::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::points_agree_within;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::{Component, FixedCandidates};
 use super::intersection_resolve::curve_contains_points;
@@ -172,9 +173,7 @@ fn shared_cylinder_generator_line(
         })
         .then_some(())?;
     let displacement: [f64; 3] = std::array::from_fn(|index| points[1][index] - points[0][index]);
-    let off_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(displacement).cross(cadmpeg_ir::math::Vector3::from(axis)),
-    );
+    let off_axis = crate::vecmath::cross(displacement, axis);
     (crate::vecmath::dot(off_axis, off_axis).sqrt() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
         .then_some(())?;
     if paths_supplied
@@ -185,12 +184,7 @@ fn shared_cylinder_generator_line(
         return None;
     }
     let direction = crate::vecmath::normalize(displacement)?;
-    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-        cadmpeg_ir::math::Point3::from(points[0]),
-        cadmpeg_ir::math::Vector3::from(direction),
-    )
-    .ok()
-    .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
+    crate::decode::sweep::generator::shared_generator_line(&faces, points[0], direction, points)
 }
 
 fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {

@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::geometry::{curve_geometry_coplanar, entry_transform, ProjectionOutcome};
+use super::geometry::{curve_geometry_coplanar, ProjectionOutcome};
 use super::presentation::{
     general_note_font_valid_for_global_table, new_general_note_charset_valid,
     new_general_note_font_valid,
@@ -539,16 +539,17 @@ impl<'a> Children<'a> {
         };
         let record = self.record(index);
         let note = || {
-            crate::profile::general_note_form_admitted(entry.form)
-                && record.is_some_and(|record| {
-                    general_note_valid_for_global_table(record, self.entries, table, entry.form)
-                })
+            record.is_some_and(|record| {
+                general_note_valid_for_global_table(record, self.entries, table, entry.form)
+            })
         };
         let leader =
             || record.is_some_and(|record| leader_valid_for_global_table(entry, record, table));
         let witness = || is_witness_line(entry) && record.is_some_and(witness_valid);
         match child {
-            Child::Note => entry.entity_type == 212 && note(),
+            Child::Note => {
+                crate::profile::general_note_type(entry.entity_type, entry.form) && note()
+            }
             Child::Leader => is_leader(entry) && leader(),
             Child::CenterLeader => {
                 entry.entity_type == 214
@@ -994,19 +995,13 @@ pub(super) fn project(
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
-                let resolved_transform = match entry_transform(
+                let resolved_transform = super::try_entry_transform(
                     entry,
                     &entries,
                     &records,
                     global.matrix_context(),
                     ctx,
-                ) {
-                    Ok(transform) => Some(transform),
-                    Err(error) => {
-                        error.non_resource()?;
-                        None
-                    }
-                };
+                )?;
                 let transform_valid = resolved_transform.is_some();
                 Ok(use_flag_admitted
                     && transform_valid

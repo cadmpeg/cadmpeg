@@ -373,45 +373,60 @@ pub(crate) fn planar_curve(
                 && geometry.poles().point_count() > index_from_u32(geometry.degree())
                 && !sketch_curve_is_spatial(curve, linear_tolerance) =>
         {
-            let poles = geometry.poles();
-            let planar_poles = poles
-                .points()
-                .map(|point| Point2::new(point.x, point.y))
-                .collect::<Vec<_>>();
-            let weights = poles
-                .weights()
-                .next()
-                .is_some()
-                .then(|| poles.weights().collect::<Vec<_>>());
+            let (degree, knots, poles, weights) =
+                spline_lanes(geometry, false, |point| Point2::new(point.x, point.y));
             SketchGeometry::Curve(PlanarCurve::Nurbs(
                 cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                    geometry.degree(),
-                    geometry.knots_copy(),
-                    planar_poles,
-                    weights,
-                    false,
+                    degree, knots, poles, weights, false,
                 )?,
             ))
         }
         SketchCurveGeometry::Conic { geometry, .. }
             if !sketch_curve_is_spatial(curve, linear_tolerance) =>
         {
-            let poles = geometry.poles();
+            let (degree, knots, poles, weights) =
+                spline_lanes(geometry, true, |point| Point2::new(point.x, point.y));
             SketchGeometry::Curve(PlanarCurve::Nurbs(
                 cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                    geometry.degree(),
-                    geometry.knots_copy(),
-                    poles
-                        .points()
-                        .map(|point| Point2::new(point.x, point.y))
-                        .collect(),
-                    Some(poles.weights().collect()),
-                    false,
+                    degree, knots, poles, weights, false,
                 )?,
             ))
         }
         _ => return Ok(None),
     }))
+}
+
+fn spline_lanes<P>(
+    geometry: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry,
+    has_weights: bool,
+    map_pole: impl Fn(&cadmpeg_ir::math::Point3) -> P,
+) -> (u32, Vec<f64>, Vec<P>, Option<Vec<f64>>) {
+    let poles = geometry.poles();
+    let mapped = poles.points().map(map_pole).collect();
+    let weights = if has_weights {
+        Some(poles.weights().collect())
+    } else {
+        poles
+            .weights()
+            .next()
+            .is_some()
+            .then(|| poles.weights().collect())
+    };
+    (geometry.degree(), geometry.knots_copy(), mapped, weights)
+}
+
+fn sketch_head(
+    placement: &DesignSketchPlacement,
+) -> (Option<String>, Option<bool>, Option<String>) {
+    let name = placement
+        .display_name
+        .clone()
+        .unwrap_or_else(|| placement.entity_id.as_str().to_owned());
+    let visible = placement
+        .visibility
+        .as_ref()
+        .map(|visibility| visibility.visible);
+    (Some(name), visible, Some(placement.id.clone()))
 }
 
 fn placements_by_owner<'a>(
@@ -451,25 +466,18 @@ pub(crate) fn project_planar_sketches(
         ) else {
             continue;
         };
-        let name = placement
-            .display_name
-            .clone()
-            .unwrap_or_else(|| placement.entity_id.as_str().to_owned());
-        let native_ref = placement.id.clone();
+        let (name, visible, native_ref) = sketch_head(placement);
         sketches.push(Sketch {
             id: crate::record_ids::neutral_sketch_id(placement),
-            name: Some(name),
-            visible: placement
-                .visibility
-                .as_ref()
-                .map(|visibility| visibility.visible),
+            name,
+            visible,
             frame: resolved,
             origin: crate::design::face_resolve::placement_origin_kind(
                 placement,
                 foot_origin.is_some_and(|set| set.contains(&placement.id)),
             ),
             profiles: Vec::new(),
-            native_ref: Some(native_ref),
+            native_ref,
         });
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
@@ -807,38 +815,20 @@ pub(crate) fn project_spatial_sketch_design(
                 .ok_or("ellipse")
             }
             (None, Some(SketchCurveGeometry::Nurbs { geometry, .. })) => {
-                let poles = geometry.poles();
-                let transformed_poles = poles
-                    .points()
-                    .map(|point| transform_point(placement, point))
-                    .collect::<Vec<_>>();
-                let weights = poles
-                    .weights()
-                    .next()
-                    .is_some()
-                    .then(|| poles.weights().collect::<Vec<_>>());
+                let (degree, knots, poles, weights) =
+                    spline_lanes(geometry, false, |point| transform_point(placement, point));
                 cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                    geometry.degree(),
-                    geometry.knots_copy(),
-                    transformed_poles,
-                    weights,
-                    false,
+                    degree, knots, poles, weights, false,
                 )
                 .ok()
                 .and_then(SpatialSketchGeometry::nurbs)
                 .ok_or("nurbs")
             }
             (None, Some(SketchCurveGeometry::Conic { geometry, .. })) => {
-                let poles = geometry.poles();
+                let (degree, knots, poles, weights) =
+                    spline_lanes(geometry, true, |point| transform_point(placement, point));
                 cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                    geometry.degree(),
-                    geometry.knots_copy(),
-                    poles
-                        .points()
-                        .map(|point| transform_point(placement, point))
-                        .collect(),
-                    Some(poles.weights().collect()),
-                    false,
+                    degree, knots, poles, weights, false,
                 )
                 .ok()
                 .and_then(SpatialSketchGeometry::nurbs)
@@ -994,20 +984,13 @@ pub(crate) fn project_spatial_sketch_design(
                     })?;
             Vec::new()
         };
-        let name = placement
-            .display_name
-            .clone()
-            .unwrap_or_else(|| placement.entity_id.as_str().to_owned());
-        let native_ref = placement.id.clone();
+        let (name, visible, native_ref) = sketch_head(placement);
         sketches.push(SpatialSketch {
-            profiles,
             id,
-            name: Some(name),
-            visible: placement
-                .visibility
-                .as_ref()
-                .map(|visibility| visibility.visible),
-            native_ref: Some(native_ref),
+            name,
+            visible,
+            profiles,
+            native_ref,
         });
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));

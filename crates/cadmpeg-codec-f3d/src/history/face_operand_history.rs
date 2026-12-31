@@ -25,6 +25,7 @@ use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::face_resolve::effective_faces;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
@@ -121,7 +122,7 @@ impl OwnNameFace {
                 FaceNames::FirstOperand => crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                     "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, several of them, or that of a face that its names or its operation contradict.",
                     own.operand, own.face
-                )),
+                )).about(&own.operand),
                 FaceNames::EarlierFeatures => earlier_features_loss(&own.operand, own.face),
             })
             .collect()
@@ -139,7 +140,7 @@ pub(crate) struct FaceOperandLosses {
 fn earlier_features_loss(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
         "Face operand {operand} selects preceding face {face} by a complete counted boundary whose negative Design references are taken as names of the faces that earlier features changed."
-    ))
+    )).about(operand)
 }
 
 /// Select `face`, the one that the first prefix operand of the recipe names.
@@ -181,20 +182,20 @@ fn select_recipe_face(
         }
         RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
             "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
-        )),
+        )).about(&operand.id),
         RecipeReading::PriorFeature => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
-        )),
+        )).about(&operand.id),
         RecipeReading::EarlierFeatures => earlier_features_loss(&operand.id, face),
         RecipeReading::EveryName => crate::loss::F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed.note(format!(
             "Face operand {} binds several complete counted boundaries and selects preceding face {face}, the one whose nodes bind faces that carry every persistent name of their prefix operands.",
             operand.id
-        )),
+        )).about(&operand.id),
         RecipeReading::FeatureSide => crate::loss::F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose untagged prefix operands bind the faces of the feature they name.",
             operand.id
-        )),
+        )).about(&operand.id),
     };
     withdrawals.losses.push(loss);
 }
@@ -224,7 +225,7 @@ fn select_removed_face(
                 crate::loss::F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.note(format!(
                     "Face operand {} selects the one face that the first prefix operand of its recipe names, because its recipe binds no complete boundary of a deleted face.",
                     operand.id
-                )),
+                )).about(&operand.id),
             );
             named.into_iter().collect()
         } else {
@@ -237,7 +238,7 @@ fn select_removed_face(
                 crate::loss::F3dLossCode::FeatureSurfaceDeleteFaceUnconfirmed.note(format!(
                     "Face operand {} selects faces {:?} with no complete transition interval that shows their deletion.",
                     operand.id, operand.resolved_face_slots
-                )),
+                )).about(&operand.id),
             );
         }
         return;
@@ -265,7 +266,7 @@ fn keep_deleted_face(
             crate::loss::F3dLossCode::FeatureDeleteFaceUnconfirmed.note(format!(
                 "Face operand {} selects faces {:?} with no complete transition interval that shows their deletion.",
                 operand.id, operand.resolved_face_slots
-            )),
+            )).about(&operand.id),
         );
         return;
     };
@@ -282,7 +283,7 @@ fn keep_deleted_face(
             crate::loss::F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.note(format!(
                 "Face operand {} selects face {face}, the one of its candidate faces that the operation deletes; it drops the kept faces {kept:?}.",
                 operand.id
-            )),
+            )).about(&operand.id),
         );
         removed
     } else {
@@ -447,7 +448,7 @@ fn keep_deleted_candidates(
             crate::loss::F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.note(format!(
                 "Face operand {} selects faces {selected:?}, which the operation deletes; it drops the kept faces {kept:?} of its simple recipe.",
                 operand.id
-            )),
+            )).about(&operand.id),
         );
     }
     operand.resolved_face_slots = selected;
@@ -495,20 +496,20 @@ fn keep_changed_candidates(
         crate::loss::F3dLossCode::FeatureOffsetFacesCandidatesAssumed.note(format!(
             "Face operand {} selects faces {:?}, the candidate faces of its simple recipe that the operation changes; {names} every name of the recipe.",
             operand.id, operand.resolved_face_slots
-        )),
+        )).about(&operand.id),
     );
 }
 
 fn thread_face_above_major_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
         "Face operand {operand} selects face {face}, the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter."
-    ))
+    )).about(operand)
 }
 
 fn changed_support_note(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(format!(
         "Face operand {operand} assumes that the single-node header counts its two side clauses and that face {face}, the sole transition-changed predecessor in the first reference's complete support lane, is the termination face."
-    ))
+    )).about(operand)
 }
 
 /// Whether `operand` selects the plane of the Mirror `scope`.
@@ -554,7 +555,7 @@ fn keep_repeated_names(
                 crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
                     operand.id
-                )),
+                )).about(&operand.id),
             );
             RepeatedNames::Exhausted
         }
@@ -588,9 +589,11 @@ fn split_tool_names_note(
         _ => return None,
     };
     Some(
-        crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-            "Face operand {operand} selects as the tool of its Split {selection}."
-        )),
+        crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed
+            .note(format!(
+                "Face operand {operand} selects as the tool of its Split {selection}."
+            ))
+            .about(operand),
     )
 }
 
@@ -607,11 +610,10 @@ fn resolve_face_recipe_with_budget<T>(
     match run(&work) {
         Ok(value) => value,
         Err(cadmpeg_core::decode::BudgetExhausted) => {
-            losses.push(
-                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                    "Operand {operand_id} exhausted MAX_FACE_RECIPE_MATCH_WORK while {while_doing}; its source recipe is retained.",
-                )),
-            );
+            losses.push(super::deleted_named_face::search_exhausted(
+                operand_id,
+                while_doing,
+            ));
             None
         }
     }
@@ -800,12 +802,12 @@ fn deleted_name_face(
         ) {
             Ok(face) => face,
             Err(cadmpeg_core::decode::BudgetExhausted) => {
-                withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names that earlier features gave its face; its source recipe is retained.",
-                        operand.id
-                    )),
-                );
+                withdrawals
+                    .losses
+                    .push(super::deleted_named_face::search_exhausted(
+                        &operand.id,
+                        "comparing the names that earlier features gave its face",
+                    ));
                 None
             }
         },
@@ -1060,7 +1062,7 @@ pub(super) fn prepare_face_operand_history<'s, 'o>(
     operand_groups: &'s [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     recipes: &'s [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Option<PreparedFaceOperandHistory<'s, 'o>>
 where
     's: 'o,
@@ -1100,7 +1102,8 @@ where
         let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
         let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
         let scope = scope?;
-        let states = super::binding_histories::scope_states(scope, scope_histories, &lookup)?;
+        let states =
+            super::binding_histories::scope_states(scope, scope_histories.of(&scope.id), &lookup)?;
         Some((states.history, states.previous, scope, states.state))
     };
     let workers = cadmpeg_core::parallelism();
@@ -1232,7 +1235,7 @@ impl FaceOperandPlan<'_> {
         operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
         scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
         histories: &[AsmHistory],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &HistoryDraft,
     ) -> Result<FaceOperandLosses, cadmpeg_core::CodecError> {
         let mut first_error = None;
         let mut withdrawals = super::fallback_face::Withdrawals::default();
@@ -1284,7 +1287,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     let Some((plan, jobs)) = prepare_face_operand_history(
         operands,
@@ -1468,7 +1471,9 @@ fn scope_face_motion(
     match scope.payload() {
         DesignScopePayload::OffsetFaces(Some(stored)) => {
             Some(super::face_motion::FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+                distance: cadmpeg_ir::scalar::Length::new(
+                    stored.distance.get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                )?,
             })
         }
         DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
@@ -1689,13 +1694,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         ) {
             Ok(face) => recipe_face = face,
             Err(cadmpeg_core::decode::BudgetExhausted) => {
-                withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                        operand.id,
-                        super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
-                    )),
-                );
+                withdrawals
+                    .losses
+                    .push(super::face_recipe::boundary_search_exhausted(&operand.id));
             }
         }
         if let Some(bound) = recipe_face.filter(|_| {
@@ -1748,12 +1749,12 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                     recipe_face = face;
                     reading = RecipeReading::FeatureSide;
                 }
-                Err(cadmpeg_core::decode::BudgetExhausted) => withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while assigning counted face nodes to the faces of the feature its prefix operands name; its source recipe is retained.",
-                        operand.id
-                    )),
-                ),
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    withdrawals.losses.push(super::deleted_named_face::search_exhausted(
+                        &operand.id,
+                        "assigning counted face nodes to the faces of the feature its prefix operands name",
+                    ));
+                }
             }
         }
     }
@@ -2007,6 +2008,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 .iter()
                 .chain(&operand.historical_support_contexts),
             topology,
+            topology_queries,
         )?;
         operand.tangent_boundary_edge_slots = continuities.tangent;
         operand.undetermined_continuity_edge_slots = continuities.undetermined;
@@ -2277,12 +2279,12 @@ let mut groups=matching_groups();
                     operand.resolved_active_face = Some(face);
                 }
                 Some(LegacyFaceResolution::Historical(slot)) => withdrawals.refuse(
-                    &format!("Extrude face operand {}", operand.id),
+                    ("Extrude face operand", &operand.id),
                     &format!("face {slot}"),
                     "legacy start and termination rule",
                 ),
                 Some(LegacyFaceResolution::Active(face)) => withdrawals.refuse(
-                    &format!("Extrude face operand {}", operand.id),
+                    ("Extrude face operand", &operand.id),
                     &format!("active face {}", face.as_str()),
                     "legacy start and termination rule",
                 ),
@@ -2377,7 +2379,7 @@ let mut groups=matching_groups();
                 crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
                     "Extrude face operand {} drops standing fallback face slots {:?} and selects recipe-edge face slot {face}, assuming the named edges bound the selected face.",
                     operand.id, operand.resolved_face_slots
-                )),
+                )).about(&operand.id),
             );
         }
         Some(face)

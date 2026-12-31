@@ -52,9 +52,7 @@ fn endpoints_in_angular_bounds(
     let origin: [f64; 3] = cylinder.origin().get().into();
     let axis: [f64; 3] = (*cylinder.frame().axis().as_raw()).into();
     let reference: [f64; 3] = (*cylinder.frame().reference().as_raw()).into();
-    let transverse = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
+    let transverse = crate::vecmath::cross(axis, reference);
     let radius = cylinder.radius().get();
     endpoints.into_iter().all(|point| {
         let delta = subtract(point, origin);

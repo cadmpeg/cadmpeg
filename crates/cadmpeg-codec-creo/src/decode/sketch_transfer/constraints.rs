@@ -946,7 +946,7 @@ pub(in super::super) fn section_equation_point_on_line_constraints(
         section_equation_point_on_line_constraint_rows(definition, &ambiguous_point_ids),
         |equation| {
             let point = section_point_locus(definition, sketch, equation.target)?;
-            let line_external_id = crate::uniqueness::exactly_one(
+            let line_external_id = cadmpeg_core::decode::exactly_one(
                 segments
                     .iter()
                     .filter(|segment| {
@@ -1229,7 +1229,7 @@ fn radius_binding_contradicts(
     else {
         return false;
     };
-    let scalars = definition
+    let scalar_lanes = definition
         .variables
         .iter()
         .filter(|variables| variables.is_complete())
@@ -1238,14 +1238,19 @@ fn radius_binding_contradicts(
             row.variable_type == crate::feature::definitions::VariableType::Radius
                 && row.key == radius_id
         })
-        .filter_map(|row| row.value.value());
+        .map(|row| row.value);
+    let reconciled_scalar = match crate::feature::definitions::reconcile_scalar_rows(scalar_lanes) {
+        Ok(value) => value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Err(()) => return true,
+    };
     let radial_relations = definition
         .relations
         .iter()
         .flat_map(|relations| &relations.rows)
         .filter(|row| row.bound_radius() == Some(radius_id))
         .filter_map(|row| radius_of(row.dimension_id?));
-    scalars
+    reconciled_scalar
+        .into_iter()
         .chain(radial_relations)
         .any(|stated| linear_binding_contradicts(bound, [0.0; 2], [stated, 0.0], None))
 }
@@ -1259,12 +1264,12 @@ fn linear_locus_point_id(
     Some(match locus {
         SketchLocus::Start(entity) | SketchLocus::End(entity) => {
             let segment =
-                crate::uniqueness::exactly_one(table.rows.ordinary().filter(|segment| {
+                cadmpeg_core::decode::exactly_one(table.rows.ordinary().filter(|segment| {
                     sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
                 }))?;
             segment.point_ids()[usize::from(matches!(locus, SketchLocus::End(_)))]
         }
-        SketchLocus::Entity(entity) => crate::uniqueness::exactly_one(
+        SketchLocus::Entity(entity) => cadmpeg_core::decode::exactly_one(
             table
                 .rows
                 .points()
@@ -1290,7 +1295,7 @@ fn linear_locus_point_id(
                         }),
                 ),
         )?,
-        SketchLocus::Center(entity) => crate::uniqueness::exactly_one(
+        SketchLocus::Center(entity) => cadmpeg_core::decode::exactly_one(
             table
                 .rows
                 .ordinary()
@@ -1392,7 +1397,7 @@ fn single_dimension_reference(
     let table = dimension.references.as_ref()?;
     (usize::try_from(table.declared_count).ok()? == table.rows.len()).then_some(())?;
     let row =
-        crate::uniqueness::exactly_one(table.rows.iter().filter(|row| row.item_id.is_some()))?;
+        cadmpeg_core::decode::exactly_one(table.rows.iter().filter(|row| row.item_id.is_some()))?;
     (row.sense == Some(4)).then_some(())?;
     row.item_id
 }
@@ -1424,7 +1429,7 @@ fn reference_distance_constraint(
         return None;
     };
     let axis = if linear_binding_contradicts(value, [x1, y1], [x2, y2], None) {
-        Some(crate::uniqueness::exactly_one(
+        Some(cadmpeg_core::decode::exactly_one(
             [SectionAxis::U, SectionAxis::V]
                 .into_iter()
                 .filter(|axis| !linear_binding_contradicts(value, [x1, y1], [x2, y2], Some(*axis))),
@@ -1602,7 +1607,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     }
                     if matches!(dimension.dimension_type, 1..=5) {
                         if let Some(radius_id) = relation.bound_radius() {
-                            let (external_id, _) = crate::uniqueness::exactly_one(
+                            let (external_id, _) = cadmpeg_core::decode::exactly_one(
                                 segments
                                     .iter()
                                     .filter(|segment| {
@@ -1645,7 +1650,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                     &saved_coordinate_witnesses,
                                     &ambiguous_point_ids,
                                 );
-                                let measured = crate::uniqueness::exactly_one(
+                                let measured = cadmpeg_core::decode::exactly_one(
                                     segments.iter().filter(|segment| {
                                         segment.point_ids() == [first_id, second_id]
                                             || segment.point_ids() == [second_id, first_id]

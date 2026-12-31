@@ -5,10 +5,13 @@
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16, VT_LPWSTR};
+use cadmpeg_container::property_set::value::{
+    Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
+};
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
-    USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE,
+    PID_COMMENTS, PID_COMPANY, PID_DICTIONARY, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
+    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -20,16 +23,6 @@ use crate::xml::{self, ExternalRef, KompasMetadata};
 
 pub(crate) const SUMMARY_INFO_STREAM: &str = "\u{5}SummaryInformation";
 pub(crate) const DOC_SUMMARY_INFO_STREAM: &str = "\u{5}DocumentSummaryInformation";
-
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_APP_NAME: u32 = 18;
-const PID_COMPANY: u32 = 15;
-const VT_LPSTR: u16 = 0x001e;
-const CODE_PAGE_WIN1252: u16 = 1252;
 
 // resource-cap: MAX_OLE_STREAM_BYTES = 2
 pub(crate) const MAX_OLE_STREAM_BYTES: u64 = 16 * 1024 * 1024;
@@ -301,7 +294,7 @@ fn parse_ole_property_stream(
         };
 
         for prop in section.properties() {
-            if prop.id == PID_DICTIONARY || prop.id == PID_CODE_PAGE {
+            if !is_user_pid(prop.id) {
                 continue;
             }
             let Some(text_val) = read_string_property(&section, prop.offset, code_page) else {

@@ -49,7 +49,7 @@ pub(crate) struct BrowserNodeRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PresentationMaterial {
-    node_guid: Option<String>,
+    pub(crate) node_guid: Option<String>,
     pub(crate) rgba: Option<cadmpeg_ir::topology::Color>,
     pub(crate) physical_guid: Option<String>,
     pub(crate) body_name: Option<String>,
@@ -103,10 +103,7 @@ fn registered_frames<'a>(
         .iter()
         .map(|record| record.entity_id)
         .collect::<std::collections::HashSet<_>>();
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(type_guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(type_guid)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .filter_map(move |entity| match frames.get(&entity) {
@@ -381,6 +378,42 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
         }
     }
     Ok(found)
+}
+
+/// Index browser-node GUIDs (lowercased) to body entity suffixes from
+/// [`browser_nodes`]. Unreadable-record notes are discarded here so the
+/// stream's visibility reader reports them once; GUIDs mapping to conflicting
+/// entity suffixes are dropped with
+/// [`crate::loss::F3dLossCode::BodyVisibilityAmbiguous`].
+pub(crate) fn browser_node_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    primary_frames: &[DesignPrimaryFrame<'_>],
+    losses: &mut Vec<LossNote>,
+) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
+    let nodes = browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?;
+    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let mut dropped = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    for node in nodes {
+        let key = node.guid.to_ascii_lowercase();
+        if let Some(previous) = entities.get(&key) {
+            if *previous != node.entity_suffix {
+                ambiguous.push(&key);
+                dropped.insert(key);
+            }
+        } else {
+            entities.insert(key, node.entity_suffix);
+        }
+    }
+    entities.retain(|guid, _| !dropped.contains(guid));
+    losses.extend(
+        crate::loss::F3dLossCode::BodyVisibilityAmbiguous.note_records_if_any(
+            &ambiguous,
+            "browser-node GUID(s) name more than one body entity; omitted from the browser-node index.",
+        ),
+    );
+    Ok(entities)
 }
 
 pub(super) fn browser_node_suffixes(
@@ -1670,6 +1703,28 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);
+    }
+
+    #[test]
+    fn typed_browser_node_entities_ignores_unregistered_records() {
+        const GUID: &str = "11111111-2222-8333-a444-555555555555";
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
+        let meta = meta_of(
+            vec![design_type(
+                "00000000-0000-4000-8000-000000000099",
+                None,
+                1,
+                "",
+                vec![43],
+            )],
+            vec![primary_record(43, 0)],
+        );
+        let frames = design_primary_frames(&bytes, &meta).unwrap();
+        let mut losses = Vec::new();
+        let entities = super::browser_node_entities(&bytes, &meta, &frames, &mut losses).unwrap();
+        assert!(entities.is_empty());
+        assert!(losses.is_empty());
     }
 
     #[test]

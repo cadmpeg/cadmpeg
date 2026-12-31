@@ -79,7 +79,7 @@ pub(crate) fn unresolved_profile_group_loss(
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
         "Feature {owner}: {profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
-    ))
+    )).with_entity(owner)
 }
 
 pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]) -> bool {
@@ -180,7 +180,7 @@ pub(crate) fn bind_sketch_profiles(
                         .count();
                     losses.push(crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(
                         format!("Feature {feature}: {absent} Sketch-profile operand(s) name a Sketch that the Design stream does not register; the profile stays native."),
-                    ));
+                    ).with_entity(feature.as_str()));
                     slot.get_or_insert_with(Default::default)
                         .extrude_native_profiles = Some(profiles);
                     continue;
@@ -1479,7 +1479,9 @@ pub(super) fn sketchless_profile_selection_loss(
             "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch, and the profile stays native."
         )
     };
-    crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(message)
+    crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent
+        .note(message)
+        .with_entity(feature)
 }
 
 pub(crate) fn sketchless_profile_selection_losses(

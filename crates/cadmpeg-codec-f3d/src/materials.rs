@@ -79,8 +79,17 @@ const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
 
 fn named_act_channels(
     owner: std::fmt::Arguments<'_>,
-    entity: Option<&&ActEntity>,
+    entry: Option<(&ActEntity, bool)>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, CodecError> {
+    let entity = entry.map(|(entity, conflicted)| {
+        if conflicted {
+            losses.push(F3dLossCode::ActEntityAmbiguous.note(format!(
+                "{owner}: multiple ACT entities share the same entity suffix with differing channels; keeping the last."
+            )));
+        }
+        entity
+    });
     Ok(cadmpeg_core::text::named_entries(
         owner,
         entity
@@ -207,10 +216,8 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
             .checked_mul(8)
             .and_then(|delta| offset.checked_add(delta))
             .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        let end = at
-            .checked_add(8)
-            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        out[at..end].copy_from_slice(&value.to_le_bytes());
+        cadmpeg_core::bytes::overwrite(out, at, &value.to_le_bytes())
+            .map_err(|_| CodecError::Malformed("Protein color offset overflow".into()))?;
     }
     Ok(())
 }
@@ -574,7 +581,9 @@ fn patch_instance_colors<'a>(
                 let property_id = match (schema.as_str(), name.as_str()) {
                     ("GenericSchema", "reflectivity_at_0deg") => "generic_reflectivity_at_0deg",
                     ("GenericSchema", "refraction_index") => "generic_refraction_index",
-                    ("PrismOpaqueSchema", "surface_roughness") => "surface_roughness",
+                    ("PrismOpaqueSchema" | "PrismMetalSchema", "surface_roughness") => {
+                        "surface_roughness"
+                    }
                     ("PrismTransparentSchema", "refraction_index") => {
                         "transparent_refraction_index"
                     }
@@ -633,7 +642,7 @@ fn patch_instance_colors<'a>(
                                 )
                             })?
                     }
-                    ("PrismOpaqueSchema", "surface_roughness") => record
+                    ("PrismOpaqueSchema" | "PrismMetalSchema", "surface_roughness") => record
                         .get(position..)
                         .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
                         .and_then(|rel| position.checked_add(rel)?.checked_add(4))
@@ -851,8 +860,25 @@ fn decode_protein_entry<'a>(
     for (cause, error) in unread {
         given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
     }
+    let instance_stream = scan.entry_stream(&format!("{}/{instance_name}", entry.name))?;
+    let mut give_up_protein_frame = |frame: &cadmpeg_protein::framing::RecordFrame,
+                                     detail: String|
+     -> Result<(), CodecError> {
+        let part = Part::at(
+            "f3d",
+            PROTEIN_RECORD_PART,
+            u64_from_index(frame.logical_offset()),
+            frame.bytes(),
+            [ArenaClass::Model],
+        )
+        .in_stream(instance_stream.clone());
+        given_up.push(ctx.give_up_part(part, Cause::Undecoded, Cause::Undecoded.error(detail))?);
+        Ok(())
+    };
+    for conflict in &definitions.conflicts {
+        losses.push(F3dLossCode::MaterialCatalogConflict.note(conflict.clone()));
+    }
     let mut appearances = if let Some(outcome) = schema_records {
-        let stream = scan.entry_stream(&format!("{}/{instance_name}", entry.name))?;
         for rejected in &outcome.rejected {
             let frame = usize::try_from(rejected.ordinal)
                 .ok()
@@ -863,22 +889,13 @@ fn decode_protein_entry<'a>(
             if decode_fixed_record(frame.bytes())?.is_some() {
                 continue;
             }
-            let part = Part::at(
-                "f3d",
-                PROTEIN_RECORD_PART,
-                u64_from_index(frame.logical_offset()),
-                frame.bytes(),
-                [ArenaClass::Model],
-            )
-            .in_stream(stream.clone());
-            given_up.push(ctx.give_up_part(
-                part,
-                Cause::Undecoded,
-                Cause::Undecoded.error(format!(
+            give_up_protein_frame(
+                frame,
+                format!(
                     "Protein record {} rejected: {}",
                     rejected.ordinal, rejected.detail
-                )),
-            )?);
+                ),
+            )?;
         }
         let records = outcome.records;
         let catalog = appearances_from_schema_records(&records)?;
@@ -909,12 +926,21 @@ fn decode_protein_entry<'a>(
         }
         untyped_distance_properties = untyped_distances;
         untyped_distance_textures = untyped;
-        phys_defs.extend(physical_materials(&records, &definitions));
+        let extracted = physical_materials(&records, &definitions);
+        for issue in extracted.density_issues {
+            losses.push(F3dLossCode::MaterialDensityUnitUnrecognized.note(issue));
+        }
+        phys_defs.extend(extracted.materials);
         let decoded_ids = decoded
             .iter()
             .map(|appearance| appearance.id.as_str())
             .collect::<std::collections::HashSet<_>>();
-        let mut fixed = decode_fixed_logical_records(&record_frames)?;
+        let mut fixed = Vec::new();
+        for frame in &record_frames {
+            if let Some(appearance) = decode_fixed_record(frame.bytes())? {
+                fixed.push(appearance);
+            }
+        }
         fixed.retain(|appearance| !decoded_ids.contains(appearance.id.as_str()));
         for appearance in &fixed {
             if let Some(phys) = physical_material_from_appearance(appearance) {
@@ -924,7 +950,17 @@ fn decode_protein_entry<'a>(
         decoded.append(&mut fixed);
         decoded
     } else {
-        let fixed = decode_fixed_logical_records(&record_frames)?;
+        let mut fixed = Vec::new();
+        for (ordinal, frame) in record_frames.iter().enumerate() {
+            if let Some(appearance) = decode_fixed_record(frame.bytes())? {
+                fixed.push(appearance);
+            } else {
+                give_up_protein_frame(
+                    frame,
+                    format!("Protein record {ordinal} has no recognized fixed layout"),
+                )?;
+            }
+        }
         for appearance in &fixed {
             if let Some(phys) = physical_material_from_appearance(appearance) {
                 phys_defs.push(phys);
@@ -977,11 +1013,14 @@ pub(crate) fn decode_assets<'a>(
     );
     let decoded_entries = decoded_entries?;
     let mut face_appearances = face_appearances?;
-    let bulkstreams = bulkstreams?;
+    let mut bulkstreams = bulkstreams?;
     let mut out = Vec::new();
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
     let mut given_up = Vec::new();
     let mut losses = Vec::new();
+    for stream in &mut bulkstreams {
+        losses.append(&mut stream.body_appearances.losses);
+    }
     let mut untyped_distance_properties = 0usize;
     let mut untyped_distance_textures = NamedRecords::default();
     for mut entry in decoded_entries {
@@ -1035,7 +1074,6 @@ pub(crate) fn decode_assets<'a>(
 }
 
 pub(crate) fn bind_with_body_bindings(
-    ctx: &DecodeContext<'_>,
     assets: DecodedMaterialAssets,
     act_entities: &[ActEntity],
     assignments: &[DesignMaterialAssignment],
@@ -1118,17 +1156,24 @@ pub(crate) fn bind_with_body_bindings(
         }
     }
     let body_index = index_body_bindings(body_bindings);
-    let act_entities = act_entities
-        .iter()
-        .filter_map(|entity| Some((entity.entity_suffix()?, entity)))
-        .collect::<HashMap<_, _>>();
+    let mut act_map = HashMap::<u64, (&ActEntity, bool)>::new();
+    for entity in act_entities {
+        let Some(suffix) = entity.entity_suffix() else {
+            continue;
+        };
+        let conflicted = act_map.get(&suffix).is_some_and(|(prev, was)| {
+            *was || prev.channel_group().channels() != entity.channel_group().channels()
+        });
+        act_map.insert(suffix, (entity, conflicted));
+    }
     let mut selections = BodySelections::default();
     let mut bindings = bind_bodies(
         &appearances,
         assignments,
-        &act_entities,
+        &act_map,
         &body_index,
         &mut selections,
+        &mut losses,
     )?;
     let body_maps = bulkstreams
         .iter()
@@ -1150,8 +1195,7 @@ pub(crate) fn bind_with_body_bindings(
             });
         face.owner = body.map_or(EntryOwner::Unknown, EntryOwner::Body);
     }
-    let body_overrides =
-        decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
+    let body_overrides = decode_body_appearance_overrides(&bulkstreams, &body_maps, &body_index)?;
     let snapshot_bodies = body_bindings
         .iter()
         .filter(|binding| binding.of_snapshot_map())
@@ -1170,18 +1214,14 @@ pub(crate) fn bind_with_body_bindings(
             }
         }
     }
-    if !snapshot_owners.is_empty() {
-        losses.push(F3dLossCode::SnapshotBodyMapOwnerAssumed.note_records(
+    losses.extend(F3dLossCode::SnapshotBodyMapOwnerAssumed.note_records_if_any(
             &snapshot_owners,
             "body-presentation record(s) give the appearance, physical material, face appearances, display name, display flag, and opacity that they state to the body of the snapshot body-map pair with their entity suffix; that the pair names their body is assumed (DR-4351).",
         ));
-    }
-    if !shared_presets.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
             &shared_presets,
             "visual token(s) of material assignments name no decoded appearance, and several appearances that differ have the preset stored with them; the bodies state the name of the preset alone (DR-4246A).",
         ));
-    }
     let (physical_materials, mass_properties) = resolve_body_physical_materials(
         &bulkstreams,
         &body_maps,
@@ -1291,12 +1331,10 @@ pub(crate) fn bind_with_body_bindings(
             )?);
         }
     }
-    if !doubled.is_empty() {
-        losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note_records(
+    losses.extend(F3dLossCode::BodyPresentationOwnerUnresolved.note_records_if_any(
             &doubled,
             "body entity or entities have a visual token and several body-map entries; the appearance stays unbound.",
         ));
-    }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
         let is_undecoded = match selection {
@@ -1322,7 +1360,8 @@ pub(crate) fn bind_with_body_bindings(
                     "f3d:appearance:body#{}:{}",
                     over.entity_suffix, over.visual_guid
                 ),
-                act_entities.get(&over.entity_suffix),
+                act_map.get(&over.entity_suffix).copied(),
+                &mut losses,
             )?,
             ..AppearanceBinding::new(
                 cadmpeg_f3d_native::ids::body_appearance_binding_id(
@@ -1392,63 +1431,45 @@ pub(crate) fn bind_with_body_bindings(
     }
     occurrence_appearances
         .yield_undecoded(|body| snapshot_bodies.contains(body) && !shown_bodies.contains(body));
-    if !unread_assignments.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
             &unread_assignments,
             "body or bodies of a snapshot body map have a material assignment whose visual token and preset no decoded appearance has; each states the identifiers of the record and no colour, unless it takes the appearance of an occurrence.",
         ));
-    }
-    if !assumed_tokens.is_empty() {
-        losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+    losses.extend(F3dLossCode::VisualTokenAssumed.note_records_if_any(
             &assumed_tokens,
             "body or bodies have a visual token or a preset that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
         ));
-    }
-    if !selections.several.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &selections.several.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &selections.several.iter().map(BodyId::as_str).collect(),
+        "body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
+    ));
     selections
         .absent
         .retain(|body| !stored_appearances.contains(body));
-    if !selections.absent.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &selections.absent.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
-        ));
-    }
-    if !versions.is_empty() {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &selections.absent.iter().map(BodyId::as_str).collect(),
+        "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
+    ));
+    losses.extend(F3dLossCode::BodyPresentationVersionAssumed.note_records_if_any(
             &versions,
             "body or bodies take their appearance from a body-presentation record of a type version for which that reading is assumed (DR-4237A).",
         ));
-    }
-    if !owners.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note_records(
+    losses.extend(F3dLossCode::BodyAppearanceOwnerAssumed.note_records_if_any(
             &owners,
             "body or bodies take their appearance from the body-presentation record of another body, whose browser-node GUID names them; that they show it is assumed (DR-4237).",
         ));
-    }
-    if !assumed_face_entries.is_empty() {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+    losses.extend(F3dLossCode::BodyPresentationVersionAssumed.note_records_if_any(
             &assumed_face_entries,
             "face entry or entries of body-presentation records have an inline type GUID, or a colour beside a shader family of form 0, in a combination for which that they set the appearance of the face is assumed (DR-4320).",
         ));
-    }
-    if !assumed_default_colors.is_empty() {
-        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note_records(
+    losses.extend(F3dLossCode::BodyPresentationVersionAssumed.note_records_if_any(
             &assumed_default_colors,
             "face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A).",
         ));
-    }
-    if !stored_appearances.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &stored_appearances.iter().map(BodyId::as_str).collect(),
-            "body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &stored_appearances.iter().map(BodyId::as_str).collect(),
+        "body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
+    ));
     let has_topology_assignments = !assignments.is_empty()
         || !body_overrides.is_empty()
         || !material_appearances.is_empty()
@@ -1500,7 +1521,9 @@ fn scan_one_design_bulkstream(
         return Ok(None);
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-    let body_appearances = collect_body_appearances(bytes, &metadata, workers)?;
+    let primary_frames =
+        crate::design::decode::meta::scan_design_primary_frames(scan, stream_name, &metadata)?;
+    let body_appearances = collect_body_appearances(bytes, &metadata, &primary_frames, workers)?;
     let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
@@ -1601,29 +1624,34 @@ struct BodyAppearance {
 /// Decode per-body appearance overrides from browser body records in every
 /// Design `BulkStream` and join them through the exact BREP body-map pair
 /// ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+///
+/// Sorts by `(body, entity_suffix, visual_guid)` and deduplicates so the
+/// earliest override in that order wins deterministically (`DR-4065P`).
 fn decode_body_appearance_overrides(
-    ctx: &DecodeContext<'_>,
     bulkstreams: &[ScannedDesignBulkStream],
     body_maps: &[FastMap<u64, Option<&BodyBinding>>],
     body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
 ) -> Result<Vec<BodyAppearance>, CodecError> {
     let mut out = Vec::new();
     for (stream, body_map) in bulkstreams.iter().zip(body_maps) {
-        let mut appearances =
-            dedup_browser_body_appearances(ctx, stream.body_appearances.set.clone())?;
-        for presentation in &stream.presentations {
-            if presentation.owner != BodyPresentationOwner::Bare {
-                continue;
-            }
-            let Some(material) = &presentation.material else {
-                continue;
-            };
-            if presentation.browser_node.is_none() && material.rgba.is_none() {
-                continue;
-            }
-            appearances.push((presentation.entity_suffix, material.visual_guid.clone()));
-        }
-        for (entity_suffix, visual_guid) in appearances {
+        let bare = stream
+            .presentations
+            .iter()
+            .filter(|presentation| presentation.owner == BodyPresentationOwner::Bare)
+            .filter_map(|presentation| {
+                let material = presentation.material.as_ref()?;
+                if presentation.browser_node.is_none() && material.rgba.is_none() {
+                    return None;
+                }
+                Some((presentation.entity_suffix, material.visual_guid.clone()))
+            });
+        for (entity_suffix, visual_guid) in stream
+            .body_appearances
+            .set
+            .iter()
+            .map(|(entity, token)| (*entity, token.clone()))
+            .chain(bare)
+        {
             let Some(body) = appearance_body(stream, body_map, body_index, entity_suffix)? else {
                 continue;
             };
@@ -1981,11 +2009,13 @@ struct BodyAppearances {
     own: Vec<(u64, occurrences::OwnAppearance)>,
     version_assumed: Vec<(u64, DesignVisualToken)>,
     owner_assumed: Vec<(u64, DesignVisualToken)>,
+    losses: Vec<LossNote>,
 }
 
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
+    primary_frames: &[crate::design::decode::meta::DesignPrimaryFrame<'_>],
     workers: usize,
 ) -> Result<BodyAppearances, CodecError> {
     let bodies = metadata
@@ -1997,16 +2027,16 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, workers);
-    let containers = metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
-        })
-        .flat_map(|row| row.entities.values().copied())
-        .collect::<FastSet<u64>>();
+    let nodes = crate::design::decode::presentation::browser_node_entities(
+        bytes,
+        metadata,
+        primary_frames,
+        &mut out.losses,
+    )?;
     let frames = crate::metastream::primary_record_frames(metadata, bytes.len())?;
+    let containers = metadata
+        .entities_for_guid(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
+        .collect::<FastSet<u64>>();
     let matched: Vec<_> = frames
         .into_iter()
         .filter_map(|frame| {
@@ -2325,50 +2355,6 @@ fn marked_visual_tokens(
         })
 }
 
-fn dedup_browser_body_appearances(
-    ctx: &DecodeContext<'_>,
-    mut out: Vec<(u64, DesignVisualToken)>,
-) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    let mut keep = ctx.alloc_filled(out.len(), false, "mark F3D unique browser appearances")?;
-    let mut seen = FastSet::with_capacity_and_hasher(
-        out.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for (index, (entity_suffix, visual)) in out.iter().enumerate() {
-        let text: &str = visual;
-        if seen.contains(&(*entity_suffix, text)) {
-            continue;
-        }
-
-        seen.insert((*entity_suffix, text));
-        keep[index] = true;
-    }
-    drop(seen);
-    let mut index = 0_usize;
-    out.retain(|_| {
-        let retain = keep[index];
-        if let Some(next) = index.checked_add(1) {
-            index = next;
-        }
-        retain
-    });
-    Ok(out)
-}
-
-#[cfg(test)]
-pub(crate) fn browser_body_appearances(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, 1);
-    let strings = lp_utf16_strings(bytes);
-    let own = StoredAppearance::read(&strings, |_| None);
-    dedup_browser_body_appearances(
-        ctx,
-        body_record_appearances(&strings, &nodes, own.as_ref(), 0),
-    )
-}
-
 #[derive(Clone, Copy)]
 enum NamedEntity {
     None,
@@ -2382,6 +2368,25 @@ fn window_start(library: usize) -> usize {
         start = diff;
     }
     start
+}
+
+fn physical_library_span(strings: &[(usize, String)], index: usize) -> Option<(usize, usize)> {
+    if strings[index].1 == cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID {
+        Some((index, index))
+    } else {
+        index
+            .checked_sub(1)
+            .filter(|&prev| names_physical_material(&strings[prev..=index]))
+            .map(|prev| (prev, index))
+    }
+}
+
+fn push_node(named: &mut NamedEntity, entity: u64) {
+    *named = match *named {
+        NamedEntity::None => NamedEntity::One(entity),
+        NamedEntity::One(previous) if previous == entity => NamedEntity::One(entity),
+        NamedEntity::One(_) | NamedEntity::Several => NamedEntity::Several,
+    };
 }
 
 struct BodyNodeWindow<'a> {
@@ -2403,17 +2408,9 @@ impl<'a> BodyNodeWindow<'a> {
 
     fn candidate(&mut self, visual_index: usize) -> Option<u64> {
         for index in self.end..=visual_index {
-            if self.strings[index].1
-                == cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-            {
-                self.open(index, index);
-            } else if self.named.is_none()
-                && index
-                    .checked_sub(1)
-                    .is_some_and(|prev| names_physical_material(&self.strings[prev..=index]))
-            {
-                if let Some(prev) = index.checked_sub(1) {
-                    self.open(prev, index);
+            if let Some((library, end)) = physical_library_span(self.strings, index) {
+                if library == index || self.named.is_none() {
+                    self.open(library, end);
                 }
             }
             if index < visual_index {
@@ -2441,14 +2438,9 @@ impl<'a> BodyNodeWindow<'a> {
         if matches!(named, NamedEntity::Several) {
             return;
         }
-        let Some(&entity) = self.nodes.get(&self.strings[index].1.to_ascii_lowercase()) else {
-            return;
-        };
-        *named = match *named {
-            NamedEntity::None => NamedEntity::One(entity),
-            NamedEntity::One(previous) if previous == entity => NamedEntity::One(entity),
-            NamedEntity::One(_) | NamedEntity::Several => NamedEntity::Several,
-        };
+        if let Some(&entity) = self.nodes.get(&self.strings[index].1.to_ascii_lowercase()) {
+            push_node(named, entity);
+        }
     }
 }
 
@@ -2457,27 +2449,35 @@ fn record_node_candidate(
     visual_index: usize,
     nodes: &FastMap<String, u64>,
 ) -> Option<u64> {
-    let read = &strings[..=visual_index];
-    let library = read
-        .iter()
-        .rposition(|(_, value)| {
-            value == cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-        })
-        .or_else(|| named_physical_library(read))
-        .unwrap_or(0);
-    let mut named = strings[window_start(library)..visual_index]
-        .iter()
-        .filter_map(|(_, value)| nodes.get(&value.to_ascii_lowercase()).copied());
-    let first = named.next()?;
-    named.all(|entity| entity == first).then_some(first)
+    let mut window = BodyNodeWindow::new(strings, nodes);
+    let found = window.candidate(visual_index);
+    if window.named.is_some() {
+        return found;
+    }
+    // No physical-library marker opened before `visual_index`: scan from the
+    // start of the record (matching main's `.unwrap_or(0)` rule).
+    let mut named = NamedEntity::None;
+    for (_, value) in &strings[..visual_index] {
+        if let Some(&entity) = nodes.get(&value.to_ascii_lowercase()) {
+            push_node(&mut named, entity);
+            if matches!(named, NamedEntity::Several) {
+                return None;
+            }
+        }
+    }
+    match named {
+        NamedEntity::One(entity) => Some(entity),
+        NamedEntity::None | NamedEntity::Several => None,
+    }
 }
 
 fn bind_bodies(
     appearances: &[Appearance],
     assignments: &[DesignMaterialAssignment],
-    act_entities: &HashMap<u64, &ActEntity>,
+    act_map: &HashMap<u64, (&ActEntity, bool)>,
     body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
     selections: &mut BodySelections,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<AppearanceBinding>, CodecError> {
     let index = AppearanceIndex::new(appearances);
     let mut out = Vec::new();
@@ -2508,7 +2508,8 @@ fn bind_bodies(
                     assignment.entity_id.as_str(),
                     assignment.visual_guid
                 ),
-                act_entities.get(&assignment.entity_id.suffix()),
+                act_map.get(&assignment.entity_id.suffix()).copied(),
+                losses,
             )?,
             ..AppearanceBinding::new(
                 cadmpeg_f3d_native::ids::assignment_appearance_binding_id(
@@ -2813,34 +2814,39 @@ fn resolve_body_physical_materials(
                     ..PhysicalMaterial::new(material_id.clone())
                 });
             let mass_id = cadmpeg_f3d_native::ids::body_mass_properties_id(&body);
-            mass_by_body
-                .entry(body.clone())
-                .or_insert_with(|| MassProperties {
-                    id: mass_id,
-                    target: PhysicsTarget::Body { body }.into(),
-                    mass: None,
-                    density: phys_def.density,
-                    center_of_mass: None,
-                    inertia: None,
-                    material: Some(material_id),
-                });
+            match mass_by_body.entry(body.clone()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(MassProperties {
+                        id: mass_id,
+                        target: PhysicsTarget::Body { body }.into(),
+                        mass: None,
+                        density: phys_def.density,
+                        center_of_mass: None,
+                        inertia: None,
+                        material: Some(material_id),
+                    });
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => {
+                    let existing = slot.get();
+                    if existing.material.as_ref() != Some(&material_id)
+                        || existing.density != phys_def.density
+                    {
+                        losses.push(F3dLossCode::BodyPhysicalMaterialConflict.note(format!(
+                            "Body {body} has conflicting physical material assignments ({} vs {}); keeping the first.",
+                            existing
+                                .material
+                                .as_ref()
+                                .map_or("none", |id| id.as_str()),
+                            material_id
+                        )));
+                    }
+                }
+            }
         }
     }
     let mut mass_properties = mass_by_body.into_values().collect::<Vec<_>>();
     mass_properties.sort_by(|left, right| left.id.cmp(&right.id));
     Ok((materials_by_id.into_values().collect(), mass_properties))
-}
-
-fn decode_fixed_logical_records(
-    frames: &[cadmpeg_protein::framing::RecordFrame],
-) -> Result<Vec<Appearance>, CodecError> {
-    let mut appearances = Vec::new();
-    for frame in frames {
-        if let Some(appearance) = decode_fixed_record(frame.bytes())? {
-            appearances.push(appearance);
-        }
-    }
-    Ok(appearances)
 }
 
 fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> {
@@ -2896,7 +2902,7 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         {
             fixed_tagged_scalar(&mut properties, "refraction_index", record, at);
         }
-    } else if schema == "PrismOpaqueSchema" {
+    } else if matches!(schema.as_str(), "PrismOpaqueSchema" | "PrismMetalSchema") {
         if let Some(at) = record
             .get(position..)
             .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
@@ -2971,9 +2977,7 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
             for _ in 0..count {
                 let length = index_from_u32(View::u32_le_at(record, position)?);
                 position = position.checked_add(4)?;
-                let end = position.checked_add(length)?;
-                record.get(position..end)?;
-                position = end;
+                cadmpeg_core::bytes::take_at(record, &mut position, length)?;
             }
             position.checked_sub(slot.checked_add(1)?)
         }
@@ -3009,7 +3013,7 @@ fn bind_body_overrides(
         }
         if !overridden.insert(entity.clone()) {
             losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-                "A body-override appearance {} was not bound because the body has an earlier body-override appearance; the first override is assumed to count.",
+                "A body-override appearance {} was not bound because another override for the body precedes it in (body, entity_suffix, visual_guid) order; that override is assumed to count.",
                 binding.appearance
             )));
             continue;

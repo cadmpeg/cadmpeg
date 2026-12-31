@@ -344,6 +344,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         .body(body)
                         .is_some_and(|body| body.transform.is_some())
                 }),
+                tau,
             }),
             _ => unreported_carrier(face),
         };

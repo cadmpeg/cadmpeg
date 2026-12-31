@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::axis::Axis;
-use crate::vecmath::unit_length;
+use crate::vecmath::{dot, scale as scale_vector, sub, unit_length};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -19,7 +19,7 @@ use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sweep::planes::unique_available_positional_cylinder_frame_records;
 use super::patches::{envelope_scale, PatchRanges};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -577,25 +577,12 @@ fn directed_placement_matches_axis(
         position.z - origin.z,
     ];
     let axis = [axis.x, axis.y, axis.z];
-    let alignment = [direction.x, direction.y, direction.z]
-        .into_iter()
-        .zip(axis)
-        .map(|(left, right)| left * right)
-        .sum::<f64>();
+    let alignment = dot([direction.x, direction.y, direction.z], axis);
     if !alignment.is_finite() || alignment.abs() < 1.0 - EPS_AXIS_ALIGNMENT {
         return false;
     }
-    let along = delta
-        .into_iter()
-        .zip(axis)
-        .map(|(left, right)| left * right)
-        .sum::<f64>();
-    let residual = delta
-        .into_iter()
-        .zip(axis)
-        .map(|(value, axis)| (value - along * axis).powi(2))
-        .sum::<f64>()
-        .sqrt();
+    let residual = sub(delta, scale_vector(axis, dot(delta, axis)));
+    let residual = dot(residual, residual).sqrt();
     let scale = [
         position.x, position.y, position.z, origin.x, origin.y, origin.z,
     ]
@@ -650,30 +637,15 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
             if (frame.radius().get() - radius).abs() > EPS_RADIUS_AGREEMENT * radius_scale {
                 return false;
             }
-            let alignment = axis
-                .into_iter()
-                .zip(candidate_axis)
-                .map(|(left, right)| left * right)
-                .sum::<f64>();
+            let alignment = dot(axis, candidate_axis);
             if alignment.abs() < 1.0 - EPS_AXIS_ALIGNMENT {
                 return false;
             }
             let delta = std::array::from_fn::<_, 3, _>(|index| {
                 frame.frame().origin()[index] - first.frame().origin()[index]
             });
-            let axial_delta = delta
-                .into_iter()
-                .zip(axis)
-                .map(|(component, axis)| component * axis)
-                .sum::<f64>();
-            delta
-                .into_iter()
-                .zip(axis)
-                .map(|(component, axis)| component - axial_delta * axis)
-                .map(|component| component * component)
-                .sum::<f64>()
-                .sqrt()
-                <= EPS_COORDINATE_AGREEMENT * coordinate_scale
+            let radial = sub(delta, scale_vector(axis, dot(delta, axis)));
+            dot(radial, radial).sqrt() <= EPS_COORDINATE_AGREEMENT * coordinate_scale
         })
         .then_some(crate::decode::operation::HolePlacement::Axis {
             origin: first.frame().finite_origin(),

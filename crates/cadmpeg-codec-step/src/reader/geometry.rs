@@ -16,7 +16,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
-use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
@@ -32,8 +31,8 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    AttributeId, CurveId, IdentityKey, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
-    SurfaceId,
+    AttributeId, CurveId, EdgeId, IdentityKey, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -198,11 +197,14 @@ pub(super) fn placement_transform(
     Transform::affine(rows)
 }
 
+/// Returns each tolerance computed for an edge whose vertex lies off its
+/// carrier.
 pub(super) fn infer_edge_parameter_ranges(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeMap<EdgeId, PositiveLength>, CodecError> {
+    let mut computed = BTreeMap::new();
     let mut needed = false;
     for edge in &ir.geometry.edges {
         if edge.param_range().is_none() && edge.curve().is_some() {
@@ -211,7 +213,7 @@ pub(super) fn infer_edge_parameter_ranges(
         }
     }
     if !needed {
-        return Ok(());
+        return Ok(computed);
     }
     let model_index = cadmpeg_ir::index::ModelIndex::build(ir);
     let tolerance = model_index.ir().tolerances.linear.get();
@@ -372,18 +374,17 @@ pub(super) fn infer_edge_parameter_ranges(
             let curve = edge.curve().cloned();
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(range))
                 .map_err(CodecError::malformed)?;
-            if let Some(bound) = edge_tolerance {
-                edge.tolerance = Some(edge.tolerance.map_or(bound, |stated| {
-                    if stated.get() >= bound.get() {
-                        stated
-                    } else {
-                        bound
-                    }
-                }));
+            let raised = edge_tolerance.filter(|bound| {
+                edge.tolerance
+                    .is_none_or(|stated| stated.get() < bound.get())
+            });
+            if let Some(bound) = raised {
+                edge.tolerance = Some(bound);
+                computed.insert(edge.id.clone(), bound);
             }
         }
     }
-    Ok(())
+    Ok(computed)
 }
 
 /// The part of a vertex's distance to a circular carrier that NO parameter can
@@ -991,10 +992,13 @@ pub(super) fn decode(
                                 reference
                             } else {
                                 inferred_reference = true;
-                                first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS)
+                                cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS
+                                    .direction(axis)
                             }
                         }
-                        None => first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS),
+                        None => {
+                            cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS.direction(axis)
+                        }
                     };
                     (origin, axis, reference)
                 });
@@ -4042,7 +4046,7 @@ fn plane_angle_scale(
     Ok(unique_scale(&scales).map_or(AngleUnitScale::Unresolved, AngleUnitScale::Resolved))
 }
 
-const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
+const DEGREE_RADIANS: f64 = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
 /// The bound is half a unit in the ninth significant digit of `π/180`,
@@ -4465,88 +4469,29 @@ fn select_trim_parameter(
     Ok(other)
 }
 
-fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    axis.perpendicular_direction(*default_reference_axis(axis).as_raw())
-}
-
 fn curve_parameter_at_point(
     ctx: &DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,
     point: Point3,
     tolerance: f64,
 ) -> Result<Option<f64>, CodecError> {
-    let offset =
-        |origin: Point3| Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    let parameter = match geometry {
-        SolvedCurveGeometry::Line(line_curve) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            offset(origin).dot(direction)
-        }
-        SolvedCurveGeometry::Circle(circle_curve) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radial = offset(center);
-            let y_axis = axis.cross(*ref_direction);
-            radial.dot(y_axis).atan2(radial.dot(*ref_direction))
-        }
-        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            let radial = offset(center);
-            let minor_direction = axis.cross(*major_direction);
-            (radial.dot(minor_direction) / minor_radius)
-                .atan2(radial.dot(*major_direction) / major_radius)
-        }
+    let seed = match geometry.unplaced() {
         SolvedCurveGeometry::Nurbs(curve) => {
             let Some(domain) = nurbs_curve_parameter_domain(curve)
                 .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             else {
                 return Ok(None);
             };
-            return nurbs_curve_parameter_near_point(
-                ctx,
-                curve,
-                point,
-                tolerance,
-                (domain[0] + domain[1]) * 0.5,
-            )
-            .map(|parameter| parameter.map(FiniteReal::get));
+            (domain[0] + domain[1]) * 0.5
         }
-        SolvedCurveGeometry::Transformed(placed) => {
-            let Some(inverse) = placed.transform().try_inverse_affine().ok() else {
-                return Ok(None);
-            };
-            let Some(mapped) = inverse.apply_point(point) else {
-                return Ok(None);
-            };
-            return curve_parameter_at_point(ctx, placed.basis(), mapped.get(), tolerance);
-        }
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_) => 0.0,
         _ => return Ok(None),
     };
-    if !parameter.is_finite() {
-        return Ok(None);
-    }
-    let evaluated = match cadmpeg_ir::eval::decode::curve_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-        geometry,
-        parameter,
-    ) {
-        Ok(point) => point.get(),
-        Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
-            return Err(CodecError::ResourceLimit(limit));
-        }
-        Err(_) => return Ok(None),
-    };
-    let dx = evaluated.x - point.x;
-    let dy = evaluated.y - point.y;
-    let dz = evaluated.z - point.z;
-    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
-    Ok((distance.is_finite() && distance <= tolerance).then_some(parameter))
+    cadmpeg_ir::eval::solved_curve_parameter_near_point(ctx, geometry, point, tolerance, seed)
+        .map(|parameter| parameter.map(FiniteReal::get))
+        .map_err(CodecError::ResourceLimit)
 }
 
 struct DeferredQueue {
@@ -5260,9 +5205,8 @@ fn decode_pcurve_geometry(
                     let distance = geometry_or_none!(named_parameter(record, "OFFSET_CURVE_2D", 2)
                         .and_then(Value::number)
                         .and_then(FiniteReal::new));
-                    geometry_or_none!(
-                        named_parameter(record, "OFFSET_CURVE_2D", 3).and_then(Value::logical)
-                    );
+                    geometry_or_none!(named_parameter(record, "OFFSET_CURVE_2D", 3)
+                        .and_then(|value| logical_value(value).ok()));
                     let (basis, basis_records) = geometry_or_none!(decode_pcurve_geometry(
                         basis_id, exchange, sources, losses, active, ctx,
                     )?);
@@ -6024,8 +5968,10 @@ fn base_axis_3d(
     let z_axis = axis3
         .unwrap_or(UnitVector3::Z_AXIS)
         .recharted_by_reciprocal();
-    let default_x = default_reference_axis(z_axis);
-    let x_axis = z_axis.perpendicular_direction(*axis1.unwrap_or(default_x).as_raw())?;
+    let x_axis = match axis1 {
+        Some(axis1) => z_axis.perpendicular_direction(*axis1.as_raw())?,
+        None => cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS.direction(z_axis),
+    };
     let across = OrthonormalFrame3::from_units(z_axis, x_axis)?.binormal();
     let stated = axis2.unwrap_or(UnitVector3::Y_AXIS);
     let y_axis = match stated.as_raw().dot(*across.as_raw()).partial_cmp(&0.0)? {
@@ -6034,16 +5980,6 @@ fn base_axis_3d(
         Ordering::Equal => return None,
     };
     Some([x_axis, y_axis, z_axis])
-}
-
-const AXIS_PARALLEL_TOLERANCE: f64 = EPS_GEOMETRY_READ_EXACT_GEOMETRY;
-
-fn default_reference_axis(axis: UnitVector3) -> UnitVector3 {
-    if axis.as_raw().x.abs() >= 1.0 - AXIS_PARALLEL_TOLERANCE {
-        UnitVector3::Y_AXIS
-    } else {
-        UnitVector3::X_AXIS
-    }
 }
 
 fn transformation_direction<T: Copy>(

@@ -63,7 +63,7 @@ pub(crate) fn charge(
                         "feature {}: the status record of its pick {record} names {markers}: the design lost the reference of this selection, and the pick stays native.",
                         feature.id
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }
@@ -72,10 +72,13 @@ pub(crate) fn charge(
 }
 
 fn states_lost_member(losses: &[LossNote], feature: &FeatureId, record: u32) -> bool {
-    let start = format!("Feature {feature} profile member record {record}:");
+    let record = record.to_string();
     losses.iter().any(|loss| {
         loss.code == F3dLossCode::FeatureProfileMemberReferenceLost.kind()
-            && loss.message.starts_with(&start)
+            && loss.is_about(feature)
+            && loss
+                .fields()
+                .is_some_and(|fields| fields.iter().any(|field| **field == *record))
     })
 }
 

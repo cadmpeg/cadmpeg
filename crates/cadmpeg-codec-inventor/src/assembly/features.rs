@@ -93,22 +93,24 @@ pub(crate) enum FeatureKind {
 impl FeatureKind {
     pub(crate) fn of(types: &[[u8; 16]]) -> Option<Self> {
         let has = |id: &[u8; 16]| types.iter().any(|stored| stored == id);
-        if has(&crate::feature::HOLE_TYPE) {
+        if has(&crate::pmdc::class_offsets::HOLE_TYPE) {
             return Some(Self::Hole);
         }
-        if has(&crate::feature::PART_OPERATION_TYPE) {
+        if has(&crate::pmdc::class_offsets::PART_OPERATION_TYPE) {
             if has(&crate::sketch::DIRECTION_TYPE) {
                 return Some(Self::Extrusion);
             }
-            if has(&crate::sketch::spatial::WORK_AXIS_TYPE) {
+            if has(&crate::pmdc::class_offsets::WORK_AXIS_TYPE) {
                 return Some(Self::Revolution);
             }
             return None;
         }
-        if has(&crate::feature::FILLET_EDGE_SETS_TYPE) || has(&crate::feature::FILLET_TYPE) {
+        if has(&crate::pmdc::class_offsets::FILLET_EDGE_SETS_TYPE)
+            || has(&crate::pmdc::class_offsets::FILLET_TYPE)
+        {
             return Some(Self::Fillet);
         }
-        if has(&crate::feature::CHAMFER_TYPE) {
+        if has(&crate::pmdc::class_offsets::CHAMFER_TYPE) {
             return Some(Self::Chamfer);
         }
         None

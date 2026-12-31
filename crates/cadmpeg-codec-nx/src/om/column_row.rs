@@ -43,14 +43,10 @@ const ROW_SUFFIX_LEN: u8 = 5;
 
 fn checked_positions<T, O: CheckedOffset, const N: usize>(
     indices: &[CompactIndexTarget<T>; N],
-    mut offset: O,
+    offset: O,
 ) -> Option<[O; N]> {
-    let mut out = [offset; N];
-    for (slot, index) in out.iter_mut().zip(indices) {
-        *slot = offset;
-        offset = offset.checked_add_u16(u16::from(index.atom.byte_len()))?;
-    }
-    Some(out)
+    super::compact::compact_offsets(indices, offset, |index| usize::from(index.atom.byte_len()))
+        .map(|(positions, _)| positions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,14 +70,11 @@ impl<T, O> IndexRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            INDEX_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            u16::from(INDEX_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()
@@ -160,15 +153,12 @@ impl<T, O> LinkedRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()
@@ -257,15 +247,12 @@ impl<T, O> TargetRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()

@@ -125,12 +125,13 @@ fn compact_split_groups_keep_the_ordered_member_runs() {
         (&headers[0], 0, DesignOperandRole::ROLE_0X21),
         (&headers[1], 2, DesignOperandRole::BODIES_A),
     ] {
+        let offsets = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let group = parse_construction_operand_group_in_stream(
             &bytes,
             &owner,
             ordinal,
             header,
-            None,
+            &offsets,
             Some(&metadata),
         )
         .complete()

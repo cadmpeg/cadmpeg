@@ -53,15 +53,25 @@ pub(super) fn select(
             Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Face operand {} selects preceding face {face}, the only one that repeats every name of the first prefix operand of its recipe: no other rule selects a single face, and the operation deletes this one.",
                 operand.id
-            )))
+            )).about(&operand.id))
         }
         Err(BudgetExhausted) => Some(work_exceeded(operand)),
     }
 }
 
 pub(super) fn work_exceeded(operand: &DesignFaceOperand) -> LossNote {
-    F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that repeat the names of its first prefix operand; its source recipe is retained.",
-        operand.id
-    ))
+    search_exhausted(
+        &operand.id,
+        "comparing the faces that repeat the names of its first prefix operand",
+    )
+}
+
+/// The loss of `operand`, whose recipe gives no face because the search for it
+/// ran out of work `while_doing`.
+pub(super) fn search_exhausted(operand: &str, while_doing: &str) -> LossNote {
+    F3dLossCode::FaceRecipeMatchWorkExceeded
+        .note(format!(
+            "Operand {operand} exhausted MAX_FACE_RECIPE_MATCH_WORK while {while_doing}; its source recipe is retained."
+        ))
+        .about(operand)
 }

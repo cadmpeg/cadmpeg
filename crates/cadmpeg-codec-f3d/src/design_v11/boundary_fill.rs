@@ -7,8 +7,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, Targets};
-use cadmpeg_ir::design::selection::{Anchor, SetSelection};
+use cadmpeg_ir::design::options::Boolean;
+use cadmpeg_ir::design::selection::SetSelection;
 
 use super::body::{boolean_op, Source};
 use crate::loss::F3dLossCode;
@@ -34,15 +34,30 @@ pub(super) fn boundary_fill(
     if cells.is_empty() {
         cells.push(source.unread("the cells"));
     }
-    let boolean = stored
-        .and_then(|stored| DesignExtrudeOperation::from_code(stored.operation_word))
-        .map(boolean_op);
-    if boolean.is_none() {
+    let mut source_settings = cadmpeg_ir::design::options::NativeOptions::new();
+    let operation = stored.and_then(|stored| {
+        let operation = DesignExtrudeOperation::from_code(stored.operation_word);
+        if operation.is_none() {
+            source_settings.insert(
+                cadmpeg_ir::codec_name!("f3d:operation"),
+                cadmpeg_ir::design::options::NativeOption::Integer(Dimension::Literal(i64::from(
+                    stored.operation_word,
+                ))),
+            );
+            super::mesh::native_setting(source, "the result operation", stored.operation_word);
+        }
+        operation
+    });
+    if stored.is_none() {
         source.unstated("the result operation");
     }
-    if matches!(boolean, Some(Some(_))) && !source.scope.enters_empty_state() {
-        source.unread.push("the target bodies");
-    }
+    let boolean = operation.map(|operation| match boolean_op(operation) {
+        Some(op) => Boolean::Apply {
+            op,
+            targets: Some(source.targets(operation, false, |_| super::selections::unread())),
+        },
+        None => Boolean::NewBody,
+    });
     let tools_after = operands
         .and_then(|operands| operands.removal.as_ref())
         .map(|removal| {
@@ -56,13 +71,8 @@ pub(super) fn boundary_fill(
         cells,
         merge: operands.map(|_| Dimension::Literal(true)),
         tools_after,
-        boolean: boolean.map(|op| match op {
-            Some(op) => Boolean::Apply {
-                op,
-                targets: Some(Targets::unread(Anchor::Input)),
-            },
-            None => Boolean::NewBody,
-        }),
+        boolean,
+        source_settings,
         ..BoundaryFill::new(tools)
     }))
 }

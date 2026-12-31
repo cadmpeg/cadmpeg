@@ -22,7 +22,7 @@ use super::shape_index::GuiLookups;
 use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::loss::FreecadLossCode;
-use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord, PropertyRecord};
+use crate::native::{property_bool_word, GuiPropertyRecord, ObjectRecord, PropertyRecord};
 use cadmpeg_brep::location_identity::{LocationIdentity, LocationIdentityError};
 use cadmpeg_brep::{Tables, TextShapeKind, TextTShapeGeometry};
 
@@ -52,7 +52,7 @@ impl<'g> Provider<'g> {
 
     fn visible(&self) -> bool {
         self.value("Visibility", "App::PropertyBool")
-            .and_then(parse_bool)
+            .and_then(property_bool_word)
             == Some(true)
     }
 
@@ -253,16 +253,15 @@ fn providers_by_object(graph: &Graph) -> HashMap<&str, Provider<'_>> {
 }
 
 fn application_properties(properties: &[PropertyRecord]) -> HashMap<(&str, &str), &PropertyRecord> {
-    let mut named = HashMap::new();
-    for property in properties
-        .iter()
-        .filter(|property| matches!(property.name.as_str(), "Tip" | "Shape"))
-    {
-        named
-            .entry((property.owner.as_str(), property.name.as_str()))
-            .or_insert(property);
+    let mut found = HashMap::new();
+    for property in properties {
+        if matches!(property.name.as_str(), "Tip" | "Shape") {
+            found
+                .entry((property.owner.as_str(), property.name.as_str()))
+                .or_insert(property);
+        }
     }
-    named
+    found
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

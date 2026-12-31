@@ -18,7 +18,6 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParam
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::HashMap;
 
 fn bind_between(
     operand: DesignFaceOperand,
@@ -108,7 +107,10 @@ pub(super) fn bind_recipe_member(
             std::slice::from_ref(&group),
             recipes,
             std::slice::from_ref(&history),
-            &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            &crate::test_support::history::drafted_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]),
         )
     })
     .unwrap();

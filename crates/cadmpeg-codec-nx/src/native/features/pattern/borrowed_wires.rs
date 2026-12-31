@@ -6,23 +6,17 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::{
-    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+    serialize_column, serialize_feature_header, serialize_located_tokens,
+    serialize_payload_scalar_lane,
 };
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
     FeaturePatternCountedReferenceLane,
 };
+use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
-
-struct RawToken(crate::om::reference_index::PayloadIndexToken);
-
-impl Serialize for RawToken {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
 
 impl Serialize for FeaturePatternCountedReferenceLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -32,21 +26,22 @@ impl Serialize for FeaturePatternCountedReferenceLane {
             "declared_count",
             &usize::from(self.references.declared_count()),
         )?;
-        wire.serialize_entry(
-            "object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| RawToken(token))),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|(_, _, target)| target.as_deref()),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                None,
             ),
+            self.references.iter().map(|(offset, token, target)| {
+                (
+                    token.value(),
+                    NativeBytes::from(token.raw()),
+                    target.as_deref(),
+                    offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(
@@ -99,15 +94,21 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
         serialize_located_tokens(
             &mut wire,
             ("selectors", "raw_selectors", None, None),
-            self.selectors
-                .as_slice()
-                .iter()
-                .map(|token| (token.atom.value(), token.atom.raw(), None, token.offset)),
+            self.selectors.as_slice().iter().map(|token| {
+                (
+                    token.atom.value(),
+                    RawCompactIndex(token.atom),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
+        serialize_column(
+            &mut wire,
             "selector_source_offsets",
-            &IterWire(self.selectors.as_slice().iter().map(|token| token.offset)),
+            self.selectors.as_slice(),
+            |token| token.offset,
         )?;
         wire.end()
     }
@@ -243,31 +244,19 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             .checked_add(1)
             .ok_or_else(|| serde::ser::Error::custom("multi-instance declared_count overflow"))?;
         wire.serialize_entry("declared_count", &declared_count)?;
-        wire.serialize_entry(
-            "selectors",
-            &IterWire(selectors.iter().map(|token| token.atom.value())),
+        serialize_located_tokens(
+            &mut wire,
+            ("selectors", "raw_selectors", None, None),
+            selectors.iter().map(|token| {
+                (
+                    token.atom.value(),
+                    RawCompactIndex(token.atom),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
-        wire.serialize_entry(
-            "raw_selectors",
-            &IterWire(
-                selectors
-                    .iter()
-                    .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(token.atom.raw())),
-            ),
-        )?;
-        let mut ordinals = Vec::new();
-        ordinals
-            .try_reserve_exact(selectors.len())
-            .map_err(serde::ser::Error::custom)?;
-        for (index, selector) in selectors.iter().enumerate() {
-            let value = selector.atom.value();
-            let ordinal = selectors[..index]
-                .iter()
-                .filter(|token| token.atom.value() == value)
-                .try_fold(2_u8, |ordinal, _| ordinal.checked_add(1))
-                .ok_or_else(|| serde::ser::Error::custom("multi-instance ordinal overflow"))?;
-            ordinals.push(ordinal);
-        }
+        let ordinals: Vec<u8> = self.outputs.ordinals().collect();
         wire.serialize_entry("ordinals", &NativeBytes::from(ordinals.as_slice()))?;
         let row_indices_end = selectors
             .len()
@@ -279,26 +268,32 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             .checked_add(1)
             .ok_or_else(|| serde::ser::Error::custom("multi-instance instance_count overflow"))?;
         wire.serialize_entry("instance_count", &instance_count)?;
-        wire.serialize_entry(
-            "trailing_object_indices",
-            &IterWire(references.iter().map(|token| token.token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_trailing_object_indices",
-            &IterWire(
-                references
-                    .iter()
-                    .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(token.token.raw())),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "trailing_object_indices",
+                "raw_trailing_object_indices",
+                None,
+                None,
             ),
+            references.iter().map(|token| {
+                (
+                    token.token.value(),
+                    NativeBytes::from(token.token.raw()),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "selector_source_offsets",
-            &IterWire(selectors.iter().map(|token| token.offset)),
-        )?;
-        wire.serialize_entry(
+        serialize_column(&mut wire, "selector_source_offsets", selectors, |token| {
+            token.offset
+        })?;
+        serialize_column(
+            &mut wire,
             "trailing_object_index_source_offsets",
-            &IterWire(references.iter().map(|token| token.offset)),
+            references,
+            |token| token.offset,
         )?;
         wire.end()
     }

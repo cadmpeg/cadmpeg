@@ -395,9 +395,8 @@ pub(super) fn fast_load_component_object_groups(
 }
 
 fn roster_offset(entry_offset: u64, local_offset: usize) -> Result<u64, CodecError> {
-    entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(envelope::LEN))
-        .and_then(|offset| offset.checked_add(cadmpeg_core::decode::u64_from_index(local_offset)))
+    crate::om::checked_relocate(entry_offset, envelope::LEN)
+        .and_then(|offset| crate::om::checked_relocate(offset, local_offset))
         .ok_or_else(|| CodecError::malformed("NX fast-load roster source offset overflows"))
 }
 
@@ -809,12 +808,7 @@ fn parse_tagged_string<'a>(bytes: &'a [u8], at: &mut usize, tag: u8) -> Option<(
     Some((offset, std::str::from_utf8(value).ok()?))
 }
 
-fn take<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
-    let end = at.checked_add(len)?;
-    let value = bytes.get(*at..end)?;
-    *at = end;
-    Some(value)
-}
+use cadmpeg_core::bytes::take_at as take;
 
 #[cfg(test)]
 mod tests {

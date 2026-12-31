@@ -7,8 +7,8 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::pmi_datums::empty_slots_before;
-use super::pmi_framing::{class_reference, nul_terminated, point, unique_field};
-use crate::psb::{annotation_array, compact, consume_if, expect};
+use super::pmi_framing::{nul_terminated, point, unique_field};
+use crate::psb::{annotation_array, compact, consume_if, expect, skip_class_ref};
 
 const NOTES: &[u8] = b"\xe0\x00notes\0";
 
@@ -36,9 +36,19 @@ pub(crate) struct NoteTable {
 }
 
 pub(crate) fn note_rows(section: View<'_>) -> Option<NoteTable> {
+    let window = section.window();
+    let tail = window.strip_suffix(b"#\n").unwrap_or(window);
+    let body = tail.strip_prefix(b"#Notes\n").unwrap_or(tail);
+    if body == b"\xe0\x00Sld_Notes\0\xe3\xf1" {
+        return Some(NoteTable::default());
+    }
     let field = unique_field(section, NOTES)?;
-    let close = section.window().iter().rposition(|byte| *byte == 0xf3)?;
-    let close = section.start().checked_add(close)?;
+    let close = if matches!(tail.last(), Some(0xf2 | 0xf3)) {
+        section.start().checked_add(tail.len().checked_sub(1)?)?
+    } else {
+        let close = window.iter().rposition(|byte| *byte == 0xf3)?;
+        section.start().checked_add(close)?
+    };
     let mut array = section.child(field, close)?;
     array.seek(field.checked_add(NOTES.len())?)?;
     let (header, first_slot) = annotation_array(&mut array)?;
@@ -83,7 +93,7 @@ pub(crate) fn note_rows(section: View<'_>) -> Option<NoteTable> {
 
 fn row_fields(mut view: View<'_>) -> Option<(View<'_>, u32)> {
     expect(&mut view, &[0xe3])?;
-    class(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     label(&mut view)?;
     expect(&mut view, &[0xe2])?;
     label(&mut view)?;
@@ -99,8 +109,7 @@ fn row_fields(mut view: View<'_>) -> Option<(View<'_>, u32)> {
     let kind = compact(&mut view)?;
     label(&mut view)?;
     if view.unread().first() == Some(&0xf8) {
-        view.skip(1)?;
-        (compact(&mut view)? == 3).then_some(())?;
+        (crate::psb::array_count(&mut view, compact)? == 3).then_some(())?;
     }
     for _ in 0..3 {
         match view.unread().first()? {
@@ -131,7 +140,7 @@ fn note_row(row: View<'_>) -> Option<NoteRow> {
             text.push('\n');
             if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
                 view.skip(1)?;
-                class(&mut view)?;
+                skip_class_ref(&mut view, compact)?;
             }
         }
         expect(&mut view, &[0xe2])?;
@@ -139,7 +148,7 @@ fn note_row(row: View<'_>) -> Option<NoteRow> {
         for index in 0..array(&mut view)? {
             if index > 0 {
                 consume_if(&mut view, 0xf1)?;
-                class(&mut view)?;
+                skip_class_ref(&mut view, compact)?;
             }
             let element = text_element(&mut view)?;
             text.push_str(&element.text);
@@ -165,13 +174,13 @@ struct TextElement {
 
 fn text_element(view: &mut View<'_>) -> Option<TextElement> {
     expect(view, &[0xe2])?;
-    class(view)?;
+    skip_class_ref(view, compact)?;
     label(view)?;
     let kind = compact(view)?;
-    class(view)?;
+    skip_class_ref(view, compact)?;
     let text = match kind {
         0x86 => String::new(),
-        0x12 | 0x10 | 0x2e | 0x823 => {
+        0x12 | 0x10 | 0x2e | 0x81 | 0x823 | 0x845 => {
             label(view)?;
             let bytes = nul_terminated(view)?;
             let text = std::str::from_utf8(bytes.strip_prefix(b"\xe8").unwrap_or(bytes)).ok()?;
@@ -180,7 +189,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
             } else {
                 text.to_owned()
             };
-            class(view)?;
+            skip_class_ref(view, compact)?;
             text
         }
         _ => return None,
@@ -194,10 +203,18 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
         compact(view)?;
         framing(view)?;
         while view.unread().first() != Some(&0xe2) {
+            if matches!(view.unread(), [0x00, 0x0c, 0x98 | 0x9a, ..]) {
+                scalar(view)?;
+                framing(view)?;
+                break;
+            }
             owner.get_or_insert(compact(view)?);
             framing(view)?;
         }
-    } else {
+    } else if kind == 0x81 {
+        compact(view)?;
+        framing(view)?;
+    } else if view.unread().first() != Some(&0xe2) {
         let mut probe = *view;
         let mut after = height(probe);
         for _ in 0..2 {
@@ -206,7 +223,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
             }
             compact(&mut probe)?;
             label(&mut probe)?;
-            class(&mut probe)?;
+            skip_class_ref(&mut probe, compact)?;
             after = height(probe);
         }
         *view = after?;
@@ -242,12 +259,8 @@ fn height(mut view: View<'_>) -> Option<View<'_>> {
 
 fn leader(mut view: View<'_>) -> Option<NoteLeader> {
     label(&mut view)?;
-    match view.unread() {
-        [0xf4, 0x05, ..] => view.skip(2)?,
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        _ => {}
-    }
-    class(&mut view)?;
+    crate::psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x05])?;
+    skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[0xe3])?;
     label(&mut view)?;
     compact(&mut view)?;
@@ -295,21 +308,12 @@ fn attachment(view: &mut View<'_>) -> Option<(u32, u32)> {
 }
 
 fn array(view: &mut View<'_>) -> Option<usize> {
-    class(view)?;
-    expect(view, &[0xf8])?;
-    let count = compact(view)?;
+    skip_class_ref(view, compact)?;
+    let count = crate::psb::array_count(view, compact)?;
     let count = view.counted(u64::from(count), 1)?.get();
     consume_if(view, 0xf0)?;
-    class_reference(view)?;
-    expect(view, &[0xfb])?;
+    crate::psb::array_class(view, compact)?;
     Some(count)
-}
-
-fn class(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf7) {
-        class_reference(view)?;
-    }
-    Some(())
 }
 
 fn label(view: &mut View<'_>) -> Option<()> {
@@ -326,7 +330,7 @@ fn framing(view: &mut View<'_>) -> Option<()> {
         match view.unread().first()? {
             0xe0 => label(view)?,
             0xf0 | 0xf1 => view.skip(1)?,
-            0xf7 => class(view)?,
+            0xf7 => skip_class_ref(view, compact)?,
             _ => return Some(()),
         }
     }

@@ -19,8 +19,9 @@ use cadmpeg_ir::math::Point3;
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
+use cadmpeg_core::decode::exactly_one;
 
 use super::fitted_curve::fitted_spline;
 
@@ -135,9 +136,7 @@ fn bounded_curve(
     let small_origin: [f64; 3] = small.origin().get().into();
     let big_origin: [f64; 3] = large.origin().get().into();
     let displacement = subtract(small_origin, big_origin);
-    let mut normal = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(transverse)),
-    ))?;
+    let mut normal = normalize(crate::vecmath::cross(axis, transverse))?;
     let signed_offset = dot(displacement, normal);
     if signed_offset < 0.0 {
         normal = scale(normal, -1.0);
@@ -366,9 +365,7 @@ impl CylinderFrame {
         let origin: [f64; 3] = cylinder.origin().get().into();
         let axis: [f64; 3] = (*cylinder.frame().axis().as_raw()).into();
         let reference: [f64; 3] = (*cylinder.frame().reference().as_raw()).into();
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
+        let transverse = crate::vecmath::cross(axis, reference);
         Self {
             origin,
             axis,

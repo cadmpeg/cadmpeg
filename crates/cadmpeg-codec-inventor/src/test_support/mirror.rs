@@ -88,12 +88,14 @@ pub(crate) fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatu
         PmDcFeaturePropertyKind::References { family, .. } => match family {
             PmDcFeatureReferenceFamily::ObjectCollection => crate::feature::OBJECT_COLLECTION_TYPE,
             PmDcFeatureReferenceFamily::FeatureDimensions => {
-                crate::feature::FEATURE_DIMENSIONS_TYPE
+                crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE
             }
             _ => panic!("fixture reference family"),
         },
         PmDcFeaturePropertyKind::SurfaceBody { .. } => crate::feature::SURFACE_BODY_TYPE,
-        PmDcFeaturePropertyKind::RdxVariable { .. } => crate::feature::RDX_VARIABLE_TYPE,
+        PmDcFeaturePropertyKind::RdxVariable { .. } => {
+            crate::pmdc::class_offsets::RDX_VARIABLE_TYPE
+        }
         _ => panic!("fixture property kind"),
     };
     Located::new(

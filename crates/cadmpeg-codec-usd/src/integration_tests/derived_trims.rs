@@ -136,23 +136,8 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
 /// The point at `s` of a clamped B-spline of `degree`, by de Boor's
 /// algorithm.
 fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 2]], s: f64) -> [f64; 2] {
-    let last = points.len() - 1;
-    let span = (degree..=last)
-        .rev()
-        .find(|&span| knots[span] <= s && knots[span] < knots[span + 1])
-        .unwrap_or(degree);
-    let mut local: Vec<[f64; 2]> = (0..=degree).map(|j| points[span - degree + j]).collect();
-    for r in 1..=degree {
-        for j in (r..=degree).rev() {
-            let at = span - degree + j;
-            let alpha = (s - knots[at]) / (knots[at + 1 + degree - r] - knots[at]);
-            let previous = local[j - 1];
-            for (value, before) in local[j].iter_mut().zip(previous) {
-                *value = (1.0 - alpha) * before + alpha * *value;
-            }
-        }
-    }
-    local[degree]
+    let weights = vec![1.0; points.len()];
+    crate::brep::nurbs::point_at(degree, knots, points, &weights, s).unwrap()
 }
 
 #[test]

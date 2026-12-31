@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
-use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
@@ -38,32 +38,30 @@ fn relation_count(sketches: &[SolvedSketch]) -> usize {
     sketches.iter().map(|sketch| sketch.relations.len()).sum()
 }
 
-fn charge(remaining: &mut usize, exhausted: &mut bool, count: usize) -> Mapping<()> {
-    if *exhausted {
-        return Err(BUDGET_LOSS.into());
-    }
-    *remaining = remaining.checked_sub(count).ok_or_else(|| {
-        *remaining = 0;
-        *exhausted = true;
-        BUDGET_LOSS
-    })?;
-    Ok(())
-}
-
 struct Budget {
-    work: usize,
-    output: usize,
-    bytes: usize,
-    exhausted: bool,
+    work: cadmpeg_core::decode::WorkBudget,
+    output: cadmpeg_core::decode::WorkBudget,
+    bytes: cadmpeg_core::decode::WorkBudget,
 }
 
 impl Budget {
+    fn exhausted(&self) -> bool {
+        self.work.exhausted() || self.output.exhausted() || self.bytes.exhausted()
+    }
+
+    fn charge(&self, counter: &cadmpeg_core::decode::WorkBudget, count: usize) -> Mapping<()> {
+        if self.exhausted() || !counter.charge_by(count) {
+            return Err(BUDGET_LOSS.into());
+        }
+        Ok(())
+    }
+
     fn work(&mut self, count: usize) -> Mapping<()> {
-        charge(&mut self.work, &mut self.exhausted, count)
+        self.charge(&self.work, count)
     }
 
     fn output(&mut self, count: usize) -> Mapping<()> {
-        charge(&mut self.output, &mut self.exhausted, count)
+        self.charge(&self.output, count)
     }
 
     fn boundary(&mut self, edge: &Edge) -> Mapping<()> {
@@ -74,7 +72,7 @@ impl Budget {
             .checked_add(id.len())
             .and_then(|n| n.checked_add(escapes))
             .ok_or(BUDGET_LOSS)?;
-        charge(&mut self.bytes, &mut self.exhausted, estimate)
+        self.charge(&self.bytes, estimate)
     }
 }
 
@@ -85,7 +83,7 @@ pub(super) struct Recovery {
 
 impl Recovery {
     pub(super) fn exhausted(&self) -> bool {
-        self.budget.exhausted
+        self.budget.exhausted()
     }
 
     pub(super) fn check(&self) -> Mapping<()> {
@@ -101,10 +99,9 @@ impl Default for Recovery {
     fn default() -> Self {
         Self {
             budget: Budget {
-                work: WORK_LIMIT,
-                output: OUTPUT_LIMIT,
-                bytes: OUTPUT_BYTES,
-                exhausted: false,
+                work: cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT),
+                output: cadmpeg_core::decode::WorkBudget::new(OUTPUT_LIMIT),
+                bytes: cadmpeg_core::decode::WorkBudget::new(OUTPUT_BYTES),
             },
             loops: BTreeMap::new(),
         }
@@ -1249,13 +1246,19 @@ fn walk_boundary(
     }
     let mut by_id = BTreeMap::new();
     let mut entities = Vec::new();
-    for entity in solved.all_entities().filter(|e| !e.construction) {
-        if matches!(entity.geometry.kind(), "point" | "text") {
-            continue;
-        }
+    for entity in solved.all_entities() {
         let Ok(planar) = entity.planar(&solved.id) else {
+            if entity.construction {
+                continue;
+            }
             return Ok(false);
         };
+        if matches!(
+            ArrangedEntity::from(&planar).role(),
+            EntityRole::Construction | EntityRole::Point | EntityRole::NonCurve
+        ) {
+            continue;
+        }
         by_id.insert(&entity.id, entity);
         entities.push(planar);
     }

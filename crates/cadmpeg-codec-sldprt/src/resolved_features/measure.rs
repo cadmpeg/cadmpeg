@@ -10,6 +10,7 @@ use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::transforms::sketch_entity_locus_points;
 use super::SKETCH_POINT_TOLERANCE;
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 
 pub(super) fn position(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Point2> {
@@ -94,6 +95,26 @@ pub(super) fn residual<'e>(
     tolerance: &impl Tolerance,
 ) -> Option<Residual> {
     relation.residual(|(id, point)| shape(entity(id)?, point), value, tolerance)
+}
+
+pub(super) fn definition_residual<'e, T: Tolerance>(
+    definition: &SketchConstraintDefinitionInput,
+    entity: impl Fn(&SketchEntityId) -> Option<&'e SketchEntity>,
+    tolerance: impl FnOnce(f64) -> T,
+) -> Option<Residual> {
+    let (_, relation) = definition.stated();
+    let reach = reach(&relation, &entity);
+    residual(&relation, None, entity, &tolerance(reach))
+}
+
+pub(super) fn definition_contradicts<'e, T: Tolerance>(
+    definition: &SketchConstraintDefinitionInput,
+    entity: impl Fn(&SketchEntityId) -> Option<&'e SketchEntity>,
+    tolerance: impl FnOnce(f64) -> T,
+) -> bool {
+    let (_, relation) = definition.stated();
+    let reach = reach(&relation, &entity);
+    contradicts(&relation, None, entity, &tolerance(reach))
 }
 
 pub(super) fn contradicts<'e>(

@@ -237,7 +237,8 @@ pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     }
 
     let mut outcome = StepOutcome::new(FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![FilletSet::Edges {
+        native_options,
+        ..Fillet::single_set(FilletSet::Edges {
             edges,
             section: FilletSection {
                 size: Some(FilletSize::Radius(positive_radius)),
@@ -245,9 +246,7 @@ pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             },
             spine: None,
             hold: [None, None],
-        }],
-        native_options,
-        ..Fillet::new(BlendControls::default())
+        })
     })));
     if has_non_edge_targets {
         outcome = outcome.with_loss(step.note(

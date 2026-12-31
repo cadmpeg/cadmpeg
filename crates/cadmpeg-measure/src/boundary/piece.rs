@@ -284,7 +284,11 @@ impl<'ir> Piece<'ir> {
             };
             count = next_count;
         }
-        Ok(self)
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationWorkExhausted,
+            None,
+            "the piece's parameter image could not be unwrapped within the sample cap",
+        ))
     }
 
     fn pcurve_uv(&self, raw: [f64; 2], t: f64) -> [f64; 2] {
@@ -1010,36 +1014,31 @@ impl<'ir> Piece<'ir> {
         if points.len() < 2 {
             return Ok(points);
         }
-        let mut pending = points.split_off(1);
-        pending.reverse();
-        while let Some((tb, b)) = pending.pop() {
-            let Some(&(ta, a)) = points.last() else {
-                break;
-            };
-            let middle_t = ta.midpoint(tb);
-            let middle = self.uv(eval, chart, middle_t)?;
-            let chord = [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
-            let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
-            if off > deviation
-                && points
-                    .len()
-                    .checked_add(pending.len())
-                    .and_then(|total| total.checked_add(1_usize))
-                    .is_some_and(|total| total < MAX_NESTING_SAMPLES_PER_PIECE)
-            {
-                pending.push((tb, b));
-                pending.push((middle_t, middle));
-            } else {
-                points.push((tb, b));
-            }
-        }
-        Ok(points)
+        let (seed_t, seed_uv): (Vec<f64>, Vec<[f64; 2]>) = points.into_iter().unzip();
+        let (out_t, out_uv) =
+            cadmpeg_ir::numeric::halve::halve_spans(&seed_t, &seed_uv, |span, total| {
+                let middle_t = span.start.midpoint(span.end);
+                let middle = self.uv(eval, chart, middle_t)?;
+                let chord = [
+                    span.from[0].midpoint(span.to[0]),
+                    span.from[1].midpoint(span.to[1]),
+                ];
+                let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
+                Ok::<_, crate::failure::MeasureFailure>(
+                    if off > deviation && total < MAX_NESTING_SAMPLES_PER_PIECE {
+                        cadmpeg_ir::numeric::halve::Step::Split { middle_t, middle }
+                    } else {
+                        cadmpeg_ir::numeric::halve::Step::Accept
+                    },
+                )
+            })?;
+        Ok(out_t.into_iter().zip(out_uv).collect())
     }
 }
 
 fn principal_branch(geometry: &PcurveGeometry) -> bool {
     match geometry {
-        PcurveGeometry::PolarHarmonic(_) => true,
+        PcurveGeometry::PolarHarmonic(_) | PcurveGeometry::PolarNurbs { .. } => true,
         PcurveGeometry::Transformed(placed) => principal_branch(placed.basis()),
         PcurveGeometry::Offset(offset) => principal_branch(offset.basis()),
         PcurveGeometry::Trimmed(trimmed) => principal_branch(trimmed.basis()),

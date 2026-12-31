@@ -3,43 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-/// The Windows-1252 characters of the bytes 0x80 to 0x9f. The code page gives
-/// five of the bytes no character.
-const HIGH: [Option<char>; 32] = [
-    Some('€'),
-    None,
-    Some('‚'),
-    Some('ƒ'),
-    Some('„'),
-    Some('…'),
-    Some('†'),
-    Some('‡'),
-    Some('ˆ'),
-    Some('‰'),
-    Some('Š'),
-    Some('‹'),
-    Some('Œ'),
-    None,
-    Some('Ž'),
-    None,
-    None,
-    Some('‘'),
-    Some('’'),
-    Some('“'),
-    Some('”'),
-    Some('•'),
-    Some('–'),
-    Some('—'),
-    Some('˜'),
-    Some('™'),
-    Some('š'),
-    Some('›'),
-    Some('œ'),
-    None,
-    Some('ž'),
-    Some('Ÿ'),
-];
-
 const HIDDEN: [&str; 5] = ["fonttbl", "colortbl", "stylesheet", "info", "pict"];
 
 pub(crate) fn plain(text: &str) -> Option<String> {
@@ -267,8 +230,7 @@ impl<'a> Reader<'a> {
         match byte {
             0..=0x7f => Some(char::from(byte)),
             _ if !self.western => None,
-            0x80..=0x9f => HIGH[usize::from(byte.checked_sub(0x80)?)],
-            _ => Some(char::from(byte)),
+            _ => cadmpeg_core::text::windows_1252_defined(byte),
         }
     }
 }

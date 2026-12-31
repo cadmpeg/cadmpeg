@@ -1392,6 +1392,55 @@ fn nested_2d_drawing_transforms_preserve_canceling_terms() {
 }
 
 #[test]
+fn nested_2d_segment_keeps_first_matrix_and_charges_extra() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "inner");
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+    );
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0],
+    );
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 1.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view");
+    let Some(DrawingCurveGeometry::Line { start, .. }) = view.curves.first().map(|c| &c.geometry)
+    else {
+        panic!("expected decoded line");
+    };
+    assert!(
+        (start.as_raw()[0] - 1000.0).abs() < 1.0e-6,
+        "expected first matrix translation 1000 mm, got {}",
+        start.as_raw()[0]
+    );
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::StructurePlacementIgnored
+    ));
+}
+
+#[test]
 fn resolves_drawing_layer_names_and_skips_empty_placeholders() {
     let push_wide_opt = |out: &mut Vec<u8>, text: &str| {
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -1483,4 +1532,39 @@ fn charges_assumed_encoding_for_narrow_non_ascii_layername() {
     assert!(losses
         .iter()
         .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
+}
+
+#[test]
+fn colour_by_index_missing_or_oob_palette_reports_drawings_colour_unresolved() {
+    for (with_map, mask, index, expect_loss) in [
+        (false, 0x02_u8, 0_u8, true),
+        (true, 0x08_u8, 5_u8, true),
+        (false, 0x10_u8, 0_u8, false),
+    ] {
+        let mut s = Vec::new();
+        push_open(&mut s, "sheet0");
+        push_open(&mut s, "view0");
+        push_open(&mut s, "2dmodel");
+        if with_map {
+            s.extend_from_slice(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+        }
+        s.extend_from_slice(&[8, mask, index]);
+        s.push(b'l');
+        push_pt(&mut s, 0.0, 0.0, 0.0);
+        push_pt(&mut s, 0.01, 0.0, 0.0);
+        push_close(&mut s);
+        push_close(&mut s);
+        push_close(&mut s);
+        s.push(b'z');
+
+        let (_, losses, transferred) = decode_synthetic(&s);
+        assert!(transferred);
+        let has_loss = losses.iter().any(|l| {
+            l.code.namespace() == "edrawings" && l.code.local_code() == "drawings.colour-unresolved"
+        });
+        assert_eq!(
+            has_loss, expect_loss,
+            "with_map={with_map} mask={mask:#x} index={index}, losses={losses:?}"
+        );
+    }
 }

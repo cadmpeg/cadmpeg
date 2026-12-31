@@ -21,7 +21,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
@@ -29,7 +28,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
+    Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -37,14 +36,13 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, Loft,
-    LoftShape, Revolve, Section, SectionForm,
+    LoftShape, Revolve, Section,
 };
 use cadmpeg_ir::design::options::{
     state_option, BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, SolidOutput,
     Thickness,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
 };
@@ -858,10 +856,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 section_frame,
                 std::slice::from_ref(shape),
             )?;
-            sections.push(Section::new(SectionForm::Profile(OrderedSelection::one(
+            sections.push(Section::of(OrderedSelection::one(
                 Anchor::Input,
                 Picked::new(PickTarget::Sketch(s_id)),
-            ))));
+            )));
         }
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
@@ -1216,18 +1214,15 @@ impl ShapesDecoder<'_, '_, '_> {
                             .cloned()
                             .unwrap_or_else(|| picked_native("edges")),
                     );
-                    FeatureOperation::Fillet(Box::new(Fillet {
-                        sets: vec![FilletSet::Edges {
-                            edges,
-                            section: FilletSection {
-                                size,
-                                ..FilletSection::new()
-                            },
-                            spine: None,
-                            hold: [None, None],
-                        }],
-                        ..Fillet::new(BlendControls::new())
-                    }))
+                    FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                        edges,
+                        section: FilletSection {
+                            size,
+                            ..FilletSection::new()
+                        },
+                        spine: None,
+                        hold: [None, None],
+                    })))
                 } else {
                     inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
                     inc_usize(
@@ -1456,7 +1451,7 @@ impl ShapesDecoder<'_, '_, '_> {
     }
 
     fn install_scope_bucket(
-        def_id: ProductDefinitionId,
+        def_id: &ProductDefinitionId,
         timeline_key: &str,
         bucket: ScopeBucket,
         ir: &mut CadIr,
@@ -1464,7 +1459,7 @@ impl ShapesDecoder<'_, '_, '_> {
         seen_current_bodies: &mut BTreeSet<BodyId>,
         seq: &mut usize,
     ) -> Result<bool, CodecError> {
-        let mut roots = Vec::new();
+        let mut installed_any_root = false;
         let mut current = Vec::new();
         let mut loose_members = bucket.members;
 
@@ -1486,23 +1481,22 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let container_id = ContainerId::mint(key)
                 .map_err(|err| CodecError::malformed(format!("invalid timeline id: {err:?}")))?;
-            ir.design.containers.push(Container::Ordered {
-                id: container_id.clone(),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: group.members,
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            });
+            ir.add_scope_timeline_members(
+                def_id,
+                container_id.clone(),
+                None,
+                group.members,
+                Vec::new(),
+                None,
+            );
             current.push(CurrentState {
                 bodies: bodies.into_iter().collect(),
                 ..CurrentState::new(
-                    Position::After(Member::Container(container_id.clone())),
+                    Position::After(Member::Container(container_id)),
                     EvaluationStatus::Current,
                 )
             });
-            roots.push(container_id);
+            installed_any_root = true;
         }
 
         if !loose_members.is_empty() {
@@ -1514,29 +1508,20 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let container_id = ContainerId::mint(key)
                 .map_err(|err| CodecError::malformed(format!("invalid timeline id: {err:?}")))?;
-            ir.design.containers.push(Container::Ordered {
-                id: container_id.clone(),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: loose_members,
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            });
-            roots.push(container_id);
+            ir.add_scope_timeline_members(
+                def_id,
+                container_id,
+                None,
+                loose_members,
+                Vec::new(),
+                None,
+            );
+            installed_any_root = true;
         }
-        if roots.is_empty() {
+        if !installed_any_root {
             return Ok(false);
         }
-        if let Some(scope) = ir.design.scopes.iter_mut().find(|s| s.definition == def_id) {
-            scope.roots.extend(roots);
-            scope.current.extend(current);
-        } else {
-            let mut scope = DesignScope::new(def_id);
-            scope.roots.extend(roots);
-            scope.current.extend(current);
-            ir.design.scopes.push(scope);
-        }
+        ir.scope_entry(def_id).current.extend(current);
         Ok(true)
     }
 
@@ -1564,7 +1549,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     root_id
                 };
             installed_any |= Self::install_scope_bucket(
-                def_id,
+                &def_id,
                 "timeline",
                 root_bucket,
                 ir,
@@ -1580,7 +1565,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let timeline_key = format!("{stem}.timeline");
             installed_any |= Self::install_scope_bucket(
-                def_id,
+                &def_id,
                 &timeline_key,
                 bucket,
                 ir,

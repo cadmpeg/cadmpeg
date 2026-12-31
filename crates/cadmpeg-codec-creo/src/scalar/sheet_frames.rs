@@ -274,13 +274,8 @@ pub(crate) fn chart_reproduces_envelope(
 }
 
 pub(crate) fn plane_reproduces_envelope(slots: &FiniteVector<12>, envelope: &[f64; 10]) -> bool {
-    let m = slots.as_raw();
-    chart_reproduces_envelope(
-        envelope,
-        [m[9], m[10], m[11]],
-        [m[0], m[3], m[6]],
-        [m[1], m[4], m[7]],
-    )
+    let [u, v, _, origin] = crate::vecmath::local_system_columns(slots.get());
+    chart_reproduces_envelope(envelope, origin, u, v)
 }
 
 pub(crate) fn pcurve(

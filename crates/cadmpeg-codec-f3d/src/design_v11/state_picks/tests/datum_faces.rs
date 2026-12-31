@@ -2,6 +2,7 @@
 //! Datum inputs whose faces the solved datum selects.
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -152,7 +153,7 @@ fn settle_states(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -254,7 +255,10 @@ fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
         (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
         (F3dLossCode::WorkPlaneEdgeListAssumed, "datum"),
     ]
-    .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
+    .map(|(code, feature)| {
+        let id = format!("f3d:model:feature#{feature}");
+        code.note(format!("feature {id}: assumed")).about(&id)
+    });
     let faces = || {
         vec![
             plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),

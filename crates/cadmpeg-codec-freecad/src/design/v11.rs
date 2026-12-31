@@ -172,9 +172,14 @@ pub(crate) fn project(
             .tip
             .as_ref()
             .and_then(|tip| body.members.iter().position(|member| member == tip));
-        let empty_tip = source.property(&body.read.object, "Tip").is_some_and(|property| {
-            property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
-        });
+        let empty_tip = source
+            .property(&body.read.object, "Tip")
+            .is_some_and(|property| {
+                property.type_name == "App::PropertyLink"
+                    && property.sole_value("Link").is_some_and(|value| {
+                        value.attributes.get("value").is_some_and(String::is_empty)
+                    })
+            });
         let built = tip_position
             .map(|index| index + 1)
             .or_else(|| empty_tip.then_some(0));
@@ -263,7 +268,7 @@ pub(crate) fn project(
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         roots,
-        occurrences: joints.grounded,
+        occurrences: joints.occurrences,
         current,
         ..DesignScope::new(definition)
     };

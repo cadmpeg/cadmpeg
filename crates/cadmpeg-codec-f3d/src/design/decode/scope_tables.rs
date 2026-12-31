@@ -392,12 +392,10 @@ pub(crate) fn attach(
         )?;
         streams.insert(cadmpeg_f3d_native::ids::native_scope(&bulk.name), tables);
     }
-    if !unread.is_empty() {
-        losses.push(F3dLossCode::ScopeTableUnread.note_records(
+    losses.extend(F3dLossCode::ScopeTableUnread.note_records_if_any(
             &unread,
             "scope table(s) do not read or contradict another table of the segment; the affected table is treated as empty.",
         ));
-    }
     for scope in scopes {
         let Some(tables) = cadmpeg_f3d_native::ids::native_stream(&scope.id)
             .and_then(|stream| streams.get(stream))

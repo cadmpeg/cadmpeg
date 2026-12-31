@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{message_names, record_finding};
+use super::{record_finding, record_missing, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::identities::IdentitySet;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -25,34 +25,6 @@ fn design_identities(
         }};
     }
     cadmpeg_ir::document::every_arena_registry!(collect)
-}
-
-#[derive(Default)]
-struct OwnerFindings {
-    by_owner: std::collections::HashMap<String, Vec<usize>>,
-    seen: usize,
-}
-
-impl OwnerFindings {
-    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
-        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
-            if finding.check != Check::ReferentialIntegrity {
-                continue;
-            }
-            if let Some(entity) = &finding.entity {
-                self.by_owner
-                    .entry(entity.clone())
-                    .or_default()
-                    .push(position);
-            }
-        }
-        self.seen = findings.len();
-        self.by_owner.get(owner).is_some_and(|positions| {
-            positions
-                .iter()
-                .any(|&position| message_names(&findings[position].message, target))
-        })
-    }
 }
 
 pub(super) fn check_typed_references(
@@ -169,11 +141,11 @@ fn check_typed_references_impl<'s, 'a: 's>(
                 if held {
                     resolved.entry(owner).or_default().insert(id);
                 } else {
-                    record_finding(
+                    record_missing(
                         findings,
                         Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(&owner),
+                        &owner,
+                        &id,
                         cadmpeg_ir::rule!(
                             "referential_integrity.unresolved-typed-reference",
                             "unresolved typed reference {id}"
@@ -197,7 +169,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
         index,
         sync_index,
     };
-    let mut owned = OwnerFindings::default();
+    let mut owned = OwnerFindings::of(Check::ReferentialIntegrity);
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(check_arena(
@@ -250,11 +222,11 @@ fn check_entity_slice<T: EntitySchema>(
             if owned.names(findings, owner, target) {
                 return Ok(());
             }
-            record_finding(
+            record_missing(
                 findings,
                 Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(owner),
+                owner,
+                target,
                 cadmpeg_ir::rule!(
                     "referential_integrity.unresolved-typed-reference",
                     "unresolved typed reference {target}"
@@ -320,9 +292,9 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         return check_entity_slice(ctx, entities, targets, owned, findings);
     }
     let checked = ctx.fork_prefix(workers, &chunks, |fork_ctx, &chunk| {
-        let mut local_owned = OwnerFindings::default();
+        let mut local_owned = OwnerFindings::of(Check::ReferentialIntegrity);
         let mut local_findings = Vec::new();
-        let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
+        let mut chunk_entries: Vec<Finding> = Vec::new();
         for entity in chunk {
             let owner = entity.identity();
             let walk = entity.visit_references(fork_ctx, &mut |target| {
@@ -342,19 +314,17 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
                 if local_owned.names(&local_findings, owner, target) {
                     return Ok(());
                 }
-                record_finding(
+                record_missing(
                     &mut local_findings,
                     Check::ReferentialIntegrity,
-                    Severity::Error,
-                    Some(owner),
+                    owner,
+                    target,
                     cadmpeg_ir::rule!(
                         "referential_integrity.unresolved-typed-reference",
                         "unresolved typed reference {target}"
                     ),
                 );
-                if let Some(finding) = local_findings.last().cloned() {
-                    chunk_entries.push((Some(target.to_owned()), finding));
-                }
+                chunk_entries.extend(local_findings.last().cloned());
                 Ok(())
             });
             match walk {
@@ -371,17 +341,15 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
                             "entity schema cannot state its typed references: {error}"
                         ),
                     );
-                    if let Some(finding) = local_findings.last().cloned() {
-                        chunk_entries.push((None, finding));
-                    }
+                    chunk_entries.extend(local_findings.last().cloned());
                 }
             }
         }
         Some(chunk_entries)
     });
     let committed = checked.len();
-    for (target, finding) in checked.into_iter().flatten() {
-        if let (Some(target), Some(owner)) = (&target, &finding.entity) {
+    for finding in checked.into_iter().flatten() {
+        if let (Some(target), Some(owner)) = (&finding.missing, &finding.entity) {
             if owned.names(findings, owner, target) {
                 continue;
             }
@@ -659,21 +627,37 @@ mod tests {
     }
 
     #[test]
-    fn a_message_names_an_identity_between_punctuation() {
-        use crate::validate::message_names;
-        let id = "test:model:face#1";
-        for named in [
-            id.to_owned(),
-            format!("face `{id}`"),
-            format!("missing coedge-pcurves reference '{id}'"),
-            format!("two faces ({id}), {id}."),
-            format!("{id}'s loops"),
-        ] {
-            assert!(message_names(&named, id), "{named}");
-        }
-        for other in [format!("{id}0"), format!("{id}.5"), format!("a{id}")] {
-            assert!(!message_names(&other, id), "{other}");
-        }
+    fn non_missing_referential_finding_does_not_suppress_unresolved_typed_reference() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let owner = "test:model:region#owner";
+        let missing = "test:model:shell#missing";
+        ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+            owner.try_into().unwrap(),
+            "test:model:body#owner".try_into().unwrap(),
+            vec![missing.try_into().unwrap()],
+        ));
+        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        crate::validate::record_finding(
+            &mut findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.entity-schema-cannot-state-typed-references",
+                "entity schema cannot state its typed references: {missing}"
+            ),
+        );
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.entity.as_deref() == Some(owner)
+                    && finding.message == format!("unresolved typed reference {missing}")
+            }),
+            "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
+        );
     }
 
     #[test]
@@ -800,7 +784,7 @@ mod tests {
             let mut policy = DecodePolicy::service();
             policy.limits.max_recursion_depth = max_depth;
             let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
-            let mut owned_s = OwnerFindings::default();
+            let mut owned_s = OwnerFindings::of(Check::ReferentialIntegrity);
             let mut findings_s = Vec::new();
             let res_s = check_arena_threshold(
                 &ctx_s,
@@ -814,7 +798,7 @@ mod tests {
 
             let arena_p = DecodeArena::new();
             let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
-            let mut owned_p = OwnerFindings::default();
+            let mut owned_p = OwnerFindings::of(Check::ReferentialIntegrity);
             let mut findings_p = Vec::new();
             let res_p = check_arena_threshold(
                 &ctx_p,

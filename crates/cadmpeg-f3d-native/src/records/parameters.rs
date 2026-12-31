@@ -6,7 +6,7 @@ use super::identity::{Located, RecordedValue};
 use super::references::DesignClassTag;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 
 cadmpeg_core::named_optional_field!(
@@ -1132,9 +1132,9 @@ impl TryFrom<DesignParameterCompanionWire> for DesignParameterCompanion {
     }
 }
 
-fn deserialize_companion_timestamp<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonZeroU64, D::Error> {
-    NonZeroU64::new(u64::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("timestamp_micros must be nonzero"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_companion_timestamp,
+    u64 => NonZeroU64,
+    NonZeroU64::new,
+    "timestamp_micros must be nonzero"
+);

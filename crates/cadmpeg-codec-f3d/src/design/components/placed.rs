@@ -24,6 +24,9 @@ use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
+/// The operand of a paste that its design operation does not state.
+const PASTED_PLACEMENT: &str = "the pasted placement";
+
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
     pub(crate) paths: &'a LocalOccurrencePaths,
@@ -324,10 +327,15 @@ fn pasted(
             .then_some("which is not the placement that its occurrence stores"),
     };
     if let Some(reason) = reason {
-        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state the pasted placement, {reason}.",
-            crate::record_ids::neutral_feature_id(scope)
-        )));
+        let feature = crate::record_ids::neutral_feature_id(scope);
+        losses.push(
+            F3dLossCode::FeatureDesignOperandOmitted
+                .note(format!(
+                    "feature {feature}: the design operation does not state {PASTED_PLACEMENT}, {reason}."
+                ))
+                .with_entity(feature.as_str())
+                .with_fields([PASTED_PLACEMENT]),
+        );
     }
     Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
 }

@@ -48,7 +48,7 @@ fn docstruct_json_refuses_recursion_limit() {
         let ctx = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], arena, &policy)
             .unwrap()
             .0;
-        let error = super::docstruct(&ctx, scan).unwrap_err();
+        let error = super::document_type(&ctx, scan).unwrap_err();
         assert!(
             matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.operation == "parse F3D properties JSON")
@@ -582,6 +582,36 @@ fn redirections_leaf_form_parses_empty_object_references() {
     assert_eq!(table.designs.len(), 1);
     assert_eq!(table.designs[0].target_file_name.as_str(), "part.f3d");
     assert!(table.references.is_empty());
+}
+
+#[test]
+fn redirections_duplicate_design_rows_merge_equal_and_report_conflicts() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let equal = crate::xref::parse(
+        &ctx,
+        br#"{"name":"RedirectionsStream","schema-version":0,"designs":[{"file-version":1,"targetFileName":"part.f3d","displayName":"part","lineageUrn":"urn:l","versionUrn":""},{"file-version":1,"targetFileName":"part.f3d","displayName":"part","lineageUrn":"urn:l","versionUrn":"urn:v2"}],"references":{}}"#,
+    )
+    .unwrap();
+    assert_eq!(equal.designs.len(), 1);
+    assert_eq!(equal.designs[0].version_urn, "urn:v2");
+    assert!(equal.identity_losses.is_empty());
+
+    let conflicting = crate::xref::parse(
+        &ctx,
+        br#"{"name":"RedirectionsStream","schema-version":0,"designs":[{"file-version":1,"targetFileName":"part.f3d","displayName":"part","lineageUrn":"urn:l","versionUrn":"urn:v1"},{"file-version":2,"targetFileName":"part.f3d","displayName":"part","lineageUrn":"urn:l","versionUrn":"urn:v2"}],"references":{}}"#,
+    )
+    .unwrap();
+    assert_eq!(conflicting.designs.len(), 1);
+    assert_eq!(conflicting.designs[0].file_version, 1);
+    assert_eq!(conflicting.designs[0].version_urn, "urn:v1");
+    assert_eq!(
+        conflicting
+            .identity_losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::XrefArchiveIdentityDisagrees.kind())
+            .count(),
+        2
+    );
 }
 
 mod schema;

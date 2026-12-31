@@ -9,7 +9,7 @@
 //! unknowns, ordered fact channels, and statistics. It constructs no loss note
 //! and names no host format.
 
-use crate::records::node_type;
+use crate::records::{node_type, stored_body_kind};
 use crate::xt::project::RingPartners;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -54,7 +54,7 @@ use crate::xt::carrier::intersection::chart_samples::ChartSamples;
 use crate::xt::carrier::intersection::native_parameters::{solve_shared_chart_batch, PointChart};
 use crate::xt::carrier::intersection::seam;
 use crate::xt::carrier::intersection::{
-    AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
+    AbsentLimit, IntersectionCurve, SupportUv, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
 use crate::xt::carrier::nurbs::{CarrierRefusal, UnresolvedControls};
@@ -377,17 +377,6 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
-pub fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
-    match body_type {
-        1 => Some(BodyKind::Solid),
-        2 => Some(BodyKind::Wire),
-        3 => Some(BodyKind::Sheet),
-        6 => Some(BodyKind::General),
-        _ => None,
-    }
-}
-
 fn derived_body_kind(graph: &Graph) -> DerivedBodyKind {
     let mut kinds = graph
         .region_named_bodies()
@@ -630,6 +619,45 @@ impl StreamCarriers {
     }
 }
 
+fn acquire_fit_workers<'a>(
+    host: &'a XtHost<'_>,
+) -> (Option<cadmpeg_core::parallelism::WorkerLease<'a>>, usize) {
+    let max_workers = cadmpeg_core::parallelism();
+    let permit = max_workers
+        .checked_sub(1)
+        .filter(|&extra| extra > 0)
+        .and_then(|extra| host.hooks.fit_workers(extra));
+    let workers = permit
+        .as_ref()
+        .map_or(max_workers, |permit| 1 + permit.count());
+    (permit, workers)
+}
+
+fn with_projection_host<R>(host: &XtHost<'_>, run: impl FnOnce(&XtProjectionHost<'_>) -> R) -> R {
+    let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
+    let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
+        Some(projection) => projection,
+        None => &fallback_projection,
+    };
+    let projection_host = XtProjectionHost {
+        profiles: host.profiles,
+        projection,
+        container_stream: host.container_stream.clone(),
+        chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
+        ring_partners: host.hooks.ring_partners(),
+        unpaired_fin_link: host.hooks.unpaired_fin_link(),
+        dummy_fin_end: host.hooks.dummy_fin_end(),
+        derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
+        stored_ownership: host.hooks.requires_stored_ownership(),
+        chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
+            ChainCutLoops::Keep
+        } else {
+            ChainCutLoops::Drop
+        },
+    };
+    run(&projection_host)
+}
+
 struct StreamIntersections {
     constructions: Vec<CompositeCurve>,
     charted: BTreeMap<u32, IntersectionCurve>,
@@ -737,30 +765,8 @@ fn decode_parsed<'a>(
     }
     let selection = host.hooks.select_streams(ctx, &parsed, &body_node_ids)?;
     let budgets = plan_budgets(ctx, streams, &parsed, selection.as_ref());
-    {
-        let host: &XtHost<'_> = host;
-        let container_scope = host.profiles.identity.scope(XtScopeRole::Container)?;
-        let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
-        let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
-            Some(projection) => projection,
-            None => &fallback_projection,
-        };
-        let projection_host = XtProjectionHost {
-            profiles: host.profiles,
-            projection,
-            container_stream: host.container_stream.clone(),
-            chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
-            ring_partners: host.hooks.ring_partners(),
-            unpaired_fin_link: host.hooks.unpaired_fin_link(),
-            dummy_fin_end: host.hooks.dummy_fin_end(),
-            derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
-            stored_ownership: host.hooks.requires_stored_ownership(),
-            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
-                ChainCutLoops::Keep
-            } else {
-                ChainCutLoops::Drop
-            },
-        };
+    let container_scope = host.profiles.identity.scope(XtScopeRole::Container)?;
+    with_projection_host(host, |projection_host| {
         for (si, stream) in streams.iter().enumerate() {
             if stream.kind == XtKind::Preview {
                 continue;
@@ -775,7 +781,7 @@ fn decode_parsed<'a>(
                 retain_stream(
                     &mut state,
                     host,
-                    projection,
+                    projection_host.projection,
                     &container_scope,
                     (si, ordinal),
                     stream,
@@ -796,8 +802,8 @@ fn decode_parsed<'a>(
                 &budgets,
                 &StreamPass {
                     host,
-                    projection,
-                    projection_host: &projection_host,
+                    projection: projection_host.projection,
+                    projection_host,
                     container_scope: &container_scope,
                     si,
                     ordinal,
@@ -809,7 +815,8 @@ fn decode_parsed<'a>(
                 part_stream,
             )?;
         }
-    }
+        Ok::<_, CodecError>(())
+    })?;
     complete_model_lanes(&mut state, host, &parsed, &budgets)?;
     finish_decode(
         ctx,
@@ -1630,10 +1637,42 @@ impl StreamEmitter<'_, '_, '_> {
             .filter(|blend| blend.state.is_edge_canal())
             .map(|blend| blend.xmt)
             .collect();
+        let blend_support_xmts: BTreeSet<u32> = view
+            .blend_surfaces
+            .iter()
+            .flat_map(|blend| blend.state.support_xmts())
+            .collect();
+        let support_reversed: BTreeMap<u32, bool> = if blend_support_xmts.is_empty() {
+            BTreeMap::new()
+        } else {
+            view.graph
+                .nodes()
+                .filter(|node| blend_support_xmts.contains(&node.xmt()))
+                .filter_map(|node| {
+                    let (sense, _) = node.common_header()?;
+                    Some((node.xmt(), sense == cadmpeg_ir::topology::Sense::Reversed))
+                })
+                .collect()
+        };
         for (bi, blend) in view.blend_surfaces.iter().copied().enumerate() {
-            let rolls_on_edge = blend
-                .state
-                .support_xmts()
+            let support_xmts = blend.state.support_xmts();
+            let raw_offsets = blend.state.offsets();
+            let thumb_weights = blend.state.thumb_weights();
+            let stated_offsets = std::array::from_fn::<_, 2, _>(|side| {
+                let reversed = support_reversed
+                    .get(&support_xmts[side])
+                    .copied()
+                    .unwrap_or(false);
+                crate::xt::carrier::blend::stated_support_offset(
+                    raw_offsets[side],
+                    thumb_weights[side],
+                    reversed,
+                )
+                .unwrap_or(raw_offsets[side])
+            });
+            let signed_radius = cadmpeg_ir::scalar::Length::new(stated_offsets[0])
+                .unwrap_or_else(|| blend.state.first_offset());
+            let rolls_on_edge = support_xmts
                 .iter()
                 .any(|support| edge_canals.contains(support));
             if blend.subtype == b'E' && !rolls_on_edge {
@@ -1676,9 +1715,7 @@ impl StreamEmitter<'_, '_, '_> {
                         cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
                             [None, None],
                             None,
-                            BlendRadiusLaw::Constant {
-                                signed_radius: blend.state.first_offset(),
-                            },
+                            BlendRadiusLaw::Constant { signed_radius },
                             BlendCrossSection::Circular,
                             None,
                         )
@@ -1688,11 +1725,7 @@ impl StreamEmitter<'_, '_, '_> {
                 ),
             )?;
             if attached.is_ok() {
-                pending_blend_supports.push((
-                    procedural_index,
-                    blend.state.support_xmts(),
-                    blend.state.offsets(),
-                ));
+                pending_blend_supports.push((procedural_index, support_xmts, stated_offsets));
                 if blend.state.spine_xmt() > 1 {
                     pending_blend_spines.push((procedural_index, blend.state.spine_xmt()));
                 }
@@ -2099,18 +2132,7 @@ fn scan_intersections(
                 )? {
                     for side in 0..2 {
                         if support_uv[side].is_none() {
-                            support_uv[side] = ext_support_uv[side]
-                                .as_ref()
-                                .map(|lane| {
-                                    SupportUvLane::from_checked(
-                                        lane.as_slice().to_vec(),
-                                        lane.as_slice().len(),
-                                    )
-                                    .ok_or_else(|| {
-                                        CodecError::malformed("copied support-UV lane count")
-                                    })
-                                })
-                                .transpose()?;
+                            support_uv[side].clone_from(&ext_support_uv[side]);
                         }
                     }
                 }
@@ -2135,15 +2157,8 @@ fn scan_intersections(
             Ok(Some((construction.xmt, support_uv, memo)))
         };
         let mut values = BTreeMap::new();
-        let max_workers = cadmpeg_core::parallelism();
-        let permit = max_workers
-            .checked_sub(1)
-            .filter(|&extra| extra > 0)
-            .and_then(|extra| pass.host.hooks.fit_workers(extra));
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, |permit| 1 + permit.count())
-            .min(intersection_constructions.len());
+        let (_permit, workers) = acquire_fit_workers(pass.host);
+        let workers = workers.min(intersection_constructions.len());
         let start_serial = if workers > 1
             && intersection_constructions.len() >= 16
             && !serialized_support_uv_geometry_budget.exhausted()
@@ -2234,7 +2249,6 @@ fn emit_intersections(
         counts,
         ..
     } = state;
-    let si = pass.si;
     let host = pass.host;
     let projection = pass.projection;
     let container_scope = pass.container_scope;
@@ -2273,7 +2287,7 @@ fn emit_intersections(
         )?;
         let unknown_id: UnknownId = container_scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::RetainedStream),
-            si,
+            pass.ordinal,
         )?;
         let charted = charted_intersections.get(&construction.xmt);
         let uncharted = if let Some(uncharted) = uncharted_intersections.get(&construction.xmt) {
@@ -2313,28 +2327,9 @@ fn emit_intersections(
                     }
                 }
             }
-            let [value_first, value_second] = [0, 1].map(|side| {
-                charted.support_uv[side]
-                    .as_ref()
-                    .map(|lane| {
-                        SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                            .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-                    })
-                    .transpose()
-            });
-            let [ext_first, ext_second] = [0, 1].map(|side| {
-                charted.ext_support_uv[side]
-                    .as_ref()
-                    .map(|lane| {
-                        SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                            .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-                    })
-                    .transpose()
-            });
-
             let serialized = SerializedSupportUv {
-                values: [value_first?, value_second?],
-                ext11: [ext_first?, ext_second?],
+                values: charted.support_uv.clone(),
+                ext11: charted.ext_support_uv.clone(),
             };
             let fit_tolerance = charted
                 .fit_tolerance
@@ -2444,23 +2439,10 @@ fn emit_intersections(
             );
         }
         let definition = if let Some(charted) = charted {
-            let support_uv = if let Some(lanes) = intersection_support_uv.get(&construction.xmt) {
-                let [first, second] = [0, 1].map(|side| {
-                    lanes[side]
-                        .as_ref()
-                        .map(|lane| {
-                            SupportUvLane::from_checked(
-                                lane.as_slice().to_vec(),
-                                lane.as_slice().len(),
-                            )
-                            .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-                        })
-                        .transpose()
-                });
-                [first?, second?]
-            } else {
-                [None, None]
-            };
+            let support_uv = intersection_support_uv
+                .get(&construction.xmt)
+                .cloned()
+                .unwrap_or([None, None]);
             let parameters = charted.samples.parameters();
             let support = |xmt: Option<crate::xmt::NonNullXmt>| {
                 xmt.and_then(|xmt| surfaces_by_xmt.get(&u32::from(xmt)))
@@ -2592,15 +2574,8 @@ fn set_point_chart_parameters(
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&state.ir);
         let solves = pass.host.hooks.replay_solves();
         let budget = &budgets.point_chart_geometry_budget;
-        let max_workers = cadmpeg_core::parallelism();
-        let permit = max_workers
-            .checked_sub(1)
-            .filter(|&extra| extra > 0)
-            .and_then(|extra| pass.host.hooks.fit_workers(extra));
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, |permit| 1 + permit.count())
-            .min(charts.len());
+        let (permit, workers) = acquire_fit_workers(pass.host);
+        let workers = workers.min(charts.len());
         let solved = solve_shared_chart_batch(
             solves,
             &index,
@@ -2991,21 +2966,18 @@ impl StreamEmitter<'_, '_, '_> {
                     ),
                 )?;
                 bound_spun_profile(ir, &profile, Some(&bounded_id), range)?;
-                annotations.note(
-                    &bounded_id,
+                crate::xt::project::note_carrier(
+                    annotations,
+                    projection,
                     source_stream,
-                    cadmpeg_core::decode::u64_from_index(spun.pos),
+                    &bounded_id,
+                    spun.pos,
                     Some(
                         host.profiles
                             .annotation
                             .label(XtAnnotationSite::SpunSurface),
                     ),
-                );
-                write_fields(
-                    annotations,
-                    projection,
                     XtProjectionSite::Curve,
-                    &bounded_id,
                 )?;
                 bounded_id
             } else {
@@ -3109,13 +3081,15 @@ fn emit_meshes(
                 .identity
                 .carrier_key(mi, graph.at_pos(mesh.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
+        crate::xt::project::note_carrier(
+            annotations,
+            projection,
             source_stream,
-            cadmpeg_core::decode::u64_from_index(mesh.pos),
+            &id,
+            mesh.pos,
             Some(host.profiles.annotation.label(XtAnnotationSite::Mesh)),
-        );
-        write_fields(annotations, projection, XtProjectionSite::MeshSurface, &id)?;
+            XtProjectionSite::MeshSurface,
+        )?;
         if let Some(normals) = mesh.normals {
             shaded_meshes.push(mesh::ShadedMesh {
                 surface: id.clone(),
@@ -3238,21 +3212,18 @@ fn settle_stream_carriers(
     }
     for (curve_id, construction, fit_tolerance, pos) in bounded_charts {
         bounded_trims.push((curve_id.clone(), construction, fit_tolerance));
-        annotations.note(
-            &curve_id,
+        crate::xt::project::note_carrier(
+            annotations,
+            projection,
             source_stream,
-            cadmpeg_core::decode::u64_from_index(pos),
+            &curve_id,
+            pos,
             Some(
                 host.profiles
                     .annotation
                     .label(XtAnnotationSite::Intersection),
             ),
-        );
-        write_fields(
-            annotations,
-            projection,
             XtProjectionSite::IntersectionCurve,
-            &curve_id,
         )?;
         chart_fit_tolerances.insert(curve_id, fit_tolerance);
     }
@@ -3337,14 +3308,7 @@ fn project_stream_topology(
     } else {
         BTreeSet::new()
     };
-    let max_workers = cadmpeg_core::parallelism();
-    let emit_permit = max_workers
-        .checked_sub(1)
-        .filter(|&extra| extra > 0)
-        .and_then(|extra| pass.host.hooks.fit_workers(extra));
-    let emit_workers = emit_permit
-        .as_ref()
-        .map_or(max_workers, |permit| 1 + permit.count());
+    let (emit_permit, emit_workers) = acquire_fit_workers(pass.host);
     let topology_projection = emit_topology(
         ctx,
         ir,
@@ -3447,17 +3411,7 @@ fn complete_stream_lanes(
         completion_ledger,
         ..
     } = budgets;
-    let max_workers = cadmpeg_core::parallelism();
-    let acquire_lane_workers = || {
-        let permit = max_workers
-            .checked_sub(1)
-            .filter(|&extra| extra > 0)
-            .and_then(|extra| pass.host.hooks.fit_workers(extra));
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, |permit| 1 + permit.count());
-        (permit, workers)
-    };
+    let acquire_lane_workers = || acquire_fit_workers(pass.host);
     let (permit, lane_workers) = acquire_lane_workers();
     let support_uv_validation =
         invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
@@ -3739,14 +3693,7 @@ fn complete_model_lanes(
     }
     for (tolerances, sources) in batches {
         ir.tolerances = tolerances;
-        let max_workers = cadmpeg_core::parallelism();
-        let permit = max_workers
-            .checked_sub(1)
-            .filter(|&extra| extra > 0)
-            .and_then(|extra| host.hooks.fit_workers(extra));
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, |permit| 1 + permit.count());
+        let (permit, workers) = acquire_fit_workers(host);
         attachment_geometry_budget.with_workers(workers, || {
             attach_completed_intersection_pcurves_for_model_with_budget(
                 ir,
@@ -3758,17 +3705,7 @@ fn complete_model_lanes(
         })?;
         drop(permit);
     }
-    let (raise_permit, raise_workers) = {
-        let max_workers = cadmpeg_core::parallelism();
-        let permit = max_workers
-            .checked_sub(1)
-            .filter(|&extra| extra > 0)
-            .and_then(|extra| host.hooks.fit_workers(extra));
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, |permit| 1 + permit.count());
-        (permit, workers)
-    };
+    let (raise_permit, raise_workers) = acquire_fit_workers(host);
     let raises = raise_cache_tolerances_for_completed_lanes_with_workers(
         ir,
         completion_ledger,
@@ -4128,30 +4065,9 @@ fn finish_decode(
         ),
         Carrier::ProceduralSurface(_) | Carrier::ProceduralCurve(_) => false,
     })?;
-    {
-        let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
-        let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
-            Some(projection) => projection,
-            None => &fallback_projection,
-        };
-        let projection_host = XtProjectionHost {
-            profiles: host.profiles,
-            projection,
-            container_stream: host.container_stream.clone(),
-            chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
-            ring_partners: host.hooks.ring_partners(),
-            unpaired_fin_link: host.hooks.unpaired_fin_link(),
-            dummy_fin_end: host.hooks.dummy_fin_end(),
-            derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
-            stored_ownership: host.hooks.requires_stored_ownership(),
-            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
-                ChainCutLoops::Keep
-            } else {
-                ChainCutLoops::Drop
-            },
-        };
-        finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
-    }
+    with_projection_host(host, |projection_host| {
+        finalize_point_topology(&mut ir, &mut annotations, projection_host)
+    })?;
     let referenced_pcurves: HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .coedges
@@ -4941,7 +4857,7 @@ fn parsed_nurbs_cache_key(
     host: &XtHost<'_>,
 ) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
     use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
-    let primary = view.primary.as_ref().filter(|p| p.is_terminated())?;
+    let primary = view.primary.as_ref()?;
     let nurbs = primary.nurbs_records();
     let mut key = CompactInputKey::default();
     key.text(host.part_codec)?;

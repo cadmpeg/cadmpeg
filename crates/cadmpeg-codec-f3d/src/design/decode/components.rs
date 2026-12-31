@@ -189,12 +189,10 @@ pub(crate) fn decode_component_occurrences(
             })
             .map(|frame| record_name(&scope, frame.entity_id))
             .collect::<Vec<_>>();
-        if !unread.is_empty() {
-            losses.push(crate::loss::F3dLossCode::LocalOccurrenceEnvelopeNative.note_records(
-                &unread.iter().map(String::as_str).collect(),
-                "registered local occurrence envelope(s) retain their native records because their complete field grammar is unresolved.",
-            ));
-        }
+        losses.extend(crate::loss::F3dLossCode::LocalOccurrenceEnvelopeNative.note_records_if_any(
+            &unread.iter().map(String::as_str).collect(),
+            "registered local occurrence envelope(s) retain their native records because their complete field grammar is unresolved.",
+        ));
         losses.extend(unadmitted_paths_loss(unadmitted_paths.len(), &scope));
         losses.extend(admitted.losses);
         given_up.extend(admitted.given_up);
@@ -393,6 +391,8 @@ fn component_paths(
                 .map(ComponentPathTransform::try_from)
                 .transpose()
                 .ok()?;
+            let closing_chain = crate::xref::component_path_closing_chain(&carrier.frame_bytes)
+                .and_then(|chain| chain.to_design_closing_chain());
             Some(DesignComponentPath {
                 id: format!(
                     "{scope}:design-component-path#{}",
@@ -425,6 +425,7 @@ fn component_paths(
                     })
                     .collect(),
                 transform,
+                closing_chain,
                 frame_bytes: carrier.frame_bytes.into(),
             })
         })
@@ -434,15 +435,10 @@ fn component_paths(
 fn occurrence_source_entities(
     meta: &crate::metastream::MetaStream,
 ) -> std::collections::BTreeSet<u64> {
-    meta.types
-        .iter()
-        .filter(|row| {
-            row.is_type(
-                cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
-            )
-        })
-        .flat_map(|row| row.entities.values().copied())
-        .collect()
+    meta.entities_for_guid(
+        cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
+    )
+    .collect()
 }
 
 /// The losses of the occurrences whose source record is not registered, of the
@@ -539,12 +535,10 @@ fn unadmitted_paths_loss(count: usize, scope: &str) -> Option<cadmpeg_ir::report
 pub(crate) fn ambiguous_current_poses_loss(
     occurrences: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!occurrences.is_empty()).then(|| {
-        crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.note_records(
+    crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.note_records_if_any(
             occurrences,
             "local component occurrence(s) are named by two or more component-path carriers; they keep their stored placement unless a component-path pose resolves them to one expanded occurrence.",
         )
-    })
 }
 
 fn occurrence_frames(index: &RecordIndex<'_>) -> Vec<crate::metastream::PrimaryRecordFrame> {
@@ -865,12 +859,10 @@ fn unregistered_leading_flag_loss(
 pub(crate) fn superseded_occurrences_loss(
     superseded: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!superseded.is_empty()).then(|| {
-        crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note_records(
+    crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note_records_if_any(
             superseded,
             "local component-occurrence frame(s) were not decoded because their offset and entity were not selected by the primary record index or, for typed references and frames without an attribute run, the occurrence-placement type row.",
         )
-    })
 }
 
 #[cfg(test)]
@@ -1302,33 +1294,17 @@ fn occurrence_property_prelude(
     record_index: u32,
     component: (u64, Option<&str>),
 ) -> Option<PropertyPrelude> {
-    if frame.get(at) != Some(&0) {
-        return None;
-    }
-    let count = View::u32_le_at(frame, at.checked_add(1)?)?;
-    let mut at = at.checked_add(5)?;
-    let count =
-        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at)?)?;
-    if count == 0 {
-        return None;
-    }
-    let mut names = ctx
-        .alloc_filled(count, String::new(), "F3D occurrence property names")
-        .ok()?;
-    for slot in &mut names {
-        let (name, end) = lp_ascii_filtered_view(frame, at, 1..=64, u8::is_ascii_alphanumeric)?;
-        name.clone_into(slot);
-        at = end;
-    }
-    if frame.get(at) != Some(&0) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    if cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)?.local()?
-        != (u64::from(record_index), None)
-    {
-        return None;
-    }
+    let mut at = at;
+    let names = cadmpeg_f3d_native::bytes::take_occurrence_prelude_header(
+        frame,
+        &mut at,
+        u64::from(record_index),
+        |count| {
+            ctx.alloc_filled(count, String::new(), "F3D occurrence property names")
+                .ok()
+        },
+        |names, index, name| name.clone_into(&mut names[index]),
+    )?;
     let map_record_index = match cadmpeg_f3d_native::bytes::take_owned_reference(frame, &mut at)? {
         cadmpeg_f3d_native::bytes::Reference::Null => None,
         reference => match reference.into_local()? {
@@ -1831,6 +1807,7 @@ pub(crate) struct StreamComponents {
     pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
     pub(crate) revised_definitions: Vec<u64>,
     pub(crate) unbound_root_instances: Vec<u64>,
+    pub(crate) ambiguous_root_components: Vec<u64>,
     pub(crate) unadmitted_paths: usize,
     pub(crate) stored_paths: usize,
     pub(crate) properties:
@@ -1880,11 +1857,13 @@ impl StreamComponents {
                     .push(record.map_or(0, u64::from));
             }
         }
-        self.root_component = if roots.len() == 1 {
-            roots.into_iter().next()
+        if roots.len() > 1 {
+            self.ambiguous_root_components = roots.into_iter().collect();
+            self.root_component = None;
         } else {
-            None
-        };
+            self.ambiguous_root_components.clear();
+            self.root_component = roots.into_iter().next();
+        }
         self.root_instances = instances
             .into_iter()
             .filter(|(_, component)| Some(*component) == self.root_component)
@@ -1961,50 +1940,83 @@ fn stream_records(
     names
 }
 
+fn stream_records_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+    pick: impl Fn(&StreamComponents) -> &[u64],
+    code: crate::loss::F3dLossCode,
+    finding: &str,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let records = stream_records(components, pick);
+    code.note_records_if_any(&records, finding)
+}
+
 pub(crate) fn revised_definitions_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let revised = stream_records(components, |components| &components.revised_definitions);
-    (!revised.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentDefinitionRevised.note_records(
-            &revised,
-            "later revision(s) of component definition records bind their own context UUID; the earliest record defines each component, and every bound UUID selects its naming space.",
-        )
-    })
+    stream_records_loss(
+        components,
+        |components| &components.revised_definitions,
+        crate::loss::F3dLossCode::ComponentDefinitionRevised,
+        "later revision(s) of component definition records bind their own context UUID; the earliest record defines each component, and every bound UUID selects its naming space.",
+    )
 }
 
 pub(crate) fn unbound_naming_spaces_loss(
     components: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!components.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note_records(
-            components,
-            "registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component.",
-        )
-    })
+    crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note_records_if_any(
+        components,
+        "registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component.",
+    )
 }
 
 pub(crate) fn reference_contexts_loss(
     components: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!components.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note_records(
-            components,
-            "unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID.",
-        )
-    })
+    crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note_records_if_any(
+        components,
+        "unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID.",
+    )
 }
 
 pub(crate) fn unbound_roots_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let unbound = stream_records(components, |components| &components.unbound_root_instances);
-    (!unbound.is_empty()).then(|| {
-        crate::loss::F3dLossCode::RootInstanceDefinitionUnbound.note_records(
-            &unbound,
-            "named root-instance record(s) have empty paths without a decoded component-definition reference; these records do not bind a root definition.",
-        )
-    })
+    stream_records_loss(
+        components,
+        |components| &components.unbound_root_instances,
+        crate::loss::F3dLossCode::RootInstanceDefinitionUnbound,
+        "named root-instance record(s) have empty paths without a decoded component-definition reference; these records do not bind a root definition.",
+    )
+}
+
+pub(crate) fn ambiguous_roots_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    stream_records_loss(
+        components,
+        |components| &components.ambiguous_root_components,
+        crate::loss::F3dLossCode::RootComponentAmbiguous,
+        "root-instance records name more than one root component definition; no root component is bound.",
+    )
+}
+
+pub(crate) fn ambiguous_cluster_roots_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let mut records = NamedRecords::default();
+    for (scope, stream) in components {
+        let mut seen = std::collections::BTreeSet::new();
+        for root in stream.roots.values() {
+            if !seen.insert(root.root_entity) {
+                records.push(&record_name(scope, root.root_entity));
+            }
+        }
+    }
+    crate::loss::F3dLossCode::ComponentClusterOwnerAmbiguous.note_records_if_any(
+        &records,
+        "component cluster root entity ID(s) are claimed by more than one definition; cluster_owner keeps the first.",
+    )
 }
 
 pub(crate) fn decode_local_components(
@@ -3218,5 +3230,67 @@ mod tests {
         );
         assert!(unique.is_empty());
         assert!(super::superseded_occurrences_loss(&super::NamedRecords::default()).is_none());
+    }
+
+    #[test]
+    fn bind_roots_and_cluster_owner_report_ambiguity() {
+        let mut bytes = Vec::new();
+        let push_root = |bytes: &mut Vec<u8>, record: u32, target: u64| {
+            let start = bytes.len();
+            indexed_header(bytes, *b"311", record);
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            push_ascii(bytes, "rootInstance");
+            bytes.push(1);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.push(1);
+            bytes.extend_from_slice(&target.to_le_bytes());
+            (start, bytes.len())
+        };
+        let first = push_root(&mut bytes, 20, 10);
+        let second = push_root(&mut bytes, 21, 30);
+
+        let mut stream = super::StreamComponents::default();
+        stream.bind_roots(&bytes, [first, second]);
+        assert_eq!(stream.root_component, None);
+        assert_eq!(stream.ambiguous_root_components, [10, 30]);
+        stream.roots.insert(
+            1,
+            super::ComponentDefinition {
+                root_entity: 50,
+                context_uuid: "11111111-1111-4111-8111-111111111111"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: Some("A".to_owned()),
+            },
+        );
+        stream.roots.insert(
+            2,
+            super::ComponentDefinition {
+                root_entity: 50,
+                context_uuid: "22222222-2222-4222-8222-222222222222"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: Some("B".to_owned()),
+            },
+        );
+        assert_eq!(
+            stream.cluster_owner(60).and_then(|d| d.name.as_deref()),
+            Some("A")
+        );
+        let streams = std::collections::BTreeMap::from([("s".to_owned(), stream)]);
+        assert_eq!(
+            super::ambiguous_cluster_roots_loss(&streams)
+                .expect("cluster ambiguity loss")
+                .code,
+            crate::loss::F3dLossCode::ComponentClusterOwnerAmbiguous.kind()
+        );
+        assert_eq!(
+            super::ambiguous_roots_loss(&streams)
+                .expect("root ambiguity loss")
+                .code,
+            crate::loss::F3dLossCode::RootComponentAmbiguous.kind()
+        );
     }
 }

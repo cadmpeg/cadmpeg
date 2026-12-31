@@ -666,6 +666,7 @@ pub(in crate::native) struct OmRecords {
     pub(super) material_texture_catalog_entries: Vec<MaterialTextureCatalogEntry>,
     pub(super) material_texture_catalog_refusal: Option<&'static str>,
     pub(super) persistent_handles: Vec<PersistentHandle>,
+    pub(super) unresolved_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
 pub(crate) struct NativeModel {
@@ -1404,7 +1405,7 @@ impl NativeModel {
         let feature_sketch_preceding_named_point_uses = feature_sketch_preceding_named_point_uses(
             &feature_sketch_references,
             &offset_store_named_points,
-        )?;
+        );
         let feature_sketch_point_uses = feature_sketch_point_uses(
             &feature_sketch_point_groups,
             &offset_store_named_points,
@@ -1417,8 +1418,9 @@ impl NativeModel {
             &feature_datum_csys_constructions,
             &feature_datum_csys_payload_scalars,
         )?;
+        let mut unresolved_losses = Vec::new();
         let expression_declarations = expression_declarations(container)?;
-        let expressions = expressions(container, &expression_declarations)?;
+        let expressions = expressions(container, &expression_declarations, &mut unresolved_losses)?;
         let classes = class_definitions(container)?;
         let rmfastload_physical_storages =
             super::rmfastload_storage::collect(ctx, container, &classes)?;
@@ -1455,6 +1457,7 @@ impl NativeModel {
             container,
             &part_color_definitions,
             &rmfastload_object_ids,
+            &mut unresolved_losses,
         )?;
         let data_block_column_index_tables = data_block_column_index_tables(
             &data_block_linked_index_rows,
@@ -1511,12 +1514,21 @@ impl NativeModel {
             configuration_attribute_uses(&configurations, &part_attributes);
         let external_references = external_references(container)?;
         let external_reference_records = external_reference_records(container)?;
-        let external_reference_indexed_records =
-            external_reference_indexed_records(container, &external_reference_records);
-        let external_reference_empty_records =
-            external_reference_empty_records(container, &external_reference_indexed_records);
-        let external_reference_tail_reference_pairs =
-            external_reference_tail_reference_pairs(container, &external_reference_records)?;
+        let external_reference_indexed_records = external_reference_indexed_records(
+            container,
+            &external_reference_records,
+            &mut unresolved_losses,
+        );
+        let external_reference_empty_records = external_reference_empty_records(
+            container,
+            &external_reference_indexed_records,
+            &mut unresolved_losses,
+        );
+        let external_reference_tail_reference_pairs = external_reference_tail_reference_pairs(
+            container,
+            &external_reference_records,
+            &mut unresolved_losses,
+        )?;
         let external_reference_record_string_uses = external_reference_record_string_uses(
             &external_reference_records,
             &external_references,
@@ -1856,6 +1868,7 @@ impl NativeModel {
                 material_texture_catalog_entries,
                 material_texture_catalog_refusal,
                 persistent_handles,
+                unresolved_losses,
             },
         })
     }
