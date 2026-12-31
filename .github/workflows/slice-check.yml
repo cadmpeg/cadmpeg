@@ -1,0 +1,27 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+      - name: build
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          f=/build-swap; sudo fallocate -l 12G $f && sudo chmod 600 $f && sudo mkswap $f && sudo swapon $f || true
+          cargo build -q --release -p cadmpeg 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli
+          path: target/release/cadmpeg
+          retention-days: 1
