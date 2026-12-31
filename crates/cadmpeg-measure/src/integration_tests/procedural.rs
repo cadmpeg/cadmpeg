@@ -516,7 +516,7 @@ pub(super) fn last_curve_loop<'ir>(
 
     let ir = owners.ir;
     let curve = ir.geometry.curves.last().unwrap();
-    let curve = Arc::new(CurveChart::new(curve, Placement::identity()).unwrap());
+    let curve = Arc::new(CurveChart::new(&owners.index, curve, Placement::identity()).unwrap());
     let ctx = crate::test_support::builders::service_context();
     let pass = PassAllowance::new(1 << 30);
     let slice = pass.face_slice();

@@ -225,6 +225,16 @@ pub(super) fn project<'a>(
         (feature != &sketch.owner).then(|| (sketch.owner.clone(), feature.clone()))
     });
     let drawn_by = drawn_by.collect();
+    for entity in &sketches.entities {
+        let Some(curve) = entity.definition.solved_curve() else {
+            continue;
+        };
+        if curve.ends().is_none() {
+            if let Some(ends) = curve.evaluated_ends(scope.ctx)? {
+                sketches.evaluated_ends.insert(entity.id.clone(), ends);
+            }
+        }
+    }
     let mut context = swept::Context {
         read,
         compare_keywords: scope.active.is_some(),
@@ -247,6 +257,7 @@ pub(super) fn project<'a>(
             })
             .collect(),
         entities: &sketches.entities,
+        evaluated_ends: &sketches.evaluated_ends,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
