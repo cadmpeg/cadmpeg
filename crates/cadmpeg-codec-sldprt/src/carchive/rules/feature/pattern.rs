@@ -110,9 +110,9 @@ const LPATTERN_SHORT_FLAGS: usize = 16;
 const LPATTERN_FLAGS_LEAD: usize = 13;
 /// The most zero bytes before a linear pattern's two u32 `1`.
 const LPATTERN_FLAGS_REACH: usize = 32;
-/// The first `swVersion` whose linear pattern can write its two u32 words and further display
-/// objects behind its directions.
-const LPATTERN_WORDS_VERSION: u32 = 5000;
+/// The `swVersion` below which a linear pattern can end behind its directions, without its two u32
+/// words and further display objects.
+const LPATTERN_WORDS_VERSION: u32 = 6000;
 
 pub(super) struct PatternBlock {
     pub(super) length: usize,
@@ -1058,13 +1058,14 @@ mod tests {
         };
         let before = |zeros: usize| [vec![0; zeros], NEXT.to_vec()].concat();
         for (bytes, version, second, ends) in [
-            (vec![0], Some(4700), Ptr::Null, true),
-            (before(1), Some(4700), Ptr::Null, true),
+            (vec![0], Some(5000), Ptr::Null, true),
+            (before(1), Some(5000), Ptr::Null, true),
+            (before(1), Some(6000), Ptr::Null, false),
             (before(1), Some(14_000), Ptr::Null, false),
             (before(1), None, Ptr::Null, false),
-            (before(1), Some(4700), second(), false),
-            (before(2), Some(4700), Ptr::Null, false),
-            (vec![0, 0], Some(4700), Ptr::Null, false),
+            (before(1), Some(5000), second(), false),
+            (before(2), Some(5000), Ptr::Null, false),
+            (vec![0, 0], Some(5000), Ptr::Null, false),
         ] {
             let found = read(&bytes, version, &second);
             assert_eq!(found, (ends, false), "{bytes:?} {version:?}");
