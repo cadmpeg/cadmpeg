@@ -17,13 +17,14 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::BodyKind;
 
@@ -35,6 +36,8 @@ use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
+use crate::loss::F3dLossCode;
+
 /// The expression of the `AlongAngle` parameter of a full turn (f3d.md
 /// §3.1, "Angle owners").
 const FULL_TURN: &str = "360.0 deg";
@@ -53,6 +56,9 @@ pub(super) struct RevolvePlan<'a> {
     pub(super) profile: Vec<ProfileLoop>,
     pub(super) open_curve: bool,
     pub(super) axis: usize,
+    /// The elements that the axis names in the source, where a line of the
+    /// profile sketch on its value stands in for them.
+    severed_axis: Vec<String>,
     on_axis: BTreeSet<usize>,
     pub(super) angle: OwnedParameter,
     pub(super) result: Option<RevolveResult<'a>>,
@@ -67,6 +73,16 @@ pub(super) struct RevolveResult<'a> {
 impl RevolvePlan<'_> {
     pub(super) fn entries(&self) -> impl Iterator<Item = (&ProfileLoop, usize)> {
         off_axis(&self.profile, &self.on_axis)
+    }
+
+    pub(super) fn axis_loss(&self) -> Option<LossNote> {
+        (!self.severed_axis.is_empty()).then(|| {
+            F3dLossCode::WriterRevolveAxisSubstituted.note(format!(
+                "F3D turns {} about the line of its profile sketch on its stored axis; the link to the {} is not written",
+                self.feature,
+                self.severed_axis.join(", the ")
+            ))
+        })
     }
 }
 
@@ -106,8 +122,7 @@ pub(super) fn add_missing_axes(
         let Some(construction) = revolve.axis.as_ref() else {
             continue;
         };
-        let picked = matches!(construction.inputs.as_slice(), [input] if construction.built_from_value().is_none() && input.role.is_some());
-        if picked {
+        if !established(construction) {
             continue;
         }
         let Some(value) = construction.resolved.as_ref() else {
@@ -133,6 +148,13 @@ pub(super) fn add_missing_axes(
         }) else {
             continue;
         };
+        let picks_line = matches!(
+            construction.inputs.as_slice(),
+            [input] if construction.built_from_value().is_none() && picked_line(input, sketch).is_ok()
+        );
+        if picks_line {
+            continue;
+        }
         let Some([u, v, n]) = sketch.origin_plane().map(super::sketch::OriginPlane::axes) else {
             continue;
         };
@@ -202,7 +224,7 @@ pub(super) fn plan<'a>(
     }
     let construction = revolve.axis.as_ref().ok_or("its axis is not established")?;
     let frame = Frame::of(planned).ok_or("its sketch lies on a construction plane")?;
-    let axis = axis(construction, planned, &frame, linear)?;
+    let (axis, severed_axis) = axis(construction, planned, &frame, linear)?;
     let line = SketchLine::of(planned, axis).ok_or("its axis line has no length")?;
     let tolerance = linear / MM_PER_CM;
     let on_axis = beside(planned, &loops, &line, tolerance)?;
@@ -237,6 +259,7 @@ pub(super) fn plan<'a>(
         profile: loops,
         open_curve,
         axis,
+        severed_axis,
         on_axis,
         angle: turn.own(parameters, ordinal),
         result,
@@ -301,15 +324,8 @@ fn axis(
     sketch: &PlannedSketch<'_>,
     frame: &Frame,
     linear: f64,
-) -> Result<usize, &'static str> {
-    let established = construction.solution.is_none()
-        && construction.mode.is_none()
-        && construction.resolved_in.is_empty()
-        && construction
-            .after
-            .iter()
-            .all(|step| matches!(step, PostStep::Flip(Dimension::Literal(_))));
-    if !established {
+) -> Result<(usize, Vec<String>), &'static str> {
+    if !established(construction) {
         return Err(
             "its axis construction states a method, solution, step or configuration value the writer does not write",
         );
@@ -317,8 +333,8 @@ fn axis(
     let picked = match construction.inputs.as_slice() {
         [] => None,
         [_] if construction.built_from_value().is_some() => None,
-        [input] => Some(picked_line(input, sketch)?),
-        _ => return Err("its axis has more than one input"),
+        [input] => Some(picked_line(input, sketch)),
+        _ => Some(Err("its axis has more than one input")),
     };
     let lies_on = |curve: usize, value: &cadmpeg_ir::design::construction::AxisValue| {
         let origin = point(value.origin.get());
@@ -329,23 +345,74 @@ fn axis(
                 .all(|at| distance_to_axis(frame.model(at), origin, direction) <= linear)
         })
     };
+    let line_on = |value| {
+        let mut lines = (0..sketch.curves.len())
+            .filter(|curve| lies_on(*curve, value))
+            .collect::<Vec<_>>();
+        lines.sort_by_key(|curve| !sketch.curves[*curve].construction);
+        lines.first().copied()
+    };
     match (picked, &construction.resolved) {
-        (Some(curve), Some(value)) if !lies_on(curve, value) => {
+        (Some(Ok(curve)), Some(value)) if !lies_on(curve, value) => {
             Err("its axis value does not lie on its picked line")
         }
-        (Some(curve), _) => Ok(curve),
-        (None, Some(value)) => {
-            let mut lines = (0..sketch.curves.len())
-                .filter(|curve| lies_on(*curve, value))
-                .collect::<Vec<_>>();
-            lines.sort_by_key(|curve| !sketch.curves[*curve].construction);
-            lines
-                .first()
-                .copied()
-                .ok_or("its axis is not a line of its profile sketch")
-        }
+        (Some(Ok(curve)), _) => Ok((curve, Vec::new())),
+        (Some(Err(reason)), Some(value)) => line_on(value)
+            .map(|curve| (curve, construction.link_names()))
+            .ok_or(reason),
+        (Some(Err(reason)), None) => Err(reason),
+        (None, Some(value)) => line_on(value)
+            .map(|curve| (curve, unread_links(construction, sketch, curve)))
+            .ok_or("its axis is not a line of its profile sketch"),
         (None, None) => Err("its axis is not established"),
     }
+}
+
+/// Whether the resolved value of `construction` is its axis in every
+/// configuration, and no part of it asks for a form that the writer lacks.
+fn established(construction: &Construction<kinds::Axis>) -> bool {
+    construction.solution.is_none()
+        && construction.mode.is_none()
+        && construction.resolved_in.is_empty()
+        && construction
+            .after
+            .iter()
+            .all(|step| matches!(step, PostStep::Flip(Dimension::Literal(_))))
+}
+
+/// The elements that the inputs of a construction built from its value name,
+/// where `curve` is not the one element that they pick.
+fn unread_links(
+    construction: &Construction<kinds::Axis>,
+    sketch: &PlannedSketch<'_>,
+    curve: usize,
+) -> Vec<String> {
+    match construction.inputs.as_slice() {
+        [ConstructionInput {
+            reference: Some(InputReference::Picks(selection)),
+            value: None,
+            ..
+        }] if picked_curve(&selection.picks, sketch) == Some(curve) => Vec::new(),
+        _ => construction.link_names(),
+    }
+}
+
+/// The line of `sketch` that is the one pick of `picks`.
+fn picked_curve(picks: &Picks<Ordered>, sketch: &PlannedSketch<'_>) -> Option<usize> {
+    let Picks::Named(members) = picks else {
+        return None;
+    };
+    let [picked] = members.as_slice() else {
+        return None;
+    };
+    let PickTarget::SketchEntity(entity) = &picked.target else {
+        return None;
+    };
+    let Some(Entity::Curve(curve)) = sketch.entities.get(entity) else {
+        return None;
+    };
+    let planned = sketch.curves.get(*curve)?;
+    matches!(planned.geometry, CurveGeometry::Line { .. }).then_some(*curve)
 }
 
 fn picked_line(
@@ -372,26 +439,7 @@ fn picked_line(
     else {
         return Err(NOT_PICKED_LINE);
     };
-    let Picks::Named(members) = &selection.picks else {
-        return Err(NOT_PICKED_LINE);
-    };
-    let [picked] = members.as_slice() else {
-        return Err(NOT_PICKED_LINE);
-    };
-    let PickTarget::SketchEntity(entity) = &picked.target else {
-        return Err(NOT_PICKED_LINE);
-    };
-    match sketch.entities.get(entity) {
-        Some(Entity::Curve(curve))
-            if matches!(
-                sketch.curves.get(*curve).map(|planned| &planned.geometry),
-                Some(CurveGeometry::Line { .. })
-            ) =>
-        {
-            Ok(*curve)
-        }
-        _ => Err(NOT_PICKED_LINE),
-    }
+    picked_curve(&selection.picks, sketch).ok_or(NOT_PICKED_LINE)
 }
 
 fn beside(
