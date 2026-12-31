@@ -1098,6 +1098,7 @@ pub(crate) enum F3dLossCode {
     ScopeTableUnread,
     WriterIntegerAsReal,
     WriterDesignRecordOmitted,
+    WriterSourceRecordsUnread,
 }
 }
 
@@ -2334,6 +2335,7 @@ impl F3dLossCode {
             Self::WriterAppearanceOmitted => "writer.appearance-omitted",
             Self::WriterIntegerAsReal => "writer.integer-as-real",
             Self::WriterDesignRecordOmitted => "writer.design-record-omitted",
+            Self::WriterSourceRecordsUnread => "writer.source-records-unread",
             Self::WriterAppearanceGuidAllocated => "writer.appearance-guid-allocated",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -2481,6 +2483,7 @@ impl F3dLossCode {
             Self::WriterAppearanceOmitted => Severity::Warning,
             Self::WriterIntegerAsReal => Severity::Info,
             Self::WriterDesignRecordOmitted => Severity::Warning,
+            Self::WriterSourceRecordsUnread => Severity::Warning,
             Self::WriterAppearanceGuidAllocated => Severity::Warning,
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
@@ -3388,6 +3391,7 @@ impl F3dLossCode {
             Self::WriterAppearanceOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::WriterIntegerAsReal => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterDesignRecordOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterSourceRecordsUnread => LossTaxonomy::PassthroughRecordOmitted,
             Self::WriterAppearanceGuidAllocated => LossTaxonomy::MetadataNotTransferred,
             Self::DimensionCompanionUntyped
             | Self::BodyReferenceTailUntyped
@@ -5226,6 +5230,7 @@ mod tests {
                 "design.scope-table-unread",
                 "writer.integer-as-real",
                 "writer.design-record-omitted",
+                "writer.source-records-unread",
             ]
         );
     }

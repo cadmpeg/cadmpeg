@@ -552,12 +552,12 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
     })
 }
 
-/// The loss of the BREP streams whose history states do not give a topology.
+/// The loss of the BREP streams whose history has a state that does not resolve.
 fn unread_topologies_loss(streams: &NamedRecords) -> Option<LossNote> {
     (!streams.is_empty()).then(|| {
         F3dLossCode::HistoryTopologyUnread.note_records(
             streams,
-            "ASM history stream(s) keep their bulletin boards and history records without historical topology because the topology of one of their states does not read.",
+            "ASM history stream(s) keep their bulletin boards and history records without historical topology because a state does not resolve: a change names a record that the history does not hold, or the records of the state do not give a topology.",
         )
     })
 }
