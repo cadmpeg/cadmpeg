@@ -2125,7 +2125,7 @@ A feature or folder object writes a feature-object block after the named-object 
 | +53 | little-endian u16 `0` |
 | +55 | Unicode `CString` |
 
-The suppression flag at +12 states the suppression of the feature in the configuration of the `Config-N-ResolvedFeatures` lane that holds the block: `0` when the configuration builds the feature and `1` when the configuration suppresses it. Each lane writes the flag of its own configuration, so the flags of one feature can differ from lane to lane. A configuration that suppresses a feature holds no face whose `FACE_ID_2001` list names the feature as producer in its `Config-N-Partition` (§5).
+The suppression flag at +12 states the suppression of the feature in the configuration of the `Config-N-ResolvedFeatures` lane that holds the block: `0` when the configuration builds the feature and `1` when the configuration suppresses it. Each lane writes the flag of its own configuration, so the flags of one feature can differ from lane to lane. A configuration that suppresses a feature holds no face whose `FACE_ID_2001` list names the feature as producer in its `Config-N-Partition` (§5). Where no active configuration is known, the decoder keeps the suppression that the feature tree states and charges one `design.configuration-suppression-unread` loss that names the features. A document that stores no configuration and no lane has no such flag, and the decoder charges no loss.
 
 A named-object header without its `CString` ends at +16. The block after it opens there with its u32 `0`, or it opens at header +12: the header's u32 at +12 is then the block's u32 `0`, and the block's u16 at +4 is at header +16 (open item DR-1245). An input written in place has the length of its class layout. Where the twelve bytes follow the last input written in place, the suppression flag is 43 bytes before the +55 string, as in a block whose inputs are references. A Hole Wizard feature (`moHoleWzd_c`) in a file whose `swVersion` is below 12000 writes eight bytes, not twelve, between the end of its inputs written in place and its fixed bytes: the twelve bytes without their u32 at +8. The eight bytes are the little-endian u16 suppression flag, u16 `0` and u32 `0`, so the flag is 43 bytes before the +55 string also in this form. An extrusion whose input is a cosmetic thread written in place can write a run of more than twelve zero bytes there. A block can also write eight zero bytes and a little-endian u32 from 1 to 15 after its inputs written in place, before its fixed bytes (open item DI-110). The decoder reads the flag of a block whose inputs are references only from the bytes (§2.2). It reads the flag of a block with an input written in place from the archive walk of the lane, where the walk reads the block to its +55 string and the twelve bytes, or the eight bytes of such a Hole Wizard block, follow the inputs. Where other bytes stand between the inputs and the fixed bytes, where eight zero bytes and such a u32 stand there, or where the flag holds a value other than `0` or `1`, the flag is not read.
 
@@ -3794,6 +3794,19 @@ LocalBodies streams are present, the empty partition can stand without a
 `Config-<N>-Deltas` stream. A partition whose nodes read to the terminator with no BODY
 among them states that the part has no body, also without such streams: its one
 node is a WORLD.
+
+The section of the active configuration states that the part has no body when both of these hold:
+
+- The partition reads to its terminator with no BODY among its nodes, under field lists that its
+  schema establishes (§3.1).
+- Each deltas stream, where one exists, reads to its end (`parasolid.md` §4.2), and neither its nodes
+  nor its map entries name a BODY.
+
+The decoder reports `geometry.no-body-stated` when the section states it, the document stores no
+imported body, no part of the document is given up, and the model has no body and no untransferred
+mesh body. A stream that ends early, a node that does not read, a wrapper that gives no stream
+(§3), assumed field lists, and an active configuration without an index (§3.2) state nothing, and
+the decoder does not report the code. An assembly document does not report it.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
 own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,

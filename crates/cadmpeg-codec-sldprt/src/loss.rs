@@ -332,6 +332,9 @@ pub(crate) enum SldprtLossCode {
     GeometryImportedBodiesNotTransferred => ("geometry.imported-bodies-not-transferred", Error, GeometryNotTransferred),
     /// Stored face-bearing BODY identities have no transferred body.
     GeometryBodiesNotTransferred => ("geometry.bodies-not-transferred", Error, GeometryNotTransferred),
+    /// The active configuration's body section reads to its end and holds no
+    /// body (`sldprt.md` §3.3).
+    GeometryNoBodyStated => ("geometry.no-body-stated", Info, DecodeDiagnostic),
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
     BodyResolutionInvalid => ("body.resolution-invalid", Warning, SourceTopologyInvalid),
@@ -485,7 +488,8 @@ pub(crate) enum SldprtLossCode {
     /// flag the archive walk does not read, or the flag is other than
     /// `0` or `1` (DI-110). The feature keeps the base
     /// suppression there: the active configuration's lane flag, else the
-    /// feature tree's (spec §5.11).
+    /// feature tree's (spec §5.11). Where no active configuration is known,
+    /// each feature keeps the feature tree's suppression.
     DesignConfigurationSuppressionUnread => ("design.configuration-suppression-unread", Warning, ParametricRecordOmitted),
     DesignSuppressionLaneDisagreement => ("design.suppression-lane-disagreement", Warning, ParametricRecordOmitted),
     DesignConfigurationDefinitionUnstated => ("design.configuration-definition-unstated", Warning, ParametricRecordOmitted),
@@ -999,6 +1003,7 @@ mod tests {
                 "geometry.mesh-body-not-transferred",
                 "geometry.imported-bodies-not-transferred",
                 "geometry.bodies-not-transferred",
+                "geometry.no-body-stated",
                 "body.resolution-invalid",
                 "body.resolution-unread",
                 "topology.graph-not-transferred",
