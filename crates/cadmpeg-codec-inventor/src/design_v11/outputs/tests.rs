@@ -4,7 +4,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{GenerationRole, NameKind};
+use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
