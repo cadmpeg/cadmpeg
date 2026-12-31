@@ -741,11 +741,11 @@ impl Shape {
     }
 
     fn equally_apart(
-        first: [Self; 2],
-        second: [Self; 2],
+        first: &[Self; 2],
+        second: &[Self; 2],
         tolerance: &impl Tolerance,
     ) -> Option<Residual> {
-        let distance = |pair: [Self; 2]| match pair {
+        let distance = |pair: &[Self; 2]| match *pair {
             [Self::Point(first), Self::Point(second)] => Some((first - second).norm()),
             _ => None,
         };
@@ -854,7 +854,7 @@ impl<S: SketchSpace> SketchRelation<S> {
                 second: [c, d],
             } => {
                 let (first, second) = ([shape(a)?, shape(b)?], [shape(c)?, shape(d)?]);
-                Shape::equally_apart(first, second, tolerance)
+                Shape::equally_apart(&first, &second, tolerance)
             }
             Self::Distance {
                 a,
@@ -953,7 +953,7 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
             Self::Equal(places) => Shape::equal(places.map(&shape), tolerance),
             Self::EqualDistance([first, second]) => {
                 let ((a, b), (c, d)) = (pair(*first)?, pair(*second)?);
-                Shape::equally_apart([a, b], [c, d], tolerance)
+                Shape::equally_apart(&[a, b], &[c, d], tolerance)
             }
             Self::Distance {
                 between,
