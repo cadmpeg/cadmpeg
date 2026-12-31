@@ -132,12 +132,12 @@ impl CheckedOffset for u64 {
 }
 
 pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset + 'a>(
-    items: &'a [Item],
+    items: impl IntoIterator<Item = &'a Item, IntoIter: Clone + 'a>,
     offset: O,
     width: fn(&Item) -> usize,
     build: fn(&'a Item, O) -> Out,
 ) -> impl Iterator<Item = Out> + Clone + 'a {
-    items.iter().scan(offset, move |cursor, item| {
+    items.into_iter().scan(offset, move |cursor, item| {
         let current = *cursor;
         *cursor = cursor.checked_add_usize(width(item))?;
         Some(build(item, current))

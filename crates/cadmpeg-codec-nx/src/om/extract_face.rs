@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::byte_len_sum;
 use super::operation_record::OperationPayload;
 use super::reference_index::FeatureReferenceToken;
 use cadmpeg_core::decode::View;
@@ -41,15 +42,11 @@ impl TryFrom<Vec<ExtractFaceRelation>> for ExtractFaceLane {
 
 impl ExtractFaceLane {
     fn byte_len(&self) -> usize {
-        let members: usize = self
-            .0
-            .iter()
-            .map(|r| {
-                [1_usize, r.left.raw().len(), r.right.raw().len()]
-                    .into_iter()
-                    .sum::<usize>()
-            })
-            .sum();
+        let members = byte_len_sum(&self.0, |r| {
+            [1_usize, r.left.raw().len(), r.right.raw().len()]
+                .into_iter()
+                .sum()
+        });
         [2_usize, members].into_iter().sum()
     }
 
