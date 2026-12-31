@@ -93,7 +93,8 @@ fn chart_follows_logical_source_across_reordered_extents() {
     reordered.extend_from_slice(&bytes[..boundary]);
     let records =
         consolidated_records_in_range_sources(&reordered, [[split..reordered.len(), 0..split]]);
-    let charts = derive(&reordered, &records).expect("logical source");
+    let charts = crate::test_support::with_service_context(|ctx| derive(ctx, &reordered, &records))
+        .expect("logical source");
     let [chart] = charts.as_slice() else {
         panic!("one chart");
     };
@@ -107,9 +108,11 @@ fn chart_follows_logical_source_across_reordered_extents() {
         u64::try_from(boundary).expect("chart boundary")
     );
     assert_eq!(
-        derive(&bytes, &consolidated_records(&bytes))
-            .expect("contiguous chart")
-            .len(),
+        crate::test_support::with_service_context(|ctx| {
+            derive(ctx, &bytes, &consolidated_records(&bytes))
+        })
+        .expect("contiguous chart")
+        .len(),
         1
     );
 }

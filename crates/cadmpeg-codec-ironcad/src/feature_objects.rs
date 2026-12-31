@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::insert_unique;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -209,32 +210,24 @@ pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
 fn modern_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
-        let next = at.checked_add(item::LEN)?;
-        contents.get(at..next)?;
-        if View::u32_le_at(contents, at.checked_add(item::TAG)?)? != item::TAG_VALUE {
+        let record = take_at(contents, &mut at, item::LEN)?;
+        if View::u32_le_at(record, item::TAG)? != item::TAG_VALUE {
             return None;
         }
-        if View::u64_le_at(contents, at.checked_add(item::HANDLE)?)? == u64::MAX {
-            return Some((items, next));
+        if View::u64_le_at(record, item::HANDLE)? == u64::MAX {
+            return Some((items, at));
         }
-        if View::u16_le_at(contents, at.checked_add(item::COUNT)?)? != item::COUNT_VALUE {
+        if View::u16_le_at(record, item::COUNT)? != item::COUNT_VALUE {
             return None;
         }
-        if View::u32_le_at(contents, at.checked_add(item::SIZE_TAG)?)? == SHAPE_DATA_ITEM {
-            let start = usize::try_from(View::u64_le_at(
-                contents,
-                at.checked_add(item::DATA_OFFSET)?,
-            )?)
-            .ok()?;
-            let size =
-                usize::try_from(View::u32_le_at(contents, at.checked_add(item::DATA_SIZE)?)?)
-                    .ok()?;
+        if View::u32_le_at(record, item::SIZE_TAG)? == SHAPE_DATA_ITEM {
+            let start = usize::try_from(View::u64_le_at(record, item::DATA_OFFSET)?).ok()?;
+            let size = usize::try_from(View::u32_le_at(record, item::DATA_SIZE)?).ok()?;
             items.push(Item {
-                kind: View::u16_le_at(contents, at.checked_add(item::KIND)?)?,
+                kind: View::u16_le_at(record, item::KIND)?,
                 span: start..start.checked_add(size)?,
             });
         }
-        at = next;
     }
 }
 

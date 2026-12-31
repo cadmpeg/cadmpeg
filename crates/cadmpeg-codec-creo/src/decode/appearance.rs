@@ -128,7 +128,7 @@ fn scalar(view: &mut View<'_>, name: &str) -> Option<Slot> {
     let known = matches!(head, 0x19..=0xdf | 0xea | 0xec..=0xee)
         || matches!(
             (head, name),
-            (0x0f, "rgb" | "highlight" | "diffuse") | (0x18, "transmission")
+            (0x0f, "rgb" | "highlight" | "diffuse") | (0x18, "rgb" | "transmission")
         );
     Some(Slot(value.filter(|_| known)))
 }

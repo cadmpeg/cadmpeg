@@ -14,6 +14,8 @@
 //! stream.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
@@ -989,18 +991,15 @@ fn inflate_stream_inner(
             let length = usize::try_from(*size).map_err(|_| {
                 CodecError::malformed("paramesh split stream size exceeds address space")
             })?;
-            let end = position
-                .checked_add(length)
-                .filter(|end| *end <= body.len())
+            let stored = take_at(body, &mut position, length)
                 .ok_or_else(|| CodecError::malformed("paramesh split stream is truncated"))?;
-            let component = inflate_stream_inner(ctx, &body[position..end], false).map_err(
-                |error| match error {
+            let component =
+                inflate_stream_inner(ctx, stored, false).map_err(|error| match error {
                     _ if error.is_fatal() => error,
                     other => CodecError::malformed(format_args!(
                         "paramesh split component {ordinal}: {other}"
                     )),
-                },
-            )?;
+                })?;
             if !split_component_descriptor(&component.descriptor, packed)
                 || component.bytes.len() % 4 != 0
             {
@@ -1010,7 +1009,6 @@ fn inflate_stream_inner(
             }
             component_flag |= component.descriptor.len() == 2;
             components.push(component.bytes);
-            position = end;
         }
         if position != body.len()
             || components
@@ -1813,13 +1811,13 @@ pub(crate) fn decode_mesh_container(
         let body_at = at
             .checked_add(12)
             .ok_or_else(|| CodecError::malformed("paramesh chunk is out of range"))?;
-        let body_end = body_at
-            .checked_add(body_count)
-            .ok_or_else(|| CodecError::malformed("paramesh chunk is out of range"))?;
-        let body = bytes
-            .get(body_at..body_end)
-            .ok_or_else(|| CodecError::malformed("paramesh chunk body is truncated"))?;
-        at = body_end;
+        at = body_at;
+        let body = take_at_checked(bytes, &mut at, body_count).map_err(|error| {
+            CodecError::malformed(match error {
+                RangeError::Overflow => "paramesh chunk is out of range",
+                _ => "paramesh chunk body is truncated",
+            })
+        })?;
         match kind {
             CHUNK_NAME_TABLE => {
                 if matches!(state, MeshChunkState::Streams(_)) {

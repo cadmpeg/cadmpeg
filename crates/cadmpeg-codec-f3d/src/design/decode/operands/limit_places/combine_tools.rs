@@ -4,6 +4,7 @@
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -113,11 +114,9 @@ impl Reader<'_> {
         })?;
         let bytes = self.bytes.get(..end)?;
         let mut at = start.checked_add(INDEXED_HEADER_LEN)?;
-        let zero_end = at.checked_add(ZERO_RUN.len())?;
-        if bytes.get(at..zero_end)? != ZERO_RUN {
+        if take_at(bytes, &mut at, ZERO_RUN.len())? != ZERO_RUN {
             return None;
         }
-        at = zero_end;
         let (record, _) = take_record_reference(bytes, &mut at)?;
         if View::u32_le_at(bytes, at)? != 1 {
             return None;

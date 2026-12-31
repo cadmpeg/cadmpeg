@@ -7,6 +7,7 @@
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -1635,11 +1636,9 @@ fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usiz
     for _ in 0..4 {
         read_om_scalar(bytes, &mut at)?;
     }
-    let tag_end = at.checked_add(2)?;
-    if bytes.get(at..tag_end) != Some(&[0x01, 0x01]) {
+    if take_at(bytes, &mut at, 2)? != [0x01, 0x01] {
         return None;
     }
-    at = tag_end;
     let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
     Some(
         (0..len)
@@ -1654,9 +1653,7 @@ fn read_chain_refs(bytes: &[u8], at: &mut usize, chain: usize) -> Option<[Option
     for slot in &mut refs {
         *slot = read_model_ref(bytes, at, chain)?.index();
     }
-    let tag_end = at.checked_add(2)?;
-    (bytes.get(*at..tag_end)? == [0x03, 0x00]).then_some(())?;
-    *at = tag_end;
+    (take_at(bytes, at, 2)? == [0x03, 0x00]).then_some(())?;
     Some(refs)
 }
 

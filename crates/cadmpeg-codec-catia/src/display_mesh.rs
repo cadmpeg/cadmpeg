@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::tessellation::UsedVertices;
 use std::collections::{BTreeMap, BTreeSet};
@@ -444,11 +445,9 @@ fn parse_display_tables(
             return None;
         }
         read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
-        let delimiter_end = position.checked_add(FAMILY_ONE_DELIMITER.len())?;
-        if bytes.get(position..delimiter_end) != Some(&FAMILY_ONE_DELIMITER[..]) {
+        if take_at(bytes, &mut position, FAMILY_ONE_DELIMITER.len())? != FAMILY_ONE_DELIMITER {
             return None;
         }
-        position = delimiter_end;
     }
     vertex_table(bytes, position)?;
     Some((rows, position, handle_width))

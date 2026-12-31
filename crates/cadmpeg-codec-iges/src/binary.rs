@@ -11,6 +11,7 @@
 
 use crate::card::write::{CardWriter, PARAMETER_DATA_WIDTH};
 use crate::directory::{self, DirectoryFieldSlot};
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -685,13 +686,13 @@ fn read_directory(
         let body_start = cursor
             .checked_add(4)
             .ok_or_else(|| malformed("Binary Directory entity start overflows"))?;
-        let body_end = body_start
-            .checked_add(byte_count)
-            .ok_or_else(|| malformed("Binary Directory entity count overflows"))?;
-        if body_end > payload.len() {
-            return Err(malformed("Binary Directory entity exceeds its section"));
-        }
-        let mut stream = ValueStream::new(&payload[body_start..body_end], lengths);
+        let mut body_end = body_start;
+        let body =
+            take_at_checked(payload, &mut body_end, byte_count).map_err(|error| match error {
+                RangeError::Overflow => malformed("Binary Directory entity count overflows"),
+                _ => malformed("Binary Directory entity exceeds its section"),
+            })?;
+        let mut stream = ValueStream::new(body, lengths);
         let mut values = std::array::from_fn(|_| BinaryValue::Default);
         for value in &mut values {
             *value = one_value(&mut stream, "Directory")?;

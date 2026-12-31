@@ -26,7 +26,7 @@ use crate::face_carrier::FaceCarrier;
 use crate::grouped_mesh::{grouped_mesh, oriented, MeshPacket};
 use crate::loss::CatiaLossCode;
 use crate::mesh_index::{mesh_points, MeshIndex, INCIDENCE_MM};
-use crate::surface_distance::{box_holds, point_box, vertex_rounding};
+use crate::surface_distance::{box_holds, point_box, vertex_rounding, within};
 use crate::visualization_table::{coordinate, TrimChain, VisualizationTable, VisualizationTables};
 
 const ZERO_AREA_SQUARED: f64 = 1.0e-24;
@@ -771,11 +771,7 @@ fn points_on_surface(
     surface: &SolvedSurfaceGeometry,
     mut points: impl Iterator<Item = Point3>,
 ) -> bool {
-    points.all(|point| {
-        surface
-            .signed_distance(point)
-            .is_some_and(|distance| distance.abs() <= INCIDENCE_MM + vertex_rounding(point))
-    })
+    points.all(|point| within(surface, point, INCIDENCE_MM + vertex_rounding(point)))
 }
 
 fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> (bool, bool) {
