@@ -1366,6 +1366,10 @@ impl<'a> BindingCurves<'a> {
 }
 
 /// The inputs of one extrusion, its outputs, and what the readings tell each other.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is what one reading tells the later ones"
+)]
 struct Binding<'a, 'r, 'e> {
     scope: &'a DesignParameterScope,
     feature_id: &'e cadmpeg_ir::design::ids::FeatureId,
@@ -1768,6 +1772,7 @@ fn read_native_selection(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecE
 }
 
 /// A profile of historical faces stands; the Sketch they lie on is noted.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn read_historical_faces(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -1956,17 +1961,12 @@ fn planar_pick<'a>(st: &mut Binding<'a, '_, '_>) -> Option<PlanarPick<'a>> {
     let (sketch_id_owned, native_group_id) = match profile {
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => (sketch_id.clone(), None),
         ProfileRef::Planar(PlanarProfileRef::Native(native)) => {
-            let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id))
-            else {
-                return None;
-            };
-            let Some(placement) = DesignSketchPlacement::sole_of_sketch(
+            let (operand, stream) = scope.extrude_profile().zip(native_stream(&scope.id))?;
+            let placement = DesignSketchPlacement::sole_of_sketch(
                 curve_resolution.paths.placements,
                 stream,
                 &operand.entity_id,
-            ) else {
-                return None;
-            };
+            )?;
             (
                 crate::record_ids::neutral_sketch_id(placement),
                 Some(native.clone()),
@@ -2037,6 +2037,7 @@ fn read_text_glyphs<'a>(
 
 /// The distance to a termination face, and the end of the readings of a
 /// pick of text.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn read_text_pick<'a>(
     st: &mut Binding<'a, '_, '_>,
     p: &mut PlanarPick<'a>,
@@ -2129,6 +2130,7 @@ fn read_compact_arrangement<'a>(
 }
 
 /// Reads the regions that the stored rings state, for the later readings.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn read_explicit_regions<'a>(
     st: &mut Binding<'a, '_, '_>,
     p: &mut PlanarPick<'a>,
@@ -2975,6 +2977,7 @@ fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError>
 }
 
 /// Charges the transition reading that still stands.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn note_transition_loss(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let losses = &mut *st.losses;
     losses.extend(st.transition_loss.take().filter(|_| !st.has_unstated));
@@ -2982,6 +2985,7 @@ fn note_transition_loss(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> 
 }
 
 /// The start section of the new body.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn read_placed_section(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
@@ -3275,6 +3279,7 @@ fn divide_whole_loops(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
 
 /// Charges what the settled profile leaves unstated, and records the properties
 /// that the readings found.
+#[expect(clippy::unnecessary_wraps, reason = "an entry of a table of readings")]
 fn report_binding(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;

@@ -92,7 +92,7 @@ fn archive(
         occurrences,
         joints: group,
         table: crate::xref::XrefTable::default(),
-        carriers: Default::default(),
+        carriers: std::collections::BTreeMap::default(),
     };
 
     let mut ir = CadIr::empty();
