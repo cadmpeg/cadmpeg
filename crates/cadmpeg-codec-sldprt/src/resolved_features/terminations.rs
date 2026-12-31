@@ -1461,19 +1461,24 @@ pub(crate) fn enrich_history_sweep_profiles(
             .insert(cadmpeg_core::nonblank_literal!("Profile"), profile);
         if identified {
             notes.push(
-                SldprtLossCode::FeatureSweepSectionSourceAssumed.note(format!(
-                    "{} reads its cross-section from a component source record whose reference word holds a feature identifier.",
+                SldprtLossCode::FeatureSweepSectionSourceAssumed
+                    .note(format!(
+                    "{} reads its cross-section from a component source record whose reference \
+                     word holds a feature identifier.",
                     feature.id
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         if preferred {
             notes.push(
-                SldprtLossCode::FeatureSweepSectionDeclarationPreferred.note(format!(
+                SldprtLossCode::FeatureSweepSectionDeclarationPreferred
+                    .note(format!(
                     "{} reads its cross-section from the reference its object declares where a \
                      section candidate that states no class stands at another offset.",
                     feature.id
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
     }

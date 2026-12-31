@@ -70,6 +70,7 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::first_listing;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::export::LoweringReport;
@@ -1589,12 +1590,7 @@ fn restated<'a>(
         written.get(evaluation.of.state()?.feature()?)
     };
     let definitions = &target.model.product_definitions;
-    let mut body_owners = HashMap::new();
-    for definition in definitions {
-        for body in &definition.bodies {
-            body_owners.entry(body).or_insert(&definition.id);
-        }
-    }
+    let body_owners: HashMap<_, _> = first_listing(definitions, |definition| &definition.bodies);
     let placements = cadmpeg_ir::products::Placements::new(definitions, &[]);
     let mut restated = BTreeMap::new();
     let mut limit_error = None;
@@ -1649,7 +1645,9 @@ fn restated<'a>(
             unwritten_names.map(|(entity, _)| format!("{} in evaluation {id}", entity.id())),
         ));
         let different_owners = state.owners().iter().filter(|(body, owner)| {
-            let current = body_owners.get(body).copied().unwrap_or(&scope.definition);
+            let current = body_owners
+                .get(body)
+                .map_or(&scope.definition, |definition| &definition.id);
             *owner != current
         });
         losses.extend(named_loss(

@@ -289,6 +289,33 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
 }
 
 #[test]
+fn an_absent_listed_record_is_reported_once_under_its_products_rule() {
+    let gone: BodyId = id("body", "gone");
+    let mut ir = with_simplified();
+    let listed = listed_mut(&mut ir, "part");
+    listed.bodies.push(gone.clone());
+    listed.occurrences.push(occurrence("gone"));
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
+    for (missing, rule) in [
+        (
+            gone.as_str(),
+            "products.representation-names-no-body-definition",
+        ),
+        (
+            occurrence("gone").as_str(),
+            "products.representation-names-no-occurrence-definition",
+        ),
+    ] {
+        let rules: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.missing.as_deref() == Some(missing))
+            .map(|finding| finding.rule.as_str())
+            .collect();
+        assert_eq!(rules, [rule]);
+    }
+}
+
+#[test]
 fn an_override_is_checked_against_the_prototype_in_force() {
     const RULE: &str = "products.representation-no-representation";
     const ROW: &str = "design.configuration-reference-names-no-configuration-prototype";

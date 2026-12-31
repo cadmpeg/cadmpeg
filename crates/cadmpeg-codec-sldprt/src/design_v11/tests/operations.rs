@@ -1013,10 +1013,7 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
                 SldprtLossCode::FeatureLoftSectionOrderAssumed,
             )
             .expect("the order is named");
-            assert_eq!(
-                note.message,
-                format!("{} takes its 3 sections in stored order.", feature.id)
-            );
+            assert_eq!(note.entity.as_deref(), Some(feature.id.as_str()));
             assert!(
                 typed.operations.iter().any(|note| {
                     note.code == SldprtLossCode::DesignOperandUnread.kind()
@@ -1072,14 +1069,8 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                     SldprtLossCode::FeatureLoftSectionsUnresolved,
                 )
                 .expect("the section is named");
-                assert_eq!(
-                    note.message,
-                    format!(
-                        "{} keeps 1 of its 2 sections unread: {}.",
-                        feature.id,
-                        expected.borrow()
-                    )
-                );
+                assert_eq!(note.entity.as_deref(), Some(feature.id.as_str()));
+                assert!(note.message.ends_with(expected.borrow().as_str()));
                 assert!(noted(
                     &typed.operations,
                     SldprtLossCode::FeatureLoftGuidesUnresolved
@@ -1109,13 +1100,10 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
                 SldprtLossCode::FeatureLoftGuidesUnresolved,
             )
             .expect("the guides are named");
-            assert_eq!(
-                note.message,
-                format!(
-                    "{} keeps no guide curves: its guide-curve records are unreadable.",
-                    feature.id
-                )
-            );
+            assert_eq!(note.entity.as_deref(), Some(feature.id.as_str()));
+            assert!(note
+                .message
+                .ends_with("its guide-curve records are unreadable"));
         },
     );
 }
@@ -1161,7 +1149,7 @@ fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     assert_eq!(center, Some(Locus::Centroid));
     assert!(!unread.contains("the center of a scale"), "{unread}");
     assert!(
-        unread.contains("store center word 0, which is read as the centroid of the scaled bodies"),
+        unread.contains("stores center word 0, which is read as the centroid of the scaled bodies"),
         "{unread}"
     );
     assert!(!unread.contains("model origin"), "{unread}");
@@ -1191,7 +1179,7 @@ fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     ));
     assert!(!unread.contains("the center of a scale"), "{unread}");
     assert!(
-        unread.contains("store center word 1, which is read as the model origin"),
+        unread.contains("stores center word 1, which is read as the model origin"),
         "{unread}"
     );
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Other"));

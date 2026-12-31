@@ -26,6 +26,21 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> usize {
         .count()
 }
 
+/// The record that each loss of `code` names. Each is an annotation of the document.
+fn annotations_named(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<Option<&str>> {
+    let kind = code.kind();
+    let losses = result.report().losses.iter();
+    let named: Vec<_> = losses
+        .filter(|loss| loss.code == kind)
+        .map(|loss| loss.entity.as_deref())
+        .collect();
+    let pmi = &result.ir().model.pmi;
+    for name in named.iter().flatten() {
+        assert!(pmi.iter().any(|item| item.id.as_str() == *name), "{name}");
+    }
+    named
+}
+
 #[test]
 fn an_unresolved_positional_ellipse_flip_retains_the_section_and_charges_its_prefix() {
     let mut section = b"ent_list(conic)\0\xf2\xf7\x0e\xe2\x2b\xe3\x2b\x1e\xe2".to_vec();
@@ -279,12 +294,40 @@ fn a_conflicting_attribute_keeps_the_first_value_and_says_so() {
 }
 
 #[test]
+fn a_loss_names_an_annotation_only_where_the_document_holds_it() {
+    let code = CreoLossCode::PmiFirstAttributeAssumed;
+    let mut rows = composite_rows();
+    rows.push(tolerance_type_row("FLATNESS"));
+    assert!(matches!(
+        annotations_named(&tolerance_part(&rows), code)[..],
+        [Some(_)]
+    ));
+    let valueless = [
+        tolerance_type_row("POSITION"),
+        tolerance_type_row("FLATNESS"),
+    ];
+    assert_eq!(annotations_named(&tolerance_part(&valueless), code), [None]);
+
+    let second_segment_alone = tolerance_part(&[
+        tolerance_type_row("POSITION"),
+        text_row("PTC_GTOL_2_TOL_STRING", b"\xe8\xe2\x8c\x800.3"),
+        text_row("PTC_GTOL_ALLAROUND_SYMBOL", b"a"),
+    ]);
+    assert_eq!(tolerances(&second_segment_alone).len(), 1);
+    let named = annotations_named(&second_segment_alone, CreoLossCode::PmiRecordUnresolved);
+    assert_eq!(named, [None, None]);
+}
+
+#[test]
 fn a_datum_label_outside_the_label_grammar_is_counted_and_forms_no_datum() {
     let mut rows = composite_rows();
     rows.retain(|row| !row.starts_with(b"\xe3PTC_GTOL_1_DTM_PRIM_STRING"));
     rows.push(text_row("PTC_GTOL_1_DTM_PRIM_STRING", b"a"));
     let result = tolerance_part(&rows);
-    assert_eq!(charged(&result, CreoLossCode::PmiDatumLabelUnresolved), 1);
+    assert!(matches!(
+        annotations_named(&result, CreoLossCode::PmiDatumLabelUnresolved)[..],
+        [Some(_)]
+    ));
     assert_eq!(charged(&result, CreoLossCode::PmiDatumIdentityInferred), 0);
     assert!(!result.ir().model.pmi.iter().any(|item| matches!(
         item.definition,
