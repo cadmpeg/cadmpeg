@@ -1322,8 +1322,6 @@ fn parabola_distance(
     parabola: &crate::geometry::analytic::ParabolaCurve,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    use crate::math::portable::Portable;
-
     let f = parabola.focal_distance().get();
     let (px, py) = frame_plane_coords(parabola.vertex().get(), parabola.frame(), point);
     let p = 2.0 - px / f;
