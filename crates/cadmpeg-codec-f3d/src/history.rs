@@ -126,6 +126,8 @@ const MIRROR_PLANE_DISTANCE: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
 const WORK_POINT_POSITION_TOLERANCE: f64 = 1.0e-9;
+/// The sine of the angle at which two normals at a work point are not parallel.
+const WORK_POINT_PARALLEL_SINE: f64 = 1.0e-9;
 
 pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
     let states = history.states();

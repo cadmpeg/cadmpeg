@@ -550,7 +550,7 @@ pub(super) fn three_point_plane_matches(
     cadmpeg_ir::topology::parallel::directions(
         normal_unit,
         point_normal_unit,
-        WORK_POINT_POSITION_TOLERANCE,
+        super::WORK_POINT_PARALLEL_SINE,
     )
     .is_some()
         && points.iter().all(|point| {

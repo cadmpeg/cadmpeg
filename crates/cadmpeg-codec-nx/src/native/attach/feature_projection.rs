@@ -1775,20 +1775,12 @@ pub(super) fn cylindrical_face_witnesses(
             let (center, circle_axis, circle_radius) =
                 circular_loop_geometry(carriers, loop_id, linear_tolerance, angular_tolerance)?;
             if (circle_radius - radius).abs() > linear_tolerance
-                || parallel::directions(
-                    UnitVector3::normalized(axis)?,
-                    UnitVector3::normalized(circle_axis)?,
+                || parallel::lines(
+                    (origin, UnitVector3::normalized(axis)?),
+                    (center, UnitVector3::normalized(circle_axis)?),
                     angular_tolerance.sin(),
                 )
-                .is_none()
-                || Vector3::new(
-                    center.x - origin.x,
-                    center.y - origin.y,
-                    center.z - origin.z,
-                )
-                .cross(axis)
-                .norm()
-                    > linear_tolerance
+                .is_none_or(|(_, distance)| distance > linear_tolerance)
             {
                 return None;
             }
@@ -1965,16 +1957,14 @@ pub(super) fn counterbore_cylinders(
             if large.radius - small.radius <= linear_tolerance
                 || UnitVector3::normalized(small.axis)
                     .zip(UnitVector3::normalized(large.axis))
-                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
-                    .is_none()
-                || Vector3::new(
-                    large.line_origin.x - small.line_origin.x,
-                    large.line_origin.y - small.line_origin.y,
-                    large.line_origin.z - small.line_origin.z,
-                )
-                .cross(small.axis)
-                .norm()
-                    > linear_tolerance
+                    .and_then(|(a, b)| {
+                        parallel::lines(
+                            (small.line_origin, a),
+                            (large.line_origin, b),
+                            angular_tolerance.sin(),
+                        )
+                    })
+                    .is_none_or(|(_, distance)| distance > linear_tolerance)
             {
                 continue;
             }
@@ -2268,15 +2258,16 @@ pub(super) fn simple_hole_chamfers(
 
             let Some(bore_ordinal) = crate::om::unique_candidate(
                 bores.iter().enumerate().filter_map(|(ordinal, bore)| {
-                    UnitVector3::normalized(*axis)
-                        .zip(UnitVector3::normalized(bore.axis))
-                        .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))?;
-                    let delta = Vector3::new(
-                        origin.x - bore.line_origin.x,
-                        origin.y - bore.line_origin.y,
-                        origin.z - bore.line_origin.z,
-                    );
-                    (delta.cross(bore.axis).norm() <= linear_tolerance).then_some(ordinal)
+                    let (_, distance) = UnitVector3::normalized(bore.axis)
+                        .zip(UnitVector3::normalized(*axis))
+                        .and_then(|(bore_axis, axis)| {
+                            parallel::lines(
+                                (bore.line_origin, bore_axis),
+                                (origin, axis),
+                                angular_tolerance.sin(),
+                            )
+                        })?;
+                    (distance <= linear_tolerance).then_some(ordinal)
                 }),
             ) else {
                 return Ok(BTreeMap::new());
