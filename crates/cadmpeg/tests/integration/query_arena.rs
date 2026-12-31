@@ -8,7 +8,7 @@ use crate::binary_support::{assert_refused, cadmpeg};
 use crate::query_support::write;
 
 const ITEM_DOC: &str = r#"{
-  "ir_version": "12",
+  "ir_version": "11",
   "design": {
     "sketch_entities": [
       {
