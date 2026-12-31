@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::solved_relation::places_close;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
@@ -14,7 +15,7 @@ const EPS_PARALLEL_LINES: f64 = 1.0e-9;
 const EPS_LINE_LENGTH: f64 = 1.0e-12;
 const EPS_ANGLE_OF_ENDS: f64 = 1.0e-4;
 
-pub(super) fn length_tolerance(size: f64, linear_tolerance: f64) -> f64 {
+pub(in crate::design) fn length_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_EQUAL_LENGTH * (1.0 + size))
 }
 
@@ -216,16 +217,8 @@ pub(super) fn only_point_and_line<T: Copy + PartialEq>(
         });
     let (point, line) = found.next()?;
     found
-        .all(|other| other.1 .0 == line.0 && at_one_place(point.1, other.0 .1, linear_tolerance))
+        .all(|other| other.1 .0 == line.0 && places_close(point.1, other.0 .1, linear_tolerance))
         .then_some([point.0, line.0])
-}
-
-fn at_one_place(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool {
-    let size = Shape::Point(first)
-        .reach()
-        .max(Shape::Point(second).reach());
-    Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z).norm()
-        <= length_tolerance(size, linear_tolerance)
 }
 
 pub(super) fn places<T: Copy>(
@@ -240,7 +233,7 @@ pub(super) fn places<T: Copy>(
             .filter_map(|(index, place)| {
                 place
                     .iter()
-                    .any(|member| at_one_place(member.1, point.1, linear_tolerance))
+                    .any(|member| places_close(member.1, point.1, linear_tolerance))
                     .then_some(index)
             })
             .collect::<Vec<_>>();

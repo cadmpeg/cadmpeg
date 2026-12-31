@@ -61,6 +61,7 @@ use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{
     ParameterId, SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId,
 };
+use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -242,24 +243,6 @@ fn relation_native_kind(family: FeatureInputRelationFamily) -> cadmpeg_core::tex
     }
 }
 
-fn spatial_point_line_distance(point: Point3, start: Point3, end: Point3) -> Option<f64> {
-    let direction = Vector3::new(end.x - start.x, end.y - start.y, end.z - start.z);
-    let length = direction.norm();
-    if !length.is_finite() || length == 0.0 {
-        return None;
-    }
-    let offset = Vector3::new(point.x - start.x, point.y - start.y, point.z - start.z);
-    Some(
-        Vector3::new(
-            offset.y * direction.z - offset.z * direction.y,
-            offset.z * direction.x - offset.x * direction.z,
-            offset.x * direction.y - offset.y * direction.x,
-        )
-        .norm()
-            / length,
-    )
-}
-
 /// The construction point of a marker, with the entity where the sketch has
 /// none yet.
 fn spatial_relation_point(
@@ -339,11 +322,12 @@ fn spatial_relation_point_line_entities(
             ))
         })
         .collect::<Vec<_>>();
+    let place = |at: Point3| Vector3::new(at.x, at.y, at.z);
     let line_matches = line_markers.chunks_exact(2).filter_map(|pair| {
         let ((first_marker, first), (second_marker, second)) = (pair[0], pair[1]);
         (first != second
-            && spatial_point_line_distance(point, first, second)
-                .is_some_and(|distance| same_dimension_length(distance, expected)))
+            && Straight::segment(place(first), place(second))
+                .is_some_and(|line| same_dimension_length(line.distance(place(point)), expected)))
         .then_some((first_marker, first, second_marker, second))
     });
     let (start_marker, start, end_marker, end) = sole(line_matches)?;

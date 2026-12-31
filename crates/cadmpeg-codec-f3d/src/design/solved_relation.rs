@@ -2,6 +2,7 @@
 //! Whether the solved points and curves of a sketch hold a relation, in the
 //! plane or in space.
 
+use crate::design::dimensions::measure::length_tolerance;
 use crate::design::geometry::point_on_sketch_curve;
 use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
@@ -9,35 +10,42 @@ use crate::design::sketches::{
 };
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::numeric::planar::{circle_touch, line_circle_touch, same_circle};
 
-/// Distance between equal positions, relative to one plus the largest
-/// coordinate or radius.
-const EPS_POSITION: f64 = 1.0e-9;
 /// Sine of the angle between parallel normals.
 const EPS_PARALLEL_NORMALS: f64 = 1.0e-9;
 
-/// The distance within which two positions with coordinates up to `size` are
-/// equal.
-fn position_tolerance(size: f64, linear_tolerance: f64) -> f64 {
-    linear_tolerance.max(EPS_POSITION * (1.0 + size))
+/// Positions are one within the length tolerance of their coordinates.
+struct Positions(f64);
+
+impl Tolerance for Positions {
+    fn length(&self, size: f64) -> f64 {
+        length_tolerance(size, self.0)
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        0.0
+    }
+}
+
+pub(super) fn places_close(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool {
+    Shape::Point(first)
+        .meets(Shape::Point(second), &Positions(linear_tolerance))
+        .is_some_and(Residual::holds)
 }
 
 pub(crate) fn points_close(first: Point2, second: Point2, linear_tolerance: f64) -> bool {
-    let size = [first.u, first.v, second.u, second.v]
-        .into_iter()
-        .fold(0.0_f64, |size, value| size.max(value.abs()));
-    (first.u - second.u).hypot(first.v - second.v) <= position_tolerance(size, linear_tolerance)
+    let place = |point: Point2| Vector3::new(point.u, point.v, 0.0);
+    places_close(place(first), place(second), linear_tolerance)
 }
 
 pub(super) fn spatial_points_close(first: Point3, second: Point3, linear_tolerance: f64) -> bool {
-    let size = [first.x, first.y, first.z, second.x, second.y, second.z]
-        .into_iter()
-        .fold(0.0_f64, |size, value| size.max(value.abs()));
-    first.vector_from(second).norm() <= position_tolerance(size, linear_tolerance)
+    let place = |point: Point3| Vector3::new(point.x, point.y, point.z);
+    places_close(place(first), place(second), linear_tolerance)
 }
 
 /// The distance from `geometry` that the rounding of its radius and of the
@@ -53,7 +61,7 @@ pub(super) fn coordinate_resolution(point: Point2, geometry: &SketchGeometry) ->
         ) => radius.get(),
         _ => 0.0,
     };
-    position_tolerance(point.u.abs().max(point.v.abs()).max(radius), 0.0)
+    length_tolerance(point.u.abs().max(point.v.abs()).max(radius), 0.0)
 }
 
 /// Bounded curves whose midpoint a relation bit can name.
