@@ -22,7 +22,7 @@ use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
 use crate::math::portable::Portable;
 use crate::math::Point2;
-use crate::numeric::planar::segment::counterclockwise_sweep;
+use crate::numeric::planar::segment::{self, counterclockwise_sweep};
 use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
     line_circle_touch, line_crossing,
@@ -405,7 +405,7 @@ impl Curve {
                 parameter.mul_add(end.v - start.v, start.v),
             ),
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
-                polar(center, radius, parameter)
+                segment::on_circle(center, radius, parameter)
             }
             Self::EllipticalArc {
                 center,
@@ -710,13 +710,6 @@ fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter
     Point2::new(
         along.mul_add(ux, (-across).mul_add(uy, center.u)),
         along.mul_add(uy, across.mul_add(ux, center.v)),
-    )
-}
-
-fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
-    Point2::new(
-        radius.mul_add(angle.portable_cos(), center.u),
-        radius.mul_add(angle.portable_sin(), center.v),
     )
 }
 

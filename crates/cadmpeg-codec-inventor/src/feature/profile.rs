@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::segment::{self, loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::owners::BodyOwners;
@@ -1335,7 +1335,7 @@ fn on_circle(point: Point2, center: Point2, radius: PositiveLength) -> Option<()
 fn polar_point(curve: LoopCurve, angle: f64) -> Point2 {
     match curve {
         LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
-            polar(center, radius, angle)
+            segment::on_circle(center, radius.get(), angle)
         }
         LoopCurve::Line { start, .. } => start,
     }
@@ -1560,7 +1560,7 @@ impl LoopCurve {
 
     fn middle(self) -> Point2 {
         match self {
-            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            Self::Circle { center, radius } => segment::on_circle(center, radius.get(), 0.0),
             _ => self.sample(0.5),
         }
     }
@@ -1576,21 +1576,14 @@ impl LoopCurve {
                 radius,
                 start_angle,
                 sweep,
-            } => polar(center, radius, sweep.mul_add(t, start_angle)),
-            Self::Circle { center, radius } => polar(center, radius, TAU * t),
+            } => segment::on_circle(center, radius.get(), sweep.mul_add(t, start_angle)),
+            Self::Circle { center, radius } => segment::on_circle(center, radius.get(), TAU * t),
         }
     }
 
     fn touches(self, point: Point2) -> bool {
         self.segment().distance(point) <= EPS_PROFILE_WIRE_POINT_MM
     }
-}
-
-fn polar(center: Point2, radius: PositiveLength, angle: f64) -> Point2 {
-    Point2::new(
-        radius.get().mul_add(angle.cos(), center.u),
-        radius.get().mul_add(angle.sin(), center.v),
-    )
 }
 
 fn distance(left: Point2, right: Point2) -> f64 {
