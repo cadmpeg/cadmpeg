@@ -80,6 +80,7 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
     split_line_lengths: Vec<FeatureId>,
+    split_pieces_unread: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -423,6 +424,11 @@ impl Out {
             &self.split_line_lengths,
             "the split line has a dimension of its own, which is read as the length of the \
              projection and kept as the native option `sldprt:projection_length` (DI-5040)",
+        ));
+        notes.extend(SldprtLossCode::FeatureSplitOperandsUnread.notes_about(
+            &self.split_pieces_unread,
+            "the decoder does not read a piece, a face of a piece or a surface that the body split \
+             names before its tools",
         ));
         notes.extend(SldprtLossCode::DesignSplitPiecesAssumed.notes_about(
             &self.split_pieces,
