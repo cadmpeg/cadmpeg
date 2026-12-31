@@ -294,8 +294,10 @@ impl FcstdDocumentBuilder {
         if let Some(gui_xml) = &gui_xml {
             requests.push("GuiDocument.xml");
             for node in gui_xml.descendants().filter(roxmltree::Node::is_element) {
+                // The property's own `name` attribute names the property.
                 let type_name = node
                     .ancestors()
+                    .skip(1)
                     .find(|ancestor| ancestor.has_tag_name("Property"))
                     .and_then(|property| property.attribute("type"));
                 for attribute in node.attributes() {

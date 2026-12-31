@@ -1060,7 +1060,7 @@ impl<'a> Products<'a> {
                 }
                 None => self.resolve(root, object, sub),
             };
-            let pick = pick(path, element);
+            let pick = pick(path, &element);
             if !picks.contains(&pick) {
                 picks.push(pick);
             }
@@ -1118,15 +1118,15 @@ impl<'a> Products<'a> {
             }
         }
         Some((
-            frame(vec![pick(path, element)], placement.transform(), placement),
+            frame(vec![pick(path, &element)], placement.transform(), placement),
             options,
         ))
     }
 }
 
-pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
+pub(super) fn pick(path: Vec<OccurrenceId>, element: &str) -> Picked {
     let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
-    match crate::facts::native_pick(None, &element) {
+    match crate::facts::native_pick(None, element) {
         Some(pick) => Picked { context, ..pick },
         None => Picked {
             context,

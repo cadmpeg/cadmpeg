@@ -219,7 +219,7 @@ fn operation(
             });
         }
     }
-    let seed = joints::pick(vec![seed?], String::new());
+    let seed = joints::pick(vec![seed?], "");
     Some(FeatureOperation::ComponentPattern(Box::new(
         ComponentPattern {
             instances,
