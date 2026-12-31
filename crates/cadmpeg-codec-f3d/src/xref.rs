@@ -3708,9 +3708,12 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 }
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
-    let at = legacy_occurrence_prefix(body, false)?.end;
-    let (_, mut at) =
-        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
+    let mut at = legacy_occurrence_prefix(body, false)?.end;
+    match *body.get(at)? {
+        1 => at = at.checked_add(1)?,
+        0 => at = at.checked_add(129)?,
+        _ => return None,
+    }
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
