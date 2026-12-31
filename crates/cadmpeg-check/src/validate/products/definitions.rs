@@ -43,6 +43,13 @@ pub(super) fn check(
         .flat_map(|content| content.delta.records.bodies.iter())
         .map(|body| body.id.as_str())
         .collect();
+    let listed = ListedContext {
+        ids,
+        records,
+        moved,
+        stored: &stored,
+        eval_bodies: &eval_bodies,
+    };
     for definition in &ir.model.product_definitions {
         let id = definition.id.as_str();
         if matches!(definition.storage, Storage::External(_))
@@ -67,15 +74,7 @@ pub(super) fn check(
         if let Some(units) = &definition.units {
             check_units(id, units, findings);
         }
-        check_representations(
-            ids,
-            records,
-            moved,
-            &stored,
-            &eval_bodies,
-            definition,
-            findings,
-        );
+        check_representations(&listed, definition, findings);
         if let Some(shown) = &definition.default_representation {
             check_representation(records, Some(id), shown, id, findings);
         }
@@ -212,12 +211,16 @@ fn check_representation_name(
     }
 }
 
+struct ListedContext<'a, 'b> {
+    ids: &'a ModelIndex<'b>,
+    records: &'a DesignRecords<'b>,
+    moved: &'a BTreeSet<&'b str>,
+    stored: &'a ListedBodies,
+    eval_bodies: &'a BTreeSet<&'b str>,
+}
+
 fn check_representations(
-    ids: &ModelIndex<'_>,
-    records: &DesignRecords<'_>,
-    moved: &BTreeSet<&str>,
-    stored: &ListedBodies,
-    eval_bodies: &BTreeSet<&str>,
+    context: &ListedContext<'_, '_>,
     definition: &ProductDefinition,
     findings: &mut Vec<Finding>,
 ) {
@@ -238,20 +241,10 @@ fn check_representations(
         }
         match &representation.content {
             Some(RepresentationContent::Listed(listed)) => {
-                check_listed(
-                    ids,
-                    records,
-                    moved,
-                    stored,
-                    eval_bodies,
-                    definition,
-                    name,
-                    listed,
-                    findings,
-                );
+                check_listed(context, definition, name, listed, findings);
             }
             Some(RepresentationContent::Members(rule)) => {
-                check_member_rule(records, moved, id, name, rule, findings);
+                check_member_rule(context.records, context.moved, id, name, rule, findings);
             }
             Some(RepresentationContent::Document(_)) | None => {}
         }
@@ -261,18 +254,20 @@ fn check_representations(
 /// The bodies, features, and occurrences a representation lists are the
 /// definition's. With `design` out of scope the scope rule reports the
 /// features (§2.1).
-#[allow(clippy::too_many_arguments)]
 fn check_listed(
-    ids: &ModelIndex<'_>,
-    records: &DesignRecords<'_>,
-    moved: &BTreeSet<&str>,
-    stored: &ListedBodies,
-    eval_bodies: &BTreeSet<&str>,
+    context: &ListedContext<'_, '_>,
     definition: &ProductDefinition,
     name: &str,
     listed: &ListedContent,
     findings: &mut Vec<Finding>,
 ) {
+    let ListedContext {
+        ids,
+        records,
+        moved,
+        stored,
+        eval_bodies,
+    } = *context;
     let id = definition.id.as_str();
     let bodies = definition
         .bodies

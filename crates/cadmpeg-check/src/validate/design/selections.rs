@@ -17,7 +17,6 @@ use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{

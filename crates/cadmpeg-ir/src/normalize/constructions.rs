@@ -26,7 +26,7 @@ use crate::design::ops::sketch::{
     BoundedCurve, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
 };
 use crate::design::refs::EntityRef;
-use crate::design::selection::{DatumPart, PickTarget, Picked, Picks, PrincipalEntity};
+use crate::design::selection::{DatumPart, PickTarget, Picked, Picks};
 use crate::geometry::{CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use crate::process::state::ProcessState;
 use crate::topology::EdgeCarrier;

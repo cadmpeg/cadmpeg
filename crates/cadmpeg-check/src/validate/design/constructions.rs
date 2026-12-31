@@ -17,7 +17,6 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SpatialCurve};
 use cadmpeg_ir::design::selection::{

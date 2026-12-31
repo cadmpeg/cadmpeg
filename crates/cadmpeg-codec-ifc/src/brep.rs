@@ -230,7 +230,6 @@ struct BrepStage<'a> {
     surface_by_ifc: BTreeMap<u64, (SurfaceId, SolvedSurfaceGeometry)>,
     curve_by_ifc: BTreeMap<u64, (CurveId, CurveMeta)>,
     edge_by_ifc: BTreeMap<u64, EdgeMeta>,
-    edge_pos_by_id: BTreeMap<String, usize>,
     next_coedge_seq: usize,
     next_loop_seq: usize,
     next_edge_seq: usize,
@@ -262,7 +261,6 @@ impl<'a> BrepStage<'a> {
             surface_by_ifc: BTreeMap::new(),
             curve_by_ifc: BTreeMap::new(),
             edge_by_ifc: BTreeMap::new(),
-            edge_pos_by_id: BTreeMap::new(),
             next_coedge_seq: 0,
             next_loop_seq: 0,
             next_edge_seq: 0,
@@ -670,8 +668,6 @@ impl<'a> BrepStage<'a> {
             .ok_or_else(|| StageErr::Invalid("edge counter overflow".to_owned()))?;
         let eid = EdgeId::mint(format!("ifc:model:edge#{}-{eseq}", self.tag))
             .map_err(|e| StageErr::Invalid(format!("edge id: {e}")))?;
-        let pos = self.edges.len();
-        self.edge_pos_by_id.insert(eid.as_str().to_owned(), pos);
         self.edges.push(Edge {
             ends,
             ..Edge::new(eid.clone(), carrier)

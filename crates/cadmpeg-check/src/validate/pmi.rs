@@ -30,11 +30,7 @@ fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
     crate::validate::record_error(findings, Check::Pmi, annotation, message);
 }
 
-pub(super) fn check_pmi(
-    ids: &ModelIndex<'_>,
-    design: &cadmpeg_ir::queries::design::DesignRecords<'_>,
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir: &CadIr = ids.ir();
     if ir.model.pmi.is_empty() {
         return;
