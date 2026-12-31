@@ -200,7 +200,6 @@ fn handles_ifczip_packages_and_refuses_ifcxml_and_unsafe_paths() {
     let ifc = rich_ifc("IFC4");
     let zip = make_zip(&[("models/house.ifc", &ifc), ("notes.txt", b"readme")]);
     assert_eq!(confidence(&codec, &zip), Confidence::Medium);
-    assert!(codec.is_package(&["models/house.ifc"]));
     assert!(codec.is_package_member("models/house.ifc", Some(&ifc)));
     assert!(!codec.is_package_member("part.stp", Some(&synthetic_step_ap242())));
 

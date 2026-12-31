@@ -223,16 +223,6 @@ fn disambiguates_against_creo_parametric_step_tar_generic_gzip_and_foreign_zips(
 
 #[test]
 fn package_and_member_hooks_only_claim_cocreate_packages() {
-    assert!(CoCreateCodec.is_package(&["parts/flange.sdpc"]));
-    assert!(CoCreateCodec.is_package(&["main.sdac"]));
-    assert!(CoCreateCodec.is_package(&["bundle_info", "housing.pkg"]));
-
-    assert!(!CoCreateCodec.is_package(&["housing.pkg"])); // generic .pkg without sd manifest
-    assert!(!CoCreateCodec.is_package(&["contents", "readme.txt"]));
-    assert!(!CoCreateCodec.is_package(&["Manifest.xml", "Part.3dxml"]));
-    assert!(!CoCreateCodec.is_package(&["model.pvs", "model.ol"]));
-    assert!(!CoCreateCodec.is_package(&["SpaceClaim/document.xml", "parts/flange.sdpc"]));
-
     assert!(CoCreateCodec.is_package_member("housing.pkg", Some(PKG_STREAM)));
     assert!(CoCreateCodec.is_package_member("parts/flange.sdpc", Some(&gzip_bytes(SDPC_STREAM))));
     assert!(CoCreateCodec.is_package_member("bundle.bdl", Some(&lzw_bytes(BDL_STREAM))));

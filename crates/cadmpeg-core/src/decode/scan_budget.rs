@@ -223,6 +223,11 @@ impl<'a> ScanBudget<'a> {
         }
     }
 
+    /// The limits that this meter admits against.
+    pub fn limits(&self) -> ScanLimits {
+        self.limits
+    }
+
     /// Checks cancellation and elapsed time before a reader step or seek.
     pub fn check(&self) -> Result<(), StopReason> {
         if self.clock.is_cancelled() {

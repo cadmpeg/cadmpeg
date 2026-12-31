@@ -93,32 +93,6 @@ pub(crate) fn is_package_manifest_name(name: &str) -> bool {
     is_manifest_name(name) || is_3dxc_manifest_name(name)
 }
 
-/// Checks whether a ZIP member-name list proves a `3DXML` or `3DEXPERIENCE`
-/// `.3dxc` package without colliding with `DWF`/`DWFx`, `PVZ`, `SCDOC`,
-/// `F3D`, `FCStd`, or generic ZIP archives.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    let mut has_root_manifest = false;
-    let mut has_3dxml_member = false;
-    let mut has_rival_marker = false;
-
-    for &name in members {
-        if is_3dxc_manifest_name(name) || has_extension(name, "3dxc") {
-            return true;
-        }
-        if is_manifest_name(name) {
-            has_root_manifest = true;
-        }
-        if is_3dxml_family_member(name) {
-            has_3dxml_member = true;
-        }
-        if is_rival_package_member(name) {
-            has_rival_marker = true;
-        }
-    }
-
-    has_root_manifest && (has_3dxml_member || !has_rival_marker)
-}
-
 /// Checks whether a single ZIP member's name and expanded leading bytes prove
 /// a `3DXML` or `3DEXPERIENCE` `.3dxc` package.
 pub(crate) fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {

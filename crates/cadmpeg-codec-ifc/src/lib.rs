@@ -62,10 +62,6 @@ impl CodecBackend for IfcCodec {
         container::detect(ctx, prefix)
     }
 
-    fn is_package(members: &[&str]) -> bool {
-        container::is_package(members)
-    }
-
     fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
         container::is_package_member(name, start)
     }

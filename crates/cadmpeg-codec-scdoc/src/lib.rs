@@ -43,10 +43,6 @@ impl CodecBackend for ScdocCodec {
         container::detect(ctx, prefix)
     }
 
-    fn is_package(members: &[&str]) -> bool {
-        members.iter().any(|name| container::is_document_name(name))
-    }
-
     fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
         container::is_document_name(name) && start.is_some_and(xml::looks_like_document_prefix)
     }

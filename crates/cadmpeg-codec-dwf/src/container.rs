@@ -156,40 +156,6 @@ pub(crate) fn is_exclusive_dwf_member_name(name: &str) -> bool {
         || is_w3d_name(name)
 }
 
-/// Checks whether a ZIP member-name list proves a DWF v6 or `DWFx` package
-/// without colliding with `3DXML`, `F3D`, `FCStd`, `Shapr3D`, `SCDOC`, `PVZ`,
-/// OOXML, `3MF`, plain XPS, or generic ZIP archives.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    let mut has_root_manifest = false;
-    let mut has_any_descriptor = false;
-    let mut has_opc_marker = false;
-    let mut has_dwf_subtree = false;
-    let mut has_3dxml_member = false;
-
-    for &name in members {
-        if is_exclusive_dwf_member_name(name) {
-            return true;
-        }
-        if is_root_manifest_name(name) {
-            has_root_manifest = true;
-        } else if is_any_descriptor_name(name) {
-            has_any_descriptor = true;
-        } else if is_content_types_name(name) || is_root_rels_name(name) {
-            has_opc_marker = true;
-        } else if is_dwf_subtree_member(name) {
-            has_dwf_subtree = true;
-        }
-        if has_extension(name, "3dxml") || has_extension(name, "3drep") {
-            has_3dxml_member = true;
-        }
-    }
-
-    if has_opc_marker && has_dwf_subtree {
-        return true;
-    }
-    has_root_manifest && has_any_descriptor && !has_3dxml_member
-}
-
 /// Checks whether a single ZIP member's name and expanded leading bytes prove DWF/`DWFx`.
 pub(crate) fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
     let Some(bytes) = start else {

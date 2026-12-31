@@ -251,10 +251,6 @@ impl CodecBackend for StepCodec {
         )
     }
 
-    fn is_package(members: &[&str]) -> bool {
-        members.iter().any(|name| archive::names_root(name))
-    }
-
     fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
         archive::is_exchange_member(name, start)
     }

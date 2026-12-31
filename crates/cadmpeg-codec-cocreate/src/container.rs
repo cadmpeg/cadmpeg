@@ -166,31 +166,6 @@ fn is_foreign_zip_marker(name: &str) -> bool {
         || lower.starts_with("fusionassetname")
 }
 
-/// Checks whether a ZIP member list proves a Creo Elements/Direct (`CoCreate`)
-/// package without colliding with foreign CAD ZIP archives or generic `.pkg` ZIPs.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    let mut has_exclusive_sd = false;
-    let mut has_pkg_or_bdl = false;
-    let mut has_sd_manifest = false;
-
-    for &name in members {
-        if is_foreign_zip_marker(name) {
-            return false;
-        }
-        if is_exclusive_cocreate_member_name(name) {
-            has_exclusive_sd = true;
-        } else if is_pkg_name(name) || is_bdl_name(name) {
-            has_pkg_or_bdl = true;
-        }
-        let base = basename_lower(name);
-        if matches!(base.as_str(), "sd_contents" | "pkg_info" | "bundle_info") {
-            has_sd_manifest = true;
-        }
-    }
-
-    has_exclusive_sd || (has_pkg_or_bdl && has_sd_manifest)
-}
-
 /// Checks whether a single ZIP member's name and leading bytes prove `CoCreate`.
 pub(crate) fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
     if !is_probeable_member_name(name) {

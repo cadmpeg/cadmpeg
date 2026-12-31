@@ -105,8 +105,6 @@ fn rejects_scdoc_man_page_text_and_unrelated_zip() {
 
 #[test]
 fn package_callbacks_match_spaceclaim_document_member() {
-    assert!(ScdocCodec.is_package(&["SpaceClaim/document.xml"]));
-    assert!(!ScdocCodec.is_package(&["Manifest.xml"]));
     assert!(ScdocCodec.is_package_member("SpaceClaim/document.xml", Some(SAMPLE_ACIS_DOCUMENT)));
     assert!(!ScdocCodec.is_package_member(
         "SpaceClaim/document.xml",

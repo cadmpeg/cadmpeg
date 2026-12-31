@@ -3,14 +3,15 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::scan::ScanZip;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+
+use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
 use cadmpeg_core::scan::{DesignScan, ScanBudget, ScanClock, ScanLimits, ScanReader, StopReason};
+use cadmpeg_core::CodecError;
 
-use crate::{DetectionOutcome, InputCatalog};
-
-const DETECTION_PREFIX_BYTES: usize = 4096;
-const DETECTION_STORAGE_BYTES: u64 = 8192;
+use crate::catalog::{ResolveSourceError, ResolvedSource};
+use crate::{InputCatalog, DETECTION_PREFIX_LEN};
 
 /// Detects and scans a native feature listing under one shared budget.
 pub fn scan_design(input: View<'_>, limits: ScanLimits, cancel: &dyn ScanClock) -> DesignScan {
@@ -70,80 +71,69 @@ impl InputCatalog {
     }
 }
 
+/// Names the format of `input` with the resolution that loading and inspection
+/// use, so a scan and a load agree. Its reads, expansions and storage come out
+/// of `budget`.
 fn detect(
     catalog: &InputCatalog,
     input: View<'_>,
     budget: &ScanBudget<'_>,
 ) -> Result<String, StopReason> {
     budget.check()?;
-    budget.retain(DETECTION_STORAGE_BYTES)?;
-    let mut reader = ScanReader::source(input, budget);
-    let head = reader.take(input.window().len().min(8))?;
-    if head
-        .window()
-        .starts_with(&cadmpeg_container::compound::MAGIC)
-    {
-        return Err(StopReason::Unsupported(
-            "compound reader has no bounded feature scan".into(),
-        ));
-    }
-    if cadmpeg_container::ArchiveSnapshot::starts_archive(head.window()) {
-        return detect_zip(catalog, input, budget);
-    }
-    let length = input.window().len().min(DETECTION_PREFIX_BYTES);
-    let rest = length
-        .checked_sub(head.window().len())
-        .ok_or(StopReason::SourceBytes)?;
-    reader.take(rest)?;
-    let end = input
-        .start()
-        .checked_add(length)
-        .ok_or(StopReason::SourceBytes)?;
-    let prefix = input
-        .child(input.start(), end)
-        .ok_or_else(|| StopReason::Truncated("detection prefix".into()))?;
-    if cadmpeg_container::ArchiveSnapshot::has_footer(prefix.window()) {
-        return detect_zip(catalog, input, budget);
-    }
+    let length = input.window().len().min(DETECTION_PREFIX_LEN);
+    let prefix = ScanReader::source(input, budget).take(length)?;
+    let limits = budget.limits();
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::default();
-    policy.limits.max_retained_bytes = DETECTION_STORAGE_BYTES;
-    policy.limits.max_decompressed_bytes_total = 0;
-    policy.limits.max_decompressed_bytes_per_expand = 0;
+    policy.limits.max_retained_bytes = limits.retained_bytes;
+    policy.limits.max_decompressed_bytes_total = limits.expanded_bytes;
+    policy.limits.max_decompressed_bytes_per_expand = limits.expanded_bytes;
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Container);
-    let outcome = catalog
-        .detect(&ctx, prefix)
-        .map_err(|error| StopReason::Malformed(error.to_string()))?;
+    let mut source = MeteredSource {
+        bytes: Cursor::new(input.window()),
+        budget,
+    };
+    let resolved = catalog.resolve_seekable_source(&ctx, prefix, &mut source, None);
+    // A detector can answer past a refused read; the refusal stands.
+    if let Some(reason) = budget.stop_reason() {
+        return Err(reason);
+    }
     budget.check()?;
-    match outcome {
-        DetectionOutcome::Detected { codec, .. } => Ok(codec.id().as_str().to_owned()),
-        DetectionOutcome::None if crate::catalog::is_cadir_prefix(prefix.window()) => {
-            Ok(crate::Format::Cadir.name().as_str().to_owned())
+    match resolved {
+        Ok(ResolvedSource::Native { codec, .. }) => Ok(codec.id().as_str().to_owned()),
+        Ok(ResolvedSource::Cadir) => Ok(crate::Format::Cadir.name().as_str().to_owned()),
+        Ok(ResolvedSource::Unrecognized) | Err(ResolveSourceError::Ambiguous(_)) => {
+            Err(StopReason::Unrecognized)
         }
-        DetectionOutcome::None | DetectionOutcome::Ambiguous(_) => Err(StopReason::Unrecognized),
+        Err(ResolveSourceError::Codec(CodecError::ResourceLimit(limit))) => {
+            Err(if limit.dimension == ResourceDimension::DecompressedBytes {
+                StopReason::ExpandedBytes
+            } else {
+                StopReason::RetainedBytes
+            })
+        }
+        Err(error) => Err(StopReason::Malformed(error.to_string())),
     }
 }
 
-fn detect_zip(
-    catalog: &InputCatalog,
-    input: View<'_>,
-    budget: &ScanBudget<'_>,
-) -> Result<String, StopReason> {
-    let mut archive = ScanZip::new(input, budget, true)?;
-    let entries = archive.entries()?;
-    let members: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-    let mut selected = None;
-    for codec in catalog
-        .descriptors()
-        .filter_map(crate::InputDescriptor::codec)
-    {
-        budget.check()?;
-        if codec.is_package(&members) {
-            if selected.is_some() {
-                return Err(StopReason::Unrecognized);
-            }
-            selected = Some(codec.id().as_str().to_owned());
-        }
+/// The input as a source whose reads are charged to a scan.
+struct MeteredSource<'a, 'b> {
+    bytes: Cursor<&'a [u8]>,
+    budget: &'b ScanBudget<'b>,
+}
+
+impl Read for MeteredSource<'_, '_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.bytes.read(buffer)?;
+        self.budget
+            .source(cadmpeg_core::decode::u64_from_index(count))
+            .map_err(std::io::Error::other)?;
+        Ok(count)
     }
-    selected.ok_or(StopReason::Unrecognized)
+}
+
+impl Seek for MeteredSource<'_, '_> {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.bytes.seek(position)
+    }
 }

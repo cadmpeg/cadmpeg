@@ -57,11 +57,6 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
     Ok(cadmpeg_container::PackageEvidence::read(ctx, bytes, names_root, |_| false)?.confidence())
 }
 
-/// Whether a ZIP central directory names an IFC root member.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    members.iter().any(|name| names_root(name))
-}
-
 /// Whether a ZIP member name matches `.ifc` or `.ifcxml`.
 pub(crate) fn names_root(name: &str) -> bool {
     has_ifc_extension(name) || has_ifcxml_extension(name)

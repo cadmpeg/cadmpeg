@@ -452,7 +452,7 @@ fn outcome(mut matches: Vec<(&dyn Codec, Confidence)>) -> DetectionOutcome<'_> {
 /// Whether a byte prefix begins as a CADIR JSON object.
 ///
 /// Accepts UTF-8 BOM and ASCII whitespace before the opening object delimiter.
-pub(crate) fn is_cadir_prefix(prefix: &[u8]) -> bool {
+fn is_cadir_prefix(prefix: &[u8]) -> bool {
     let prefix = prefix.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(prefix);
     prefix.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{')
 }

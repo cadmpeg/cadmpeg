@@ -410,22 +410,6 @@ fn corrupt_meta_info_records_manifest_loss_but_keeps_meta_product_info() {
 
 #[test]
 fn zip_package_and_member_disambiguation_rejects_foreign_formats() {
-    assert!(KompasCodec.is_package(&["MetaInfo", "MetaProductInfo", "Model"]));
-    assert!(KompasCodec.is_package(&["MetaInfo", "Graphic"]));
-    assert!(KompasCodec.is_package(&["MetaProductInfo"]));
-
-    // Reject foreign ZIP packages
-    assert!(!KompasCodec.is_package(&["manifest.xml", "com.autodesk.dwf.eModel_01/model.w3d"]));
-    assert!(!KompasCodec.is_package(&["Manifest.xml", "Part.3dxml"]));
-    assert!(!KompasCodec.is_package(&["Document.xml", "GuiDocument.xml"]));
-    assert!(!KompasCodec.is_package(&["[Content_Types].xml", "SpaceClaim/document.xml"]));
-    assert!(!KompasCodec.is_package(&["[Content_Types].xml", "_rels/.rels", "word/document.xml"]));
-    assert!(!KompasCodec.is_package(&["FusionAssetName[Active]/Breps.BlobParts/body.smbh"]));
-    assert!(!KompasCodec.is_package(&["model.pvs", "model.ol"]));
-    assert!(!KompasCodec.is_package(&["metadata.json", "body.x_b"]));
-    assert!(!KompasCodec.is_package(&["MetaInfo"])); // bare MetaInfo without companion
-    assert!(!KompasCodec.is_package(&["readme.txt"]));
-
     // Member content probes
     assert!(KompasCodec.is_package_member("MetaProductInfo", Some(M3D_META_PRODUCT_INFO_XML)));
     assert!(KompasCodec.is_package_member("MetaInfo", Some(M3D_META_INFO_XML)));

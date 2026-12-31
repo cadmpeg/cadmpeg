@@ -132,11 +132,6 @@ fn detection_reads_the_start_of_a_gzip_stream_and_the_names_of_a_zip() {
     ] {
         let bytes = stored_archive(&members.map(|name| (name, PART)));
         assert_eq!(confidence(&codec, &bytes), expected, "{members:?}");
-        assert_eq!(
-            codec.is_package(&members),
-            expected == Confidence::Medium,
-            "{members:?}"
-        );
     }
 }
 

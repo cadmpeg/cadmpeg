@@ -110,10 +110,6 @@ impl CodecBackend for SolidcraftCodec {
         detect::confidence(ctx, prefix.window())
     }
 
-    fn is_package(members: &[&str]) -> bool {
-        members.contains(&package::MARKER_MEMBER) && members.contains(&package::DOCUMENT_MEMBER)
-    }
-
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

@@ -164,29 +164,6 @@ fn detects_standalone_xml_confidence_tiers() {
 
 #[test]
 fn package_member_hooks_recognize_3dxml_3dxc_and_avoid_rival_zips() {
-    assert!(ThreeDxmlCodec.is_package(&["Manifest.xml", "Part.3dxml"]));
-    assert!(ThreeDxmlCodec.is_package(&["manifest.xml"]));
-    assert!(ThreeDxmlCodec.is_package(&["Manifest.xml", "Product.3dxc"]));
-    assert!(ThreeDxmlCodec.is_package(&["3dxc.xml", "Bracket.CATPart"]));
-    assert!(ThreeDxmlCodec.is_package(&["3DXCManifest.xml", "Assembly.3dxml"]));
-    assert!(!ThreeDxmlCodec.is_package(&["nested/Manifest.xml"]));
-
-    // Disambiguation against DWF, DWFx, PVZ, SCDOC, F3D, FCStd, and generic ZIPs.
-    assert!(
-        !ThreeDxmlCodec.is_package(&["manifest.xml", "com.autodesk.dwf.ePlot_01/descriptor.xml",])
-    );
-    assert!(!ThreeDxmlCodec.is_package(&["manifest.xml", "section1/descriptor.xml"]));
-    assert!(!ThreeDxmlCodec.is_package(&[
-        "[Content_Types].xml",
-        "_rels/.rels",
-        "dwf/documents/1/manifest.xml",
-    ]));
-    assert!(!ThreeDxmlCodec.is_package(&["model.pvs", "model.ol"]));
-    assert!(!ThreeDxmlCodec.is_package(&["SpaceClaim/document.xml"]));
-    assert!(!ThreeDxmlCodec.is_package(&["FusionAssetName[Active]/Breps.BlobParts/body.smbh"]));
-    assert!(!ThreeDxmlCodec.is_package(&["Document.xml", "GuiDocument.xml"]));
-    assert!(!ThreeDxmlCodec.is_package(&["readme.txt"]));
-
     assert!(ThreeDxmlCodec.is_package_member("Manifest.xml", Some(MINIMAL_MANIFEST)));
     assert!(ThreeDxmlCodec.is_package_member("Manifest.xml", Some(THREEDXC_MANIFEST)));
     assert!(ThreeDxmlCodec.is_package_member("3dxc.xml", Some(THREEDXC_INLINE_DESCRIPTOR)));

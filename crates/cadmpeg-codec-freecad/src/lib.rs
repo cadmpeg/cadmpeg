@@ -843,12 +843,6 @@ impl CodecBackend for FcstdCodec {
         container::confidence(ctx, prefix.window())
     }
 
-    fn is_package(members: &[&str]) -> bool {
-        members
-            .iter()
-            .any(|name| container::is_document_member(name))
-    }
-
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

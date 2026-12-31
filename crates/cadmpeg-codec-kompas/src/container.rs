@@ -9,7 +9,7 @@ use cadmpeg_container::normalize_member_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry, MAGIC as CFB_MAGIC,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as CFB_MAGIC,
 };
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -216,30 +216,6 @@ fn is_foreign_zip_marker(name: &str) -> bool {
         || has_extension(&normalized, "ifc")
         || has_extension(&normalized, "stp")
         || has_extension(&normalized, "step")
-}
-
-/// Checks whether a ZIP member-name list proves an ASCON KOMPAS-3D v17+ ZIP
-/// package without colliding with DWF, 3DXML, F3D, `FCStd`, SCDOC, `Shapr3D`, PVZ,
-/// OOXML, 3MF, STEPZ, `IFCZip`, or generic ZIP archives.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    let mut has_meta_product_info = false;
-    let mut has_meta_info = false;
-    let mut has_companion = false;
-
-    for &name in members {
-        if is_foreign_zip_marker(name) {
-            return false;
-        }
-        if is_meta_product_info_name(name) {
-            has_meta_product_info = true;
-        } else if is_meta_info_name(name) {
-            has_meta_info = true;
-        } else if is_kompas_zip_companion_name(name) {
-            has_companion = true;
-        }
-    }
-
-    has_meta_product_info || (has_meta_info && has_companion)
 }
 
 /// Checks whether a single ZIP member's name and expanded leading bytes prove

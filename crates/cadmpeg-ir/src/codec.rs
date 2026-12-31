@@ -835,18 +835,11 @@ pub trait CodecBackend {
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError>;
 
-    /// Whether the member names of a ZIP tell that it is a package of this
-    /// format. The default suits a format that is no ZIP package, or that no
-    /// member names tell.
-    fn is_package(_members: &[&str]) -> bool {
-        false
-    }
-
     /// Whether one member of a ZIP tells that the ZIP is a package of this
     /// format. The registry asks this only where no codec knows the ZIP from
-    /// its prefix or its member names. `start` is the first expanded bytes of
+    /// its prefix or its directory. `start` is the first expanded bytes of
     /// the member, or `None` where the member cannot be read. The default
-    /// suits a format that is no ZIP package, or that its member names tell.
+    /// suits a format that is no ZIP package, or that its directory tells.
     fn is_package_member(_name: &str, _start: Option<&[u8]>) -> bool {
         false
     }
@@ -943,7 +936,6 @@ mod sealed {
 ///     fn id(&self) -> FormatId { cadmpeg_ir::format_id!("rogue") }
 ///     fn native_token(&self) -> NativeToken { panic!("never runs") }
 ///     fn detect(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
-///     fn is_package(&self, _: &[&str]) -> bool { false }
 ///     fn validate_native(&self, _: &DecodeContext<'_>, _: &cadmpeg_ir::CadIr, _: Option<&cadmpeg_ir::SourceFidelity>)
 ///         -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
 ///         Ok(Vec::new())
@@ -967,10 +959,6 @@ pub trait Codec: sealed::Sealed {
 
     /// Judge, from a leading byte prefix, whether this codec applies.
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError>;
-
-    /// Whether the member names of a ZIP tell a package of this format,
-    /// [`CodecBackend::is_package`].
-    fn is_package(&self, members: &[&str]) -> bool;
 
     /// Whether one member of a ZIP tells a package of this format,
     /// [`CodecBackend::is_package_member`].
@@ -1052,10 +1040,6 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
         self.detect_impl(ctx, prefix)
-    }
-
-    fn is_package(&self, members: &[&str]) -> bool {
-        C::is_package(members)
     }
 
     fn is_package_member(&self, name: &str, start: Option<&[u8]>) -> bool {

@@ -310,22 +310,6 @@ fn is_probeable_member_name(name: &str) -> bool {
     )
 }
 
-/// Checks whether a ZIP member-name list proves a `TopSolid` 7 package without
-/// colliding with DWF, 3DXML, F3D, `FCStd`, SCDOC, `Shapr3D`, PVZ, OOXML, or
-/// generic ZIP archives.
-pub(crate) fn is_package(members: &[&str]) -> bool {
-    let mut has_topsolid = false;
-    for &name in members {
-        if is_foreign_zip_member(name) {
-            return false;
-        }
-        if is_exclusive_topsolid_member(name) {
-            has_topsolid = true;
-        }
-    }
-    has_topsolid
-}
-
 /// Checks whether a single ZIP member's name and expanded leading bytes prove
 /// `TopSolid` 7 while rejecting foreign package formats.
 pub(crate) fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {

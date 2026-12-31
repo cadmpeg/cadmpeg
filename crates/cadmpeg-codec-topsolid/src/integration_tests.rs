@@ -111,22 +111,7 @@ fn detects_all_topsolid_v7_and_v6_containers_at_high_confidence() {
 }
 
 #[test]
-fn is_package_and_is_package_member_strictly_disambiguate_zip_formats() {
-    assert!(<TopSolidCodec as CodecBackend>::is_package(&[
-        "TopSolid/manifest.xml",
-        "TopSolid/BrepData.x_t",
-    ]));
-    assert!(<TopSolidCodec as CodecBackend>::is_package(&[
-        "TopSolid.Cad.Assembly/AssemblyConstraints.xml",
-        "TopSolid.manifest",
-    ]));
-    assert!(<TopSolidCodec as CodecBackend>::is_package(&[
-        "model.TopPrt"
-    ]));
-    assert!(<TopSolidCodec as CodecBackend>::is_package(&[
-        "assembly.TopAsm"
-    ]));
-
+fn detection_and_is_package_member_strictly_disambiguate_zip_formats() {
     // Foreign ZIP packages must be rejected even if combined with generic manifest names.
     for foreign in [
         &["manifest.xml", "com.autodesk.dwf.eModel_01/model.w3d"][..],
@@ -144,9 +129,15 @@ fn is_package_and_is_package_member_strictly_disambiguate_zip_formats() {
         // Poisoned hybrid carrying foreign marker alongside TopSolid path.
         &["TopSolid/manifest.xml", "Part.3dxml"][..],
     ] {
-        assert!(
-            !<TopSolidCodec as CodecBackend>::is_package(foreign),
-            "foreign member list {foreign:?} must not match TopSolid::is_package"
+        let members: Vec<(&str, &[u8])> = foreign
+            .iter()
+            .map(|name| (*name, &b"payload"[..]))
+            .collect();
+        let bytes = cadmpeg_test_support::zip_fixture::stored_archive(&members);
+        assert_eq!(
+            confidence(&TopSolidCodec, &bytes),
+            Confidence::No,
+            "{foreign:?}"
         );
     }
 

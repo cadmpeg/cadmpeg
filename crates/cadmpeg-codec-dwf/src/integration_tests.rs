@@ -175,34 +175,6 @@ fn zip_disambiguation_rejects_foreign_packages_and_ooxml() {
 
 #[test]
 fn package_and_member_hooks_distinguish_dwf_from_foreign_zips() {
-    assert!(DwfCodec.is_package(&["manifest.xml", "com.autodesk.dwf.ePlot_01/descriptor.xml",]));
-    assert!(DwfCodec.is_package(&[
-        "[Content_Types].xml",
-        "_rels/.rels",
-        "dwf/documents/doc1/manifest.xml",
-        "FixedDocumentSequence.fdseq",
-    ]));
-    assert!(DwfCodec.is_package(&["com.autodesk.dwf.eModel_01/model.w3d"]));
-
-    // Must not claim 3DXML, OOXML, SCDOC, plain XPS, FCStd, F3D, PVZ, Shapr3D, or generic ZIP.
-    assert!(!DwfCodec.is_package(&["Manifest.xml", "Part.3dxml"]));
-    assert!(!DwfCodec.is_package(&["[Content_Types].xml", "_rels/.rels", "word/document.xml"]));
-    assert!(!DwfCodec.is_package(&[
-        "[Content_Types].xml",
-        "_rels/.rels",
-        "SpaceClaim/document.xml",
-    ]));
-    assert!(!DwfCodec.is_package(&[
-        "[Content_Types].xml",
-        "_rels/.rels",
-        "FixedDocumentSequence.fdseq",
-    ]));
-    assert!(!DwfCodec.is_package(&["Document.xml", "GuiDocument.xml"]));
-    assert!(!DwfCodec.is_package(&["FusionAssetName[Active]/Breps.BlobParts/body.smbh"]));
-    assert!(!DwfCodec.is_package(&["model.pvs", "model.ol"]));
-    assert!(!DwfCodec.is_package(&["metadata.json", "body.x_b"]));
-    assert!(!DwfCodec.is_package(&["readme.txt"]));
-
     // Member content checks.
     assert!(DwfCodec.is_package_member("manifest.xml", Some(V6_MANIFEST_XML)));
     assert!(DwfCodec.is_package_member("dwf/documents/doc1/manifest.xml", Some(DWFX_MANIFEST_XML)));
