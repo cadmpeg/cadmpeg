@@ -966,7 +966,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lineage.active_bodies, ["Body1"]);
-        assert!(lineage.require_feature(&tool).is_err());
+        assert!(matches!(
+            lineage.require_feature(&tool),
+            Err(CodecError::NotImplemented(_))
+        ));
         assert!(lineage.require_feature(&first).is_ok());
     }
 

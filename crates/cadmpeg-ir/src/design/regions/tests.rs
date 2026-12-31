@@ -1551,7 +1551,10 @@ fn pieces_that_leave_a_joint_with_one_heading_are_not_ordered() {
     let mut reversed = entities.clone();
     reversed.swap(0, 1);
     for entities in [entities, reversed] {
-        assert!(arrange(&entities).faces().is_err());
+        assert_eq!(
+            arrange(&entities).faces().err(),
+            Some("two pieces of curves leave a joint in an order that is not told")
+        );
     }
 }
 
