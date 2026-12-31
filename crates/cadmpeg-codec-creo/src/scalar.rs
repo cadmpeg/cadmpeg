@@ -3239,6 +3239,14 @@ pub(crate) fn decode_grouped_ieee_f64(head: u8, view: &mut View<'_>) -> Option<f
 pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
     body: &[u8],
 ) -> Option<(FiniteVector<N>, usize)> {
+    let (slots, length, saw_grouped_lattice) = frame_scalar_slots(body)?;
+    saw_grouped_lattice.then_some(())?;
+    Some((FiniteVector::new(slots)?, length))
+}
+
+/// `N` consecutive scalar slots, the bytes that they occupy, and whether one
+/// of them is a grouped-lattice token.
+fn frame_scalar_slots<const N: usize>(body: &[u8]) -> Option<([f64; N], usize, bool)> {
     let mut view = View::over_retained(body);
     let mut slots = [0.0_f64; N];
     let mut filled = 0usize;
@@ -3256,8 +3264,36 @@ pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
             }
         }
     }
-    saw_grouped_lattice.then_some(())?;
-    Some((FiniteVector::new(slots)?, view.read_len()))
+    Some((slots, view.read_len(), saw_grouped_lattice))
+}
+
+/// A rigid frame whose linear part can be a reflection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RigidFrame {
+    /// The x axis, the y axis, the z axis, and the origin.
+    pub(crate) lanes: FiniteVector<12>,
+    pub(crate) mirrored: bool,
+    /// The bytes that the frame occupies.
+    pub(crate) length: usize,
+}
+
+/// Decode a row-major rotation or reflection and its origin in the §9.1
+/// `frame_scalar` lattice.
+pub(crate) fn decode_rigid_frame_prefix(body: &[u8]) -> Option<RigidFrame> {
+    let (slots, length, _) = frame_scalar_slots::<12>(body)?;
+    let mirrored = crate::vecmath::local_system_transform(slots)?
+        .rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT)?;
+    Some(RigidFrame {
+        lanes: frame_columns(FiniteVector::new(slots)?)?,
+        mirrored,
+        length,
+    })
+}
+
+/// The columns of a row-major frame and then its origin.
+pub(crate) fn frame_columns(slots: FiniteVector<12>) -> Option<FiniteVector<12>> {
+    let columns = crate::vecmath::local_system_columns(slots.get());
+    FiniteVector::new(columns.as_flattened().try_into().ok()?)
 }
 
 /// Decode `count` consecutive scalar slots using the §9.1 `frame_scalar`
