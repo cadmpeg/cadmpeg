@@ -224,6 +224,26 @@ impl CadIr {
         self.reached_cache(&&self.design, record, path, None, outer)
     }
 
+    /// Whether `definition` is the part in force for the occurrence that
+    /// `path` reaches, with `outer` as in [`CadIr::reached_cache`].
+    pub(crate) fn places(
+        &self,
+        path: &OccurrencePath,
+        outer: Option<&DesignScope>,
+        definition: &ProductDefinitionId,
+    ) -> Result<bool, EditError> {
+        let resolver = PathResolver {
+            outer,
+            ..PathResolver::of(self)
+        };
+        let placed = resolver.levels(path)?.is_some_and(|(levels, _)| {
+            levels
+                .last()
+                .is_some_and(|reached| reached.prototype == definition)
+        });
+        Ok(placed)
+    }
+
     /// [`CadIr::through_cache`] of `record`, where the occurrence the path
     /// reaches holds the parameter overrides `own`, or with `None` those the
     /// document states for it, and `outer` is the scope that holds a first

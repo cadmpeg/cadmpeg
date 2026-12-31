@@ -206,9 +206,13 @@ impl CadIr {
         }
     }
 
-    /// The cache of a prototype parameter in an occurrence of `scope` whose
-    /// own parameter overrides are `entries`, as [`CadIr::through_cache`]
-    /// reads it through that occurrence.
+    /// The cache of a parameter that an override of an occurrence of `scope`
+    /// reads, where the occurrence's own parameter overrides are `entries`.
+    /// A parameter of the part in force for the occurrence is read as
+    /// [`CadIr::through_cache`] reads it through that occurrence. A parameter
+    /// of another scope takes `entries`, else its cache in the active
+    /// configuration of its own scope and the arrangements in force there
+    /// (§5.11, §5.13).
     fn occurrence_cache(
         &self,
         records: &ParameterRecords<'_>,
@@ -219,10 +223,33 @@ impl CadIr {
     ) -> Option<Value> {
         let record = records.parameter(parameter)?;
         let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
-        let cache = self
-            .reached_cache(records, record, &path, Some(entries), Some(scope))
-            .ok()??;
-        cache_value(record.kind.as_ref()?, cache)
+        if self.places(&path, Some(scope), &record.scope).ok()? {
+            let cache = self
+                .reached_cache(records, record, &path, Some(entries), Some(scope))
+                .ok()??;
+            return cache_value(record.kind.as_ref()?, cache);
+        }
+        let active = self.active_configuration_of(&record.scope).ok()?;
+        let arrangements = self
+            .design
+            .arrangements_in_force(&record.scope, active)
+            .ok()?;
+        let chain = self.chain_of(active)?;
+        let mut levels = vec![entries];
+        levels.extend(
+            arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides.parameters),
+        );
+        levels.extend(parameter_levels(&chain));
+        let stated = Stated {
+            anything: true,
+            occurrences: Stated::of(&chain).occurrences
+                || arrangements
+                    .iter()
+                    .any(|arrangement| !arrangement.overrides.occurrences.is_empty()),
+        };
+        cache_over_levels(records, parameter, &levels, stated)
     }
 
     #[doc(hidden)]
