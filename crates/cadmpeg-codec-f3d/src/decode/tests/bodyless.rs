@@ -82,6 +82,7 @@ fn a_design_without_a_body_source_has_a_final_empty_body_set() {
         model_body_maps_explicitly_empty: false,
         has_appearance: false,
         decoded_appearances: 0,
+        material_losses: Vec::new(),
         mesh_projection: super::super::MeshProjection {
             count: 0,
             unjoined: 0,
@@ -489,5 +490,130 @@ fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
             super::super::declares_current_body(&bindings, &members),
             open
         );
+    }
+}
+
+#[test]
+fn bodyless_material_losses_survive_appearance_reconciliation() {
+    use crate::loss::F3dLossCode;
+    use cadmpeg_ir::appearance::Appearance;
+    use cadmpeg_ir::codec::DecodeBody;
+    use cadmpeg_ir::ids::AppearanceId;
+    use cadmpeg_ir::report::decode::DecodeTransfer;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.appearances.push(Appearance::new(
+        AppearanceId::mint("f3d:appearance:test#1").unwrap(),
+    ));
+    let mut report = DecodeBody::new(DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        false,
+    ));
+    let note = F3dLossCode::MaterialNotTransferred.note("bodyless material loss");
+    let mut inputs = super::super::DeferredBodylessInputs {
+        untransferred_brep: Vec::new(),
+        model_body_maps_empty: false,
+        model_body_maps_explicitly_empty: false,
+        has_appearance: false,
+        decoded_appearances: 0,
+        material_losses: vec![note],
+        mesh_projection: super::super::MeshProjection {
+            count: 0,
+            unjoined: 0,
+        },
+    };
+    super::super::apply_bodyless_material_losses(&mut report, &ir, &mut inputs);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::MaterialNotTransferred.kind()),
+        "bodyless material loss must survive reconcile_appearance_loss, got {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn release_projection_inputs_prunes_annotations_of_dropped_records() {
+    use cadmpeg_core::decode::{
+        DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, NativeDemand,
+    };
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::annotations::AnnotationKey;
+    use cadmpeg_ir::assets::{Asset, AssetContent};
+    use cadmpeg_ir::ids::Identity;
+    use cadmpeg_ir::native::NativeRecord;
+    use cadmpeg_ir::Exactness;
+
+    let demand = DecodeDemand::at(DecodeDepth::Design)
+        .with_native(NativeDemand::None)
+        .without(cadmpeg_core::decode::Product::ModelingHistory);
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::for_loaded_input_with_demand(&arena, &policy, 0, demand).unwrap();
+    assert!(!ctx.wants_native("f3d"));
+    assert!(!ctx.wants(cadmpeg_core::decode::Product::ModelingHistory));
+
+    let token = cadmpeg_ir::Codec::native_token(&crate::F3dCodec);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let make_rec = |id: &str| {
+        let fields = cadmpeg_core::json!({"id": id});
+        NativeRecord::new(
+            Identity::new(id).unwrap(),
+            fields.as_object().unwrap().clone(),
+        )
+        .unwrap()
+    };
+    let delta_id = "f3d:native:delta#1";
+    let other_id = "f3d:native:other#2";
+    let linked_id = "f3d:native:linked#3";
+    let unknown_id = "f3d:native:unknown#4";
+    {
+        let ns = ir.native.own_mut(token);
+        ns.arenas_mut().insert(
+            NonBlankString::new(super::super::DELTA_STATES).unwrap(),
+            vec![make_rec(delta_id)],
+        );
+        ns.arenas_mut().insert(
+            NonBlankString::new("other_arena").unwrap(),
+            vec![make_rec(other_id)],
+        );
+        ns.arenas_mut().insert(
+            NonBlankString::new("linked_arena").unwrap(),
+            vec![make_rec(linked_id)],
+        );
+        ns.arenas_mut().insert(
+            NonBlankString::new("unknowns").unwrap(),
+            vec![make_rec(unknown_id)],
+        );
+    }
+    let asset = Asset::try_new(
+        cadmpeg_f3d_native::ids::neutral_asset_id("a"),
+        None,
+        None,
+        AssetContent::External {
+            uri: NonBlankString::new("external:a").unwrap(),
+        },
+        Some(Identity::new(linked_id).unwrap()),
+    )
+    .unwrap();
+    ir.model.assets.push(asset);
+
+    let mut builder = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    for id in [delta_id, other_id, linked_id, unknown_id] {
+        builder.exactness(
+            AnnotationKey::from(Identity::new(id).unwrap()),
+            Exactness::Derived,
+        );
+    }
+    let mut annotations = builder.build();
+    super::super::release_projection_inputs(&ctx, token, &mut ir, &mut annotations);
+    for dropped in [delta_id, other_id] {
+        let key = AnnotationKey::from(Identity::new(dropped).unwrap());
+        assert!(!annotations.exactness().contains_key(&key), "{dropped}");
+    }
+    for kept in [linked_id, unknown_id] {
+        let key = AnnotationKey::from(Identity::new(kept).unwrap());
+        assert!(annotations.exactness().contains_key(&key), "{kept}");
     }
 }

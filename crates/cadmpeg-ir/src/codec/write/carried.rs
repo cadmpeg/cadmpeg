@@ -14,25 +14,15 @@ use crate::report::loss::LossNote;
 use crate::report::Severity;
 use crate::schema::{ArenaRecord, EntityKind};
 
-pub(super) fn invalid_records(
-    ir: &CadIr,
-    report: &ValidationReport,
-    coverage: &ArenaCoverage,
-    format: FormatId,
-) -> Vec<LossNote> {
-    carried(ir, report, coverage, format)
-        .into_iter()
-        .map(|(finding, kind)| {
-            let message = match finding.entity.as_deref() {
-                Some(entity) => format!("{entity}: {} ({})", finding.message, finding.rule),
-                None => format!("{}: {}", finding.rule, finding.message),
-            };
-            match kind {
-                Some(kind) => record_invalid(kind, message),
-                None => rule_invalid(message),
-            }
-        })
-        .collect()
+pub(super) fn invalid_record(finding: &Finding, kind: Option<EntityKind>) -> LossNote {
+    let message = match finding.entity.as_deref() {
+        Some(entity) => format!("{entity}: {} ({})", finding.message, finding.rule),
+        None => format!("{}: {}", finding.rule, finding.message),
+    };
+    match kind {
+        Some(kind) => record_invalid(kind, message),
+        None => rule_invalid(message),
+    }
 }
 
 pub(super) fn carried<'r>(

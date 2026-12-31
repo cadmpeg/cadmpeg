@@ -880,3 +880,29 @@ fn a_roster_body_that_the_definition_of_its_component_does_not_hold_stays_unreso
         F3dLossCode::ComponentBodyOwnerRosterAssumed
     ));
 }
+
+#[test]
+fn owner_placement_prefers_non_superseded_current_pose() {
+    let (mut carriers, components) = nested_fixture();
+    carriers.pop();
+    let mut rows = crate::xref::IDENTITY_ROWS;
+    rows[0][3] = 42.0;
+    carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
+        carrier_record_index: 900,
+        frame_bytes: Vec::new().into(),
+        transform: Some(rows.try_into().unwrap()),
+        superseded: false,
+    });
+    let sources = super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: None,
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let placed = super::super::owners::placement(&sources, super::STREAM, COMPONENT_ROOT).unwrap();
+    assert_eq!(placed.rows()[0][3], 420.0);
+}

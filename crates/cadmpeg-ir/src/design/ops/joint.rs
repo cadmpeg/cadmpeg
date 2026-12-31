@@ -529,20 +529,46 @@ impl JointMotion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reversed;
 
+/// Whether a lower value lies above an upper value, which is a range that
+/// holds no value.
+#[must_use]
+pub fn bounds_reversed<V: PartialOrd>(min: &V, max: &V) -> bool {
+    min > max
+}
+
 impl<Q: PartialOrd> Bounds<Q> {
+    /// The range between two bounds, each with its value where it is known,
+    /// or `None` where neither is stated.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a known lower value above the known upper value, which holds
+    /// no value.
+    pub fn dimensioned<V: PartialOrd>(
+        min: Option<(Dimension<Q>, Option<V>)>,
+        max: Option<(Dimension<Q>, Option<V>)>,
+    ) -> Result<Option<Self>, Reversed> {
+        if matches!((&min, &max), (Some((_, Some(min))), Some((_, Some(max)))) if bounds_reversed(min, max))
+        {
+            return Err(Reversed);
+        }
+        Ok((min.is_some() || max.is_some()).then(|| Self {
+            min: min.map(|(bound, _)| bound),
+            max: max.map(|(bound, _)| bound),
+        }))
+    }
+
     /// The range between two literal bounds, or `None` where neither is
     /// stated.
     ///
     /// # Errors
     ///
     /// Refuses a lower bound above the upper bound, which holds no value.
-    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed> {
-        if matches!((&min, &max), (Some(min), Some(max)) if min > max) {
-            return Err(Reversed);
-        }
-        Ok((min.is_some() || max.is_some()).then(|| Self {
-            min: min.map(Dimension::Literal),
-            max: max.map(Dimension::Literal),
-        }))
+    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed>
+    where
+        Q: Copy,
+    {
+        let bound = |value| (Dimension::Literal(value), Some(value));
+        Self::dimensioned(min.map(bound), max.map(bound))
     }
 }

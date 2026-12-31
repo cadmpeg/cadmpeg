@@ -4,13 +4,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{
-    bounded_count, checksum_note, chunk_at, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
+    checksum_note, chunk_at, require_long, require_short_zero, warn_checksum, ArchiveVersion,
+    BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
-    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
-    ClassUserdata, UserdataDescriptor, UserdataSource, CLASS_END, CLASS_USERDATA,
+    parse_class_wrapper_with_userdata, parse_userdata, userdata_records, AttributeUserdata,
+    AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    UserdataSource, CLASS_END, CLASS_USERDATA,
 };
 use crate::loss::Diagnostics;
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, Uuid, ANONYMOUS};
@@ -264,35 +264,33 @@ pub(crate) fn parse_user_string_list(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<(String, String)>, FramingError> {
-    let list = chunk_at(
+    let (list, mut reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         bytes,
         payload_range.start,
         payload_range.end,
         archive,
-        false,
+        "user-string list is not anonymous",
     )?;
-    require_long(&list, ANONYMOUS)?;
-    let mut reader = BoundedReader::new(bytes, list.body().start, list.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             list.body().start,
             "user-string list version is unsupported",
         ));
     }
-    let count = reader.i32()?;
-    let count_bytes = bounded_count(&reader, count, 1)?;
+    let count = reader.checked_count(1, 1 << 16)?;
     let mut values = Vec::new();
     let mut entry_ranges = Vec::new();
-    for _ in 0..count_bytes {
-        let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
-        require_long(&entry, ANONYMOUS)?;
+    for _ in 0..count {
+        let (entry, mut entry_reader, (entry_major, entry_minor)) =
+            crate::chunks::open_versioned_anonymous(
+                bytes,
+                reader.position(),
+                list.body().end,
+                archive,
+                "user-string entry is not anonymous",
+            )?;
         warn_checksum(bytes, &entry, &[], "user-string entry", warnings)?;
         entry_ranges.push(entry.range());
-        let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
-        let entry_major = entry_reader.i32()?;
-        let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
             return Err(FramingError::unsupported(
                 entry.body().start,
@@ -305,8 +303,15 @@ pub(crate) fn parse_user_string_list(
         values.push((key, value));
         reader.advance_past(&entry)?;
     }
-    reader.skip_remaining()?;
-    warn_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
+    let mut parent = BoundedReader::new(bytes, payload_range.start, payload_range.end)?;
+    crate::chunks::finish_anonymous_direct_chunk(
+        &mut parent,
+        &list,
+        &reader,
+        &entry_ranges,
+        "user-string list",
+        warnings,
+    )?;
     Ok(values)
 }
 
@@ -602,10 +607,9 @@ pub(crate) fn parse_attributes(
         let name = settings::utf16_retained(ctx, &mut reader, "Rhino object name")?;
         let url = settings::utf16_retained(ctx, &mut reader, "Rhino object URL")?;
         let groups = if version.1 >= 1 {
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 4)?;
+            let count = reader.checked_count(4, 1 << 16)?;
             let mut values = Vec::new();
-            for _ in 0..bytes / 4 {
+            for _ in 0..count {
                 values.push(reader.i32()?);
             }
             values
@@ -618,10 +622,9 @@ pub(crate) fn parse_attributes(
             object_mode & 0x0f != HIDDEN_OBJECT_MODE
         };
         let display_materials = if version.1 >= 3 {
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 32)?;
+            let count = reader.checked_count(32, 1 << 16)?;
             let mut values = Vec::new();
-            for _ in 0..bytes / 32 {
+            for _ in 0..count {
                 values.push((uuid(&mut reader)?, uuid(&mut reader)?));
             }
             values
@@ -643,11 +646,10 @@ pub(crate) fn parse_attributes(
         let linetype_index = if version.1 >= 5 { reader.i32()? } else { -1 };
         let (active_space, page_viewport_id, explicit_display_materials) = if version.1 >= 6 {
             let active_space = reader.u8()?;
-            let count = reader.i32()?;
-            let bytes = bounded_count(&reader, count, 32)?;
+            let count = reader.checked_count(32, 1 << 16)?;
             let mut viewport_id = Uuid::nil();
             let mut values = Vec::new();
-            for _ in 0..bytes / 32 {
+            for _ in 0..count {
                 let (viewport, material) = (uuid(&mut reader)?, uuid(&mut reader)?);
                 if material == PAGE_SPACE_OBJECT {
                     viewport_id = viewport;
@@ -788,10 +790,9 @@ pub(crate) fn parse_attributes(
             AttributeItem::MaterialSource => attributes.material_source = reader.u8()?,
             AttributeItem::LinetypeSource => attributes.linetype_source = reader.u8()?,
             AttributeItem::Groups => {
-                let count = reader.i32()?;
-                let bytes = bounded_count(&reader, count, 4)?;
+                let count = reader.checked_count(4, 1 << 16)?;
                 attributes.groups = Vec::new();
-                for _ in 0..bytes / 4 {
+                for _ in 0..count {
                     attributes.groups.push(reader.i32()?);
                 }
             }
@@ -801,10 +802,9 @@ pub(crate) fn parse_attributes(
             }
             AttributeItem::ViewportId => attributes.viewport_id = uuid(&mut reader)?,
             AttributeItem::DisplayMaterials => {
-                let count = reader.i32()?;
-                let bytes = bounded_count(&reader, count, 32)?;
+                let count = reader.checked_count(32, 1 << 16)?;
                 attributes.display_materials = Vec::new();
-                for _ in 0..bytes / 32 {
+                for _ in 0..count {
                     attributes
                         .display_materials
                         .push((uuid(&mut reader)?, uuid(&mut reader)?));
@@ -980,6 +980,18 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        descriptors,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        UserdataSource::Any,
+        "object attributes",
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            note.message,
+        );
+    }
     let Some(descriptor) = userdata_records(
         descriptors,
         OBSOLETE_CUSTOM_MESH_USERDATA,
@@ -1026,6 +1038,18 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        descriptors,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        UserdataSource::Any,
+        "object attributes",
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            note.message,
+        );
+    }
     let Some(descriptor) = userdata_records(
         descriptors,
         PER_OBJECT_MESH_PARAMETERS_USERDATA,
@@ -1038,18 +1062,14 @@ fn parse_per_object_mesh_userdata(
     let payload_range = descriptor.payload_range.clone();
     let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
-        let outer = chunk_at(
+        let (outer, mut outer_reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
             bytes,
             payload_range.start,
             payload_range.end,
             archive,
-            false,
+            "per-object mesh userdata is not anonymous",
         )?;
-        require_long(&outer, ANONYMOUS)?;
-        let mut outer_reader = BoundedReader::new(bytes, outer.body().start, outer.body().end)?;
-        let major = outer_reader.i32()?;
-        let _minor = outer_reader.i32()?;
-        if major != 1 {
+        if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(
                 outer.body().start,
                 "per-object mesh userdata version is unsupported",
@@ -1171,7 +1191,10 @@ fn resolve_identity(
         }
     };
     if !object_id.is_nil() && seen_ids.contains(&object_id) {
-        warnings.push(format_args!("duplicate object UUID {object_id}"));
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            format_args!("object {record_id}: duplicate object UUID {object_id}"),
+        );
     }
     let place = format_args!("record-{source_order:06}-offset-{}", descriptor.range.start);
     let key = crate::wire::record_key(seen_ids, object_id, place);

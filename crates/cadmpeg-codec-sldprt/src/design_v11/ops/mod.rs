@@ -35,6 +35,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
@@ -46,6 +47,8 @@ use super::swept::{changes_body, Context};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
@@ -63,6 +66,8 @@ pub(super) struct Out {
     pattern_centers: Vec<FeatureId>,
     /// The structural members.
     members: Vec<FeatureId>,
+    weld_beads: Vec<FeatureId>,
+    gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -72,6 +77,7 @@ pub(super) struct Out {
     raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    split_line_lengths: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -81,6 +87,8 @@ pub(super) struct Out {
     split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
+    /// The sweeps that keep records of their path native, each with a clause that names them.
+    retained_paths: Vec<(FeatureId, String)>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     /// The surface features whose closing words or boxes are read.
@@ -132,6 +140,8 @@ pub(super) struct Out {
     origin_centers: Vec<FeatureId>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     planar_boundaries: Vec<FeatureId>,
+    /// The sweeps whose path is one of two chains of a sketch.
+    piece_paths: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -447,6 +457,15 @@ impl Out {
                 NamedCount::of(features)
             )));
         }
+        if !self.split_line_lengths.is_empty() {
+            let features = self.split_line_lengths.iter();
+            notes.push(SldprtLossCode::DesignSplitLineLengthRetained.note(format!(
+                "{} split lines have a dimension of their own, which is read as the length of the \
+                 projection and kept as the native option `sldprt:projection_length` (DI-5040): {}",
+                self.split_line_lengths.len(),
+                NamedCount::of(features)
+            )));
+        }
         if !self.split_pieces.is_empty() {
             let features = self.split_pieces.iter();
             notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
@@ -467,6 +486,25 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        for (place, (feature, clause)) in self.retained_paths.iter().enumerate() {
+            let earlier = self.retained_paths.iter().take(place);
+            if !earlier
+                .clone()
+                .any(|(other, held)| other == feature && held == clause)
+            {
+                let text = format!("{feature} retains {clause}.");
+                notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
+            }
+        }
+        if !self.piece_paths.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepPathPieceAssumed.note(format!(
+                "{} sweeps name a path sketch that holds a chain of curves and a chain of pieces of \
+                 their carriers, and no record names one chain; the path is taken as the chain that \
+                 ends on the plane of the section: {}",
+                self.piece_paths.len(),
+                NamedCount::of(&self.piece_paths)
+            )));
         }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
@@ -706,6 +744,22 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.gussets.is_empty() {
+            let features = self.gussets.iter();
+            notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
+                "{} gussets keep the dimensions of their shape as native options: {}",
+                self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.weld_beads.is_empty() {
+            let features = self.weld_beads.iter();
+            notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
+                "{} weld beads keep their face sets, sizes and side words as native options: {}",
+                self.weld_beads.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.members.is_empty() {
             let features = self.members.iter();
             notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
@@ -904,21 +958,17 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 if let Some(operation) = operation {
                     feature.definition.operation = operation;
                     let offset = context.read.datums.offsets.contains_key(&record.id);
-                    let shown = !record.parameters.is_empty()
-                        && context.read.children(record).iter().any(|sketch| {
-                            let mut own = record.parameters.iter();
-                            own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
-                        });
                     let mut names = record.parameters.keys().map(NonBlankString::as_str);
-                    let free = !shown
-                        && names.any(|name| {
-                            let parameter = context.entries.owned(&feature.id, name);
-                            let parameter = parameter.filter(|own| !context.entries.repeats(own));
-                            parameter.is_some_and(|parameter| {
-                                let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                                !((offset && name == "D1") || held.any(|held| held == parameter))
-                            })
-                        });
+                    let free = names.any(|name| {
+                        let parameter = context.entries.owned(&feature.id, name);
+                        let parameter = parameter.filter(|own| !context.entries.repeats(own));
+                        parameter.is_some_and(|parameter| {
+                            let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                            !((offset && name == "D1")
+                                || held.any(|held| held == parameter)
+                                || context.read.shows_sketch_dimension(record, name))
+                        })
+                    });
                     if free {
                         let operand = "a dimension that no operand holds";
                         out.unread.push((feature.id.clone(), operand));
@@ -1026,6 +1076,42 @@ pub(super) fn break_corners(
         }
     }
     stated
+}
+
+/// The edges that the edge records of each edge flange name, for the flanges whose edges all have
+/// names in the design.
+pub(super) fn flange_edges(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> BTreeMap<FeatureId, Vec<Picked>> {
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    let mut edges = BTreeMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(EDGE_FLANGE_CLASS))
+        else {
+            continue;
+        };
+        let Some(stored) = context.read.named(record, ExactProfiles::flange_edges) else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out: &mut *out,
+        };
+        let picks = stored.into_iter().map(|edge| reader.entity(edge));
+        if let Some(picks) = picks.collect::<Option<Vec<_>>>() {
+            edges.insert(feature.id.clone(), picks);
+        }
+    }
+    edges
 }
 
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {

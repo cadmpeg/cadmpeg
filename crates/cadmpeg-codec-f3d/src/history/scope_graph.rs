@@ -6,9 +6,10 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::decode::meta::registers_other_component;
-use crate::design::scope_histories::HistoryDraft;
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -42,19 +43,47 @@ pub(crate) enum ScopeHistoryPredecessor<'a> {
     Cyclic,
 }
 
-pub(crate) enum ScopeHistoryBinding {
+enum ScopeHistoryBinding<'a> {
     Absent,
-    Bound(HistoryDraft),
+    Derived(HistoryDraft),
+    Settled(&'a ScopeHistories),
+}
+
+impl ScopeHistoryBinding<'_> {
+    /// The history of a scope. The scopes of a document without histories
+    /// share one unnamed history.
+    fn of(&self, scope: &str) -> Option<&str> {
+        match self {
+            Self::Absent => Some(""),
+            Self::Derived(draft) => draft.of(scope),
+            Self::Settled(histories) => histories.of(scope),
+        }
+    }
 }
 
 pub(crate) struct ScopeHistoryGraph<'a> {
-    pub(crate) binding: ScopeHistoryBinding,
+    binding: ScopeHistoryBinding<'a>,
     pub(crate) component_namespaces: HashMap<String, ComponentHistoryNamespace>,
     pub(crate) scopes_by_state:
         HashMap<(String, ComponentHistoryNamespace, String, i64), Vec<&'a DesignParameterScope>>,
 }
 
 impl<'a> ScopeHistoryGraph<'a> {
+    /// The graph of the histories that the decoder settled.
+    pub(crate) fn settled(native: &'a F3dNative, histories: &'a ScopeHistories) -> Self {
+        let binding = if native.asm_histories.is_empty() {
+            ScopeHistoryBinding::Absent
+        } else {
+            ScopeHistoryBinding::Settled(histories)
+        };
+        Self::of_binding(
+            &native.design_parameter_scopes,
+            &native.design_component_naming_spaces,
+            binding,
+        )
+    }
+
+    /// The graph of the histories that the native records alone give.
     pub(crate) fn new(
         scopes: &'a [DesignParameterScope],
         body_bindings: &[DesignBodyBinding],
@@ -67,7 +96,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent
         } else {
-            ScopeHistoryBinding::Bound(crate::history::scope_histories::read(
+            ScopeHistoryBinding::Derived(crate::history::scope_histories::read(
                 scopes,
                 body_bindings,
                 body_recipe_operands,
@@ -77,6 +106,14 @@ impl<'a> ScopeHistoryGraph<'a> {
                 &mut Vec::new(),
             ))
         };
+        Self::of_binding(scopes, component_naming_spaces, binding)
+    }
+
+    fn of_binding(
+        scopes: &'a [DesignParameterScope],
+        component_naming_spaces: &[DesignComponentNamingSpace],
+        binding: ScopeHistoryBinding<'a>,
+    ) -> Self {
         let mut component_namespaces = HashMap::new();
         for scope in scopes {
             if let Some(namespace) = Self::component_namespace(scope, component_naming_spaces) {
@@ -91,14 +128,8 @@ impl<'a> ScopeHistoryGraph<'a> {
             else {
                 continue;
             };
-            let history_id = match &binding {
-                ScopeHistoryBinding::Absent => String::new(),
-                ScopeHistoryBinding::Bound(bound) => {
-                    let Some(history_id) = bound.of(&scope.id) else {
-                        continue;
-                    };
-                    history_id.to_owned()
-                }
+            let Some(history_id) = binding.of(&scope.id).map(str::to_owned) else {
+                continue;
             };
             let Some(component_namespace) = component_namespaces.get(&scope.id) else {
                 continue;
@@ -145,10 +176,7 @@ impl<'a> ScopeHistoryGraph<'a> {
     }
 
     pub(crate) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
-        match &self.binding {
-            ScopeHistoryBinding::Absent => Some(""),
-            ScopeHistoryBinding::Bound(bound) => bound.of(&scope.id),
-        }
+        self.binding.of(&scope.id)
     }
 
     pub(crate) fn state_key(
