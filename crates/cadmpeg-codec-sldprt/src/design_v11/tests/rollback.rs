@@ -318,6 +318,8 @@ enum SphereTip {
     AlternateSplit,
     LocalBody,
     UnchangedCopyFace,
+    /// The sphere of another configuration, whose face list wraps another face's.
+    AlternateCopyFace,
 }
 
 /// The `FACE_ID_2001` list of a face of a copy, which wraps the list of the face it copies.
@@ -342,7 +344,10 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
-    let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
+    let alternate = matches!(
+        tip_kind,
+        SphereTip::Alternate | SphereTip::AlternateSplit | SphereTip::AlternateCopyFace
+    );
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
     let tip = Mark {
         xmt: 100,
@@ -373,21 +378,26 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         deltas = DeltasStream::embedded(tip);
         sequence_of(&nodes)
     };
-    if matches!(tip_kind, SphereTip::UnchangedCopyFace) {
-        // The list of the sphere face, before the terminator of the partition.
-        let mut list = XtNodes::new();
-        int_list_attribute(
-            &mut list,
-            "FACE_ID_2001",
-            &[9, 9, 1, 1],
-            1100,
-            5,
-            &COPY_FACE,
-        );
-        let body = list.stream_body();
-        let terminator = partition.split_off(partition.len() - 4);
-        partition.extend(&body[6..body.len() - 4]);
-        partition.extend(terminator);
+    if matches!(
+        tip_kind,
+        SphereTip::UnchangedCopyFace | SphereTip::AlternateCopyFace
+    ) {
+        // The list of the sphere face, stated twice, before the terminator of the partition.
+        for base in [1100, 1200] {
+            let mut list = XtNodes::new();
+            int_list_attribute(
+                &mut list,
+                "FACE_ID_2001",
+                &[9, 9, 1, 1],
+                base,
+                5,
+                &COPY_FACE,
+            );
+            let body = list.stream_body();
+            let terminator = partition.split_off(partition.len() - 4);
+            partition.extend(&body[6..body.len() - 4]);
+            partition.extend(terminator);
+        }
     }
     let mut tail = if delete_body {
         deltas.terminator().map(&[]).terminator()
@@ -643,9 +653,9 @@ fn a_stored_state_keeps_the_name_of_an_unchanged_copy_face() {
     let [face] = ir.geometry.faces.as_slice() else {
         panic!("one face: {:#?}", result.report().losses);
     };
-    assert!(ir.design.names.entries()[&EntityRef::Face(face.id.clone())]
-        .native
-        .is_some());
+    let copy = crate::design_v11::names::native(&COPY_FACE);
+    let current = &ir.design.names.entries()[&EntityRef::Face(face.id.clone())];
+    assert_eq!(current.native.as_ref(), Some(&copy));
     let [earlier] = ir.design.evaluations.as_slice() else {
         panic!("one evaluation: {:#?}", result.report().losses);
     };
@@ -677,6 +687,23 @@ fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
     };
     assert!(loss.message.contains("Alternate"), "{loss:?}");
     assert!(loss.message.contains(reason), "{loss:?}");
+}
+
+#[test]
+fn another_configuration_names_its_copy_face() {
+    let result = part_with_earlier_sphere(SphereTip::AlternateCopyFace);
+    let [evaluation] = result.ir().design.evaluations.as_slice() else {
+        panic!("one evaluation: {:#?}", result.report().losses);
+    };
+    let copy = crate::design_v11::names::native(&COPY_FACE);
+    let names = &evaluation.content.as_ref().unwrap().delta.names;
+    assert!(
+        names
+            .values()
+            .flatten()
+            .any(|entry| entry.native.as_ref() == Some(&copy)),
+        "{names:#?}"
+    );
 }
 
 #[test]

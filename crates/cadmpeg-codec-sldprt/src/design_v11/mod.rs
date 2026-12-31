@@ -92,7 +92,7 @@ pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{
     active_slot, managers as equation_managers, Managers as EquationManagers,
 };
-pub(crate) use names::{faces_of, Persistent};
+pub(crate) use names::Persistent;
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_settings, length_unit};
 

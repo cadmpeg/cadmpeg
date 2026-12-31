@@ -1309,12 +1309,16 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("relation dimension: no name token"));
     };
     while r.p < name && !r.eq(r.p, &STRING_MARKER) {
-        let mut failed = r.p;
-        match r.attempt(|r| r.ptr(None).inspect_err(|_| failed = r.p))? {
+        let saved = r.snapshot();
+        match r.ptr(None) {
             Ok(_) => {}
-            Err(Stop::Unknown(class)) if class.is_empty() => break,
+            Err(Stop::Unknown(class)) if class.is_empty() => {
+                r.restore(saved);
+                break;
+            }
+            // Keeps the classes and objects counted so far: a later tag can name them.
             Err(Stop::Bad(_) | Stop::Unknown(_))
-                if failed > name || r.find(DECLARATION, failed, name).is_none() =>
+                if r.p > name || r.find(DECLARATION, r.p, name).is_none() =>
             {
                 break
             }
@@ -1559,6 +1563,22 @@ mod tests {
                 assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
             });
         }
+    }
+
+    #[test]
+    fn reldimension_keeps_the_class_that_a_failed_pointer_declared() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut bytes = vec![0; 4];
+        crate::declaration::push_declaration(&mut bytes, 1, "moDimRefWrapper_c").unwrap();
+        bytes.extend(1.0_f64.to_le_bytes());
+        crate::declaration::push_declaration(&mut bytes, 1, "moNoSuchClass_c").unwrap();
+        bytes.extend([0xff, 0xfe, 0xff, 2, b'"', 0, b'D', 0, 1, 0, 0, 0]);
+        let later = bytes.len();
+        bytes.extend(0x8003_u16.to_le_bytes());
+        let mut r = Reader::new(&ctx, &bytes, 0, Default::default(), 1, None);
+        super::reldimension(&mut r).unwrap();
+        r.p = later;
+        assert!(matches!(r.ptr(None), Err(Stop::Unknown(class)) if &*class == "moNoSuchClass_c"));
     }
 
     #[test]

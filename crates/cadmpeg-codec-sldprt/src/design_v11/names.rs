@@ -35,7 +35,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_entries;
-use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -47,7 +46,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Face;
 
-use crate::brep::attrib::{wrapped_face_lists, NativeIdentity};
+use crate::brep::attrib::NativeIdentity;
 use crate::classification::TreeNodeRole;
 use crate::history::classify::{HistoryMetadata, HistoryRoles};
 use crate::records::FeatureHistory;
@@ -327,26 +326,6 @@ impl<'a> Names<'a> {
         self.table(&self.faces, &self.bodies, topology, bodies, depends)
     }
 
-    /// The entries of bodies that the current model does not hold, whose wrapped face lists
-    /// `attributes` state.
-    pub(super) fn held_entries(
-        &self,
-        attributes: &[SourceAttribute],
-        topology: &Topology,
-        bodies: &[BodyId],
-        depends: impl Fn(&FeatureId) -> bool,
-    ) -> BTreeMap<EntityRef, NameEntry> {
-        let wrapped = wrapped_face_lists(attributes, &faces_of(topology, bodies).collect());
-        let mut faces = self.faces.clone();
-        for identity in &wrapped {
-            faces
-                .entry(identity.target.as_str())
-                .or_default()
-                .push(identity.values.as_slice());
-        }
-        self.table(&faces, &self.bodies, topology, bodies, depends)
-    }
-
     pub(super) fn state_entries(
         &self,
         persistent: Persistent<'_>,
@@ -621,7 +600,7 @@ pub(super) fn native(values: &[u32]) -> NativeName {
     }
 }
 
-pub(crate) fn faces_of<'t, 'b>(
+fn faces_of<'t, 'b>(
     topology: &'t Topology,
     bodies: &'b [BodyId],
 ) -> impl Iterator<Item = &'t FaceId> + use<'t, 'b> {

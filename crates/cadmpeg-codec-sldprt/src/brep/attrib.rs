@@ -167,7 +167,7 @@ fn wraps_a_list(values: usize) -> bool {
     values > *NATIVE_FACE_ID_WIDTHS.end()
 }
 
-/// The wrapped lists by owner, for a read that attaches no attributes.
+/// The `FACE_ID_2001` lists by owner that wrap the list of another face.
 pub(super) fn wrapped_face_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
     family_values(facts, FACE_ID, FACE_FIELDS)
         .filter_map(|(owner, values)| Some((owner, values?)))
@@ -182,44 +182,6 @@ pub(super) fn body_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
 
 pub(super) fn face_keys(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
     identity_payloads(facts, FACE_KEY, FACE_KEY_FIELDS)
-}
-
-/// The `FACE_ID_2001` lists of `faces` that are longer than a native list:
-/// the lists whose first hop wraps the list of another face (§5), in the
-/// order of `attributes`.
-pub(crate) fn wrapped_face_lists(
-    attributes: &[SourceAttribute],
-    faces: &std::collections::HashSet<&FaceId>,
-) -> Vec<NativeIdentity<FaceId>> {
-    attributes
-        .iter()
-        .filter(|attribute| {
-            attribute
-                .name
-                .strip_prefix(FACE_ID)
-                .is_some_and(|field| field.starts_with('.'))
-        })
-        .filter_map(|attribute| {
-            let AttributeTarget::Face(face) = &attribute.target.entity else {
-                return None;
-            };
-            if !faces.contains(face) {
-                return None;
-            }
-            let values = attribute
-                .values
-                .iter()
-                .map(|value| match value {
-                    Some(AttributeValue::Integer(value)) => u32::try_from(*value).ok(),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            wraps_a_list(values.len()).then(|| NativeIdentity {
-                target: face.clone(),
-                values,
-            })
-        })
-        .collect()
 }
 
 pub(super) fn distinct_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u32>)> {

@@ -4077,11 +4077,6 @@ fn build_ir(
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
-        let wrapped = {
-            let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
-                .collect::<std::collections::HashSet<_>>();
-            crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
-        };
         project_design(
             ctx,
             &mut ir,
@@ -4104,7 +4099,7 @@ fn build_ir(
                 saved_solids,
                 persistent: crate::design_v11::Persistent {
                     faces: &brep.native_face_identities,
-                    wrapped: &wrapped,
+                    wrapped: &brep.wrapped_face_identities,
                     bodies: &brep.native_body_identities,
                 },
                 body_modifiers: topology

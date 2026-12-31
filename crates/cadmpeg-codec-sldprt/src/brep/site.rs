@@ -265,7 +265,9 @@ pub(crate) fn bind_face_facts(
             });
         }
     }
-    for (owner, values) in std::mem::take(&mut entity_facts.wrapped_face_payloads) {
+    for (owner, values) in
+        attrib::distinct_payloads(std::mem::take(&mut entity_facts.wrapped_face_payloads))
+    {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
             extras.wrapped_face_identities.push(attrib::NativeIdentity {
                 target: (*face).clone(),
