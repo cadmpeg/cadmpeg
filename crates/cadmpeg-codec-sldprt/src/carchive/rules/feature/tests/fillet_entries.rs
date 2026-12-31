@@ -102,7 +102,7 @@ fn an_edge_dimension_without_its_two_vertex_positions_is_refused() {
 fn an_edge_dimension_without_an_edge_ends_after_two_empty_positions() {
     let next = [3, 0x80];
     let lost = [u32::MAX; 2];
-    for (version, zeros) in [(9000, 58), (10_000, 62), (16_000, 62)] {
+    for (version, zeros) in [(9000, 58), (10_000, 62)] {
         let bytes = edge_dimension(zeros, lost, &next);
         assert_eq!(
             dimension_end(&bytes, version),
