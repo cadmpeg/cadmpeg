@@ -557,15 +557,13 @@ fn sidecar_keys_of_cadir_write(
     use cadmpeg_ir::codec::write::CadirEncoder;
     let spool = super::PayloadSpool::beside(path).unwrap();
     let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, fidelity).with_spool(&spool, None))
+        .plan(EncodeInput::new(ir, fidelity).with_spool(&spool))
         .unwrap();
-    assert!(plan.spooled().is_some());
     super::emit_export_plan(
         plan,
         Format::Cadir,
         &ResolvedDestination::File(path.to_owned()),
         origin,
-        Some(spool),
     )
     .unwrap();
     let sidecar = cadmpeg_ir::DecodeSidecar::read(
@@ -658,6 +656,85 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
         ResolvedDestination::File(ref path) if path == &output
     ));
     assert!(!spools);
+}
+
+/// Each CADIR write of a decoded file saves the document it holds, edited or
+/// not, and states the digest of the file it saved.
+#[cfg(feature = "fcstd")]
+#[test]
+fn a_cadir_write_of_a_decode_states_the_digest_of_the_file_it_saves() {
+    use crate::application::artifact_store::FileDestination;
+    use crate::application::document::DocumentEdit;
+
+    let inputs = cadmpeg_registry::InputCatalog::with_builtins();
+    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures/design_history.FCStd");
+    let source = super::SourceRequest {
+        path: &input,
+        forced: None,
+        options: cadmpeg_ir::codec::DecodeOptions::default(),
+        work: cadmpeg_measure::WorkProfile::Desktop,
+        geometry: cadmpeg_registry::GeometryFindings::Declared,
+    };
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let open = |name: &str| {
+        let policy = super::ConversionPolicy {
+            strictness: StrictnessFlags::default(),
+            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            simulation: None,
+            destination: DestinationPolicy::File(FileDestination {
+                path: directory.path().join(name),
+                overwrite: false,
+            }),
+            dry_run: false,
+        };
+        let target = super::export_target(TargetSelection::new(Format::Cadir, None));
+        let opened = super::open_conversion(&inputs, &source, &target, &policy)
+            .expect("open the FreeCAD design-history fixture");
+        (opened, target, policy)
+    };
+    let convert = |(opened, target, policy)| {
+        super::prepare_opened(opened, &inputs, &source, target, &policy)
+            .expect("prepare the CADIR export")
+            .plan()
+            .expect("plan the CADIR export")
+            .write()
+            .expect("write the CADIR export")
+    };
+    let check = |emission: super::ExportEmission, document: &CadIr| {
+        let super::EmittedArtifact::File { written, .. } = emission.artifact else {
+            panic!("the export writes a file");
+        };
+        let [file] = written.as_slice() else {
+            panic!("the export writes one file");
+        };
+        let saved = std::fs::read(&file.path).expect("read the saved file");
+        assert_eq!(
+            file.sha256,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&saved)
+        );
+        let mut expected = document.to_canonical_json().expect("the document's JSON");
+        expected.push('\n');
+        assert!(saved == expected.as_bytes(), "{}", file.path.display());
+    };
+
+    let (opened, _, _) = open("decoded.cadir.json");
+    let decoded = opened.document.ir.clone();
+    let (_, emission) = opened
+        .emit_cadir(cadmpeg_core::decode::ResourceLimits::desktop())
+        .expect("write the decoded document");
+    check(emission, &decoded);
+
+    check(convert(open("converted.cadir.json")), &decoded);
+
+    let (mut opened, target, policy) = open("edited.cadir.json");
+    let mut edited = decoded.clone();
+    edited.geometry.bodies[0].name = Some("edited".into());
+    assert_ne!(edited, decoded);
+    opened
+        .document
+        .replace_edited(edited.clone(), DocumentEdit::Recorded);
+    check(convert((opened, target, policy)), &edited);
 }
 
 struct PerFile;

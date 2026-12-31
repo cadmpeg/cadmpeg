@@ -10,14 +10,15 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, Spool,
+    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, Spool, SpoolStorage,
+    StoredBytes,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
@@ -640,7 +641,7 @@ fn spool_closed() -> io::Error {
 }
 
 #[derive(Debug)]
-enum SpoolStorage {
+enum SpoolFile {
     Direct {
         file: tempfile::NamedTempFile,
         buf: Vec<u8>,
@@ -649,7 +650,7 @@ enum SpoolStorage {
     Closed,
 }
 
-impl SpoolStorage {
+impl SpoolFile {
     fn direct(file: tempfile::NamedTempFile) -> Self {
         Self::Direct {
             file,
@@ -720,77 +721,75 @@ fn write_through(
     file.write_all(bytes)
 }
 
+/// Temporary files in the directory of an output, one for each payload
+/// rendered for it.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     dir: PathBuf,
-    storage: RefCell<SpoolStorage>,
-    holds: Cell<bool>,
-    failure: RefCell<Option<io::Error>>,
+    first: RefCell<Option<tempfile::NamedTempFile>>,
 }
 
 impl PayloadSpool {
+    /// `None` where the directory takes no temporary file.
     pub(crate) fn beside(output: &Path) -> Option<Self> {
         let dir = parent_dir(output).to_owned();
-        let file = Self::create(&dir).ok()?;
+        let first = tempfile::NamedTempFile::new_in(&dir).ok()?;
         Some(Self {
             dir,
-            storage: RefCell::new(SpoolStorage::direct(file)),
-            holds: Cell::new(false),
-            failure: RefCell::new(None),
+            first: RefCell::new(Some(first)),
         })
-    }
-
-    fn create(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
-        tempfile::NamedTempFile::new_in(dir)
-    }
-
-    fn record(&self, result: io::Result<()>) {
-        if let Err(error) = result {
-            self.failure.borrow_mut().get_or_insert(error);
-        }
-    }
-
-    fn write_nonempty(&self, empty: bool, write: impl FnOnce(&mut SpoolStorage) -> io::Result<()>) {
-        if self.failure.borrow().is_some() || empty {
-            return;
-        }
-        self.holds.set(true);
-        self.record(write(&mut self.storage.borrow_mut()));
-    }
-
-    fn persist(self, output: &Path) -> Result<()> {
-        let written = match self.failure.into_inner() {
-            Some(error) => Err(error),
-            None => self.storage.into_inner().finish(),
-        };
-        let mut file = written
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        file.flush()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        persist_temp(file, output)
     }
 }
 
 impl Spool for PayloadSpool {
-    fn restart(&self) {
-        if self.failure.borrow().is_some() || !self.holds.get() {
-            return;
-        }
-        match Self::create(&self.dir) {
-            Ok(file) => {
-                *self.storage.borrow_mut() = SpoolStorage::direct(file);
-                self.holds.set(false);
-            }
-            Err(error) => self.record(Err(error)),
+    fn open(&self) -> Box<dyn SpoolStorage> {
+        let file = self
+            .first
+            .take()
+            .map_or_else(|| tempfile::NamedTempFile::new_in(&self.dir), Ok);
+        Box::new(OpenPayload(file.map(SpoolFile::direct)))
+    }
+}
+
+#[derive(Debug)]
+struct OpenPayload(io::Result<SpoolFile>);
+
+impl OpenPayload {
+    fn write(&mut self, write: impl FnOnce(&mut SpoolFile) -> io::Result<()>) {
+        if let Err(error) = self.0.as_mut().map_or(Ok(()), write) {
+            self.0 = Err(error);
         }
     }
+}
 
-    fn append(&self, bytes: &[u8]) {
-        self.write_nonempty(bytes.is_empty(), |storage| storage.append(bytes));
+impl SpoolStorage for OpenPayload {
+    fn append(&mut self, bytes: &[u8]) {
+        self.write(|file| file.append(bytes));
     }
 
-    fn append_shared(&self, chunk: std::sync::Arc<Vec<u8>>) {
-        self.write_nonempty(chunk.is_empty(), |storage| storage.append_shared(chunk));
+    fn append_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) {
+        self.write(|file| file.append_shared(chunk));
+    }
+
+    fn finish(self: Box<Self>) -> Box<dyn StoredBytes> {
+        Box::new(StoredPayload(self.0.and_then(SpoolFile::finish)))
+    }
+}
+
+#[derive(Debug)]
+struct StoredPayload(io::Result<tempfile::NamedTempFile>);
+
+impl StoredBytes for StoredPayload {
+    fn save(self: Box<Self>, output: &Path) -> io::Result<()> {
+        self.0?.persist(output)?;
+        Ok(())
+    }
+
+    fn write_to(self: Box<Self>, writer: &mut dyn Write) -> io::Result<()> {
+        let mut file = self.0?;
+        file.rewind()?;
+        io::copy(&mut file, writer)?;
+        Ok(())
     }
 }
 
@@ -804,26 +803,23 @@ fn parent_dir(output: &Path) -> &Path {
 pub(crate) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
-    spool: Option<PayloadSpool>,
 ) -> Result<(ExportReport, Vec<WrittenFile>)> {
     let entities: Vec<usize> = plan.censuses().iter().map(EntityCensus::total).collect();
-    if let Some(sha256) = plan.spooled().cloned() {
-        let spool = spool.ok_or_else(|| {
-            anyhow!(
-                "the plan for {} wrote its payload to a spool the write does not hold",
-                output.display()
-            )
-        })?;
-        spool.persist(output)?;
-        let report = plan.write_to(&mut io::sink())?;
-        let written = WrittenFile {
-            path: output.to_owned(),
-            entities: entities.first().copied().unwrap_or_default(),
-            sha256,
-            companion: false,
-        };
-        return Ok((report, vec![written]));
-    }
+    let plan = match plan.into_spooled() {
+        Ok((report, payload)) => {
+            let written = WrittenFile {
+                path: output.to_owned(),
+                entities: entities.first().copied().unwrap_or_default(),
+                sha256: payload.sha256().clone(),
+                companion: false,
+            };
+            payload
+                .save(output)
+                .with_context(|| format!("saving temporary output as {}", output.display()))?;
+            return Ok((report, vec![written]));
+        }
+        Err(plan) => *plan,
+    };
     if output_paths(output, plan.outputs()) != [output] {
         let counted = plan.outputs().iter().zip(entities);
         let counted = counted.filter(|(planned, _)| !planned.companion);
