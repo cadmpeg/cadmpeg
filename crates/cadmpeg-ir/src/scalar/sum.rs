@@ -1221,9 +1221,9 @@ const EFT_SAFE_HIGH: f64 = 1.0e288;
 
 /// Bounded Shewchuk grow-expansion accumulator for normal-range products.
 /// When every intermediate term stays strictly inside normal range and the
-/// non-leading tail is strictly below `0.125 * EPS * |hi|` (well inside the
-/// `0.25 * ulp(hi)` lower-midpoint distance at powers of two), the leading
-/// component is bit-identical to [`ExactSignedSum`].
+/// residual after folding the non-leading tail into `hi` stays strictly below
+/// `0.24 * EPS * |rounded|` (inside the `0.25 * ulp` lower-midpoint distance
+/// at powers of two), the rounded value is bit-identical to [`ExactSignedSum`].
 pub(crate) struct EftSum<const CAP: usize> {
     exp: [f64; CAP],
     len: usize,
@@ -1281,23 +1281,6 @@ impl<const CAP: usize> EftSum<CAP> {
         }
         self.len = write;
         true
-    }
-
-    #[inline]
-    pub(crate) fn add_product2(&mut self, a: f64, b: f64) -> bool {
-        if !a.is_finite() || !b.is_finite() {
-            return false;
-        }
-        if a == 0.0 || b == 0.0 {
-            return true;
-        }
-        let p = a * b;
-        let abs_p = p.abs();
-        if !(EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&abs_p) {
-            return false;
-        }
-        let e = two_prod_err(a, b, p, abs_p);
-        self.push(p) && self.push(e)
     }
 
     #[inline]
