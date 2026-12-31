@@ -687,7 +687,35 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             "unexpected unread sides loss when generated instances settled sides: {:?}",
             stated.losses
         );
+        assert!(stated.marked && stated.lost("the Compute option"));
+        assert!(pattern.native_options.is_empty());
     }
+}
+
+#[test]
+fn the_frames_of_a_body_pattern_show_its_sides_and_not_its_compute_option() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    let construction = stored(&mut scope);
+    construction.set_distribution(None);
+    let frames = component_instances([0.0, 0.5, 1.0])
+        .frames()
+        .copied()
+        .collect();
+    construction
+        .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
+        .unwrap();
+    let stated = document(scope).stated();
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear layout");
+    };
+    assert_eq!(layout.first.run.sides, Some(RunSides::One));
+    assert!(!stated.lost("the sides of the runs"));
+    assert!(stated.marked && stated.lost("the Compute option"));
+    assert!(pattern.native_options.is_empty());
+    assert!(pattern.source_settings.is_empty());
 }
 
 #[test]
