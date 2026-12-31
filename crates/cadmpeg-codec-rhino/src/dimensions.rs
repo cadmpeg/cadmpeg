@@ -10,12 +10,13 @@ pub(crate) use pmi::{project, Site};
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
 use crate::settings::{
-    plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
+    plane, read_scaled_length, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale,
+    Plane,
 };
 use crate::wire::{read_finite_array, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
@@ -177,6 +178,7 @@ pub(crate) struct Dimension {
     measurement: f64,
     pub(crate) style_override: Option<crate::presentation::DimStyleOverride>,
     pub(crate) override_dropped: Option<String>,
+    pub(crate) warnings: Diagnostics,
 }
 
 pub(crate) struct Annotation {
@@ -193,6 +195,7 @@ pub(crate) struct Annotation {
     pub(crate) allow_text_scaling: bool,
     style_override: Option<crate::presentation::DimStyleOverride>,
     override_dropped: Option<String>,
+    pub(crate) warnings: Diagnostics,
 }
 
 struct TextContent {
@@ -268,25 +271,11 @@ fn text_content(
     let (mut text, next, _version) = anonymous(data, reader.position(), reader.end(), archive)?;
     let rich_text = utf16_retained(ctx, &mut text, "Rhino dimension rich text")?;
     plane(&mut text)?;
-    let rectangle_width = text.f64()?;
-    let rotation_radians = text.f64()?;
-    let (Some(rectangle_width), Some(rotation_radians)) = (
-        FiniteReal::new(rectangle_width),
-        FiniteReal::new(rotation_radians),
-    ) else {
-        return Err(FramingError::structural(
-            field_offset(text.position(), 16),
-            "text layout contains a nonfinite value",
-        ));
-    };
+    let [rectangle_width, rotation_radians] =
+        read_finite_array::<2, FiniteReal>(&mut text, "text layout")?;
     let horizontal_alignment = text.i32()?;
     let vertical_alignment = text.i32()?;
-    if !text.f64()?.is_finite() {
-        return Err(FramingError::structural(
-            field_offset(text.position(), 8),
-            "obsolete text height is not finite",
-        ));
-    }
+    let _obsolete_text_height = crate::wire::read_finite(&mut text, "obsolete text height")?;
     let wrapped = text.bool()?;
     text.skip_remaining()?;
     let skip = next.checked_sub(reader.position()).ok_or_else(|| {
@@ -319,13 +308,18 @@ pub(crate) fn annotation(
     let annotation_type = if version >= 1 { annotation.i32()? } else { 0 };
     let mut style_override = None;
     let mut override_dropped = None;
+    let mut warnings = Diagnostics::new();
     if version >= 2 {
         let (mut overrides, override_next, _override_version) =
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
             let wrapper_offset = overrides.position();
-            match next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new()) {
-                Err(error @ FramingError::Resource(_)) => return Err(error),
+            match crate::loss::admit_non_resource(next_class_wrapper(
+                data,
+                &mut overrides,
+                archive,
+                &mut warnings,
+            ))? {
                 Err(error) => {
                     override_dropped = Some(format!("override wrapper invalid: {error}"));
                 }
@@ -340,17 +334,21 @@ pub(crate) fn annotation(
                     ));
                 }
                 Ok(wrapper) => {
-                    match crate::presentation::parse_dimension_style_override(
-                        ctx,
-                        data,
-                        wrapper.class_data_range,
-                        archive,
-                        writer_version,
-                        scale,
-                        wrapper_offset,
-                    ) {
+                    match crate::loss::admit_non_resource(
+                        crate::presentation::parse_dimension_style_override(
+                            ctx,
+                            data,
+                            wrapper.class_data_range,
+                            crate::presentation::DimensionStyleStamp {
+                                archive,
+                                writer_version,
+                            },
+                            scale,
+                            wrapper_offset,
+                            &mut warnings,
+                        ),
+                    )? {
                         Ok(parsed) => style_override = Some(parsed),
-                        Err(error @ FramingError::Resource(_)) => return Err(error),
                         Err(error) => {
                             override_dropped = Some(format!("override style unreadable: {error}"));
                         }
@@ -394,6 +392,7 @@ pub(crate) fn annotation(
         allow_text_scaling,
         style_override,
         override_dropped,
+        warnings,
     })
 }
 
@@ -495,14 +494,7 @@ fn legacy_annotation_fields(
         "scaled dimension plane is invalid",
         "scaled dimension plane is invalid",
     )?;
-    let point_count_offset = annotation.position();
-    let point_count = annotation.i32()?;
-    let point_count = usize::try_from(point_count)
-        .ok()
-        .filter(|count| *count <= 1 << 16 && *count <= annotation.remaining() / 16)
-        .ok_or_else(|| {
-            FramingError::structural(point_count_offset, "invalid legacy annotation point count")
-        })?;
+    let point_count = annotation.checked_count(16, 1 << 16)?;
     let mut points = Vec::new();
     for _ in 0..point_count {
         let offset = annotation.position();
@@ -520,12 +512,7 @@ fn legacy_annotation_fields(
         }
     };
     let initial_style_index = annotation.i32()?;
-    let text_height = scaled_coordinate(annotation.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            field_offset(annotation.position(), 8),
-            "invalid legacy text height",
-        ))
-    })?;
+    let text_height = read_scaled_length(annotation, scale, "legacy text height")?;
     let text_height = NonNegativeReal::from_finite(text_height).ok_or_else(|| {
         FramingError::structural(
             field_offset(annotation.position(), 8),
@@ -679,17 +666,9 @@ pub(crate) fn v2_annotation_direct(
         "scaled dimension plane is invalid",
         "scaled dimension plane is invalid",
     )?;
-    let point_count_offset = reader.position();
-    let point_count = reader.i32()?;
-    let point_bytes = checked_count_bytes(
-        point_count,
-        16,
-        reader.remaining(),
-        1 << 20,
-        point_count_offset,
-    )?;
+    let point_count = reader.checked_count(16, 1 << 20)?;
     let mut points = Vec::new();
-    for _ in 0..point_bytes / 16 {
+    for _ in 0..point_count {
         let point_offset = reader.position();
         let raw_point = point2(reader)?;
         if raw_point
@@ -852,16 +831,12 @@ fn decode_legacy(
     } else if class == V5_RADIAL {
         LegacyDimensionFields::Radial
     } else if class == V5_ANGULAR {
+        let angle_offset = outer.position();
         let angle = outer.f64()?;
-        let radius = scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                field_offset(outer.position(), 8),
-                "invalid legacy angular radius",
-            ))
-        })?;
+        let radius = read_scaled_length(&mut outer, scale, "legacy angular radius")?;
         let Some(angle) = NonNegativeReal::new(angle) else {
             return Err(FramingError::structural(
-                field_offset(outer.position(), 16),
+                angle_offset,
                 "invalid legacy angular angle",
             ));
         };
@@ -870,18 +845,8 @@ fn decode_legacy(
         let direction = outer.i32()?;
         let kink_offsets = if minor >= 1 {
             [
-                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        field_offset(outer.position(), 8),
-                        "invalid legacy ordinate kink offset",
-                    ))
-                })?,
-                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        field_offset(outer.position(), 8),
-                        "invalid legacy ordinate kink offset",
-                    ))
-                })?,
+                read_scaled_length(&mut outer, scale, "legacy ordinate kink offset")?,
+                read_scaled_length(&mut outer, scale, "legacy ordinate kink offset")?,
             ]
         } else {
             [FiniteReal::ZERO; 2]
@@ -1010,6 +975,7 @@ fn decode_legacy(
         measurement,
         style_override: None,
         override_dropped: None,
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1060,9 +1026,10 @@ fn decode_v2(
     } else if class == V2_RADIAL {
         V2Family::Radial
     } else if class == V2_ANGULAR {
+        let angle_offset = reader.position();
         let angle = reader.f64()?;
         let radius_offset = reader.position();
-        V2Family::angular(angle, reader.f64()?, scale, range.start, radius_offset)?
+        V2Family::angular(angle, reader.f64()?, scale, angle_offset, radius_offset)?
     } else {
         return Err(FramingError::unsupported(
             range.start,
@@ -1170,6 +1137,7 @@ pub(crate) fn v2_dimension(
         measurement,
         style_override: None,
         override_dropped: None,
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1241,12 +1209,7 @@ pub(crate) fn decode(
         "scaled dimension plane is invalid",
     )?;
     let user_text = utf16_retained(ctx, &mut common, "Rhino dimension user text")?;
-    if !common.f64()?.is_finite() {
-        return Err(FramingError::structural(
-            field_offset(common.position(), 8),
-            "obsolete text rotation is not finite",
-        ));
-    }
+    crate::wire::read_finite(&mut common, "obsolete text rotation")?;
     let use_default_text_point = common.bool()?;
     let text_offset = common.position();
     let user_text_point = scaled_point(point2(&mut common)?, scale, text_offset)?;
@@ -1292,19 +1255,9 @@ pub(crate) fn decode(
         let first = point2(&mut outer)?;
         let second = point2(&mut outer)?;
         let first_extension_offset =
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "angular extension offset is invalid",
-                ))
-            })?;
+            read_scaled_length(&mut outer, scale, "angular extension offset")?;
         let second_extension_offset =
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "angular extension offset is invalid",
-                ))
-            })?;
+            read_scaled_length(&mut outer, scale, "angular extension offset")?;
         let offset = outer.position();
         let line = point2(&mut outer)?;
         let dimension_line_point = scaled_point(line, scale, offset)?;
@@ -1357,18 +1310,8 @@ pub(crate) fn decode(
             OrdinateAxis::Y
         };
         let kink_offsets = [
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "invalid ordinate kink offset",
-                ))
-            })?,
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "invalid ordinate kink offset",
-                ))
-            })?,
+            read_scaled_length(&mut outer, scale, "ordinate kink offset")?,
+            read_scaled_length(&mut outer, scale, "ordinate kink offset")?,
         ];
         Definition::Ordinate {
             definition_point: CoordinateLane::Admitted(definition_point),
@@ -1386,9 +1329,13 @@ pub(crate) fn decode(
         let raw_radius = outer.f64()?;
         let offset = field_offset(outer.position(), 8);
         let invalid = || FramingError::structural(offset, "invalid center-mark radius");
-        let radius = scaled_coordinate(raw_radius, scale)
-            .map_err(|unscaled| unscaled.charge(invalid()))
-            .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
+        let radius = crate::settings::scaled_framing_coordinate(
+            raw_radius,
+            scale,
+            offset,
+            "center-mark radius",
+        )
+        .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
         Definition::CenterMark { radius }
     } else {
         return Err(FramingError::unsupported(
@@ -1428,6 +1375,7 @@ pub(crate) fn decode(
         measurement,
         style_override: annotation.style_override,
         override_dropped: annotation.override_dropped,
+        warnings: annotation.warnings,
     })
 }
 
@@ -1475,15 +1423,10 @@ fn angular_extension_offsets(
 ) -> Result<[FiniteReal; 2], FramingError> {
     let payload = &extra.payload_range;
     let (mut reader, _next, _minor) = anonymous(data, payload.start, payload.end, archive)?;
-    let mut offset = || {
-        scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                field_offset(reader.position(), 8),
-                "invalid V5 angular extension offset",
-            ))
-        })
-    };
-    let offsets = [offset()?, offset()?];
+    let offsets = [
+        read_scaled_length(&mut reader, scale, "V5 angular extension offset")?,
+        read_scaled_length(&mut reader, scale, "V5 angular extension offset")?,
+    ];
     reader.skip_remaining()?;
     Ok(offsets)
 }
@@ -1798,6 +1741,34 @@ pub(crate) mod tests {
     #[test]
     fn v2_angular_reader_enforces_source_upper_bound() {
         assert_v2_angular_refused(V2_REALLY_BIG_NUMBER.next_up(), 9.5);
+    }
+
+    #[test]
+    fn v2_angular_nan_angle_anchors_error_at_angle_field() {
+        let bytes = v2_payload(
+            3,
+            &[[1.0, 0.0], [0.0, 1.0]],
+            "angle",
+            "default",
+            false,
+            Some((f64::NAN, 9.5)),
+        );
+        let error = test_decode(
+            &bytes,
+            V2_ANGULAR,
+            0..bytes.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V4,
+        )
+        .expect_err("NaN V2 angular angle");
+        let expected_offset = bytes.len() - 18;
+        assert!(
+            matches!(
+                error,
+                crate::chunks::FramingError::Structural { offset, .. } if offset == expected_offset
+            ),
+            "expected offset {expected_offset}, got {error:?}"
+        );
     }
 
     #[test]
@@ -2438,5 +2409,74 @@ pub(crate) mod tests {
                 ..
             } if kink_offsets.map(FiniteReal::get) == [12.5, 5.0]
         ));
+    }
+
+    #[test]
+    fn dimension_style_override_crc_warning_is_preserved() {
+        let mut style_body = Vec::new();
+        style_body.extend([0_u8; 4]);
+        let mut style_wrapper = crate::test_support::test_dump::class_wrapper(
+            ArchiveVersion::V5,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &style_body,
+        );
+        // Corrupt the class-UUID chunk CRC byte (outer 12B + uuid chunk 12B hdr + 16B uuid + 4B crc - 1)
+        // so parse_class_wrapper records an IntegrityFailure warning.
+        style_wrapper[43] ^= 1;
+        let mut override_body = vec![1_u8];
+        override_body.extend(style_wrapper);
+        let override_chunk = anonymous_chunk(ArchiveVersion::V5, 1, &override_body);
+
+        let mut text = utf16_bytes("<>\n");
+        text.extend(self::plane());
+        text.extend(0.0_f64.to_le_bytes());
+        text.extend(0.0_f64.to_le_bytes());
+        text.extend(0_i32.to_le_bytes());
+        text.extend(0_i32.to_le_bytes());
+        text.extend(1.0_f64.to_le_bytes());
+        text.push(0);
+
+        let mut annotation = anonymous_chunk(ArchiveVersion::V5, 0, &text);
+        annotation.extend([0x11; 16]);
+        annotation.extend(self::plane());
+        annotation.extend(1_i32.to_le_bytes());
+        annotation.extend(override_chunk);
+        annotation.extend(1.0_f64.to_le_bytes());
+        annotation.extend(0.0_f64.to_le_bytes());
+        annotation.push(1);
+
+        let mut common = anonymous_chunk(ArchiveVersion::V5, 4, &annotation);
+        common.extend(utf16_bytes(""));
+        common.extend(0.0_f64.to_le_bytes());
+        common.push(1);
+        common.extend(0.0_f64.to_le_bytes());
+        common.extend(0.0_f64.to_le_bytes());
+        common.extend([0, 0]);
+        common.extend(0_i32.to_le_bytes());
+        common.extend([0; 16]);
+        common.extend(2.0_f64.to_le_bytes());
+        common.extend(0_i32.to_le_bytes());
+        let linear_family = [3.0_f64, 4.0, 8.0, 9.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
+        let mut outer = anonymous_chunk(ArchiveVersion::V5, 1, &common);
+        outer.extend(linear_family);
+        let payload = anonymous_chunk(ArchiveVersion::V5, 0, &outer);
+        let dim = test_decode(
+            &payload,
+            LINEAR,
+            0..payload.len(),
+            crate::test_support::millimeter_scale(1.0),
+            ArchiveVersion::V5,
+        )
+        .expect("CRC warning on dimstyle override wrapper should not abort dimension decode");
+        assert!(
+            dim.warnings
+                .iter()
+                .any(|warning| warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+            "expected IntegrityFailure warning from dimstyle override wrapper: {:?}",
+            dim.warnings
+        );
     }
 }

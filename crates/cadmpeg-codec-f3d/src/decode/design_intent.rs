@@ -344,6 +344,7 @@ fn project_scope_images(
         images.scan,
         &scopes,
         images.canvas,
+        losses,
     )?;
     extend_unique_assets(images.geometry_assets, assets, canvas_assets)?;
     let decal_assets = crate::design::decode::decal::project_decal_images(
@@ -1297,6 +1298,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         &prereqs.design_types,
                     ),
                 );
+                crate::design::decode::operands::work_constructions::bind_primitive_support_selections(
+                    scan,
+                    &mut design.design_parameter_scopes,
+                    &work_headers,
+                    &prereqs.design_types,
+                )?;
                 losses.extend(
                     crate::design::decode::placement_construction::cylinders::bind(
                         &mut design.design_parameter_scopes,
@@ -1344,67 +1351,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         let scopes = &design.design_parameter_scopes;
                         let dim_inputs = &dimension_inputs;
                         let h_dim = (workers > 1).then(|| {
-                            inner.spawn(move || -> Result<_, CodecError> {
-                                let ((pairs, annotations), (presentations, groups)) =
-                                    cadmpeg_f3d_native::scoped::join(
-                                        workers >= 2,
-                                        || {
-                                            cadmpeg_f3d_native::scoped::join(
-                                                workers >= 4,
-                                                || frames::decode_dimension_locus_pairs(dim_inputs),
-                                                || {
-                                                    frames::decode_dimension_annotation_frames(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                        || {
-                                            cadmpeg_f3d_native::scoped::join(
-                                                workers >= 3,
-                                                || {
-                                                    frames::decode_dimension_presentation_frames(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                                || {
-                                                    frames::decode_dimension_locus_groups(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    );
-                                let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
-                                    pairs?.try_into().map_err(|error: String| {
-                                        CodecError::malformed(format_args!("{error}"))
-                                    })?;
-                                let (mut annotations, past_a_position) = annotations?;
-                                let mut dim_losses = Vec::new();
-                                for (stream, count) in past_a_position {
-                                    dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-                                        "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
-                                    )));
-                                }
-                                let presentations = presentations?;
-                                let groups = groups?;
-                                let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
-                                    crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
-                                        dim_inputs,
-                                        &pairs,
-                                        &groups,
-                                    )?
-                                    .try_into()
-                                    .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                                add_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut annotations,
-                                    &presentations,
-                                    [&pairs, &null_pairs],
-                                    &mut dim_losses,
-                                )?;
-                                Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
+                            inner.spawn(move || {
+                                decode_dimension_bundle(dim_inputs, headers, workers)
                             })
                         });
                         let h_trim = (workers > 1).then(|| {
@@ -1494,52 +1442,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                             Some(h) => h.join().unwrap_or_else(|_| {
                                 Err(CodecError::malformed("dimension frames decode failed"))
                             }),
-                            None => (|| -> Result<_, CodecError> {
-                                let pairs = frames::decode_dimension_locus_pairs(dim_inputs)?;
-                                let (mut annotations, past_a_position) =
-                                    frames::decode_dimension_annotation_frames(
-                                        dim_inputs, headers,
-                                    )?;
-                                let presentations = frames::decode_dimension_presentation_frames(
-                                    dim_inputs, headers,
-                                )?;
-                                let groups =
-                                    frames::decode_dimension_locus_groups(dim_inputs, headers)?;
-                                let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
-                                    pairs.try_into().map_err(|error: String| {
-                                        CodecError::malformed(format_args!("{error}"))
-                                    })?;
-                                let mut dim_losses = Vec::new();
-                                for (stream, count) in past_a_position {
-                                    dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-                                        "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
-                                    )));
-                                }
-                                let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
-                                    crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
-                                        dim_inputs,
-                                        &pairs,
-                                        &groups,
-                                    )?
-                                    .try_into()
-                                    .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                                add_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut annotations,
-                                    &presentations,
-                                    [&pairs, &null_pairs],
-                                    &mut dim_losses,
-                                )?;
-                                Ok((
-                                    pairs,
-                                    annotations,
-                                    presentations,
-                                    groups,
-                                    null_pairs,
-                                    dim_losses,
-                                ))
-                            })(),
+                            None => decode_dimension_bundle(dim_inputs, headers, workers),
                         };
                         let trims_res = match h_trim {
                             Some(h) => h.join().unwrap_or_else(|_| {
@@ -2762,6 +2665,73 @@ fn charge_unread_dimension_frames(
         )));
     }
     Ok(())
+}
+
+type DimensionFramesBundle = (
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup>,
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs,
+    Vec<LossNote>,
+);
+
+fn decode_dimension_bundle(
+    dim_inputs: &crate::design::decode::dimension_frames::DimensionDecodeInputs<'_>,
+    headers: &[DesignEntityHeader],
+    workers: usize,
+) -> Result<DimensionFramesBundle, CodecError> {
+    use crate::design::decode::dimension_frames as frames;
+    let ((pairs, annotations), (presentations, groups)) = cadmpeg_f3d_native::scoped::join(
+        workers >= 2,
+        || {
+            cadmpeg_f3d_native::scoped::join(
+                workers >= 4,
+                || frames::decode_dimension_locus_pairs(dim_inputs),
+                || frames::decode_dimension_annotation_frames(dim_inputs, headers),
+            )
+        },
+        || {
+            cadmpeg_f3d_native::scoped::join(
+                workers >= 3,
+                || frames::decode_dimension_presentation_frames(dim_inputs, headers),
+                || frames::decode_dimension_locus_groups(dim_inputs, headers),
+            )
+        },
+    );
+    let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
+        pairs?
+            .try_into()
+            .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+    let (mut annotations, past_a_position) = annotations?;
+    let mut dim_losses = Vec::new();
+    for (stream, count) in past_a_position {
+        dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+            "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
+        )));
+    }
+    let presentations = presentations?;
+    let groups = groups?;
+    let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
+        frames::decode_dimension_null_locus_pairs(dim_inputs, &pairs, &groups)?
+            .try_into()
+            .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+    add_typed_dimension_frames(
+        dim_inputs,
+        headers,
+        &mut annotations,
+        &presentations,
+        [&pairs, &null_pairs],
+        &mut dim_losses,
+    )?;
+    Ok((
+        pairs,
+        annotations,
+        presentations,
+        groups,
+        null_pairs,
+        dim_losses,
+    ))
 }
 
 fn add_typed_dimension_frames(

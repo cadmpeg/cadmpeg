@@ -371,28 +371,16 @@ pub(crate) fn sweeps<'map>(
         }
         let (votes, retained) = votes(record, &lanes);
         if retained {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathRetained
-                    .note(format!(
-                        "{} retains its unreadable sweep path records.",
-                        node.id
-                    ))
-                    .with_entity(node.id.as_str()),
-            );
+            let clause = "its unreadable sweep path records".to_owned();
+            result.insert(record.id.clone(), SweepPath::Retained(clause));
             continue;
         }
         if votes.iter().all(|(_, read)| read.operand().is_none()) {
             continue;
         }
         let Some((lane, operand)) = agreed_operand(&votes) else {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathRetained
-                    .note(format!(
-                        "{} retains disagreeing sweep path records.",
-                        node.id
-                    ))
-                    .with_entity(node.id.as_str()),
-            );
+            let clause = "disagreeing sweep path records".to_owned();
+            result.insert(record.id.clone(), SweepPath::Retained(clause));
             continue;
         };
         let contact_assumed = votes
@@ -439,12 +427,8 @@ pub(crate) fn sweeps<'map>(
             );
         }
         let (path, assumed) = resolved.unwrap_or_else(|| {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathRetained
-                    .note(format!("{} retains its path record {native}.", node.id))
-                    .with_entity(node.id.as_str()),
-            );
-            (SweepPath::Unread, Vec::new())
+            let clause = format!("its path record {native}");
+            (SweepPath::Retained(clause), Vec::new())
         });
         result.insert(record.id.clone(), path);
         for assumption in assumed {

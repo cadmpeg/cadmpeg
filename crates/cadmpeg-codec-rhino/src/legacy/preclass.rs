@@ -88,6 +88,13 @@ fn joined(
     Ok(curve_carrier(join_nurbs_segments(&segments, offset)?))
 }
 
+fn old_positions(keep: &[bool]) -> impl Iterator<Item = usize> + '_ {
+    keep.iter()
+        .enumerate()
+        .filter(|(_, kept)| **kept)
+        .map(|(old_pos, _)| old_pos)
+}
+
 pub(super) fn brep(
     source: &V1NurbsBrep,
     chunk: &Chunk,
@@ -174,7 +181,20 @@ pub(super) fn brep(
             source_range: chunk.range(),
         });
     }
+    let keep_faces = source
+        .faces
+        .iter()
+        .map(|face| !face.loop_indices.is_empty())
+        .collect::<Vec<_>>();
     for face in &source.faces {
+        if face.loop_indices.is_empty() {
+            brep.losses.push(
+                crate::loss::RhinoLossCode::TopologyBrepFallback.note(format_args!(
+                    "pre-class Brep face {} has no boundary loops and was given up",
+                    face.index
+                )),
+            );
+        }
         brep.faces.push(RawBrepFace {
             index: face.index,
             loops: face.loop_indices.clone(),
@@ -185,6 +205,96 @@ pub(super) fn brep(
             color: None,
             source_range: chunk.range(),
         });
+    }
+    if keep_faces.contains(&false) {
+        if !keep_faces.contains(&true) {
+            return Err(crate::geometry_error::error(
+                offset,
+                "no face of the pre-class Brep has boundary loops",
+            ));
+        }
+        let slot = |index: i32| usize::try_from(index).ok();
+        let kept_at = |keep: &[bool], index: i32| {
+            slot(index)
+                .and_then(|pos| keep.get(pos))
+                .copied()
+                .unwrap_or(true)
+        };
+        let keep_loops = brep
+            .loops
+            .iter()
+            .map(|boundary| kept_at(&keep_faces, boundary.face))
+            .collect::<Vec<_>>();
+        let keep_trims = brep
+            .trims
+            .iter()
+            .map(|trim| kept_at(&keep_loops, trim.loop_index))
+            .collect::<Vec<_>>();
+        let mut keep_edges = vec![true; brep.edges.len()];
+        for keeping in [false, true] {
+            for (trim, _) in brep
+                .trims
+                .iter()
+                .zip(&keep_trims)
+                .filter(|(_, kept)| **kept == keeping)
+            {
+                if let Some(kept) = trim
+                    .edge
+                    .and_then(slot)
+                    .and_then(|edge| keep_edges.get_mut(edge))
+                {
+                    *kept = keeping;
+                }
+            }
+        }
+        let faces = crate::brep::compact(&mut brep.faces, &keep_faces, offset)?;
+        let loops = crate::brep::compact(&mut brep.loops, &keep_loops, offset)?;
+        let trims = crate::brep::compact(&mut brep.trims, &keep_trims, offset)?;
+        let edges = crate::brep::compact(&mut brep.edges, &keep_edges, offset)?;
+        let moved = |places: &[i32], index: &mut i32| {
+            if let Some(place) = slot(*index).and_then(|pos| places.get(pos)) {
+                *index = *place;
+            }
+        };
+        let keep_and_move = |items: &mut Vec<i32>, keep: &[bool], places: &[i32]| {
+            items.retain(|index| kept_at(keep, *index));
+            for index in items.iter_mut() {
+                moved(places, index);
+            }
+        };
+        let update_stated = |stated: &mut i32, old_pos: usize, new_pos: i32| {
+            if i32::try_from(old_pos).ok() == Some(*stated) {
+                *stated = new_pos;
+            }
+        };
+        for ((new_pos, old_pos), face) in (0..).zip(old_positions(&keep_faces)).zip(&mut brep.faces)
+        {
+            update_stated(&mut face.index, old_pos, new_pos);
+            keep_and_move(&mut face.loops, &keep_loops, &loops);
+        }
+        for ((new_pos, old_pos), boundary) in
+            (0..).zip(old_positions(&keep_loops)).zip(&mut brep.loops)
+        {
+            update_stated(&mut boundary.index, old_pos, new_pos);
+            moved(&faces, &mut boundary.face);
+            keep_and_move(&mut boundary.trims, &keep_trims, &trims);
+        }
+        for ((new_pos, old_pos), trim) in (0..).zip(old_positions(&keep_trims)).zip(&mut brep.trims)
+        {
+            update_stated(&mut trim.index, old_pos, new_pos);
+            moved(&loops, &mut trim.loop_index);
+            if let Some(edge) = &mut trim.edge {
+                moved(&edges, edge);
+            }
+        }
+        for ((new_pos, old_pos), edge) in (0..).zip(old_positions(&keep_edges)).zip(&mut brep.edges)
+        {
+            update_stated(&mut edge.index, old_pos, new_pos);
+            keep_and_move(&mut edge.trims, &keep_trims, &trims);
+        }
+        for vertex in &mut brep.vertices {
+            keep_and_move(&mut vertex.edges, &keep_edges, &edges);
+        }
     }
     ValidatedRawBrep::try_new(brep)
 }

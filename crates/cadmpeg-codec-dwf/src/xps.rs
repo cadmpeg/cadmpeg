@@ -223,11 +223,16 @@ fn walk_container(
 }
 
 fn has_unsupported_visual_attrs(node: Node<'_, '_>, out: &mut XpsDecodeOutput) -> bool {
+    let mut unsupported = false;
     if node.attribute("OpacityMask").is_some() {
         out.note_unsupported("unsupported XPS `OpacityMask` attribute");
-        return true;
+        unsupported = true;
     }
-    false
+    if node.attribute("Clip").is_some() {
+        out.note_unsupported("unsupported XPS `Clip` attribute");
+        unsupported = true;
+    }
+    unsupported
 }
 
 fn has_unsupported_property_element(
@@ -236,10 +241,28 @@ fn has_unsupported_property_element(
     out: &mut XpsDecodeOutput,
 ) -> bool {
     let mut unsupported = false;
+    let allowed_rt = format!("{owner}.RenderTransform");
+    let allowed_fill = format!("{owner}.Fill");
+    let allowed_stroke = format!("{owner}.Stroke");
+    let allowed_data = format!("{owner}.Data");
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
-        let allowed_rt = format!("{owner}.RenderTransform");
         if name == allowed_rt {
+            continue;
+        }
+        if name == allowed_fill || name == allowed_stroke {
+            if let Some(inner) = child.children().find(Node::is_element) {
+                if inner.tag_name().name() != "SolidColorBrush" {
+                    out.note_unsupported(format!(
+                        "unsupported XPS brush element `<{}>` inside `<{name}>`",
+                        inner.tag_name().name()
+                    ));
+                    unsupported = true;
+                }
+            }
+            continue;
+        }
+        if name == allowed_data && owner == "Path" {
             continue;
         }
         if name.ends_with(".OpacityMask")
@@ -248,6 +271,9 @@ fn has_unsupported_property_element(
             || name.ends_with(".Clip")
             || name == "ImageBrush"
             || name == "VisualBrush"
+            || name == "LinearGradientBrush"
+            || name == "RadialGradientBrush"
+            || name == "DrawingBrush"
             || name == "OpacityMask"
         {
             out.note_unsupported(format!("unsupported XPS property element `<{name}>`"));
@@ -255,6 +281,93 @@ fn has_unsupported_property_element(
         }
     }
     unsupported
+}
+
+fn resolve_property_brush(
+    node: Node<'_, '_>,
+    attr_name: &str,
+    prop_tag: &str,
+    out: &mut XpsDecodeOutput,
+) -> Option<Rgba> {
+    if let Some(attr) = node.attribute(attr_name) {
+        return parse_xps_color(attr.trim());
+    }
+    for child in node.children().filter(Node::is_element) {
+        if child.tag_name().name() == prop_tag {
+            let inner = child.children().find(Node::is_element)?;
+            if inner.tag_name().name() != "SolidColorBrush" {
+                out.note_unsupported(format!(
+                    "unsupported XPS brush element `<{}>` inside `<{prop_tag}>`",
+                    inner.tag_name().name()
+                ));
+                return None;
+            }
+            let Some(color_str) = inner.attribute("Color") else {
+                out.note_unsupported("XPS `<SolidColorBrush>` missing `Color` attribute");
+                return None;
+            };
+            let Some(mut rgba) = parse_xps_color(color_str.trim()) else {
+                out.note_unsupported(format!(
+                    "unrecognized XPS `<SolidColorBrush>` color `{color_str}`"
+                ));
+                return None;
+            };
+            if let Some(opacity_str) = inner.attribute("Opacity") {
+                if let Ok(opacity) = opacity_str.trim().parse::<f64>() {
+                    if opacity.is_finite() {
+                        let clamped = opacity.clamp(0.0, 1.0);
+                        let scaled = (f64::from(rgba.a) * clamped).round();
+                        if let Some(byte) = rounded_u8(scaled) {
+                            rgba.a = byte;
+                        }
+                    }
+                }
+            }
+            return Some(rgba);
+        }
+    }
+    None
+}
+
+fn rounded_u8(value: f64) -> Option<u8> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    if value >= 255.0 {
+        return Some(255);
+    }
+    let as_u32 = format!("{value:.0}").parse::<u32>().ok()?;
+    u8::try_from(as_u32).ok()
+}
+
+fn resolve_path_data(node: Node<'_, '_>, out: &mut XpsDecodeOutput) -> Option<String> {
+    if let Some(attr) = node.attribute("Data") {
+        return Some(attr.to_owned());
+    }
+    for child in node.children().filter(Node::is_element) {
+        if child.tag_name().name() == "Path.Data" {
+            let Some(inner) = child.children().find(Node::is_element) else {
+                out.note_unsupported("empty `<Path.Data>` property element");
+                return None;
+            };
+            if inner.tag_name().name() == "PathGeometry" {
+                if let Some(figures) = inner.attribute("Figures") {
+                    return Some(figures.to_owned());
+                }
+                out.note_unsupported(
+                    "XPS `<PathGeometry>` without `Figures` mini-language attribute",
+                );
+                return None;
+            }
+            out.note_unsupported(format!(
+                "unsupported `<Path.Data>` geometry element `<{}>`",
+                inner.tag_name().name()
+            ));
+            return None;
+        }
+    }
+    out.note_unsupported("XPS `<Path>` without inline `Data` or `<Path.Data>` geometry");
+    None
 }
 
 fn resolve_element_transform(node: Node<'_, '_>, prop_tag: &str) -> Result<Affine2, &'static str> {
@@ -309,17 +422,12 @@ fn parse_path_element(
     };
     let transform = parent_transform.mul(local);
 
-    let Some(data) = node.attribute("Data") else {
-        out.note_unsupported("XPS `<Path>` without inline `Data` mini-language attribute");
+    let Some(data) = resolve_path_data(node, out) else {
         return;
     };
 
-    let stroke_color = node
-        .attribute("Stroke")
-        .and_then(|s| parse_xps_color(s.trim()));
-    let fill_color = node
-        .attribute("Fill")
-        .and_then(|s| parse_xps_color(s.trim()));
+    let stroke_color = resolve_property_brush(node, "Stroke", "Path.Stroke", out);
+    let fill_color = resolve_property_brush(node, "Fill", "Path.Fill", out);
     let stroke_weight = node
         .attribute("StrokeThickness")
         .and_then(|s| s.trim().parse::<f64>().ok())
@@ -331,7 +439,7 @@ fn parse_path_element(
         line_weight_mm: stroke_weight,
     };
 
-    if let Err(reason) = parse_xps_path_data(data, transform, style, layer) {
+    if let Err(reason) = parse_xps_path_data(&data, transform, style, layer) {
         out.note_unsupported(reason);
     }
 }
@@ -384,9 +492,7 @@ fn parse_glyphs_element(
             (len.is_finite() && len > MIN_CURVE_EXTENT).then_some(len)
         });
 
-    let color = node
-        .attribute("Fill")
-        .and_then(|s| parse_xps_color(s.trim()));
+    let color = resolve_property_brush(node, "Fill", "Glyphs.Fill", out);
 
     layer.texts.push(PlanarText2 {
         content,
