@@ -1110,15 +1110,15 @@ fn is_simple_endpoint_cycle(edges: &[[usize; 2]]) -> bool {
     if edges.len() < 3 {
         return false;
     }
-    let mut degrees = HashMap::<usize, usize>::new();
+    let mut adjacency = HashMap::<usize, Vec<usize>>::new();
     for &[a, b] in edges {
         if a == b {
             return false;
         }
-        *degrees.entry(a).or_default() += 1;
-        *degrees.entry(b).or_default() += 1;
+        adjacency.entry(a).or_default().push(b);
+        adjacency.entry(b).or_default().push(a);
     }
-    if degrees.len() != edges.len() || degrees.values().any(|&degree| degree != 2) {
+    if adjacency.len() != edges.len() || adjacency.values().any(|neighbors| neighbors.len() != 2) {
         return false;
     }
     let uses = edges
