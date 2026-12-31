@@ -106,11 +106,7 @@ fn build(
         },
         native: None,
     };
-    let fixed = SetSelection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::one(fixed)),
-        native: None,
-    };
+    let fixed = SetSelection::one(Anchor::Input, fixed);
     let thickness = PositiveLength::new(stated.thickness * NATIVE_TO_IR)
         .ok_or("the thickness is not a positive length")?;
     let bound = context.entries.owned(feature, "D1").cloned();

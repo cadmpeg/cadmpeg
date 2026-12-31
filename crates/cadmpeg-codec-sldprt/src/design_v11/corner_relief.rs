@@ -85,11 +85,7 @@ fn cut(stated: Cut) -> Option<Relief> {
 fn bend(features: &[Feature], at: usize, bend: &str) -> Option<SetSelection> {
     let maker = &features[..at][position(&features[..at], bend)?];
     let picked = super::ops::picks::text(bend, Some(NativeOwner::Feature(maker.id.clone())))?;
-    Some(SetSelection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::one(picked)),
-        native: None,
-    })
+    Some(SetSelection::one(Anchor::Input, picked))
 }
 
 fn unread_bend() -> SetSelection {

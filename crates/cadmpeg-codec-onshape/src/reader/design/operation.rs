@@ -1323,11 +1323,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
                     None => PickTarget::Native { within: None },
                 })
             };
-            let selection = SetSelection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::one(picked.clone())),
-                native: None,
-            };
+            let selection = SetSelection::one(Anchor::Current, picked.clone());
             let host_native = NonBlankString::new(body.host_native_key.clone())
                 .ok_or_else(|| Refusal::new(Cause::Other, "blank host derived body id"))?;
             bindings.push(NativeOption::List(vec![
