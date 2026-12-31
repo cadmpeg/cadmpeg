@@ -10,8 +10,10 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::legacy_tail::distance_tail_admitted;
+use super::side_controls::SYMMETRIC;
 use super::{reference_aware, Check};
 use crate::design::decode::scopes::prologue_fields::{u32_pair_at, Fields};
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy;
 use crate::layout::class_296_261_legacy_one_sided_distance_tail as class_296_legacy_distance;
 use crate::layout::class_296_261_legacy_one_sided_to_face_tail as class_296_legacy_to_face;
@@ -498,9 +500,18 @@ impl EarlyDistance {
     }
 }
 
-pub(super) fn compact_side_extents(start: usize, reference_count: usize) -> Option<[usize; 2]> {
-    let first = reference_count
+/// The places of the side extents of a compact prologue. `second_taper` tells
+/// whether the side-two taper slot behind them holds a reference.
+pub(super) fn compact_side_extents(
+    start: usize,
+    reference_count: usize,
+    second_taper: bool,
+) -> Option<[usize; 2]> {
+    let mut first = reference_count
         .checked_sub(compact_extent::REFERENCE_COUNT - compact_extent::FIRST_SIDE_EXTENT)?;
+    if second_taper {
+        first = first.checked_sub(MARKED_REFERENCE_LEN - 1)?;
+    }
     let present = first.checked_sub(compact::OPERATION + operation_fields::LEN + 7)?;
     if present > 70 || !present.is_multiple_of(10) {
         return None;
@@ -643,10 +654,14 @@ pub(crate) fn frame_stores(
             prologue.solid_operation(),
         )
     });
-    let compact = std::iter::once_with(|| {
+    let compact = [false, true].into_iter().map(|second_taper| {
+        let fields = fields(compact::OPERATION)?;
+        if second_taper && fields.direction_face_extend_values[0] != SYMMETRIC {
+            return None;
+        }
         compact_distance(
-            fields(compact::OPERATION)?,
-            compact_side_extents(start, frame.reference_count)?,
+            fields,
+            compact_side_extents(start, frame.reference_count, second_taper)?,
             prologue.side_extent_discriminators()?,
         )
     });
