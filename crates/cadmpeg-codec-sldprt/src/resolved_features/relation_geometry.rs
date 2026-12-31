@@ -78,6 +78,16 @@ fn fitted_place(fit: &[MarkerTransform], native: GridPoint) -> Option<Point2> {
     unanimous(fit.iter().filter_map(|transform| transform.apply(native))).and_then(located)
 }
 
+/// The place of a marker in its sketch: where the fitted transforms agree on
+/// it, and otherwise where the frame of the sketch puts it.
+pub(super) fn marker_place(
+    fit: &[MarkerTransform],
+    frame: Option<MarkerTransform>,
+    native: GridPoint,
+) -> Option<Point2> {
+    fitted_place(fit, native).or_else(|| frame?.place(native))
+}
+
 /// Where the markers of the sketch features stand in their sketches. The
 /// fitted transforms of a feature place a marker where they agree, and the
 /// frame of the sketch places it otherwise.
@@ -142,8 +152,8 @@ impl<'a> MarkerPlacement<'a> {
     }
 
     fn point(&self, feature: &str, sketch: &SketchId, coordinates_m: [f64; 2]) -> Option<Point2> {
-        let native = native_cell(coordinates_m);
-        fitted_place(self.fit(feature), native).or_else(|| self.framed(sketch, native))
+        let frame = self.frames.get(sketch).copied().flatten();
+        marker_place(self.fit(feature), frame, native_cell(coordinates_m))
     }
 
     fn line(

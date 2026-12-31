@@ -20,14 +20,14 @@ use super::relation_geometry::{
     declared_entity_handle_indexed_circle_dimension_center, declared_entity_handle_owner,
     declared_entity_handle_point_dimension_center, declared_entity_handle_point_is_declared_radial,
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
-    owned_relation_parameters, DeclaredEntityHandleOwner,
+    marker_place, owned_relation_parameters, DeclaredEntityHandleOwner,
 };
 use super::relation_loci::{
     is_circular_at, marker_transform_candidates_by_feature, same_dimension_length,
 };
 use super::transforms::{
     dimensioned_circle_surface_transforms, dimensioned_circle_transform,
-    marker_transforms_with_frame_fallback,
+    marker_transforms_with_frame_fallback, sketch_frame_marker_transform,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD};
@@ -796,7 +796,12 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             } else {
                 candidates
             };
-        let Some(transform) = dimensioned_circle_transform(&candidates, circles) else {
+        let framed = || {
+            let sketch = sketches.iter().find(|sketch| sketch.id == **sketch_id)?;
+            sketch_frame_marker_transform(sketch, QUANTUM)
+        };
+        let Some(transform) = dimensioned_circle_transform(&candidates, circles).or_else(framed)
+        else {
             continue;
         };
         transforms.insert(*feature, transform);
@@ -1292,24 +1297,6 @@ fn marker_circle_carrier_reference(lane_key: &str, offset: usize) -> String {
     format!("sldprt:feature-input:sketch-entity#{lane_key}:{offset}")
 }
 
-fn unique_marker_circle_center(
-    transforms: &[super::transforms::MarkerTransform],
-    native: GridPoint,
-    quantum: f64,
-) -> Option<Point2> {
-    let mut unique = None;
-    for transform in transforms {
-        let Some(center) = transform.apply(native) else {
-            continue;
-        };
-        if unique.is_some_and(|previous| previous != center) {
-            return None;
-        }
-        unique = Some(center);
-    }
-    unique.and_then(|center| GridPoint::from(center).point(quantum))
-}
-
 /// The markers that state a place, each with its coordinates.
 fn placed_markers<'a>(markers: &[&'a SketchInputEntity]) -> Vec<(&'a SketchInputEntity, [f64; 2])> {
     markers
@@ -1546,6 +1533,13 @@ pub(crate) fn project_marker_dimensioned_circles(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
+    let frames = sketches
+        .iter()
+        .map(|sketch| {
+            let frame = sketch_frame_marker_transform(sketch, QUANTUM);
+            (sketch.id.clone(), frame)
+        })
+        .collect::<HashMap<_, _>>();
     let mut sketch_positions = HashMap::new();
     for (position, sketch) in sketches.iter().enumerate() {
         sketch_positions
@@ -1581,6 +1575,8 @@ pub(crate) fn project_marker_dimensioned_circles(
             .collect::<Vec<_>>();
         let feature_transforms: &[super::transforms::MarkerTransform] =
             transforms.get(native_ref).map_or(&[], Vec::as_slice);
+        let frame = frames.get(sketch_id).copied().flatten();
+        let place = |native| marker_place(feature_transforms, frame, native);
         let native_carriers = (entities.iter().filter(|entity| {
             entity.sketch == *sketch_id
                 && matches!(
@@ -1649,9 +1645,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 center == other && radius.map(f64::to_bits) == other_radius.map(f64::to_bits)
             });
             if let Some((native_center, carrier_radius)) = agreed {
-                if let Some(center) =
-                    unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
-                {
+                if let Some(center) = place(native_center) {
                     let removed = removed_entities(entities, sketch_id, |entity, _| {
                         entity.id() == carrier_id
                     });
@@ -1762,7 +1756,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 .enumerate()
                 .map(|(index, (center, _))| {
                     let native = native_cell(center.coordinates_m?.get());
-                    let center = unique_marker_circle_center(feature_transforms, native, QUANTUM)?;
+                    let center = place(native)?;
                     let lane_key = lane.key();
                     let id = format!("sldprt:model:sketch-entity#repeated-radial-circle:{lane_key}:{offset}:{index}");
                     let circle = marker_circle(
@@ -1897,8 +1891,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                         |(lane, offset, construction, center, _, parameter, radius)| {
                             let native_point = center.point(QUANTUM)?;
                             let native = native_cell([native_point.u, native_point.v]);
-                            let center =
-                                unique_marker_circle_center(feature_transforms, native, QUANTUM)?;
+                            let center = place(native)?;
                             let lane_key = lane.key();
                             let id = format!(
                                 "sldprt:model:sketch-entity#radial-circle:{lane_key}:{offset}"
@@ -1967,8 +1960,7 @@ pub(crate) fn project_marker_dimensioned_circles(
         let Some((center_marker, native_center)) = unanimous_by(found, same_center) else {
             continue;
         };
-        let Some(center) = unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
-        else {
+        let Some(center) = place(native_center) else {
             continue;
         };
         let Some(sketch) = sketch_at(sketches, &sketch_positions, sketch_id) else {

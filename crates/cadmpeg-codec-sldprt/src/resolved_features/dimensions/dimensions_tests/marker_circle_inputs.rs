@@ -378,6 +378,17 @@ fn two_streams_that_agree_on_a_dimensioned_circle_draw_it_once() {
 }
 
 #[test]
+fn the_sketch_frame_places_a_dimensioned_circle_that_no_fit_places() {
+    let (lane, parameter, _) = dimensioned_circle(construction_record(1));
+    let mut entities = Vec::new();
+    let mut sketches = [front_sketch(
+        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+    )];
+    project(lane, parameter, &mut entities, &mut sketches);
+    assert_eq!(entities.len(), 1);
+}
+
+#[test]
 fn a_native_carrier_stays_where_no_sketch_takes_its_circle() {
     let (lane, parameter, mut entities) = dimensioned_circle(radial_record(1));
     let carrier = SketchEntity::new(
