@@ -279,6 +279,11 @@ impl<'a> ParsedStreams<'a> {
             .enumerate()
             .flat_map(|(ordinal, stream)| {
                 let graph = &stream.view.graph;
+                let unread = stream
+                    .view
+                    .primary
+                    .as_ref()
+                    .map(PrimaryRecords::unread_losses);
                 graph
                     .unestablished_base()
                     .filter(|unestablished| !unestablished.embedded)
@@ -295,6 +300,23 @@ impl<'a> ParsedStreams<'a> {
                             lists: assumed.lists,
                         }
                     }))
+                    .chain(
+                        unread
+                            .and_then(|u| u.nonzero_user_fields)
+                            .map(move |words| XtLoss::PrimaryUserFieldsUnread {
+                                stream: ordinal,
+                                words,
+                            }),
+                    )
+                    .chain(
+                        unread
+                            .and_then(|u| u.stop_offset)
+                            .filter(|&offset| offset >= stream.view.source.len())
+                            .map(move |offset| XtLoss::PrimaryFramingStopped {
+                                stream: ordinal,
+                                offset,
+                            }),
+                    )
                     .chain(
                         graph
                             .primary_family_counts()
@@ -354,11 +376,7 @@ impl<'a> ParsedStreams<'a> {
         {
             return nurbs::Parsed::default();
         }
-        let primary = view
-            .primary
-            .as_ref()
-            .filter(|records| records.is_terminated())
-            .map(PrimaryRecords::nurbs_records);
+        let primary = view.primary.as_ref().map(PrimaryRecords::nurbs_records);
         nurbs::parse_records(layout, view.source, &view.graph, primary.as_ref())
     }
 }

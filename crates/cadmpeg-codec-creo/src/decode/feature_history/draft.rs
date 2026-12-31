@@ -31,7 +31,7 @@ use super::named::{
 };
 use super::outputs::{
     feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
-    sweep_output_kind, sweep_solid, CommaList,
+    sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
@@ -644,7 +644,7 @@ pub(in super::super) fn schema_operation(
                     output_kind.is_some(),
                     source_carriers.prior_body(),
                 ),
-                sweep_solid(output_kind),
+                output_kind,
             ));
         }
     }

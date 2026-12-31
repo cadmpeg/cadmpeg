@@ -22,8 +22,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
-    CornerTransition, Extrude, ExtrudeDirection, Loft, LoftShape, Revolve, Section, SectionForm,
-    Spine, Sweep, SweepControls, SweepSection,
+    CornerTransition, Extrude, ExtrudeDirection, Loft, LoftShape, Revolve, Section, Spine, Sweep,
+    SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BlankText, BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
@@ -948,22 +948,42 @@ pub(super) fn emit_family_doc_indexed(
                 if !bl.vertex_pairs.is_empty() {
                     insert_count(&mut opts, "vertex_connection_count", bl.vertex_pairs.len());
                 }
-                let sections: Vec<Section> = bl
-                    .sketch_ids
-                    .iter()
-                    .filter_map(|sid| emitted_sketches.get(sid))
-                    .map(|(sk_id, _, _)| {
-                        Section::new(SectionForm::Profile(OrderedSelection::one(
-                            Anchor::Input,
-                            Picked::new(PickTarget::Sketch(sk_id.clone())),
-                        )))
-                    })
-                    .collect();
-                FeatureOperation::Loft(Box::new(Loft {
-                    sections,
-                    native_options: opts,
-                    ..Loft::new(LoftShape::new(), output)
-                }))
+                let mut sections = Vec::with_capacity(bl.sketch_ids.len());
+                let mut section_losses = Vec::new();
+                let mut readable = false;
+                for sid in &bl.sketch_ids {
+                    let selection = match emitted_sketches.get(sid) {
+                        Some((sk_id, _, _)) => {
+                            readable = true;
+                            OrderedSelection::one(
+                                Anchor::Input,
+                                Picked::new(PickTarget::Sketch(sk_id.clone())),
+                            )
+                        }
+                        None => {
+                            section_losses.push(RvtLossCode::FormUnreadable.note(format!(
+                                "Blend element {} references missing sketch {sid}; section kept as unread.",
+                                bl.id
+                            )));
+                            unread_selection()
+                        }
+                    };
+                    sections.push(Section::of(selection));
+                }
+                if readable {
+                    losses.extend(section_losses);
+                    FeatureOperation::Loft(Box::new(Loft {
+                        sections,
+                        native_options: opts,
+                        ..Loft::new(LoftShape::new(), output)
+                    }))
+                } else {
+                    losses.push(RvtLossCode::FormUnreadable.note(format!(
+                        "Blend element {} has no readable sketch section.",
+                        bl.id
+                    )));
+                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
+                }
             }
             FamilyForm::Sweep(sw) => {
                 stats.sweeps += 1;
@@ -1092,40 +1112,60 @@ pub(super) fn emit_family_doc_indexed(
                 if !sb.vertex_pairs.is_empty() {
                     insert_count(&mut opts, "vertex_connection_count", sb.vertex_pairs.len());
                 }
-                let sections: Vec<Section> = sb
-                    .profiles
-                    .iter()
-                    .filter_map(|p| {
-                        p.sketch_id
-                            .and_then(|sid| emitted_sketches.get(&sid).map(|(id, _, _)| id.clone()))
-                            .or_else(|| {
-                                p.family_symbol_id
-                                    .and_then(|sym| emitted_profile_sketches.get(&sym).cloned())
-                            })
-                    })
-                    .map(|sk_id| {
-                        Section::new(SectionForm::Profile(OrderedSelection::one(
-                            Anchor::Input,
-                            Picked::new(PickTarget::Sketch(sk_id)),
-                        )))
-                    })
-                    .collect();
-                let spine = sb
-                    .path_sketch_id
-                    .and_then(|sid| emitted_sketches.get(&sid))
-                    .map(|(sk_id, _, _)| Spine::Path {
-                        path: OrderedSelection::one(
-                            Anchor::Input,
-                            Picked::new(PickTarget::Sketch(sk_id.clone())),
-                        ),
-                        controls: Box::new(SweepControls::new()),
-                    });
-                FeatureOperation::Loft(Box::new(Loft {
-                    sections,
-                    spine,
-                    native_options: opts,
-                    ..Loft::new(LoftShape::new(), output)
-                }))
+                let mut sections = Vec::with_capacity(sb.profiles.len());
+                let mut section_losses = Vec::new();
+                let mut readable = false;
+                for p in &sb.profiles {
+                    let sk = p
+                        .sketch_id
+                        .and_then(|sid| emitted_sketches.get(&sid).map(|(id, _, _)| id.clone()))
+                        .or_else(|| {
+                            p.family_symbol_id
+                                .and_then(|sym| emitted_profile_sketches.get(&sym).cloned())
+                        });
+                    let selection = match sk {
+                        Some(sk_id) => {
+                            readable = true;
+                            OrderedSelection::one(
+                                Anchor::Input,
+                                Picked::new(PickTarget::Sketch(sk_id)),
+                            )
+                        }
+                        None => {
+                            section_losses.push(RvtLossCode::FormUnreadable.note(format!(
+                                "SweptBlend element {} references a missing profile sketch; section kept as unread.",
+                                sb.id
+                            )));
+                            unread_selection()
+                        }
+                    };
+                    sections.push(Section::of(selection));
+                }
+                if readable {
+                    losses.extend(section_losses);
+                    let spine = sb
+                        .path_sketch_id
+                        .and_then(|sid| emitted_sketches.get(&sid))
+                        .map(|(sk_id, _, _)| Spine::Path {
+                            path: OrderedSelection::one(
+                                Anchor::Input,
+                                Picked::new(PickTarget::Sketch(sk_id.clone())),
+                            ),
+                            controls: Box::new(SweepControls::new()),
+                        });
+                    FeatureOperation::Loft(Box::new(Loft {
+                        sections,
+                        spine,
+                        native_options: opts,
+                        ..Loft::new(LoftShape::new(), output)
+                    }))
+                } else {
+                    losses.push(RvtLossCode::FormUnreadable.note(format!(
+                        "SweptBlend element {} has no readable profile section.",
+                        sb.id
+                    )));
+                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
+                }
             }
             FamilyForm::FreeForm {
                 cutting,

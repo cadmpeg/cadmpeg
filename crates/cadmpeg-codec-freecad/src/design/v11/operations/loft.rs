@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section};
 
 use crate::design::loft::ReadLoft;
 
@@ -22,7 +22,7 @@ pub(super) fn state(
         if partial {
             stating.note(&["loft profile"], losses);
         }
-        sections.push(Section::new(SectionForm::Profile(selection)));
+        sections.push(Section::of(selection));
     }
     let mut source_settings = BTreeMap::new();
     if let Some(linearize) = read.curve.linearize {
