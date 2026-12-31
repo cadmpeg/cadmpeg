@@ -3251,7 +3251,6 @@ impl F3dLossCode {
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::PersistentSubentityTagUnreadable
-            | Self::PersistentSubentityTagUnnamed
             | Self::BodyMembersUnreadable
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
