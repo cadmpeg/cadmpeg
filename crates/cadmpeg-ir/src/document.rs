@@ -110,7 +110,7 @@ macro_rules! classified_arena_registry {
             solver_settings: $crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
             declared_measures: $crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
             point_clouds: $crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [];
+            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             scopes: $crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
             containers: $crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
             features: $crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
@@ -128,12 +128,12 @@ macro_rules! classified_arena_registry {
             arrangements: $crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
             publications: $crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
             evaluations: $crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
-            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [];
-            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [];
-            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [];
-            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [];
-            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [];
-            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [];
+            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             setups: $crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
             operations: $crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
             features: $crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
@@ -473,6 +473,7 @@ macro_rules! declare_design {
         #[serde(deny_unknown_fields)]
         pub struct Design {
             $(
+                $(#[$attribute])*
                 #[doc = $doc]
                 pub $field: Vec<$ty>,
             )*
@@ -486,7 +487,7 @@ macro_rules! declare_design {
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedDesign<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -495,7 +496,7 @@ macro_rules! declare_design {
         #[derive(Serialize)]
         #[serde(rename = "Design")]
         struct DesignWriteWire<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 

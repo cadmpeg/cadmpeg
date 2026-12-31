@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -70,8 +67,6 @@
           }
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -147,8 +142,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -213,7 +207,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -351,7 +344,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "52ac7e0317871dba708f224f8867d7cb83b355f7a83dc103e30c8578dac9ea33",
+    "content_digest": "85323c7468b2675f69401de1403eb6f365ff6731b69375c66ab8d1cf7309030a",
     "decode_digest": "f0bc696f2a240a2204d715e016c00879232a1e91e94e2f9609a2a68be94fae7c",
     "file_digests": {},
     "retained_records": {

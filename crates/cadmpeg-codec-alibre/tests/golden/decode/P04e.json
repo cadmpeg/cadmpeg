@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -571,8 +568,6 @@
           "name": "VarFillet3"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -1399,8 +1394,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -4953,7 +4947,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -6469,7 +6462,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a441f967bab3f092d7cf7b7e6e4016b631ad38131efe02b57eb8ec6bca77c563",
+    "content_digest": "2743139cdf158e44a2aa8c39225743f36c5e30c0e97e04cf52e6be58c54742f6",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},

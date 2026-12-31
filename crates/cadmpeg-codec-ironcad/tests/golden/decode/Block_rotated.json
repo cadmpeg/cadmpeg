@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -99,8 +96,6 @@
           "id": "ironcad:design:feature#0-1-sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -323,8 +318,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -3100,7 +3094,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -3701,7 +3694,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "8b3bcd6f15ae9c3f2f1024b8e403499dbff693950aa6e56a742b6eb965da0aac",
+    "content_digest": "56d9ccc47efc42803164d7d7adea799bd0983070deced685f74c7d2cd4185eeb",
     "decode_digest": "11916661d1cc9e07fb6574249ad89d01ccb4015c094dc03f3fc8b0b80c5779e8",
     "file_digests": {},
     "retained_records": {

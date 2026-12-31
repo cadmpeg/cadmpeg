@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -731,8 +728,6 @@
           "name": "E1"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -1784,8 +1779,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -5982,7 +5976,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -7972,7 +7965,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4541b9ae0951387c8cab5b98fc2a845033591751383806abf3d930d42aff30d1",
+    "content_digest": "c19d3e0df42c9ae8767a6e0e56684f705453bcb8b3a6a7c99e5ff01d634e0e14",
     "decode_digest": "704a59bbd70b5d10162aa059765ca917325028c7dc4bd914ad4ebd752e5e55c7",
     "file_digests": {
       "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",

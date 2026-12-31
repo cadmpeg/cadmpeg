@@ -1538,20 +1538,23 @@ struct Home<'h, 'r, 'a> {
 
 impl Home<'_, '_, '_> {
     fn names(&mut self) -> NameTable {
-        self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
-            .into_iter()
-            .map(|(entry, _)| entry)
-            .collect::<BTreeMap<_, _>>()
-            .into()
+        self.arena_spans("names", Absent::Noted, |entry: &(EntityRef, NameEntry)| {
+            &entry.0
+        })
+        .into_iter()
+        .map(|(entry, _)| entry)
+        .collect::<BTreeMap<_, _>>()
+        .into()
     }
 
     fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
+        absent: Absent,
         id: fn(&T) -> &str,
         keep_spans: bool,
     ) -> Vec<T> {
-        self.arena_spans(name, id)
+        self.arena_spans(name, absent, id)
             .into_iter()
             .map(|(record, span)| {
                 if keep_spans {
@@ -1565,10 +1568,13 @@ impl Home<'_, '_, '_> {
     fn arena_spans<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         name: &str,
+        absent: Absent,
         id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let Some(span) = self.members.take(name) else {
-            self.reader.omitted(&self.members, self.path, name);
+            if absent == Absent::Noted {
+                self.reader.omitted(&self.members, self.path, name);
+            }
             return Vec::new();
         };
         let path = format!("{}.{name}", self.path);
@@ -1606,6 +1612,26 @@ macro_rules! model_read_id {
     };
 }
 
+/// What an arena that its home does not hold means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Absent {
+    /// The canonical form writes the arena also when it is empty (§2.5).
+    Noted,
+    /// The canonical form omits the empty arena (§3.6).
+    Empty,
+}
+
+/// The [`Absent`] of an arena with these registry attributes: the one
+/// attribute that the registry states omits the empty arena.
+macro_rules! absent {
+    () => {
+        Absent::Noted
+    };
+    ($attribute:meta) => {
+        Absent::Empty
+    };
+}
+
 /// Keeps its body where an arena of the registry is in the home it names.
 macro_rules! in_home {
     (geometry geometry $($body:tt)*) => { $($body)* };
@@ -1621,7 +1647,7 @@ macro_rules! declare_home_reads {
             fn topology(&mut self) -> Topology {
                 let mut wire = TopologyReadWire::default();
                 $(in_home!(geometry $home {
-                    wire.$field = self.arena(stringify!($field), model_read_id!($field, $ty), true);
+                    wire.$field = self.arena(stringify!($field), absent!($($attribute),*), model_read_id!($field, $ty), true);
                 });)*
                 let read = Topology::from_read_wire(wire, &mut |arena, id, error| {
                     self.give_up_record(arena, id, &error);
@@ -1636,7 +1662,7 @@ macro_rules! declare_home_reads {
             fn model(&mut self) -> Model {
                 let mut model = Model::default();
                 $(in_home!(model $home {
-                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    model.$field = self.arena(stringify!($field), absent!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 model
             }
@@ -1644,7 +1670,7 @@ macro_rules! declare_home_reads {
             fn design(&mut self) -> Design {
                 let mut design = Design::default();
                 $(in_home!(design $home {
-                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    design.$field = self.arena(stringify!($field), absent!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 design.names = self.names();
                 design
@@ -1653,7 +1679,7 @@ macro_rules! declare_home_reads {
             fn process(&mut self) -> Process {
                 let mut process = Process::default();
                 $(in_home!(process $home {
-                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    process.$field = self.arena(stringify!($field), absent!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 process
             }
