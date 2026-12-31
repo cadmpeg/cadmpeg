@@ -40,7 +40,7 @@ fn extents(report: &str) -> Vec<Extent> {
 fn a_named_state_shows_the_product_it_states() {
     let dir = tempfile::tempdir().expect("a folder");
     for stated in documents() {
-        if stated.named.is_empty() {
+        if stated.named.is_empty() || stated.name == "a current pose" {
             continue;
         }
         let path = dir.path().join("stated.cadir.json");
@@ -57,6 +57,25 @@ fn a_named_state_shows_the_product_it_states() {
             assert!(!warnings.contains("does not resolve"), "{warnings}");
         }
     }
+}
+
+/// The document holds no state of `closed`, so the current state stays, with its
+/// poses, and is stale (`cadir-v11.md` §4, `set_active_configuration`).
+#[test]
+fn a_configuration_without_a_stored_state_keeps_the_poses_of_the_current_state() {
+    let mut documents = documents().into_iter();
+    let stated = documents
+        .find(|stated| stated.name == "a current pose")
+        .expect("the document");
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("posed.cadir.json");
+    std::fs::write(&path, stated.ir.to_canonical_json().expect("cadir")).expect("write");
+    let path = path.to_str().expect("a path");
+    let closed = configuration("closed");
+    let (report, _) = measured(path, &["--config", closed.as_str(), "--json"]);
+    assert_eq!(extents(&report), product_state::extents(&stated.current));
+    let report: Value = json::from_slice(report.as_bytes()).expect("json");
+    assert_eq!(report["measure"]["state"]["status"], "stale");
 }
 
 #[test]
@@ -92,7 +111,8 @@ fn the_text_and_the_table_name_an_occurrence_without_a_placement() {
 }
 
 /// The active configuration, which suppresses `tall-1`, is marked, so what it
-/// states of `tall-1` is not known (`cadir-v11.md` §5.11).
+/// states of `tall-1` is not known (`cadir-v11.md` §5.11), nor whether a body
+/// is seen (`measurement.md`, Body visibility).
 #[test]
 fn a_state_that_the_document_states_in_part_is_named_in_a_warning() {
     let mut documents = documents().into_iter();
@@ -110,7 +130,14 @@ fn a_state_that_the_document_states_in_part_is_named_in_a_warning() {
     let [(_, base)] = stated.named.as_slice() else {
         panic!("the state without overrides")
     };
-    assert_eq!(extents(&report), product_state::extents(base));
+    let mut boxes = product_state::extents(base);
+    for extent in &mut boxes {
+        extent.visible = false;
+    }
+    assert_eq!(extents(&report), boxes);
+    let report: Value = json::from_slice(report.as_bytes()).expect("json");
+    let rows = report["measure"]["bodies"].as_array().expect("bodies");
+    assert!(rows.iter().all(|row| row["visible"].is_null()), "{report}");
     assert!(warnings.contains("does not resolve in full"), "{warnings}");
     assert!(warnings.contains(active.as_str()), "{warnings}");
 }
