@@ -19,7 +19,7 @@ use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_surface_parameters};
 
 use crate::carrier;
-use crate::carrier::Nodes;
+use crate::carrier::{ptr, Nodes};
 use crate::geometry;
 use crate::polyline::{halve, Middle, MAX_POINTS};
 
@@ -51,7 +51,7 @@ pub(crate) fn locate<'a>(
         .into_iter()
         .flatten()
         .find_map(|fin| {
-            let stated = nodes.get(&fin.pointer("curve").filter(|index| *index > 1)?)?;
+            let stated = nodes.get(&ptr(fin, "curve")?)?;
             let basis = geometry::trim_basis(nodes, *stated);
             if basis.kind() != kind::SP_CURVE {
                 return None;
