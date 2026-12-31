@@ -474,6 +474,20 @@ fn sketch_loop_assembly_orders_outer_and_hole() {
 }
 
 #[test]
+fn a_sketch_loop_that_crosses_itself_is_refused() {
+    let corners = [[0.0, 0.0], [4.0, 4.0], [4.0, 0.0], [0.0, 3.0]];
+    let curves: Vec<Curve2> = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(&from, &to)| Curve2::Line { from, to })
+        .collect();
+    assert_eq!(
+        assemble_profile_loops(&curves).err(),
+        Some("sketch loops cross".to_owned())
+    );
+}
+
+#[test]
 fn emit_family_doc_produces_valid_root_and_embedded_cadir() {
     let mut fdoc = FamilyDoc::new(DocKey::Main);
     fdoc.metadata = Some(FamilyMetadata {

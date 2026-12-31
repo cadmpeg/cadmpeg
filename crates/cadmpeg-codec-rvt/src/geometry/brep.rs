@@ -2,7 +2,9 @@
 //! Conversion of Revit `Geometry` B-rep records into exact CADIR solid/sheet
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_cross, polygon_sides};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::disjoint_set;
@@ -667,20 +669,35 @@ pub(crate) fn emit_geometry_solid(
             // `eval_normal` flips `cross(dS/du, dS/dv)` when `(!orient_flag) ^ face_flip`.
             let flip_outward =
                 (!pf.revt_surf.orient_flag()) ^ face_flip ^ face_normal_flip_adjust[p_idx];
+            let nesting = Nesting::new(loops.len(), |outer, inner| {
+                loops[outer].1.abs() > loops[inner].1.abs()
+                    && loops[inner]
+                        .2
+                        .first()
+                        .is_some_and(|&probe| encloses(loops[outer].2.iter().copied(), probe))
+            });
+            let sides: Vec<_> = loops
+                .iter()
+                .map(|(_, _, poly)| {
+                    polygon_sides(&poly.iter().copied().map(Point2::from).collect::<Vec<_>>())
+                })
+                .collect();
+            if sides.iter().enumerate().any(|(at, first)| {
+                loop_crosses_itself(first, 0.0)
+                    || sides
+                        .iter()
+                        .skip(at + 1)
+                        .any(|second| loops_cross(first, second, 0.0))
+            }) {
+                losses.push(RvtLossCode::SolidMalformed.note(format!(
+                    "element {elem_id}: trim loops of a face cross; outer and inner roles are assumed from their sizes"
+                )));
+            }
             for (i, &(draft_li, area_uv, ref poly_i)) in loops.iter().enumerate() {
                 if !area_uv.is_finite() || area_uv.abs() <= MIN_LOOP_UV_AREA || poly_i.is_empty() {
                     continue;
                 }
-                let probe = poly_i[0];
-                let mut depth = 0_usize;
-                for (j, &(_, other_area, ref poly_j)) in loops.iter().enumerate() {
-                    if i == j || other_area.abs() <= area_uv.abs() {
-                        continue;
-                    }
-                    if encloses(poly_j.iter().copied(), probe) {
-                        depth += 1;
-                    }
-                }
+                let depth = nesting.around(i).len();
                 let is_outer = depth.is_multiple_of(2);
                 let want_positive = is_outer != flip_outward;
                 if (area_uv > 0.0) != want_positive {
@@ -1132,22 +1149,19 @@ fn face_net_area_ft2(graph: &ObjectGraph, pf: &PreparedFace) -> Option<f64> {
     if loops.is_empty() {
         return None;
     }
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        loops[outer].0 > loops[inner].0
+            && loops[inner]
+                .2
+                .first()
+                .is_some_and(|&probe| encloses(loops[outer].2.iter().copied(), probe))
+    });
     let mut net = 0.0_f64;
-    for (i, &(uv_i, area3_i, ref poly_i)) in loops.iter().enumerate() {
-        let probe = poly_i[0];
-        let mut depth = 0_usize;
-        for (j, &(uv_j, _, ref poly_j)) in loops.iter().enumerate() {
-            if i == j || uv_j <= uv_i {
-                continue;
-            }
-            if encloses(poly_j.iter().copied(), probe) {
-                depth += 1;
-            }
-        }
-        if depth.is_multiple_of(2) {
-            net += area3_i;
+    for (i, &(_, area3, _)) in loops.iter().enumerate() {
+        if nesting.around(i).len().is_multiple_of(2) {
+            net += area3;
         } else {
-            net -= area3_i;
+            net -= area3;
         }
     }
     Some(net.abs())

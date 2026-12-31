@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::{
-    polygon_boundaries_intersect, polygon_is_simple, segments_intersect, strictly_inside_polygon,
+    polygon_is_simple, polygons_bound_separate_areas, segments_intersect,
 };
 
 use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
@@ -635,16 +635,11 @@ fn valid_components(
         .fold(1.0, f64::max);
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
-    Ok(polygons.iter().enumerate().all(|(index, polygon)| {
+    Ok(polygons.iter().all(|polygon| {
         cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
             .is_some_and(|area| area.get().abs() > area_tolerance)
             && polygon_is_simple(polygon, coordinate_tolerance)
-            && polygons[..index].iter().all(|other| {
-                !polygon_boundaries_intersect(polygon, other, coordinate_tolerance, false)
-                    && !strictly_inside_polygon(polygon[0], other, coordinate_tolerance)
-                    && !strictly_inside_polygon(other[0], polygon, coordinate_tolerance)
-            })
-    }))
+    }) && polygons_bound_separate_areas(&polygons, coordinate_tolerance))
 }
 
 pub(super) fn plans(
