@@ -208,3 +208,45 @@ fn a_marker_link_graph_that_is_too_large_to_walk_names_no_entity() {
     .unwrap();
     assert!(entities.is_empty(), "{entities:?}");
 }
+
+#[test]
+fn a_marker_whose_links_contradict_through_another_marker_names_no_entity() {
+    let linked = |name: &str, links: &[&str]| {
+        let mut node = marker(name, None);
+        node.links = crate::records::SketchInputLinks::new(
+            0,
+            links
+                .iter()
+                .map(|target| SketchInputLink {
+                    local_id: 0,
+                    entity_ref: (*target).to_string(),
+                })
+                .collect(),
+        );
+        node
+    };
+    let markers = [
+        linked("start", &["sole", "fork"]),
+        linked("fork", &["left", "right"]),
+    ];
+    let loci_by_marker = ["sole", "left", "right"]
+        .map(|name| {
+            let entity = mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+            (name.to_string(), vec![SketchLocus::Start(entity)])
+        })
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+    let markers_by_id = markers
+        .iter()
+        .map(|marker| (marker.id(), marker))
+        .collect::<HashMap<_, _>>();
+    let entities = crate::resolved_features::transforms::marker_entities(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        "start",
+        &markers_by_id,
+        &loci_by_marker,
+        crate::resolved_features::transforms::MarkerEntityFilter::All,
+    )
+    .unwrap();
+    assert!(entities.is_empty(), "{entities:?}");
+}
