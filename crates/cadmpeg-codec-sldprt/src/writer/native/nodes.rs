@@ -40,10 +40,11 @@ const fn node(
     }
 }
 
+use crate::classification::PrincipalPlane;
 use Place::{Inner, Tree};
 
 macro_rules! default_nodes {
-    ($($key:ident: $id:literal $class:literal $name:literal $label:literal $place:ident;)*) => {
+    ($($key:ident: ($id:expr) $class:literal $name:literal $label:literal $place:ident;)*) => {
         $(pub(super) const $key: Node = node($id, $class, $name, $label, $place);)*
         /// The default nodes, in the order of their identifiers.
         pub(super) const DEFAULT: &[Node] = &[$($key),*];
@@ -51,26 +52,26 @@ macro_rules! default_nodes {
 }
 
 default_nodes! {
-    ANNOTATIONS: 1 "moDetailCabinet_c" "Annotations" "Annotations" Tree;
-    FRONT_PLANE: 2 "moRefPlane_c" "Front Plane" "Plane" Tree;
-    TOP_PLANE: 3 "moRefPlane_c" "Top Plane" "Plane" Tree;
-    RIGHT_PLANE: 4 "moRefPlane_c" "Right Plane" "Plane" Tree;
-    ORIGIN: 5 "moOriginProfileFeature_c" "Origin" "Origin" Tree;
-    LIGHTS: 6 "moEnvFolder_c" "Lights, Cameras and Scene" "Lights, Cameras and Scene" Inner;
-    DESIGN_BINDER: 7 "moDocsFolder_c" "Design Binder" "Design Binder" Tree;
-    COMMENTS: 8 "moCommentsFolder_c" "Comments" "Comments" Tree;
-    SOLID_BODIES: 9 "moSolidBodyFolder_c" "Solid Bodies" "Solid Bodies" Tree;
-    SURFACE_BODIES: 10 "moSurfaceBodyFolder_c" "Surface Bodies" "Surface Bodies" Tree;
-    MATERIAL: 11 "moMaterialFolder_c" "Material <not specified>" "SOLIDWORKS Materials" Tree;
-    AMBIENT: 12 "moAmbientLight_c" "Ambient" "Ambient" Inner;
-    DIRECTIONAL_1: 13 "moDirectionLight_c" "Directional1" "Directional" Inner;
-    DIRECTIONAL_2: 14 "moDirectionLight_c" "Directional2" "Directional" Inner;
-    EQUATIONS: 16 "moEqnFolder_c" "Equations" "Equations" Tree;
-    EXPLODED_VIEWS: 17 "moPrtExplViewManager_c" "" "Exploded Views" Inner;
-    SENSORS: 19 "moSensorFolder_c" "Sensors" "Sensors" Tree;
-    FAVORITES: 20 "moFavoriteFolder_c" "Favorites" "Favorites" Tree;
-    HISTORY: 21 "moHistoryFolder_c" "History" "History" Tree;
-    SELECTION_SETS: 22 "moSelectionSetFolder_c" "Selection Sets" "Selection Sets" Tree;
+    ANNOTATIONS: (1) "moDetailCabinet_c" "Annotations" "Annotations" Tree;
+    FRONT_PLANE: (PrincipalPlane::ORDINALS[0]) "moRefPlane_c" "Front Plane" "Plane" Tree;
+    TOP_PLANE: (PrincipalPlane::ORDINALS[1]) "moRefPlane_c" "Top Plane" "Plane" Tree;
+    RIGHT_PLANE: (PrincipalPlane::ORDINALS[2]) "moRefPlane_c" "Right Plane" "Plane" Tree;
+    ORIGIN: (5) "moOriginProfileFeature_c" "Origin" "Origin" Tree;
+    LIGHTS: (6) "moEnvFolder_c" "Lights, Cameras and Scene" "Lights, Cameras and Scene" Inner;
+    DESIGN_BINDER: (7) "moDocsFolder_c" "Design Binder" "Design Binder" Tree;
+    COMMENTS: (8) "moCommentsFolder_c" "Comments" "Comments" Tree;
+    SOLID_BODIES: (9) "moSolidBodyFolder_c" "Solid Bodies" "Solid Bodies" Tree;
+    SURFACE_BODIES: (10) "moSurfaceBodyFolder_c" "Surface Bodies" "Surface Bodies" Tree;
+    MATERIAL: (11) "moMaterialFolder_c" "Material <not specified>" "SOLIDWORKS Materials" Tree;
+    AMBIENT: (12) "moAmbientLight_c" "Ambient" "Ambient" Inner;
+    DIRECTIONAL_1: (13) "moDirectionLight_c" "Directional1" "Directional" Inner;
+    DIRECTIONAL_2: (14) "moDirectionLight_c" "Directional2" "Directional" Inner;
+    EQUATIONS: (16) "moEqnFolder_c" "Equations" "Equations" Tree;
+    EXPLODED_VIEWS: (17) "moPrtExplViewManager_c" "" "Exploded Views" Inner;
+    SENSORS: (19) "moSensorFolder_c" "Sensors" "Sensors" Tree;
+    FAVORITES: (20) "moFavoriteFolder_c" "Favorites" "Favorites" Tree;
+    HISTORY: (21) "moHistoryFolder_c" "History" "History" Tree;
+    SELECTION_SETS: (22) "moSelectionSetFolder_c" "Selection Sets" "Selection Sets" Tree;
 }
 
 pub(super) const FIRST_USER: u32 = 23;
