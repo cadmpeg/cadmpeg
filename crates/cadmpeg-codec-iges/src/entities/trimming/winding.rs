@@ -879,13 +879,15 @@ fn support_closed_axes(
             None => None,
         };
         let mut lengths = [None, None];
-        for (axis, fixed, varying) in [(0, u_bounds, v_bounds), (1, v_bounds, u_bounds)] {
+        for (axis, other_axis, fixed, varying) in
+            [(0, 1, u_bounds, v_bounds), (1, 0, v_bounds, u_bounds)]
+        {
             let stations = match (base, proven) {
                 (Some(base), Some(proven)) => {
                     if proven[axis].is_none() {
                         continue;
                     }
-                    side_stations(base, 1 - axis, varying)
+                    side_stations(base, other_axis, varying)
                 }
                 _ => [0.25, 0.5, 0.75]
                     .map(|fraction| varying[0] + (varying[1] - varying[0]) * fraction)

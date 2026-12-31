@@ -1587,7 +1587,7 @@ fn a_full_revolution_without_a_solved_form_keeps_its_period() {
         index: &index,
         surface_id: &surface,
         geometry: &geometry,
-        stated: [Some([0.0, TAU]), Some([0.0, TAU])],
+        stated: [Some([0.0, 1.0]), Some([0.0, TAU])],
         resolution: 1.0e-3,
         fit_tolerance: 1.0e-3,
     };
