@@ -799,10 +799,10 @@ fn a_side_across_the_closing_point_of_a_closed_spline_pcurve_resolves() {
     let mut builder = Builder::new();
     let [a, b, c, d] = corners(&mut builder);
     let sides = vec![
-        builder.bare_edge(&a, &b),
-        builder.bare_edge(&b, &c),
-        builder.bare_edge(&c, &d),
-        builder.bare_edge(&d, &a),
+        builder.line(&a, &b),
+        builder.line(&b, &c),
+        builder.line(&c, &d),
+        builder.line(&d, &a),
     ];
     let face = square_face(&mut builder, sides);
     let outline = [[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];

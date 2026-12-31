@@ -382,6 +382,41 @@ impl Builder {
         end: &VertexId,
     ) -> EdgeId {
         let curve = self.polyline_curve(corners);
+        let segments = corners.len() - 1;
+        let last = f64::from(u32::try_from(segments).expect("segment count"));
+        self.edge(
+            EdgeCarrier::new(Some(curve), Some([0.0, last])).expect("carrier"),
+            start.clone(),
+            end.clone(),
+        )
+    }
+
+    pub(crate) fn open_polyline(
+        &mut self,
+        corners: &[[f64; 3]],
+        start: &VertexId,
+        end: &VertexId,
+    ) -> EdgeId {
+        let curve = self.polyline_curve(corners);
+        self.edge(
+            EdgeCarrier::unbounded(Some(curve)),
+            start.clone(),
+            end.clone(),
+        )
+    }
+
+    pub(crate) fn closed_polyline_pcurve(
+        &mut self,
+        face: &FaceId,
+        at: [usize; 2],
+        corners: &[[f64; 2]],
+        range: Option<[f64; 2]>,
+    ) {
+        let points = corners
+            .iter()
+            .chain(corners.first())
+            .map(|&[u, v]| Point2::new(u, v))
+            .collect();
         let nurbs = PcurveNurbs::new(
             1,
             polyline_knots(corners.len()),
@@ -400,10 +435,6 @@ impl Builder {
         range: Option<[f64; 2]>,
     ) {
         let points = corners.iter().map(|&[u, v]| Point2::new(u, v)).collect();
-        let segments = corners.len() - 1;
-        let mut knots = vec![0.0];
-        knots.extend((0..=segments).map(|knot| knot as f64));
-        knots.push(segments as f64);
         let nurbs = PcurveNurbs::new(
             1,
             polyline_knots(corners.len() - 1),
