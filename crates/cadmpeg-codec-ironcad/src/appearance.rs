@@ -958,7 +958,9 @@ mod tests {
         FACET_STRIP_TRIANGLE_OP, IOR_OFFSET, SHININESS_OFFSET, SMARTPAINT_GUID,
         SMARTPAINT_RECORD_LEN, SPECULAR_INTENSITY_OFFSET, TRANSPARENCY_OFFSET,
     };
+    use crate::loss::IronCadLossCode;
     use crate::test_support::node;
+    use cadmpeg_ir::CadIr;
 
     fn smartpaint(rgb: [f64; 3], transparency: f64, shininess: f64, ior: f64) -> Vec<u8> {
         let mut out = vec![0_u8; SMARTPAINT_RECORD_LEN];
@@ -1055,6 +1057,11 @@ mod tests {
         assert_eq!(paints.len(), 1);
         assert!((paints[0].color.r.get() - 0.9).abs() < 1e-12);
         assert!((paints[0].color.a.get() - 1.0).abs() < 1e-12);
+        let mut losses = Vec::new();
+        super::bind(paints, &[], &[], &mut CadIr::empty(), &mut losses);
+        assert!(losses
+            .iter()
+            .any(|loss| IronCadLossCode::PaintValueRefused.matches(loss)));
     }
 
     #[test]
