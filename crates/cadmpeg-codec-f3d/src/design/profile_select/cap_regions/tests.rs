@@ -1810,12 +1810,8 @@ fn a_cap_selection_compares_the_faces_before_when_a_new_cap_is_only_sampled() {
         (3, 0.0, vec![corners.to_vec()]),
     ]);
     let mut after = plane_faces_from(&[(2, 2.0, vec![corners.to_vec()])], 1000);
+    // Without curve axes every edge of the new cap is read from samples.
     after.curve_axes.clear();
-    after.edge_samples.push(AsmHistoricalEdgeSample::compact(
-        after.edge_vertices[0].edge,
-        Point3::new(1.0, 0.25, 2.0),
-        None,
-    ));
     let history = cut_history(before, after);
     let context = ctx();
     let work = ProfileGeometryWork::new();
