@@ -4025,7 +4025,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -10050,7 +10050,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5df44a42426604de91d6233b8c505f649d917161bb155a30b4093a330eadb7e1",
+    "content_digest": "962be03606bfbd04ca017b215cfe774999938fd960a2d230ae442ceb5831a9fc",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
     "file_digests": {
       "alibre:m1@xref:product-definition#m1/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
