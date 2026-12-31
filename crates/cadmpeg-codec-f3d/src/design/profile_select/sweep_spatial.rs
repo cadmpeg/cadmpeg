@@ -2,8 +2,8 @@
 //! The profile of a Sweep whose sketch-profile operand names a spatial Sketch.
 
 use super::{
-    find_by_sketch_id, forms_one_chain, loft_spatial_section, section_owner,
-    unresolved_spatial_section, BoundSketchSelections, SketchProfileResolution,
+    find_by_sketch_id, forms_one_chain, loft_spatial_section, section_owner, BoundSketchSelections,
+    SketchProfileResolution,
 };
 use crate::design::profiles::ProfileRef;
 use crate::design::sketch_curves::SketchCurveIndex;
@@ -88,11 +88,10 @@ pub(super) fn bind(
             let selected = match section {
                 Ok(selected) => selected,
                 Err(reason) => {
-                    bound.losses.push(unresolved_spatial_section(
-                        &section_owner(scopes, stream, group),
-                        &id,
-                        &reason,
-                    ));
+                    bound.losses.push(
+                        section_owner(scopes, stream, group)
+                            .unresolved(&format!("spatial Sketch {id}"), &reason),
+                    );
                     let Ok(native) =
                         ProfileRef::spatial_sketch_selection(id, vec![group.id.clone()])
                     else {

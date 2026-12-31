@@ -17,7 +17,7 @@ fn references(ids: &[u32]) -> Vec<u8> {
 
 fn select(streams: &[Vec<u8>], shown: &[u32]) -> Option<(Vec<u8>, Vec<super::B5BodyGroup>)> {
     let shown = shown.iter().copied().collect::<HashSet<_>>();
-    match select_object_stream_population(streams, &shown, None) {
+    match select_object_stream_population(streams, &shown, None, None) {
         ObjectStreamSelection::Selected { source, groups, .. } => Some((source, groups)),
         _ => None,
     }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::line_circle_intersections;
 use super::*;
 
 fn positive_radius(value: f64) -> PositiveLength {
@@ -581,4 +582,14 @@ fn chord_crossings_keeps_crossing_rounded_just_outside_arc_end() {
         Point2::new(slightly_before_start.u * 2.0, slightly_before_start.v * 2.0),
     );
     assert_eq!(crossings(&arc, chord).len(), 1);
+}
+
+#[test]
+fn segment_circle_crossings_treats_both_sides_of_tangent_within_tolerance_as_touch() {
+    let circle = arc_of((0.0, 0.0), 1.0, 0.0, TAU);
+    // EPS_CROSSING is 128 * f64::EPSILON (~2.84e-14), so +/-1e-14 lies inside contact.
+    for y in [1.0 + 1.0e-14, 1.0 - 1.0e-14] {
+        let found = crossings(&circle, (Point2::new(-2.0, y), Point2::new(2.0, y)));
+        assert_eq!(found.len(), 1, "y={y}: {found:?}");
+    }
 }

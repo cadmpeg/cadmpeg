@@ -57,15 +57,16 @@ pub(in crate::decode) fn fc05_circle_model_cylinder(
     topology_rows: &UniqueById<'_, crate::curve::CurveTopologyRow>,
 ) -> Option<Fc05CircleCap> {
     let topology = topology_rows.get(circle.curve_id)?;
-    let cap = crate::uniqueness::exactly_one(topology.bounded_face_ids().filter_map(|face| {
+    let cap = cadmpeg_core::decode::exactly_one(topology.bounded_face_ids().filter_map(|face| {
         crate::surface::unique_surface_row(&scan.surfaces.rows, face)
             .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)?;
         crate::surface::unique_outline_plane(&scan.planes.outlines, face)
     }))?;
-    let cylinder_id = crate::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
-        crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-            .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
-    }))?;
+    let cylinder_id =
+        cadmpeg_core::decode::exactly_one(topology.bounded_face_ids().filter(|face| {
+            crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
+                .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
+        }))?;
     circle.cap_ordinate_row_frame?;
     let axis_index = Axis::ALL
         .into_iter()

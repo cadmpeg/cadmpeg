@@ -71,7 +71,7 @@ const TANGENT_DIMENSION_KIND: &str = "Tangent Dimension";
 
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
-const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const DIMENSION_INSTANCE_NAME: &str = "instance_name";
 
@@ -1388,7 +1388,8 @@ fn project_all_dimension_constraints(
             }
         }
         if source_kind.starts_with("Linear Dimension") && entities.len() == 2 {
-            let evaluated_mm = evaluated_value * 10.0;
+            let evaluated_mm =
+                evaluated_value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
             if kind_mask == Some(LINEAR_DIAMETER_KIND) {
                 return linear_diameter(
                     [entities[0], entities[1]],
@@ -3132,7 +3133,7 @@ fn linear_dimension_length(parameter: &DesignParameter, value: f64) -> Option<f6
     {
         return None;
     }
-    let millimetres = value * 10.0;
+    let millimetres = value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     millimetres.is_finite().then_some(millimetres)
 }
 
@@ -5224,7 +5225,8 @@ fn annotation_offset_dimension_definition(
     };
 
     let source = projected.get(&(scope, source_record_index))?;
-    let expected = parameter.evaluated_value().get() * 10.0;
+    let expected =
+        parameter.evaluated_value().get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     if !expected.is_finite() {
         return None;
     }

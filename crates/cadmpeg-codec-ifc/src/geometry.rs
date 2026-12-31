@@ -17,9 +17,13 @@ use cadmpeg_ir::transform::Transform;
 use crate::brep::{
     decode_advanced_brep, decode_surface_geometry, reference_surface_normal, BrepOutcome,
 };
-use crate::clipping::{clip_mesh_by_half_space, clip_mesh_by_polygonal_bounded_half_space};
+use crate::csg::{
+    csg_primitive_to_mesh, decode_boolean_result, decode_csg_primitive_brep, decode_csg_solid,
+    is_csg_primitive, BoolOutcome, CsgDecodeInput, CsgOutcome,
+};
 use crate::curves::{
-    decode_curve_2d, decode_curve_3d, decode_profile_2d, trim_directrix_3d, Profile2D,
+    decode_curve_3d, decode_profile_2d, prepare_profile_mesh_data, trim_directrix_3d,
+    PreparedProfile, Profile2D,
 };
 pub(crate) use crate::geom_math::RawMesh;
 use crate::geom_math::{
@@ -31,15 +35,15 @@ use crate::geom_math::{
 };
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
+use crate::tapered::{
+    decode_extruded_area_solid_tapered, decode_revolved_area_solid_tapered, TaperedOutcome,
+};
 
 // resource-cap: MAX_PLACEMENT_DEPTH = 1
 const MAX_PLACEMENT_DEPTH: usize = 64;
 
 // resource-cap: MAX_MAP_DEPTH = 1
 const MAX_MAP_DEPTH: usize = 16;
-
-// resource-cap: MAX_BOOLEAN_DEPTH = 1
-const MAX_BOOLEAN_DEPTH: usize = 16;
 
 const MIN_AFFINE_DETERMINANT: f64 = 1e-18;
 const MIN_SCALE_FACTOR: f64 = 1e-15;
@@ -539,27 +543,147 @@ fn decode_shape_representation(
                     ),
                 }
             }
-            "IFCBOOLEANCLIPPINGRESULT" => {
-                match decode_boolean_clipping_result(
+            "IFCBOOLEANCLIPPINGRESULT" | "IFCBOOLEANRESULT" => {
+                let outcome = decode_boolean_result(
                     state.graph,
                     item,
                     state.length_to_mm,
                     state.angle_to_rad,
                     0,
-                ) {
-                    SolidOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
-                    SolidOutcome::Unsupported(reason) => {
+                    &|rec, d| {
+                        eval_bool_operand(
+                            state.graph,
+                            rec,
+                            state.length_to_mm,
+                            state.angle_to_rad,
+                            d,
+                        )
+                    },
+                );
+                match outcome {
+                    BoolOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    BoolOutcome::Unsupported(reason) => {
                         let entry = state
                             .unsupported_counts
-                            .entry(format!("IFCBOOLEANCLIPPINGRESULT ({reason})"))
+                            .entry(format!("{} ({reason})", item.type_name))
                             .or_insert(0);
                         if let Some(next) = entry.checked_add(1) {
                             *entry = next;
                         }
                     }
-                    SolidOutcome::Invalid(msg) => state.losses.push(
+                    BoolOutcome::Invalid(msg) => state.losses.push(
                         IfcLossCode::GeometryInvalid
-                            .note(format!("IFCBOOLEANCLIPPINGRESULT #{item_id}: {msg}")),
+                            .note(format!("{} #{item_id}: {msg}", item.type_name)),
+                    ),
+                }
+            }
+            "IFCCSGSOLID" => {
+                let outcome = decode_csg_solid(
+                    state.ctx,
+                    state.ir,
+                    &CsgDecodeInput {
+                        graph: state.graph,
+                        item,
+                        length_to_mm: state.length_to_mm,
+                        angle_to_rad: state.angle_to_rad,
+                        name: state.owner_name,
+                        eval_fallback: &|rec, d| {
+                            eval_bool_operand(
+                                state.graph,
+                                rec,
+                                state.length_to_mm,
+                                state.angle_to_rad,
+                                d,
+                            )
+                        },
+                    },
+                )?;
+                match outcome {
+                    CsgOutcome::Brep(body_id) => out.push(DecodedItem::Brep { item_id, body_id }),
+                    CsgOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    CsgOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("IFCCSGSOLID ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    CsgOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid.note(format!("IFCCSGSOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            t if is_csg_primitive(t) => {
+                match decode_csg_primitive_brep(
+                    state.ctx,
+                    state.ir,
+                    state.graph,
+                    item,
+                    item_id,
+                    state.length_to_mm,
+                    state.owner_name,
+                )? {
+                    CsgOutcome::Brep(body_id) => out.push(DecodedItem::Brep { item_id, body_id }),
+                    CsgOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    CsgOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("{t} ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    CsgOutcome::Invalid(msg) => state
+                        .losses
+                        .push(IfcLossCode::GeometryInvalid.note(format!("{t} #{item_id}: {msg}"))),
+                }
+            }
+            "IFCEXTRUDEDAREASOLIDTAPERED" => {
+                match decode_extruded_area_solid_tapered(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    TaperedOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    TaperedOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("IFCEXTRUDEDAREASOLIDTAPERED ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    TaperedOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCEXTRUDEDAREASOLIDTAPERED #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCREVOLVEDAREASOLIDTAPERED" => {
+                match decode_revolved_area_solid_tapered(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    TaperedOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    TaperedOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("IFCREVOLVEDAREASOLIDTAPERED ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    TaperedOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCREVOLVEDAREASOLIDTAPERED #{item_id}: {msg}")),
                     ),
                 }
             }
@@ -1018,234 +1142,95 @@ enum SolidOutcome {
     Invalid(&'static str),
 }
 
-fn decode_solid_operand(
+fn eval_bool_operand(
     graph: &EntityGraph,
     item: &EntityRecord,
     length_to_mm: f64,
     angle_to_rad: f64,
     depth: usize,
-) -> SolidOutcome {
+) -> BoolOutcome {
+    if is_csg_primitive(&item.type_name) {
+        return match csg_primitive_to_mesh(graph, item, length_to_mm) {
+            Ok(m) => BoolOutcome::Mesh(m),
+            Err(e) => BoolOutcome::Invalid(e),
+        };
+    }
     match item.type_name.as_str() {
+        "IFCCSGSOLID" => {
+            let Some(root_id) = item.ref_arg(0) else {
+                return BoolOutcome::Invalid("IFCCSGSOLID missing TreeRootExpression");
+            };
+            let Some(root_rec) = graph.get(root_id) else {
+                return BoolOutcome::Invalid("TreeRootExpression not found");
+            };
+            eval_bool_operand(graph, root_rec, length_to_mm, angle_to_rad, depth)
+        }
+        "IFCBOOLEANRESULT" | "IFCBOOLEANCLIPPINGRESULT" => {
+            decode_boolean_result(graph, item, length_to_mm, angle_to_rad, depth, &|rec, d| {
+                eval_bool_operand(graph, rec, length_to_mm, angle_to_rad, d)
+            })
+        }
         "IFCTRIANGULATEDFACESET" => match decode_triangulated_face_set(graph, item, length_to_mm) {
-            Ok(m) => SolidOutcome::Mesh(m),
-            Err(e) => SolidOutcome::Invalid(e),
+            Ok(m) => BoolOutcome::Mesh(m),
+            Err(e) => BoolOutcome::Invalid(e),
         },
         "IFCPOLYGONALFACESET" => match decode_polygonal_face_set(graph, item, length_to_mm) {
-            Ok(m) => SolidOutcome::Mesh(m),
-            Err(e) => SolidOutcome::Invalid(e),
+            Ok(m) => BoolOutcome::Mesh(m),
+            Err(e) => BoolOutcome::Invalid(e),
         },
         "IFCFACETEDBREP" | "IFCFACETEDBREPWITHVOIDS" => {
             match decode_faceted_brep(graph, item, length_to_mm) {
-                Ok(m) => SolidOutcome::Mesh(m),
-                Err(e) => SolidOutcome::Invalid(e),
+                Ok(m) => BoolOutcome::Mesh(m),
+                Err(e) => BoolOutcome::Invalid(e),
             }
         }
         "IFCEXTRUDEDAREASOLID" => {
             match decode_extruded_area_solid(graph, item, length_to_mm, angle_to_rad) {
-                Ok(m) => SolidOutcome::Mesh(m),
-                Err(e) => SolidOutcome::Invalid(e),
+                Ok(m) => BoolOutcome::Mesh(m),
+                Err(e) => BoolOutcome::Invalid(e),
             }
         }
         "IFCREVOLVEDAREASOLID" => {
             match decode_revolved_area_solid(graph, item, length_to_mm, angle_to_rad) {
-                Ok(m) => SolidOutcome::Mesh(m),
-                Err(e) => SolidOutcome::Invalid(e),
+                Ok(m) => BoolOutcome::Mesh(m),
+                Err(e) => BoolOutcome::Invalid(e),
+            }
+        }
+        "IFCEXTRUDEDAREASOLIDTAPERED" => {
+            match decode_extruded_area_solid_tapered(graph, item, length_to_mm, angle_to_rad) {
+                TaperedOutcome::Mesh(m) => BoolOutcome::Mesh(m),
+                TaperedOutcome::Unsupported(r) => BoolOutcome::Unsupported(r),
+                TaperedOutcome::Invalid(e) => BoolOutcome::Invalid(e),
+            }
+        }
+        "IFCREVOLVEDAREASOLIDTAPERED" => {
+            match decode_revolved_area_solid_tapered(graph, item, length_to_mm, angle_to_rad) {
+                TaperedOutcome::Mesh(m) => BoolOutcome::Mesh(m),
+                TaperedOutcome::Unsupported(r) => BoolOutcome::Unsupported(r),
+                TaperedOutcome::Invalid(e) => BoolOutcome::Invalid(e),
             }
         }
         "IFCSWEPTDISKSOLID" => {
             match decode_swept_disk_solid(graph, item, length_to_mm, angle_to_rad) {
-                Ok(m) => SolidOutcome::Mesh(m),
-                Err(e) => SolidOutcome::Invalid(e),
+                Ok(m) => BoolOutcome::Mesh(m),
+                Err(e) => BoolOutcome::Invalid(e),
             }
         }
         "IFCFIXEDREFERENCESWEPTAREASOLID" => {
             match decode_fixed_reference_swept_area_solid(graph, item, length_to_mm, angle_to_rad) {
-                Ok(m) => SolidOutcome::Mesh(m),
-                Err(e) => SolidOutcome::Invalid(e),
+                Ok(m) => BoolOutcome::Mesh(m),
+                Err(e) => BoolOutcome::Invalid(e),
             }
         }
         "IFCSURFACECURVESWEPTAREASOLID" => {
-            decode_surface_curve_swept_area_solid(graph, item, length_to_mm, angle_to_rad)
+            match decode_surface_curve_swept_area_solid(graph, item, length_to_mm, angle_to_rad) {
+                SolidOutcome::Mesh(m) => BoolOutcome::Mesh(m),
+                SolidOutcome::Unsupported(r) => BoolOutcome::Unsupported(r),
+                SolidOutcome::Invalid(e) => BoolOutcome::Invalid(e),
+            }
         }
-        "IFCBOOLEANCLIPPINGRESULT" => {
-            decode_boolean_clipping_result(graph, item, length_to_mm, angle_to_rad, depth)
-        }
-        _ => SolidOutcome::Unsupported("unsupported boolean first operand"),
+        _ => BoolOutcome::Unsupported("unsupported boolean operand"),
     }
-}
-
-fn decode_boolean_clipping_result(
-    graph: &EntityGraph,
-    item: &EntityRecord,
-    length_to_mm: f64,
-    angle_to_rad: f64,
-    depth: usize,
-) -> SolidOutcome {
-    if depth >= MAX_BOOLEAN_DEPTH {
-        return SolidOutcome::Invalid("boolean clipping nesting exceeded limit");
-    }
-    let op = item.enum_arg(0).unwrap_or("");
-    if op != "DIFFERENCE" {
-        return SolidOutcome::Unsupported("non-DIFFERENCE boolean operator");
-    }
-    let Some(first_id) = item.ref_arg(1) else {
-        return SolidOutcome::Invalid("missing FirstOperand");
-    };
-    let Some(second_id) = item.ref_arg(2) else {
-        return SolidOutcome::Invalid("missing SecondOperand");
-    };
-    let Some(first_rec) = graph.get(first_id) else {
-        return SolidOutcome::Invalid("FirstOperand not found");
-    };
-    let Some(second_rec) = graph.get(second_id) else {
-        return SolidOutcome::Invalid("SecondOperand not found");
-    };
-    let is_bounded = second_rec.type_name == "IFCPOLYGONALBOUNDEDHALFSPACE";
-    if !is_bounded && second_rec.type_name != "IFCHALFSPACESOLID" {
-        return SolidOutcome::Unsupported("non-IFCHALFSPACESOLID clipping operand");
-    }
-    let Some(surface_id) = second_rec.ref_arg(0) else {
-        return SolidOutcome::Invalid("half-space missing BaseSurface");
-    };
-    let Some(surface_rec) = graph.get(surface_id) else {
-        return SolidOutcome::Invalid("BaseSurface not found");
-    };
-    if surface_rec.type_name != "IFCPLANE" {
-        return SolidOutcome::Unsupported("non-planar half-space BaseSurface");
-    }
-    let Some(pos_tf) = surface_rec
-        .ref_arg(0)
-        .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
-    else {
-        return SolidOutcome::Invalid("IFCPLANE missing valid Position");
-    };
-    let rows = pos_tf.rows();
-    let plane_pt = [rows[0][3], rows[1][3], rows[2][3]];
-    let Some(raw_n) = normalize([rows[0][2], rows[1][2], rows[2][2]]) else {
-        return SolidOutcome::Invalid("degenerate IFCPLANE normal");
-    };
-    // ISO 16739-1: AgreementFlag TRUE means BaseSurface normal points AWAY from
-    // half-space material, so DIFFERENCE keeps dot(p - plane_pt, +normal) >= 0.
-    // AgreementFlag FALSE means normal points INTO material, so keep -normal side.
-    let agreement = second_rec.bool_arg(1).unwrap_or(false);
-    let keep_normal = if agreement {
-        raw_n
-    } else {
-        [-raw_n[0], -raw_n[1], -raw_n[2]]
-    };
-
-    let Some(next_depth) = depth.checked_add(1) else {
-        return SolidOutcome::Invalid("boolean clipping nesting exceeded limit");
-    };
-    let base_mesh =
-        match decode_solid_operand(graph, first_rec, length_to_mm, angle_to_rad, next_depth) {
-            SolidOutcome::Mesh(m) => m,
-            other => return other,
-        };
-    if is_bounded {
-        let Some(prism_tf) = second_rec
-            .ref_arg(2)
-            .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
-        else {
-            return SolidOutcome::Invalid("IFCPOLYGONALBOUNDEDHALFSPACE missing Position");
-        };
-        let Some(boundary_id) = second_rec.ref_arg(3) else {
-            return SolidOutcome::Invalid("IFCPOLYGONALBOUNDEDHALFSPACE missing PolygonalBoundary");
-        };
-        let Some(boundary_rec) = graph.get(boundary_id) else {
-            return SolidOutcome::Invalid("PolygonalBoundary entity not found");
-        };
-        let poly_2d = match decode_curve_2d(graph, boundary_rec, length_to_mm, angle_to_rad, 0) {
-            Ok(p) => p,
-            Err(msg) => return SolidOutcome::Invalid(msg),
-        };
-        let pr = prism_tf.rows();
-        let prism_origin = [pr[0][3], pr[1][3], pr[2][3]];
-        let (Some(prism_x), Some(prism_y)) = (
-            normalize([pr[0][0], pr[1][0], pr[2][0]]),
-            normalize([pr[0][1], pr[1][1], pr[2][1]]),
-        ) else {
-            return SolidOutcome::Invalid("degenerate IFCPOLYGONALBOUNDEDHALFSPACE Position");
-        };
-        match clip_mesh_by_polygonal_bounded_half_space(
-            &base_mesh,
-            plane_pt,
-            keep_normal,
-            prism_origin,
-            prism_x,
-            prism_y,
-            &poly_2d,
-        ) {
-            Ok(clipped) => SolidOutcome::Mesh(clipped),
-            Err(msg) => SolidOutcome::Invalid(msg),
-        }
-    } else {
-        match clip_mesh_by_half_space(&base_mesh, plane_pt, keep_normal) {
-            Ok(clipped) => SolidOutcome::Mesh(clipped),
-            Err(msg) => SolidOutcome::Invalid(msg),
-        }
-    }
-}
-
-struct PreparedProfile {
-    all_pts: Vec<Vec2>,
-    outer: Vec<Vec2>,
-    voids: Vec<Vec<Vec2>>,
-    cap_tris: Vec<[usize; 3]>,
-}
-
-/// Normalizes a `Profile2D` so outer loop is CCW and all voids are CW.
-fn prepare_profile_mesh_data(mut profile: Profile2D) -> Result<PreparedProfile, &'static str> {
-    if profile.outer.len() < 3 {
-        return Err("profile has fewer than 3 vertices");
-    }
-    if signed_area_2d(&profile.outer) < 0.0 {
-        profile.outer.reverse();
-    }
-    let mut voids = Vec::new();
-    for mut v in profile.voids {
-        if v.len() < 3 {
-            continue;
-        }
-        if signed_area_2d(&v) > 0.0 {
-            v.reverse();
-        }
-        voids.push(v);
-    }
-
-    // Build combined vertex table: outer vertices first, then each void ring sequentially.
-    let mut all_pts: Vec<Vec2> = profile.outer.clone();
-    let outer_ids: Vec<usize> = (0..profile.outer.len()).collect();
-    let mut holes_for_bridge: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::with_capacity(voids.len());
-    for v in &voids {
-        let base = all_pts.len();
-        let mut h_ids = Vec::with_capacity(v.len());
-        for (i, &p) in v.iter().enumerate() {
-            all_pts.push(p);
-            h_ids.push(base.checked_add(i).ok_or("vertex index overflow")?);
-        }
-        holes_for_bridge.push((v.clone(), h_ids));
-    }
-
-    let (merged_2d, merged_ids) = if holes_for_bridge.is_empty() {
-        (profile.outer.clone(), outer_ids)
-    } else {
-        bridge_holes_2d(profile.outer.clone(), outer_ids, holes_for_bridge)
-    };
-    let raw_cap = ear_clip_2d(&merged_2d);
-    if raw_cap.is_empty() {
-        return Err("profile triangulation produced no triangles");
-    }
-    let cap_tris = raw_cap
-        .into_iter()
-        .map(|[a, b, c]| [merged_ids[a], merged_ids[b], merged_ids[c]])
-        .collect();
-    Ok(PreparedProfile {
-        all_pts,
-        outer: profile.outer,
-        voids,
-        cap_tris,
-    })
 }
 
 /// Decodes `IFCEXTRUDEDAREASOLID` (including hollow & voided profiles) into a closed triangle mesh.

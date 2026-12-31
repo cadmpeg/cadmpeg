@@ -156,3 +156,50 @@ fn a_projected_split_line_takes_the_curves_of_a_spatial_sketch() {
     let line = PickTarget::SpatialSketchEntity(id("line"));
     assert_eq!(targets.collect::<Vec<_>>(), [line]);
 }
+
+#[test]
+fn a_projected_split_line_keeps_the_length_that_its_sketch_does_not_state() {
+    let option = cadmpeg_ir::codec_name!("sldprt:projection_length");
+    for (shown, own) in [
+        (r#"<Dimension Name="D1">70mm</Dimension>"#, true),
+        ("", false),
+    ] {
+        let history = [
+            r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"><Dimension Name="D1">4mm</Dimension><Dimension Name="D2">6mm</Dimension></Sketch><Feature Name="Split1" id="9" DissectableChildren="8">"#,
+            shown,
+            r#"<Dimension Name="D1">4mm</Dimension><Dimension Name="D2">6mm</Dimension>"#,
+            "</Feature></Keywords>",
+        ];
+        let ir = part_with_history(
+            history.concat().as_bytes(),
+            &[
+                ("moProfileFeature_c", "Sketch1", 8),
+                ("moPLine_c", "Split1", 9),
+            ],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let lane = &native.feature_input_lanes[0];
+        let line = WalkedSplitLine {
+            feature: 9,
+            form: WalkedSplitForm::Projection {
+                one_way: Some(false),
+            },
+            tools: Vec::new(),
+            faces: Vec::new(),
+        };
+        let mut exact = ExactProfiles::default();
+        walk_of(&mut exact, &lane.id).split_lines = vec![line];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Split1");
+        let Operation::Split(split) = &feature.definition.operation else {
+            panic!("expected a split")
+        };
+        assert_eq!(split.native_options.contains_key(&option), own);
+        let code = SldprtLossCode::DesignSplitLineLengthRetained.kind();
+        assert_eq!(typed.operations.iter().any(|note| note.code == code), own);
+        let mut notes = typed.operations.iter();
+        assert!(!notes.any(|note| note.message.contains("a dimension that no operand holds")));
+    }
+}

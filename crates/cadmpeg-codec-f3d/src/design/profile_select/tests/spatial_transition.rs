@@ -8,6 +8,7 @@ use crate::design::profile_select::{
     resolved_spatial_extrude_profile_selection, spatial_polyline_profile_containing_points,
     transition_spatial_profile_selection, ExtrudeProfileResolution,
 };
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -21,7 +22,6 @@ use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use std::collections::HashMap;
 
 fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchEntity; 6]) {
     let entities = [
@@ -356,7 +356,7 @@ fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
             spatial_sketches: &[],
             spatial_entities: &entities,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-9,
             profile_work: &profile_work,

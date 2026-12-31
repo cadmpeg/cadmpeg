@@ -60,7 +60,8 @@ use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
+use crate::uniqueness::{ExactIdPositions, NumberedIdentityPositions};
+use cadmpeg_core::decode::exactly_one;
 
 use super::NativeSurfaceNamespaces;
 
@@ -1688,17 +1689,14 @@ fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
 }
 
 fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) => true,
-        SolvedCurveGeometry::Ellipse(_) => true,
-        SolvedCurveGeometry::Parabola(_) => true,
-        SolvedCurveGeometry::Hyperbola(_) => true,
-        SolvedCurveGeometry::Nurbs(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_geometry_is_typed_nonlinear(placed.basis())
-        }
-        _ => false,
-    }
+    matches!(
+        geometry.unplaced(),
+        SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+            | SolvedCurveGeometry::Nurbs(_)
+    )
 }
 
 fn scalar_values_agree(first: f64, second: f64) -> bool {
@@ -4152,7 +4150,9 @@ pub(in super::super) fn transfer_native_brep(
                         .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     });
                     if let (Some(_), [Some(first_frame), Some(second_frame)]) = (
-                        parameter.filter(|parameter| parameter.type_byte == row.type_byte),
+                        parameter.filter(|parameter| {
+                            crate::curve::record_matches_topology_row(parameter, row)
+                        }),
                         frames,
                     ) {
                         cylinder_intersection::bounded::carrier(
