@@ -4978,8 +4978,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
-        } else if offset_block::offset_block_at(reader) {
-            reader.skip(offset_block::LEN);
+        } else if let Some(len) = offset_block::offset_block_len(reader) {
+            reader.skip(len);
         } else {
             return Err(bad(format!("extrusion 76-byte block at +{}", reader.p)));
         }
