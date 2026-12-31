@@ -17,7 +17,7 @@ use crate::model::tess::{FileStructureTessellation, TessItem, UnreadEntries};
 use crate::read::common::expect_tag;
 use crate::read::common::{read_content_prc_base, ReadCtx};
 
-pub(crate) use compressed::{decode_compressed_tess, MISSING_UV_INDEX};
+pub(crate) use compressed::{decode_compressed_tess, filled_vec, MISSING_UV_INDEX};
 pub(crate) use plain::{
     compute_face_starts, parse_face_primitives, FacePrimitiveShape, FACE_WIRE_IS_CLOSING,
     FACE_WIRE_IS_NOT_DRAWN,

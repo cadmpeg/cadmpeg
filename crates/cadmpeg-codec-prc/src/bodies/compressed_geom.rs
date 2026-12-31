@@ -11,44 +11,16 @@ use crate::bodies::input::{
 };
 use crate::model::geomz::{CompressedCircle, CompressedHermite};
 
-pub(super) fn vec_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
+pub(super) use crate::space::{
+    cross as vec_cross, dot as vec_dot, vec_add, vec_len, vec_scale, vec_sub,
+};
 
-pub(super) fn vec_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub(super) fn vec_scale(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-pub(super) fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
+pub(super) use super::math::{dist3 as vec_dist, normalize3 as vec_normalize};
 
 pub(super) fn vec_len_sq(a: [f64; 3]) -> f64 {
     vec_dot(a, a)
 }
 
-pub(super) fn vec_len(a: [f64; 3]) -> f64 {
-    vec_len_sq(a).sqrt()
-}
-
-pub(super) fn vec_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
-    vec_len(vec_sub(a, b))
-}
-
-/// Minimum Euclidean length for vector normalization.
-const NORM_EPS: f64 = 1e-15;
 /// Minimum squared cross-product magnitude for three-point circle fitting.
 const CROSS_SQ_EPS: f64 = 1e-30;
 /// Relative radial deviation threshold detecting non-semicircle `ParticularHalf` arcs.
@@ -61,11 +33,6 @@ const LEAN_EPS: f64 = 1e-12;
 const ISO_CONST_U_EPS: f64 = 1e-6;
 /// Minimum spread improvement required to replace a quantized cylinder axis.
 const SPREAD_IMPROVE_EPS: f64 = 1e-12;
-
-pub(super) fn vec_normalize(a: [f64; 3]) -> Option<[f64; 3]> {
-    let l = vec_len(a);
-    (l.is_finite() && l > NORM_EPS).then_some(vec_scale(a, 1.0 / l))
-}
 
 pub(super) fn vec_avg(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [

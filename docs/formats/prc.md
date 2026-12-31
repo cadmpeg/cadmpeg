@@ -32,16 +32,12 @@ When comparing a selected 3D PDF view against an external product assembly (such
 
 A `/Type /3DNode` name `/N` that addresses a PRC entity ends in that entity's reference: the file structure identifier (four words), the entity type and the persistent identifier, each as a PRC variable `u32`, padded to whole bytes and written as lowercase hexadecimal digits. A product occurrence is `<name>.<reference>`; an occurrence without a name repeats the reference (`node.<reference><reference>`). A representation item is `<name>.<item reference><occurrence reference>`, with the reference of the occurrence that places the item's part.
 
-Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-PRC 3D payloads (such as `/Subtype /U3D` or other `/Type /3D` subtypes) are recorded separately from PRC streams.
-
-When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The PRC codec is currently decode-only and refuses unsupported lossless write requests.
-
 ### 1.3 PDF container
 
 - Objects are located with cross-reference tables, cross-reference streams, hybrid `/XRefStm` files, `/Prev` update chains, and `/Type /ObjStm` object streams. If the cross-reference data is missing or damaged, the objects are found by a scan of the file, and the decode reports the loss `pdf.xref-rebuilt`.
 - The stream filters are `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode`, `RunLengthDecode`, and `Crypt`, with TIFF and PNG predictors. A PRC stream with a different filter is not read.
 - A document encrypted by the standard security handler is read if the empty user password opens it (RC4 or AES). A document that requires a password is not read.
-- Embedded files that are not 3D models are listed by `inspect` and are not decoded.
+- Embedded files that are not 3D models are not decoded. `inspect` lists them, and the decode reports the loss `pdf.attachment-not-decoded` with the name and kind of each one.
 - The stream payload ends at the file size that its PRC header declares.
 
 ## 2. PRC binary framing
@@ -148,6 +144,8 @@ Vectors are consecutive doubles. A `u32` count precedes each array.
 - A surface evaluates an implicit `(u, v)` from a declared `(u, v)`: the pair is exchanged first where `swap_uv` is set, then each axis is scaled by its coefficient and moved by its offset. Angles are radians. Lengths are in context units.
 - A 2D parameter curve is stated in the declared `(u, v)` of its face's surface. A coedge states a parameter curve only where its edge has no 3D curve.
 - A rolling-ball blend (`SURF_Blend03`) runs its arc from the first rail at `v = 0` to the second rail at the stored second-rail `v`, and its stored station parameters are `u`.
+- A `SURF_Blend01` is a ball swept along its center curve: `u` is the angle about the center curve and `v` the parameter of the center and origin curves. The radius at `v` is the distance between their points at `v`.
+- A `SURF_Blend02` states its center curve, two bound surfaces, and one radius and one sense flag for each. `u` is the parameter of the center curve and `v` runs from `0` on the first bound surface to `1` on the second. The center lies the stated radius from each bound surface, along the surface normal where the sense flag is set and against it where the flag is clear.
 
 ## 7. Compressed B-rep and wire bodies
 
@@ -198,10 +196,10 @@ Each shell reads `single_face` (1 bit) and, when clear, a variable-width face co
 Non-curve entity tags read a 4-bit code (`0` = new loop marker, `1` = end loop marker, `2..=7` = `IsoPlane`, `IsoCylinder`, `IsoTorus`, `IsoSphere`, `IsoCone`, `IsoNURBS`; `8..=14` = `AnaPlane`, `AnaCylinder`, `AnaTorus`, `AnaSphere`, `AnaCone`, `AnaNURBS`, `AnaGenericFace`):
 
 - `IsoPlane` / `AnaPlane`: `nx`, `ny` (`f64`), `positive_z` (`bool`). The unit normal is `(nx, ny, ±sqrt(1 - nx^2 - ny^2))`; the plane passes through the vertices of the face.
-- `IsoCylinder`: bounded by a line and circular arc; oblique cylinders whose axis is not perpendicular to the circle plane lower as exact extrusion surfaces rather than right circular cylinders.
+- `IsoCylinder`: bounded by a line and circular arc; oblique cylinders whose axis is not perpendicular to the circle plane lower as exact extrusion surfaces rather than right circular cylinders. A face of this type can have two arcs as its first sides. Where the two arcs lie on one ring torus, the decoder reads that torus and records a loss ([PRC-21](prc-open-items.md)).
 - `IsoTorus`: `first_is_major` (`bool`).
 - `IsoNURBS`: `loop_ori`, `sense_array[3]` (selecting starting side `s0 + 2*s1` and step `s2 ? 1 : 3` modulo `4` over `[Umin, Vmin, Umax, Vmax]`), compressed NURBS surface, four side records (referenced curve, natural iso boundary, omitted-endpoint circle, or implicit line), and corner vertices between adjacent non-referenced sides.
-- `AnaCylinder` / `AnaCone`: two `CompressedPoint` values (axis point + direction, or axis point + apex).
+- `AnaCylinder` / `AnaCone`: two `CompressedPoint` values (axis point + direction, or two points of the axis). The second point of an `AnaCone` is usually the apex, and the outermost vertex of the face then gives the half angle. Where a vertex is off that cone, the decoder reads the cone about the same axis through the vertices of the face ([PRC-22](prc-open-items.md)).
 - `AnaSphere`: center (`CompressedPoint`). The radius is the distance from the center to the vertices of the face.
 - `AnaTorus`: center (`CompressedPoint`), `x_axis` (`CompressedPoint`), and `y_axis` (plain 3D double vector); the length of `x_axis` is the major radius and the length of `y_axis` the minor radius. A `point_on_torus` follows when every trim loop consists solely of a single inline line.
 - `AnaGenericFace`: embeds a standard tagged uncompressed surface record.
@@ -210,13 +208,13 @@ Non-curve entity tags read a 4-bit code (`0` = new loop marker, `1` = end loop m
 
 An analytic face lists the curves of a loop in traversal order: each curve ends where the next one starts, and the last ends where the first starts. An isoparametric face has one loop of four sides in the same order.
 
-A loop follows a curve from its stored start to its stored end where the body stores the curve, and from end to start where the loop refers to a curve that the body stored before. The rule holds for analytic and isoparametric faces. A curve that stores no endpoint has no stored direction: its neighbours in the loop give it.
+A loop follows a curve from its stored start to its stored end where the body stores the curve, and from end to start where the loop refers to a curve that the body stored before. The rule holds for analytic and isoparametric faces. A curve that stores no endpoint has no stored direction: its neighbours in the loop give it. Where the stored directions do not close a loop, the decoder takes the directions that break it in the fewest places.
 
 `surface_orientation_with_shell` states whether the face normal is the surface normal. A loop whose orientation flag differs from it is stored against the face normal, and is walked in the reverse order.
 
 The loop order therefore names every vertex. The curve ends that meet in any loop are one vertex, also where a curve stores no endpoint. Where no loop gives the fourth corner of an isoparametric face a stored vertex, the corner closes the rectangle of the first two sides in the parameter space of the surface.
 
-Corner `i` of an `IsoNURBS` face joins side `i - 1` to side `i`.
+Corner `i` of an `IsoNURBS` face joins side `i - 1` to side `i`. Each side of the face is the boundary curve of the patch, also a side that a neighbouring face stores as implicit. An implicit side of an isoparametric face whose ends and middle are one point is a degenerate edge.
 
 ## 8. Tessellation section
 
@@ -249,7 +247,7 @@ Vertex colours are an RGBA flag, an optimised flag, then one colour per point re
 
 ### 8.2 Compressed solid mesh (`173`)
 
-The entry holds, in order: `is_calculated`, `has_faces`, the quantisation tolerance, a three-float origin (authoring version `>= 7031`), and coded arrays for point offsets, edge status, and the face number of each triangle; a bit array and a reference array for repeated points; then either reversed-triangle flags, crease angle and flags (normals recalculated) or the angle width, a bit array, the angle array and a planar-face bit array (normals stored); colours, line attributes, texture data, and behaviours.
+The entry holds, in order: `is_calculated`, `has_faces`, the quantisation tolerance, a three-float origin (authoring version `>= 7031`), and coded arrays for point offsets, edge status, and the face number of each triangle; a bit array and a reference array for repeated points; then either reversed-triangle flags, crease angle and flags (normals recalculated) or the angle width, a bit array, the angle array and a planar-face bit array (normals stored); colours, line attributes, texture data, and behaviours. Texture data holds its bit array as 32-bit words with the number of bits used in the last word; `0` states that the last word is full.
 
 Triangles are built in order from a stack of open edges ("gates"). A triangle that starts a component reads three points: offsets from the origin, from the first point, and from the midpoint of the first two. A triangle attached to a gate reads one apex in a local frame of the gate edge and the opposite point of the triangle that opened the gate. A point bit that is set takes an earlier point from the reference array instead of new offsets. All offsets are integers times the tolerance. The low two bits of the edge status open gates on the two new edges. An edge shared by two triangles opens no further gate.
 
@@ -261,7 +259,7 @@ The entry holds the point array, `wire_indices`, and optional colours with a per
 
 ### 8.4 Faces of the exact body
 
-The faces of the tessellation correspond one to one, in order, to the faces of the body taken connex by connex, shell by shell, in the shell's face order. A compressed shell stores its isoparametric faces first; the correspondence uses the face order restored from the shell's per-face flags.
+The faces of the tessellation correspond one to one, in order, to the faces of the body taken connex by connex, shell by shell, in the shell's face order. A compressed shell stores its isoparametric faces first; the correspondence uses the face order restored from the shell's per-face flags. A compressed solid mesh states no face count, so the body can have faces after the last face that has a triangle.
 
 ## 9. Markups, markup tessellation, fonts, and views
 
@@ -280,7 +278,7 @@ A `PartDefinition` (`311`) and a `ProductOccurrence` (`310`) each carry a `Marku
   - `Other` (`15`): `1` SymbolUser, `2` SymbolUtility, `3` SymbolCustom, `4` GeometricReference.
 - **`AnnotationEntity` (`504`–`506`):** Recursive list of `AnnotationItem` (`504`, referencing one markup), `AnnotationSet` (`505`, containing nested `AnnotationEntity` entries), and `AnnotationReference` (`506`, referencing linked items).
 
-A reference names an entity by its unique identifier inside the current file structure, or inside the file structure whose identifier it states. A `ReferenceOnTopology` on a compressed exact body (`156`) does not count faces in the order in which the body stores them.
+A reference names an entity by its unique identifier inside the current file structure, or inside the file structure whose identifier it states. A `ReferenceOnTopology` counts topological contexts and the bodies of a context from one. Its face index counts from zero, through the faces of the body connex by connex, shell by shell, in the face order of the shell. On a compressed exact body (`156`), that order is the one restored from the per-face flags, not the storage order (section 7.4).
 
 The `scale` field of `PRC_TYPE_TOPO_Context` converts the coordinates of its bodies into the units of markup and leader coordinates.
 
@@ -304,7 +302,7 @@ Each command begins with `(header, double_count)`:
 
 Each `PartDefinition` and `ProductOccurrence` carries a list of `PRC_TYPE_MKP_View` (`501`) records containing base graphics, annotation references (`505`), an `annotation_plane` (`PRC_TYPE_SURF_Plane` `86`), optional `PRC_TYPE_GRAPH_SceneDisplayParameters` (`741` with lights `731`–`734`, optional `PRC_TYPE_GRAPH_Camera` `742`, rotation center, `clipping_planes` of type `86`, background/default styles, and `is_absolute`), and version-gated fields (`is_annotation_view`, `is_default_view`, `is_direction`, `linked_items`, and `PRC_TYPE_ASM_Filter` `320` entries).
 
-In `PRC_TYPE_GRAPH_Camera` (`742`), `position` is the eye point, `look` is the target point, `up` is an upward direction (which may require orthogonalization against `look - position`), `x` and `y` are the half width and half height of the view volume in model units, and `zoom == 0.0` represents unit zoom (`1.0`). Each clipping plane's `Transformation3d` places a point on the plane at its translation column and its normal along the Z column. In paired 3D PDF `/Type /3DView` dictionaries, `/C2W` row 2 points from the eye toward the target (`target = eye + row2 * co`), `/C2W` row 1 (`up`) can also require orthogonalization against the sight line, and `/IN` may append a dot-separated hexadecimal suffix to the PRC view's display name.
+In `PRC_TYPE_GRAPH_Camera` (`742`), `position` is the eye point, `look` is the target point, `up` is an upward direction (which may require orthogonalization against `look - position`), `x` and `y` are the half width and half height of the view volume in model units, and `zoom == 0.0` represents unit zoom (`1.0`). Each clipping plane's `Transformation3d` places a point on the plane at its translation column and its normal along the Z column. The lengths of a 3D PDF `/Type /3DView` dictionary (the `/C2W` eye position, `/CO`, the orthographic height and the cross-section center) are in the length unit of the stream that the view shows. In paired dictionaries, `/C2W` row 2 points from the eye toward the target (`target = eye + row2 * co`), `/C2W` row 1 (`up`) can also require orthogonalization against the sight line, and `/IN` may append a dot-separated hexadecimal suffix to the PRC view's display name.
 
 ### 9.5 Neutral PMI and view lowering
 
@@ -314,7 +312,7 @@ Strokes and triangles inside a `FaceViewMode`, `FrameDrawMode`, or `FixedSizeMod
 
 A `Datum`, `Dimension`, or `GeometricTolerance` record accompanies the presentation only when the markup type, its subtype, and the text have a fixed form. The format does not state the unit of a number in markup text, and that unit can differ from the model unit. An angle carries its degree sign and lowers with its value. A length stays in the text: the dimension or tolerance record states its kind, datums, modifiers, and targets without the value, and the decoder reports `prc:pmi.value-unit-unstated`.
 
-A link to a part definition or product occurrence gives a `Product` target. A face link into a plain exact body takes the face index as the position of the face in the body and reports `prc:pmi.face-order-assumed`. Every other link keeps its identity in an `Unresolved` target.
+A link to a part definition or product occurrence gives a `Product` target. A face link into an exact body takes the face index as the position of the face in the body and reports `prc:pmi.face-order-assumed`. Every other link keeps its identity in an `Unresolved` target.
 
 PRC and PDF views lower into `SavedView` with the camera up direction made normal to the line of sight, clipping planes as section planes, and at most one `home` view for each definition. A PDF view that has the name and camera of a PRC view gives no second record; the PDF name can carry a dot-separated hexadecimal suffix. A presentation lists the saved views that show or hide its markup in its source settings. Saved views do not state which parts they show, their annotation plane, their lights, or their filters.
 
@@ -326,7 +324,7 @@ PRC and PDF views lower into `SavedView` with the camera up direction made norma
 
 ### 10.2 Styles
 
-A style (`701`) holds a line width, a flag that selects a fill pattern instead of a line pattern, a pattern index, a flag that selects a material instead of a color, the color or material index, an optional transparency byte and three optional parameter bytes. A transparency byte of `255` is opaque and `0` is invisible. A material index names an entry of the material table, which is either a generic material (`702`) or a texture application (`711`). A generic material names four table colors (ambient, diffuse, emissive, specular) and holds a shininess and one alpha value for each color. A texture application names a generic material, a texture definition (`712`), the next texture application of a chain, and a texture-coordinate set.
+A style (`701`) holds a line width, a flag that selects a fill pattern instead of a line pattern, a pattern index, a flag that selects a material instead of a color, the color or material index, an optional transparency byte and three optional parameter bytes. A transparency byte of `255` is opaque and `0` is invisible. The opacity of a styled entity is the transparency byte of its style when that byte is less than `255`; the alpha values of a material do not scale it. In all other cases the opacity is the diffuse alpha of the material, and a diffuse alpha of `0` states no opacity. A material index names an entry of the material table, which is either a generic material (`702`) or a texture application (`711`). A generic material names four table colors (ambient, diffuse, emissive, specular) and holds a shininess and one alpha value for each color. A texture application names a generic material, a texture definition (`712`), the next texture application of a chain, and a texture-coordinate set.
 
 ### 10.3 Pictures
 
@@ -345,7 +343,7 @@ The graphics content of an entity holds a layer index, a style index and a 16-bi
 
 ### 10.5 Faces
 
-The faces of a mesh state style indices after the same rule, below the representation item that shows the mesh. A plain mesh face (`172`) lists its style indices with the face. A compressed mesh (`173`) holds one list for all faces in face order: one entry for a face, or one entry for each triangle of a face that the multi-style flags mark. A face of a mesh stays visible when its behavior field does not set the show bit.
+The faces of a mesh state style indices after the same rule, below the representation item that shows the mesh. A plain mesh face (`172`) lists its style indices with the face. A compressed mesh (`173`) holds one list for all faces, in the order in which its triangles first use the faces: one entry for a face, or one entry for each triangle of a face that the multi-style flags mark. A face without a triangle has no entry. The multi-style flags and the behavior words follow the face numbers. A compressed mesh that states no faces holds one entry for the whole mesh. A face of a mesh stays visible when its behavior field does not set the show bit.
 
 `FileStructureExtraGeometry` (`307`) states the styles of exact faces for each topological context. The list holds one element for each face of all bodies of the context, in body, connex, shell and face order.
 

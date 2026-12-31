@@ -14,9 +14,10 @@ use cadmpeg_ir::ContainerKind;
 
 use crate::loss::U3dLossCode;
 use crate::test_support::{
-    build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file, build_3d_pdf_prc_only,
-    build_minimal_u3d, build_u3d_file, build_u3d_with_compressed_and_pending_blocks,
-    build_u3d_with_uncompressed_triangle,
+    assemble_pdf, build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file,
+    build_3d_pdf_prc_only, build_minimal_u3d, build_u3d_file,
+    build_u3d_with_compressed_and_pending_blocks, build_u3d_with_uncompressed_triangle,
+    pdf_dict_obj, pdf_stream_obj,
 };
 use crate::U3dCodec;
 
@@ -48,6 +49,36 @@ fn detects_standalone_u3d_and_3d_pdf_while_rejecting_2d_and_prc_pdfs() {
     assert_eq!(detect_bytes(&build_2d_pdf()), Confidence::No);
     assert_eq!(detect_bytes(&build_3d_pdf_prc_only()), Confidence::No);
     assert_eq!(detect_bytes(b"not a u3d or pdf"), Confidence::No);
+}
+
+#[test]
+fn each_attached_file_of_a_u3d_pdf_is_named_and_not_decoded() {
+    let u3d = build_u3d_with_uncompressed_triangle(Some(0.001));
+    let pdf = assemble_pdf(&[
+        pdf_dict_obj(
+            1,
+            0,
+            "<< /Type /Catalog /Names << /EmbeddedFiles << /Names [(part.stp) 5 0 R] >> >> >>",
+        ),
+        pdf_stream_obj(3, 0, "/Type /3D /Subtype /U3D", &u3d, false),
+        pdf_dict_obj(
+            5,
+            0,
+            "<< /Type /Filespec /F (part.stp) /EF << /F 6 0 R >> >>",
+        ),
+        pdf_stream_obj(6, 0, "/Type /EmbeddedFile", b"ISO-10303-21;", false),
+    ]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(pdf), &DecodeOptions::default())
+        .expect("decode");
+    let named: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| U3dLossCode::PdfAttachmentNotDecoded.matches(note))
+        .collect();
+    assert_eq!(named.len(), 1);
+    assert!(named[0].message.contains("`part.stp` (CAD file)"));
 }
 
 #[test]
@@ -221,6 +252,11 @@ fn emits_unsupported_filter_and_unreadable_stream_losses_for_broken_3d_pdfs() {
             &DecodeOptions::default(),
         )
         .expect("broken filter emits loss instead of panicking");
+    assert!(outcome
+        .report()
+        .losses
+        .iter()
+        .any(|n| U3dLossCode::PdfXrefRebuilt.matches(n)));
     assert!(outcome
         .report()
         .losses

@@ -261,7 +261,7 @@ impl AttributeUnresolved {
 ///
 /// Returns an error when an admitted value lane cannot be materialized.
 pub fn attribute_facts(bytes: &[u8]) -> Result<AttributeFacts, CodecError> {
-    let primary = readers::terminated_nodes(bytes);
+    let primary = readers::framed_nodes(bytes);
     attribute_facts_with_primary(bytes, primary.as_ref())
 }
 
@@ -275,15 +275,21 @@ pub fn attribute_facts_with_primary(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<AttributeFacts, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     let path = match primary {
-        Some(_) => AttributeFactsPath::Terminated,
-        None => AttributeFactsPath::Scanned,
+        Some(primary) if primary.is_terminated() => AttributeFactsPath::Terminated,
+        _ => AttributeFactsPath::Scanned,
     };
     let (instances, instance_copies, refused_scans) = match primary {
         Some(primary) => {
-            let kept = super::attribute_nodes::attributes(primary);
-            (kept.records, kept.copy_offsets, Vec::new())
+            let mut kept = super::attribute_nodes::attributes(primary);
+            let mut refused = Vec::new();
+            if let Some(stop) = primary.stop_offset() {
+                let scan = readers::scanned_entity_51_from(bytes, stop);
+                kept.records.extend(scan.records);
+                refused.extend(scan.refused);
+            }
+            (kept.records, kept.copy_offsets, refused)
         }
         None => {
             let scan = readers::scanned_entity_51(bytes);
@@ -298,7 +304,7 @@ pub fn attribute_facts_with_primary(
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
-            let declarations = super::attribute_nodes::declarations(bytes, primary);
+            let mut declarations = super::attribute_nodes::declarations(bytes, primary);
             record_refused_nodes(
                 primary,
                 ATTRIB_DEF,
@@ -310,14 +316,43 @@ pub fn attribute_facts_with_primary(
                 &mut unresolved,
                 |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
             );
-            let references = readers::referenced_xmts(
-                &instances,
-                &field_names,
-                &super::attribute_nodes::name_lists(&declarations.records),
-            );
-            let value_records =
-                readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations.records, ValueIndex::new(&value_records))
+            if let Some(stop) = primary.stop_offset() {
+                let identifiers = readers::attribute_identifiers(bytes);
+                let readers::ScannedDefinitionPrefixes { prefixes, refused } =
+                    readers::scanned_definition_prefixes_from(bytes, stop, &identifiers);
+                unresolved.extend(refused.into_iter().map(|(offset, xmt)| {
+                    AttributeUnresolved::DefinitionRefused {
+                        offset,
+                        xmt: u32::from(xmt),
+                    }
+                }));
+                let mut name_lists = super::attribute_nodes::name_lists(&declarations.records);
+                name_lists.extend(readers::scanned_name_lists(&prefixes, &identifiers));
+                let references = readers::referenced_xmts(&instances, &field_names, &name_lists);
+                let values = ValueIndex::new(&readers::value_records_of_references(
+                    bytes,
+                    Some(primary),
+                    &references,
+                )?);
+                declarations.records.extend(scanned_definitions(
+                    bytes,
+                    &prefixes,
+                    &identifiers,
+                    &instances,
+                    &values,
+                    &mut unresolved,
+                ));
+                (declarations.records, values)
+            } else {
+                let references = readers::referenced_xmts(
+                    &instances,
+                    &field_names,
+                    &super::attribute_nodes::name_lists(&declarations.records),
+                );
+                let value_records =
+                    readers::value_records_of_references(bytes, Some(primary), &references)?;
+                (declarations.records, ValueIndex::new(&value_records))
+            }
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
@@ -369,8 +404,8 @@ pub fn attribute_facts_with_primary(
             xmt: u32::from(record.xmt),
         });
     }
-    match primary {
-        Some(primary) => record_refused_nodes(
+    if let Some(primary) = primary {
+        record_refused_nodes(
             primary,
             ATTRIBUTE,
             instances
@@ -379,14 +414,14 @@ pub fn attribute_facts_with_primary(
                 .chain(instance_copies),
             &mut unresolved,
             |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
-        ),
-        None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
-            AttributeUnresolved::InstanceRefused {
-                offset,
-                xmt: u32::from(xmt),
-            }
-        })),
+        );
     }
+    unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
+        AttributeUnresolved::InstanceRefused {
+            offset,
+            xmt: u32::from(xmt),
+        }
+    }));
     let instances = instance_facts(
         instances,
         &classes,

@@ -122,10 +122,25 @@ pub(super) fn coordinate_system(
     placement(&system.transform, unit_mm, &owner, losses)
 }
 
-/// The composition of two optional placements, `local` applied first.
-pub(super) fn compose(parent: Option<Transform>, local: Option<Transform>) -> Option<Transform> {
+/// The composition of two optional placements, `local` applied first. One that
+/// has no finite product is a loss, and `owner` is not placed.
+pub(super) fn compose(
+    parent: Option<Transform>,
+    local: Option<Transform>,
+    owner: &dyn std::fmt::Display,
+    losses: &mut Vec<LossNote>,
+) -> Option<Transform> {
     match (parent, local) {
-        (Some(parent), Some(local)) => parent.compose(local).ok().or(Some(local)),
+        (Some(parent), Some(local)) => match parent.compose(local) {
+            Ok(composed) => Some(composed),
+            Err(error) => {
+                losses.push(
+                    PrcLossCode::TreeTransformUnsupported
+                        .note(format!("{owner}: placement is not applied: {error}")),
+                );
+                None
+            }
+        },
         (parent, local) => parent.or(local),
     }
 }

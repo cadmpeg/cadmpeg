@@ -24,15 +24,13 @@ use cadmpeg_ir::CadIr;
 
 use crate::ids;
 use crate::loss::PrcLossCode;
+use crate::model::common::MAX_ENTITY_DEPTH;
+use crate::model::geom::TopoBody;
 use crate::model::tess::TessItem;
 use crate::model::tree::RepresentationItem;
 use crate::model::{PrcFileStructure, PrcStreamModel};
 
 pub(crate) use solid::MeshError;
-
-/// Deepest nesting of sets and wrapped items that is followed.
-// resource-cap: MAX_ITEM_DEPTH = 2
-const MAX_ITEM_DEPTH: usize = 256;
 
 /// What the tessellation entries of one stream lower to, keyed by
 /// [`ids::tessellation_id`].
@@ -105,11 +103,17 @@ pub(crate) fn lower_stream_meshes(
             let link = match used.and_then(|used| used.body.as_ref()) {
                 Some((body, context, body_index)) => Some((
                     body.clone(),
-                    linked_faces(
-                        (stream_idx, fs_idx, *context, *body_index),
-                        built.face_count(),
-                        &faces,
-                    )?,
+                    if topo_body(fs, *context, *body_index).is_none_or(TopoBody::states_face_order)
+                    {
+                        linked_faces(
+                            (stream_idx, fs_idx, *context, *body_index),
+                            built.face_count(),
+                            built.face_count_is_stated(),
+                            &faces,
+                        )?
+                    } else {
+                        Vec::new()
+                    },
                 )),
                 None => None,
             };
@@ -124,6 +128,15 @@ pub(crate) fn lower_stream_meshes(
         }
     }
     Ok(out)
+}
+
+fn topo_body(fs: &PrcFileStructure, context: usize, body: usize) -> Option<&TopoBody> {
+    fs.geometry
+        .as_ref()?
+        .contexts
+        .get(context)?
+        .bodies
+        .get(body)
 }
 
 /// Records a malformed entry; resource limits end the decode.
@@ -143,6 +156,7 @@ fn report(err: MeshError, owner: &str, losses: &mut Vec<LossNote>) -> Result<(),
 fn linked_faces(
     (stream, fs, context, body): (usize, usize, usize, usize),
     count: usize,
+    count_is_stated: bool,
     faces: &BTreeSet<FaceId>,
 ) -> Result<Vec<Option<FaceId>>, CodecError> {
     let mut out = Vec::new();
@@ -151,7 +165,7 @@ fn linked_faces(
         out.push(faces.contains(&id).then_some(id));
     }
     // A body with a face past the last mesh face is not numbered alike.
-    if faces.contains(&ids::face_id(stream, fs, context, body, count)?) {
+    if count_is_stated && faces.contains(&ids::face_id(stream, fs, context, body, count)?) {
         out.fill(None);
     }
     Ok(out)
@@ -177,13 +191,13 @@ fn item_uses(
     while let Some((item, depth)) = pending.pop() {
         let (content, exact) = match item {
             RepresentationItem::Wrapper { inner, .. } => {
-                if let Some(deeper) = depth.checked_add(1).filter(|&d| d <= MAX_ITEM_DEPTH) {
+                if let Some(deeper) = depth.checked_add(1).filter(|&d| d <= MAX_ENTITY_DEPTH) {
                     pending.push((inner, deeper));
                 }
                 continue;
             }
             RepresentationItem::Set { items, .. } => {
-                if let Some(deeper) = depth.checked_add(1).filter(|&d| d <= MAX_ITEM_DEPTH) {
+                if let Some(deeper) = depth.checked_add(1).filter(|&d| d <= MAX_ENTITY_DEPTH) {
                     pending.extend(items.iter().map(|item| (item, deeper)));
                 }
                 continue;

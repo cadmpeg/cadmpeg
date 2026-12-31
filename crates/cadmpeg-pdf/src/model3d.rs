@@ -374,6 +374,9 @@ pub fn detect_pdf(
             }
         };
         let conf = detect_via_doc(&doc, target, &prefix_matches);
+        if let Some(refusal) = ctx.resource_refusal() {
+            return Err(CodecError::ResourceLimit(refusal));
+        }
         if conf != Confidence::No {
             return Ok(conf);
         }
@@ -396,7 +399,7 @@ fn detect_via_doc(
     let target_subtype = target.subtype_name();
 
     for page in doc.pages() {
-        for annot_obj in page.annots {
+        for annot_obj in doc.page_annots(&page) {
             let Some((_, annot_dict)) = doc.resolve_dict(&annot_obj) else {
                 continue;
             };
@@ -707,7 +710,7 @@ pub fn extract_3d_document<'a>(
         {
             process_associated_files(&mut ctx_extract, &page_dict, Some(page));
         }
-        for annot_obj in &page.annots {
+        for annot_obj in &doc.page_annots(page) {
             let Some((id, dict)) = doc.resolve_dict(annot_obj) else {
                 continue;
             };
@@ -1321,6 +1324,26 @@ pub fn extract_3d_document<'a>(
         if default_view_ids.contains(&view.object_id) {
             view.is_default = true;
         }
+    }
+
+    for (number, error) in doc.take_unreadable_objstms() {
+        diagnostics.push(PdfDiagnostic {
+            kind: match error {
+                PdfError::UnsupportedFilter { .. } => PdfDiagnosticKind::StreamFilterUnsupported,
+                _ => PdfDiagnosticKind::StreamUnreadable,
+            },
+            message: format!("PDF object stream {number} is unreadable: {error}"),
+        });
+    }
+    // Object resolution answers `None` after a refusal; the refusal stands.
+    if let Some(refusal) = ctx.resource_refusal() {
+        return Err(CodecError::ResourceLimit(refusal).into());
+    }
+    if doc.budget.exhausted() {
+        diagnostics.push(PdfDiagnostic {
+            kind: PdfDiagnosticKind::ScanCapped,
+            message: "PDF reading stopped at its work budget".to_owned(),
+        });
     }
 
     Ok(PdfExtraction {

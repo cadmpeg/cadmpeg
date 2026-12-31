@@ -18,7 +18,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, PointCloudId, ProductDefinitionId, TessellationId};
@@ -28,6 +28,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
+
+use crate::loss::PrcLossCode;
 
 use crate::ids;
 
@@ -145,15 +147,72 @@ pub(crate) fn join_stream_roots(ir: &mut CadIr, streams: usize) -> Result<(), Co
     Ok(())
 }
 
+/// Gives a document whose tree is damaged the root that its records need: a
+/// root definition where no stream made one, and below the root each body that
+/// no definition lists.
+pub(crate) fn complete_root(ir: &mut CadIr, losses: &mut Vec<LossNote>) -> Result<(), CodecError> {
+    let position = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(ProductDefinition::is_root);
+    let listed: BTreeSet<&BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| {
+            let instanced = definition.instance_bodies.iter();
+            definition
+                .bodies
+                .iter()
+                .chain(instanced.flat_map(|entry| entry.bodies.iter()))
+        })
+        .collect();
+    let orphans: Vec<BodyId> = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| !listed.contains(&body.id))
+        .map(|body| body.id.clone())
+        .collect();
+    if position.is_none() && ir.populated_arena(ArenaClass::Model).is_none() {
+        return Ok(());
+    }
+    let position = match position {
+        Some(position) => position,
+        None => {
+            let id = ProductDefinitionId::mint("prc:model:product-definition#document")
+                .map_err(|e| CodecError::malformed(format_args!("prc definition id: {e}")))?;
+            let mut root = ProductDefinition::root(id, ExternalDocument::default());
+            root.kind = Some(ProductDefinitionKind::Assembly);
+            let position = ir.model.product_definitions.len();
+            ir.model.product_definitions.push(root);
+            position
+        }
+    };
+    if orphans.is_empty() {
+        return Ok(());
+    }
+    losses.push(PrcLossCode::TreeReferenceUnresolved.note(format!(
+        "PRC: {} bodies that no readable part lists stand below the document root",
+        orphans.len()
+    )));
+    if let Some(root) = ir.model.product_definitions.get_mut(position) {
+        root.bodies.extend(orphans);
+    }
+    Ok(())
+}
+
 /// Puts the meshes of the items into the document, each as a display of its
 /// item's body, or else as geometry of its item's definition. A mesh that
 /// several items show is repeated under the identity of each use. Returns the
 /// meshes that no item shows.
 pub(crate) fn attach_meshes(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     tree: &ProductTree,
     mut meshes: BTreeMap<TessellationId, Tessellation>,
-) -> Vec<Tessellation> {
+) -> Result<Vec<Tessellation>, CodecError> {
     let mut used = BTreeSet::new();
     for item in &tree.items {
         let Some((source, id)) = &item.mesh else {
@@ -162,7 +221,12 @@ pub(crate) fn attach_meshes(
         let Some(mesh) = meshes.get(source) else {
             continue;
         };
-        used.insert(source.clone());
+        // A repeat is a whole copy of the mesh.
+        if !used.insert(source.clone()) {
+            for count in [mesh.vertex_count(), mesh.triangle_count()] {
+                ctx.charge_entities(u64_from_index(count), "PRC repeated mesh")?;
+            }
+        }
         let mut mesh = mesh.clone();
         mesh.id = id.clone();
         mesh.of = match &item.body {
@@ -183,5 +247,5 @@ pub(crate) fn attach_meshes(
         ir.model.tessellations.push(mesh);
     }
     meshes.retain(|id, _| !used.contains(id));
-    meshes.into_values().collect()
+    Ok(meshes.into_values().collect())
 }

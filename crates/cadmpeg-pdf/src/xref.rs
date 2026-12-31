@@ -24,6 +24,9 @@ const MAX_XREF_ENTRIES: usize = 1_048_576;
 /// Tail window checked first for `startxref`.
 const STARTXREF_TAIL_WINDOW: usize = 65_536;
 
+/// Bytes read after a `startxref` keyword for the offset it states.
+const STARTXREF_OFFSET_WINDOW: usize = 64;
+
 /// Maximum indirect objects indexed during a damaged-file fallback scan.
 // resource-cap: MAX_REBUILD_OBJECTS = 2
 const MAX_REBUILD_OBJECTS: usize = 262_144;
@@ -135,7 +138,9 @@ fn find_startxref_in(bytes: &[u8], start: usize) -> Option<usize> {
     let mut end = slice.len();
     while let Some(rel) = finder.rfind(slice.get(..end)?) {
         let abs = start.checked_add(rel)?;
-        let mut lex = Lexer::new(bytes, abs.checked_add(9)?);
+        let after = abs.checked_add(9)?;
+        let window = after.checked_add(STARTXREF_OFFSET_WINDOW)?;
+        let mut lex = Lexer::new(bytes.get(..window).unwrap_or(bytes), after);
         if let Some(tok) = lex.read_token() {
             if let Ok(offset) = std::str::from_utf8(tok).ok()?.parse::<usize>() {
                 if offset < bytes.len() {
@@ -156,7 +161,6 @@ fn load_chain<'a>(
 ) -> Result<XrefTable, CodecError> {
     let bytes = root.window();
     let mut entries = BTreeMap::new();
-    let mut older_seen = BTreeSet::new();
     let mut trailer = PdfDict::new();
     let mut visited = BTreeSet::new();
     let mut current = Some(initial_offset);
@@ -170,8 +174,10 @@ fn load_chain<'a>(
         }
         let mut lex = Lexer::new(bytes, offset);
         lex.skip_ws_and_comments();
+        // One section at a time: merging costs the section, not the chain.
+        let mut section = BTreeMap::new();
         let next_trailer = if lex.eat_keyword(b"xref") {
-            let section_trailer = parse_xref_table_section(bytes, &mut lex, &mut entries, budget)?;
+            let section_trailer = parse_xref_table_section(bytes, &mut lex, &mut section, budget)?;
             // Hybrid PDFs attach a supplemental cross-reference stream via `/XRefStm`.
             // Per ISO 32000-1 §7.5.8.4, the table marks compressed objects free, so
             // `/XRefStm` fills both missing slots and `Free` placeholders in the same
@@ -187,18 +193,17 @@ fn load_chain<'a>(
                         parse_xref_stream_section(ctx, root, &mut stm_lex, &mut stm_entries, budget)
                     {
                         for (obj_num, stm_entry) in stm_entries {
-                            match entries.get(&obj_num) {
+                            match section.get(&obj_num) {
                                 None => {
-                                    entries.insert(obj_num, stm_entry);
+                                    section.insert(obj_num, stm_entry);
                                 }
                                 Some(XrefEntry::Free { .. })
-                                    if !older_seen.contains(&obj_num)
-                                        && matches!(
-                                            stm_entry,
-                                            XrefEntry::InUse { .. } | XrefEntry::Compressed { .. }
-                                        ) =>
+                                    if matches!(
+                                        stm_entry,
+                                        XrefEntry::InUse { .. } | XrefEntry::Compressed { .. }
+                                    ) =>
                                 {
-                                    entries.insert(obj_num, stm_entry);
+                                    section.insert(obj_num, stm_entry);
                                 }
                                 _ => {}
                             }
@@ -207,13 +212,17 @@ fn load_chain<'a>(
                     }
                 }
             }
-            for &k in entries.keys() {
-                older_seen.insert(k);
-            }
             section_trailer
         } else {
-            parse_xref_stream_section(ctx, root, &mut lex, &mut entries, budget)?
+            parse_xref_stream_section(ctx, root, &mut lex, &mut section, budget)?
         };
+        // The newer sections stand over this one.
+        for (obj_num, entry) in section {
+            entries.entry(obj_num).or_insert(entry);
+        }
+        if entries.len() > MAX_XREF_ENTRIES {
+            return Err(CodecError::Malformed("xref entry limit exceeded".into()));
+        }
 
         let prev = next_trailer
             .get(b"Prev".as_slice())

@@ -471,6 +471,8 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-pdf",
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]

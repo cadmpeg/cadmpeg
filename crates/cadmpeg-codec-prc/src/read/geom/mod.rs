@@ -162,12 +162,11 @@ pub(crate) fn read_geometry(
             let btag = reader.read_u32()?;
             let read = match btag {
                 prc_type::TOPO_SINGLE_WIRE_BODY_COMPRESS => {
-                    read_compressed_body(reader, &mut gctx, btag, bstart)
+                    read_compressed_body(reader, &mut gctx, btag)
                         .map(TopoBody::SingleWireCompressed)
                 }
                 prc_type::TOPO_BREP_DATA_COMPRESS => {
-                    read_compressed_body(reader, &mut gctx, btag, bstart)
-                        .map(TopoBody::BrepDataCompressed)
+                    read_compressed_body(reader, &mut gctx, btag).map(TopoBody::BrepDataCompressed)
                 }
                 _ => read_topo_body(reader, &mut gctx, btag, bstart),
             };
@@ -589,14 +588,10 @@ fn read_compressed_body(
     reader: &mut BitReader<'_>,
     gctx: &mut GeomCtx<'_, '_, '_>,
     tag: u32,
-    raw_bit_start: usize,
 ) -> Result<CompressedBrepBody, BitError> {
     let decode = gctx.rctx.decode;
     let mut host = GeomCtxHost(gctx);
-    let mut body = CompressedBrepBody {
-        raw_bit_start,
-        ..CompressedBrepBody::default()
-    };
+    let mut body = CompressedBrepBody::default();
     if tag == prc_type::TOPO_SINGLE_WIRE_BODY_COMPRESS {
         let wire = crate::read::geomz::read_single_wire_body_compress(reader, decode, &mut host)?;
         body.tolerance = wire.tolerance;

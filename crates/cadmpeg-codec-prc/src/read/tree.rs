@@ -7,6 +7,7 @@
 use super::common::expect_tag;
 use crate::bits::{BitError, BitReader};
 use crate::model::common::prc_type;
+use crate::model::common::MAX_ENTITY_DEPTH;
 use crate::model::globals::CoordinateSystemItem;
 use crate::model::tree::{
     AnnotationEntity, EntityFilterItems, FileStructureInternal, FileStructureTree, Filter,
@@ -17,7 +18,7 @@ use crate::model::tree::{
 use super::common::{
     read_base_with_graphics, read_bbox, read_content_prc_base, read_content_prc_ref_base,
     read_entity_reference, read_file_identifier, read_markup_linked_item, read_misc_transform,
-    read_plane, read_ref_on_prc_base, read_ri_content, ReadCtx, MAX_ENTITY_DEPTH,
+    read_plane, read_ref_on_prc_base, read_ri_content, ReadCtx,
 };
 use super::globals::read_scene_display_parameters;
 

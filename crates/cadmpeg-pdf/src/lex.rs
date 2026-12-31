@@ -23,6 +23,9 @@ pub(crate) const MAX_PDF_DICT_ENTRIES: usize = 16_384;
 // resource-cap: MAX_PDF_STRING_BYTES = 2
 pub(crate) const MAX_PDF_STRING_BYTES: usize = 16 * 1024 * 1024;
 
+/// Input bytes one unit of the work budget pays for.
+pub(crate) const SCANNED_BYTES_PER_UNIT: usize = 16;
+
 /// Returns true for ISO 32000-1 §7.2.2 white-space bytes.
 pub(crate) const fn is_ws(byte: u8) -> bool {
     matches!(byte, 0x00 | 0x09 | 0x0a | 0x0c | 0x0d | 0x20)
@@ -131,10 +134,27 @@ impl<'a> Lexer<'a> {
 
     /// Parses an indirect object header `obj_num gen_num obj` followed by its value
     /// (including stream framing when the value is a dictionary followed by `stream`).
+    ///
+    /// The bytes read are charged to `budget`, also when the object does not
+    /// parse: a scan may start an object at every header in the file.
     pub(crate) fn parse_indirect_object(
         &mut self,
         budget: &WorkBudget,
     ) -> Result<(PdfObjId, PdfObj), CodecError> {
+        let start = self.pos;
+        let parsed = self.indirect_object(budget);
+        let Some(read) = self.pos.checked_sub(start) else {
+            return Err(CodecError::Malformed("PDF lexer moved backward".into()));
+        };
+        if !budget.charge_by(read / SCANNED_BYTES_PER_UNIT) {
+            return Err(CodecError::Malformed(
+                "PDF parse work budget exceeded".into(),
+            ));
+        }
+        parsed
+    }
+
+    fn indirect_object(&mut self, budget: &WorkBudget) -> Result<(PdfObjId, PdfObj), CodecError> {
         let obj_num = self
             .read_token()
             .and_then(parse_u32_ascii)
@@ -687,6 +707,7 @@ pub(crate) fn relative_child(parent: View<'_>, start: usize, end: usize) -> Opti
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_core::CodecError;
 
     use super::{decode_pdf_text_string, Lexer};
     use crate::object::PdfObj;
@@ -742,6 +763,9 @@ mod tests {
         let mut deep = vec![b'['; 128];
         deep.extend(vec![b']'; 128]);
         let mut lex = Lexer::new(&deep, 0);
-        assert!(lex.parse_object(&WorkBudget::new(10_000)).is_err());
+        assert!(matches!(
+            lex.parse_object(&WorkBudget::new(10_000)),
+            Err(CodecError::Malformed(_))
+        ));
     }
 }

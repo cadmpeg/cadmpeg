@@ -3,10 +3,11 @@
 //! object streams, indirect lengths, filters/predictors, empty-password decryption,
 //! multi-page 3D/RichMedia/name-tree extraction, views, attachments, and bounds.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::views::ViewProjection;
 use flate2::write::ZlibEncoder;
@@ -14,6 +15,7 @@ use flate2::Compression;
 
 use crate::crypto::{md5_parts, rc4_apply, rc4_transform, AesKey};
 use crate::decrypt::revision6_hash;
+use crate::xref::XrefTable;
 use crate::{
     detect_pdf, extract_3d_document, Pdf3dView, PdfClipStyle, PdfDiagnosticKind, PdfError,
     PdfFaceColor, PdfLightingScheme, PdfRenderModeKind, PdfScaleBinding, StreamEmbedding,
@@ -483,7 +485,7 @@ fn extracts_shared_3dref_richmedia_attachments_page_labels_and_full_views() {
         (20, b"<< /Names [(assembly.stp) 21 0 R] >>".to_vec()),
         (
             21,
-            b"<< /Type /Filespec /UF (assembly.stp) /Desc (Master STEP) /EF << /F 22 0 R >> >>".to_vec(),
+            b"<< /Type /Filespec /UF (assembly.stp) /Desc (Companion export) /EF << /F 22 0 R >> >>".to_vec(),
         ),
         (
             22,
@@ -520,7 +522,7 @@ fn extracts_shared_3dref_richmedia_attachments_page_labels_and_full_views() {
     assert!(ext.attachments[0].is_cad_companion);
     assert_eq!(
         ext.attachments[0].description.as_deref(),
-        Some("Master STEP")
+        Some("Companion export")
     );
 
     // View details fully decoded.
@@ -824,4 +826,161 @@ fn an_orthographic_height_follows_the_scale_and_its_binding() {
             assert!((height - expected).abs() < 1e-9 * expected, "{binding}");
         }
     }
+}
+
+/// A file whose cross-reference stream places `direct` objects in the file and
+/// each `(object, object stream)` of `compressed` inside another object.
+fn assemble_with_xref_stream(
+    direct: &[(u32, Vec<u8>)],
+    compressed: &[(u32, u32)],
+    root_obj: u32,
+) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut rows = BTreeMap::new();
+    for (id, body) in direct {
+        rows.insert(*id, (1_u8, u32::try_from(pdf.len()).unwrap()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    for (id, stream) in compressed {
+        rows.insert(*id, (2, *stream));
+    }
+    let xref_id = rows.keys().next_back().unwrap() + 1;
+    let xref_off = pdf.len();
+    rows.insert(xref_id, (1, u32::try_from(xref_off).unwrap()));
+    let mut table = Vec::new();
+    for id in 0..=xref_id {
+        let (kind, value) = rows.get(&id).copied().unwrap_or((0, 0));
+        table.push(kind);
+        table.extend_from_slice(&value.to_be_bytes());
+        table.extend_from_slice(&[0, 0]);
+    }
+    let dict = format!(
+        "/Type /XRef /Size {} /W [1 4 2] /Root {root_obj} 0 R",
+        xref_id + 1
+    );
+    pdf.extend_from_slice(format!("{xref_id} 0 obj\n").as_bytes());
+    pdf.extend_from_slice(&stream_obj(&dict, &table));
+    pdf.extend_from_slice(format!("\nendobj\nstartxref\n{xref_off}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+fn extract(pdf: &[u8]) -> Result<Vec<PdfDiagnosticKind>, PdfError> {
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(pdf, &arena, &DecodePolicy::default()).unwrap();
+    let out = extract_3d_document(&ctx, root, Target3dFormat::Prc, is_prc, is_u3d)?;
+    Ok(out.diagnostics.iter().map(|d| d.kind.clone()).collect())
+}
+
+#[test]
+fn an_object_stream_is_not_read_from_inside_an_object_stream() {
+    let last = 100_000;
+    let chain: Vec<(u32, u32)> = (1..last).map(|id| (id, id + 1)).collect();
+    let pdf = assemble_with_xref_stream(
+        &[(last, stream_obj("/Type /ObjStm /N 0 /First 0", b""))],
+        &chain,
+        1,
+    );
+    // Each link would be one more stack frame.
+    extract(&pdf).ok();
+}
+
+#[test]
+fn a_predictor_row_longer_than_its_data_reserves_only_the_data() {
+    let payload = zlib(&synthetic_prc(b"row"));
+    let pdf = page_objects(
+        "4 0 R",
+        vec![
+            (4, b"<< /Type /Annot /Subtype /3D /3DD 5 0 R >>".to_vec()),
+            (
+                5,
+                stream_obj(
+                    "/Type /3D /Subtype /PRC /Filter /FlateDecode /DecodeParms << /Predictor 2 /Columns 1000000000000 >>",
+                    &payload,
+                ),
+            ),
+        ],
+    );
+    extract(&pdf).unwrap();
+}
+
+#[test]
+fn a_long_chain_of_small_sections_costs_each_section_once() {
+    let entries = 200_000;
+    let mut pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+    let mut prev = String::new();
+    for _ in 0..4_000 {
+        let here = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Root 1 0 R {prev}>>\n")
+                .as_bytes(),
+        );
+        prev = format!("/Prev {here} ");
+    }
+    let newest = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {entries}\n").as_bytes());
+    for _ in 0..entries {
+        pdf.extend_from_slice(b"0000000009 00000 n \n");
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Root 1 0 R {prev}>>\nstartxref\n{newest}\n%%EOF\n").as_bytes(),
+    );
+    extract(&pdf).unwrap();
+}
+
+#[test]
+fn a_run_of_startxref_keywords_is_lexed_in_bounded_slices() {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend_from_slice(&b"startxref".repeat(400_000));
+    extract(&pdf).ok();
+}
+
+#[test]
+fn a_scan_charges_the_bytes_of_objects_that_do_not_parse() {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend_from_slice(&b"1 0 obj ( ".repeat(5_000));
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&pdf, &arena, &DecodePolicy::default()).unwrap();
+    let budget = WorkBudget::new((1 << 20) + pdf.len());
+    XrefTable::load(&ctx, root, 0, &budget);
+    assert!(budget.exhausted());
+}
+
+#[test]
+fn pages_that_share_one_annotation_array_spend_the_work_budget() {
+    let pages = 2_000_u32;
+    let kids = (0..pages).fold(String::new(), |mut kids, i| {
+        write!(kids, "{} 0 R ", 10 + i).unwrap();
+        kids
+    });
+    let mut objects = vec![
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (2, format!("<< /Type /Pages /Kids [{kids}] >>").into_bytes()),
+        (3, format!("[{}]", "1 0 R ".repeat(10_000)).into_bytes()),
+    ];
+    objects.extend((0..pages).map(|i| (10 + i, b"<< /Type /Page /Annots 3 0 R >>".to_vec())));
+    let kinds = extract(&assemble_with_xref(&objects, 1, "")).unwrap();
+    assert!(kinds.contains(&PdfDiagnosticKind::ScanCapped));
+}
+
+#[test]
+fn an_unreadable_object_stream_is_reported() {
+    let pdf = assemble_with_xref_stream(
+        &[
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+            (2, b"<< /Type /Pages /Kids [3 0 R] >>".to_vec()),
+            (3, b"<< /Type /Page /Annots [4 0 R] >>".to_vec()),
+            (
+                5,
+                stream_obj("/Type /ObjStm /N 1 /First 4 /Filter /Nope", b"4 0 <<>>"),
+            ),
+        ],
+        &[(4, 5)],
+        1,
+    );
+    let kinds = extract(&pdf).unwrap();
+    assert!(kinds.contains(&PdfDiagnosticKind::StreamFilterUnsupported));
 }

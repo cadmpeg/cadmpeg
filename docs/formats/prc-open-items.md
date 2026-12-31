@@ -22,15 +22,15 @@
 
 **Question.** Which of the two doubles of `CRV_Hyperbola` is the transverse semi-axis, and does the rotation of a 2D Cartesian transform store one vector or two?
 
-**Known.** The reader takes the imaginary semi-axis first and two vectors. No stored hyperbola or rotated 2D transform has been observed.
+**Known.** The reader takes the imaginary semi-axis first and two vectors. Neither order has confirmation from a stored hyperbola or rotated 2D transform.
 
 **Need.** A file with a hyperbola edge and one with a rotated parameter curve.
 
 ### PRC-06. Parameters of surfaces of revolution, extrusion, and blends
 
-**Question.** Which implicit parameters do `SURF_Revolution`, `SURF_Extrusion`, and `SURF_Blend01`, `02`, and `04` use along their curves?
+**Question.** Which implicit parameters do `SURF_Revolution`, `SURF_Extrusion`, and `SURF_Blend01` and `04` use along their curves?
 
-**Known.** The reader lowers revolution and extrusion surfaces from their curves and axis or sweep vector. It keeps no parameter curve on them and leaves a blend of type `01`, `02`, or `04` without a carrier.
+**Known.** The reader lowers revolution and extrusion surfaces from their curves and axis or sweep vector. It keeps no parameter curve on them lowers a blend of type `01` or `02` with one radius as a rolling-ball blend, and leaves a blend of type `04`, or of a radius that varies, without a carrier. A blend of type `01` keeps no parameter curve.
 
 **Need.** Faces of these kinds with parameter curves and known vertex positions.
 
@@ -90,14 +90,6 @@
 
 **Need.** A record that states the unit, in a model whose coordinates and annotation texts use different units.
 
-### PRC-14. Face order of references into compressed bodies
-
-**Question.** How does a face index of `PRC_TYPE_MISC_ReferenceOnTopology` select a face of a `PRC_TYPE_TOPO_BrepDataCompress` body?
-
-**Known.** The index does not follow the order in which the compressed body stores its faces. The per-face flags of a shell give its original face order (section 7.4); no rule states that the index counts in that order.
-
-**Need.** A compressed body and markups that point at faces of known position.
-
 ### PRC-15. Screen blocks and view contents
 
 **Question.** How do the coordinates of a `FaceViewMode`, `FrameDrawMode`, or `FixedSizeMode` block map to model space for a given view, and how do `PRC_TYPE_ASM_Filter` entries of a view select the parts that it shows?
@@ -126,13 +118,13 @@
 
 **Question.** In compressed NURBS knot vectors marked `is_pseudo_uniform = true`, how should the two stored boundary-span values be interpreted when the first stored value is `1.0` and the underlying first or last control-net span is larger than the interior span width?
 
-**Known.** Negative stored values encode `ratio - 1.0` relative to the uniform interior span width, and a zero second value encodes ratio `1.0`, including plain IEEE-754 doubles when `nb > 30`. When an end span is smaller than or equal to the interior span, the two values reconstruct the span ratios accurately. When an end span equals twice the interior span, observed streams store `1.0` in the first slot and cap the second slot near `2.0 - ulp` for `nb <= 30`.
+**Known.** Negative stored values encode `ratio - 1.0` relative to the uniform interior span width, and a zero second value encodes ratio `1.0`, including plain IEEE-754 doubles when `nb > 30`. When an end span is smaller than or equal to the interior span, the two values reconstruct the span ratios accurately. When an end span equals twice the interior span, the first slot holds `1.0` and the second slot is capped near `2.0 - ulp` for `nb <= 30`.
 
 **Need.** Export a C1 or C2 NURBS surface with unequal end spans greater than twice the interior span from an independent ISO 14739-1 writer, then compare the encoded knot pair against the original parameterization.
 
-### PRC-19. Rare compressed B-rep variants not yet observed
+### PRC-19. Unconfirmed compressed B-rep variants
 
-**Question.** How do independent ISO 14739-1 exporters encode the following rare compressed B-rep cases: `CompressedPoint` width `0`, `32`, or `>= 33`; `CompressedWeights` with `number_bit_weight == 0`; `CompositeCurve` sub-curve endpoints inside compressed B-rep faces; `iso_vertex_refs == 0` or `iso_edge_refs == 0` on bodies containing iso faces; `AnaTorus` vertex-loop checks where a single inline line has non-zero length; and curve code `12` (`Ellipse`)?
+**Question.** How do independent ISO 14739-1 exporters encode the following compressed B-rep cases: `CompressedPoint` width `0`, `32`, or `>= 33`; `CompressedWeights` with `number_bit_weight == 0`; `CompositeCurve` sub-curve endpoints inside compressed B-rep faces; `iso_vertex_refs == 0` or `iso_edge_refs == 0` on bodies containing iso faces; `AnaTorus` vertex-loop checks where a single inline line has non-zero length; and curve code `12` (`Ellipse`)?
 
 **Known.** The decoder handles `CompressedPoint` width `0`/`>= 33` as tagged `UniqueVertex` (`144`) and width `31`/`32` as plain doubles, omits weights and reports a loss when `number_bit_weight == 0`, reads `CompositeCurve` sub-curve endpoints as inline `CompressedPoint` values, merges dual tables when `iso_*_refs == 0`, reports a loss when an `AnaTorus` inline single-line loop exceeds point tolerance, and rejects curve code `12` as unsupported.
 
@@ -145,3 +137,19 @@
 **Known.** The rules for loops in section 7.5 give opposite directions on nearly all shared edges. The decoder then turns the fewest loops that make the two uses of each shared edge opposite.
 
 **Need.** A minimal body that shows the exception, with a display mesh of the same body.
+
+### PRC-21. An `IsoCylinder` face bounded by two arcs
+
+**Question.** Why does a face carry the `IsoCylinder` code when its first two sides are the two arcs of a torus?
+
+**Known.** A cylinder has a straight side. The two arcs give a ring torus, and a display mesh of the same body lies on that torus within the body tolerance.
+
+**Need.** Such a face together with an exact reference for the surface.
+
+### PRC-22. The second point of an `AnaCone` face
+
+**Question.** Which point of the axis does the second `CompressedPoint` of an `AnaCone` give where it is not the apex?
+
+**Known.** On nearly all faces it is the apex. On the others the vertices of the face are off the cone with that apex, and one cone about the same axis holds them.
+
+**Need.** A minimal body with a cone whose second point is not the apex.

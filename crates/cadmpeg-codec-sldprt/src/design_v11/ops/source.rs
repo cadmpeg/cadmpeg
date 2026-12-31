@@ -8,8 +8,8 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep,
-    MeshFeature, MeshKind,
+    CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep, MeshFeature,
+    MeshKind,
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
 use cadmpeg_ir::design::options::{
@@ -22,7 +22,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::names::native;
-use super::{picks, Reader};
+use super::{mold, picks, Reader};
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::references::{Named, WalkedBead};
 use crate::records::Feature;
@@ -172,32 +172,10 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
             implicit_sweep(name, output)
         }
         SourceForm::WeldBead => weld_bead(reader, name),
-        SourceForm::PartingSurface => {
-            reader.unread("the parting line and the direction of a parting surface");
-            implicit_sweep(
-                name,
-                SolidOutput {
-                    body: Some(BodyForm::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                    ..SolidOutput::new()
-                },
-            )
-        }
+        SourceForm::PartingSurface => mold::parting_surface(reader, name),
         SourceForm::ReferenceCurve => projected_curve(reader, name),
-        SourceForm::PartingLine => {
-            reader.unread("the edges or the points of a curve");
-            FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Native(name))))
-        }
-        SourceForm::ToolingSplit => {
-            reader.unread("the block sketch and the block depths of a tooling split");
-            FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-                cells: vec![reader.unread_picks("the core and the cavity of a tooling split")],
-                boolean: Some(Boolean::NewBody),
-                ..BoundaryFill::new(
-                    reader.unread_picks("the parting, core and cavity surfaces of a tooling split"),
-                )
-            }))
-        }
+        SourceForm::PartingLine => mold::parting_line(reader, name),
+        SourceForm::ToolingSplit => mold::tooling_split(reader),
         SourceForm::Freeform | SourceForm::Deform => {
             let named = reader.context.read.deformed_faces(reader.record);
             let named = named.unwrap_or_default();

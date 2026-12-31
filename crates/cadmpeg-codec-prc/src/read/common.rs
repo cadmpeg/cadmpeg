@@ -16,10 +16,6 @@ use crate::model::common::{
     TRANS_NON_UNIFORM_SCALE, TRANS_ROTATE, TRANS_SCALE, TRANS_TRANSLATE,
 };
 
-/// Maximum nesting depth permitted for recursive tree/RI/annotation records.
-// resource-cap: MAX_ENTITY_DEPTH = 1
-pub(crate) const MAX_ENTITY_DEPTH: usize = 256;
-
 /// Verifies that the next `u32` tag equals `expected`.
 pub(crate) fn expect_tag(reader: &mut BitReader<'_>, expected: u32) -> Result<(), BitError> {
     let start = reader.bit_pos();

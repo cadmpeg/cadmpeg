@@ -45,6 +45,8 @@ pub(crate) fn read_stream(
         ..PrcStreamModel::default()
     };
 
+    // One table for the stream, so that all its sections spend one budget.
+    let mut schema = SchemaTable::empty();
     for (fs_idx, fs_info) in header.file_structures.iter().enumerate() {
         let mut fs = PrcFileStructure {
             uuid: fs_info.uuid,
@@ -95,10 +97,10 @@ pub(crate) fn read_stream(
             header.authoring_version
         };
         // The globals section defines the schema the later sections use.
-        let mut schema = SchemaTable::empty();
+        schema.clear();
         if let Some(span) = globals_span {
             let bytes = span_view(stream, span);
-            if let Some((entries, globals)) = read_section(
+            if let Some(globals) = read_section(
                 ctx,
                 bytes,
                 Some(fs_idx),
@@ -109,7 +111,7 @@ pub(crate) fn read_stream(
                     Ok((globals::read_globals(reader, &mut rctx)?, None))
                 },
             )? {
-                fs.schema = entries;
+                fs.schema_entries = schema.len();
                 fs.globals = Some(globals);
             }
         }
@@ -179,17 +181,17 @@ pub(crate) fn read_stream(
         model.file_structures.push(fs);
     }
 
+    schema.clear();
     let model_file = prc::model_file_span(header, stream.window().len())
         .ok()
         .and_then(|(start, end)| prc::relative_child(stream, start, end));
-    if let Some((entries, parsed)) = read_section(
+    if let Some(parsed) = read_section(
         ctx,
         model_file,
         None,
         "model-file",
         &mut model.sections,
         |reader| {
-            let mut schema = SchemaTable::empty();
             let mut rctx = common::ReadCtx::new(header.authoring_version, &mut schema, ctx);
             Ok((
                 model_file::read_model_file(reader, &mut rctx, header.file_structures.len())?,
@@ -197,7 +199,7 @@ pub(crate) fn read_stream(
             ))
         },
     )? {
-        model.model_file_schema = entries;
+        model.model_file_schema_entries = schema.len();
         model.model_file = Some(parsed);
     }
 

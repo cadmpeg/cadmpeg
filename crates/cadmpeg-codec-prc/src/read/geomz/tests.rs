@@ -21,8 +21,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::topology::{BodyKind, LoopBoundary};
 
 use crate::bits::{BitError, BitReader};
-use crate::bodies::compress::compressed_body_to_input;
-use crate::bodies::{lower_body, BodyBuildContext};
+use crate::bodies::{lower_context_body, BodySlot};
 use crate::model::common::prc_type;
 use crate::model::geom::{BaseTopology, CompressedBrepBody, Surface, TopoBody, TopoContext};
 use crate::test_writer::BitWriter;
@@ -32,7 +31,7 @@ use super::curves::{
     read_compressed_point, read_curve_body, read_inline_curve, CompressedRefState, HCG_CIRCLE,
     HCG_COMPOSITE, HCG_ELLIPSE, HCG_HERMITE, HCG_LINE,
 };
-use super::nurbs::{eval_surface, read_compressed_nurbs};
+use super::nurbs::{eval_iso_corner, eval_surface, read_compressed_nurbs};
 use crate::model::geomz::{
     CompressedCircle, CompressedCurveEnds, CompressedCurveKind, CompressedReadWarning, KnotForm,
 };
@@ -319,13 +318,19 @@ fn enforces_dual_iso_ana_ref_numbering_and_zero_merge() {
     st.iso.face = true;
     let v0 = st.push_vertex(0, [0.0, 0.0, 0.0], None).unwrap();
     let v1 = st.push_vertex(0, [1.0, 0.0, 0.0], None).unwrap();
-    assert!(st.push_vertex(0, [2.0, 0.0, 0.0], None).is_err());
+    assert!(matches!(
+        st.push_vertex(0, [2.0, 0.0, 0.0], None),
+        Err(BitError::Invalid { .. })
+    ));
     st.iso.face = false;
     let v2 = st.push_vertex(0, [3.0, 0.0, 0.0], None).unwrap();
     assert_eq!(st.resolve_vertex(0, 0).unwrap(), v0);
     assert_eq!(st.resolve_vertex(0, 1).unwrap(), v1);
     assert_eq!(st.resolve_vertex(0, 2).unwrap(), v2);
-    assert!(st.resolve_vertex(0, 3).is_err());
+    assert!(matches!(
+        st.resolve_vertex(0, 3),
+        Err(BitError::Invalid { .. })
+    ));
 
     // Zero iso refs merges iso and ana entries into one contiguous sequence.
     let mut merged = CompressedRefState::new(1.0, 4, 0, 0, false).unwrap();
@@ -477,6 +482,12 @@ fn decodes_compressed_nurbs_knots_and_weights() {
         }
         let (mid, _, _) = eval_surface(&n1, 0.25, 0.5).unwrap();
         assert!((mid[2] - 0.35).abs() < 1e-6);
+        // Both knot vectors are clamped, so a patch corner is a control point.
+        let far = *n1.control_points.last().unwrap();
+        for (got, want) in eval_iso_corner(&n1, 2, 3).unwrap().iter().zip(far) {
+            assert!((got - want).abs() < 1e-9);
+        }
+        assert_eq!(eval_iso_corner(&n1, 0, 2), None);
 
         let n2 = read_compressed_nurbs(&mut r, ctx, 0.5, 1, &mut warns).unwrap();
         assert!(n2.zero_weight_bits);
@@ -526,27 +537,17 @@ fn decodes_single_wire_body_and_lowers_one_edge() {
             })],
             ..TopoContext::default()
         };
-        let mut losses = Vec::new();
-        let input = compressed_body_to_input(&tctx, 0, &mut losses).unwrap();
         let mut topo = Topology::default();
-        let mut note_losses = Vec::new();
-        let bid = lower_body(
-            ctx,
-            &BodyBuildContext {
-                stream_index: 0,
-                file_structure_index: 0,
-                context_index: 0,
-                body_index: 0,
-                unit_mm: 1.0,
-                context_scale: 1.0,
-                context_tolerance: Some(1.0),
-            },
-            input,
-            &mut topo,
-            &mut note_losses,
-        )
-        .unwrap()
-        .unwrap();
+        let slot = BodySlot {
+            stream: 0,
+            file_structure: 0,
+            context: 0,
+            body: 0,
+        };
+        let bid = lower_context_body(ctx, slot, 1.0, &tctx, &mut topo, &mut Vec::new())
+            .unwrap()
+            .0
+            .unwrap();
         let body = topo.bodies.iter().find(|b| b.id == bid).unwrap();
         assert_eq!(body.kind, BodyKind::Wire);
         assert_eq!(topo.edges.len(), 1);
@@ -652,27 +653,17 @@ fn decodes_and_lowers_closed_compressed_box_with_shared_edges() {
             })],
             ..TopoContext::default()
         };
-        let mut body_losses = Vec::new();
-        let input = compressed_body_to_input(&tctx, 0, &mut body_losses).unwrap();
         let mut topo = Topology::default();
-        let mut notes = Vec::new();
-        let bid = lower_body(
-            ctx,
-            &BodyBuildContext {
-                stream_index: 0,
-                file_structure_index: 0,
-                context_index: 0,
-                body_index: 0,
-                unit_mm: 10.0,
-                context_scale: 1.0,
-                context_tolerance: Some(tol),
-            },
-            input,
-            &mut topo,
-            &mut notes,
-        )
-        .unwrap()
-        .unwrap();
+        let slot = BodySlot {
+            stream: 0,
+            file_structure: 0,
+            context: 0,
+            body: 0,
+        };
+        let bid = lower_context_body(ctx, slot, 10.0, &tctx, &mut topo, &mut Vec::new())
+            .unwrap()
+            .0
+            .unwrap();
         let body = topo.bodies.iter().find(|b| b.id == bid).unwrap();
         assert_eq!(body.kind, BodyKind::Solid);
         assert_eq!(topo.faces.len(), 6);

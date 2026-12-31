@@ -505,13 +505,6 @@ fn scene_expansion_refusal_binds_children_listed_per_placement() {
         .occurrences
         .extend(moved);
     let occurrences = ir.model.occurrences.clone();
-    assert!(crate::tree::expand(
-        &policy.limits,
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &std::collections::BTreeMap::new(),
-    )
-    .is_err());
     let sources = Sources::from([
         (record("first"), [3, 17]),
         (record("second"), [3, 19]),
@@ -530,5 +523,31 @@ fn scene_expansion_refusal_binds_children_listed_per_placement() {
             }
         );
     }
-    assert!(losses.is_empty());
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&F3dLossCode::LocalOccurrenceExpansionLimit.kind()]
+    );
+}
+
+#[test]
+fn an_instance_cycle_binds_the_unexpanded_tree_and_is_charged() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.occurrences = vec![
+        occurrence("f3d:test:occurrence#outer", Some("outer")),
+        occurrence("f3d:test:occurrence#inner", Some("inner")),
+    ];
+    place(&mut ir, &[None, Some(0)]);
+    ir.model.occurrences[1].prototype = ir.model.occurrences[0].prototype.clone();
+    let outer = ir.model.occurrences[0].id.clone();
+    let sources = Sources::from([(record("outer"), [3, 17]), (record("inner"), [23, 29])]);
+    let (rows, mut losses) = decode(&encoded(&[3, 17]));
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
+    assert_eq!(rows[0].binding, SceneBinding::Bound { occurrence: outer });
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&F3dLossCode::LocalOccurrenceOwnerCycle.kind()]
+    );
 }

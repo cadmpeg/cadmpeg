@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue as IrAttrValue, SourceAttribute};
@@ -21,10 +22,9 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
-use crate::model::common::{
-    AttributeEntry, AttributeTitle, AttributeValue as PrcAttrValue, Uuid128,
-};
+use crate::model::common::{AttributeEntry, AttributeTitle, AttributeValue as PrcAttrValue};
 use crate::model::PrcStreamModel;
+use crate::prc::format_uuid;
 
 /// Reserved attribute carrying the internal PRC authoring version integer.
 pub(super) const INTERNAL_VERSION_ATTR: &str = "__PRC_RESERVED_ATTRIBUTE_PRCInternalVersion";
@@ -78,14 +78,6 @@ pub(super) fn format_nested_title(outer: &AttributeTitle, inner: &AttributeTitle
     } else {
         format!("{outer_s}/{inner_s}")
     }
-}
-
-/// Formats a 128-bit PRC UUID in canonical lowercase hex words.
-pub(super) fn format_uuid(uuid: Uuid128) -> String {
-    format!(
-        "{:08x}-{:08x}-{:08x}-{:08x}",
-        uuid[0], uuid[1], uuid[2], uuid[3]
-    )
 }
 
 /// Semantic fields extracted from the attributes of a product definition.
@@ -153,7 +145,10 @@ pub(super) fn producer_attributes(
 /// Records attributes on `target`, one entry per title path in file order, and
 /// collects the values that have a neutral meaning into `props`. A value that
 /// `props` already holds is kept.
+///
+/// Each use of a prototype copies its records, so each value is charged.
 pub(super) fn lower_attributes<'a>(
+    ctx: &DecodeContext<'_>,
     entries: impl IntoIterator<Item = &'a AttributeEntry>,
     target: &AttributeTarget,
     id_prefix: &str,
@@ -176,6 +171,13 @@ pub(super) fn lower_attributes<'a>(
             pairs.push((outer.clone(), None));
         }
         for (key, value) in pairs {
+            let text = match &value {
+                Some(IrAttrValue::String(text)) => text.len(),
+                _ => 0,
+            };
+            for bytes in [key.len(), text, size_of::<Option<IrAttrValue>>()] {
+                ctx.retain_bytes(u64_from_index(bytes), "PRC attribute value")?;
+            }
             let position = *positions.entry(key.clone()).or_insert_with(|| {
                 let position = grouped.len();
                 grouped.push((key, Vec::new()));
@@ -195,6 +197,7 @@ pub(super) fn lower_attributes<'a>(
         } else {
             name
         };
+        ctx.charge_entities(1, "PRC attribute")?;
         ir.model.attributes.push(SourceAttribute {
             values,
             ..SourceAttribute::new(id, InstanceTarget::new(target.clone()), name)
@@ -458,6 +461,7 @@ fn observe_semantic(
 mod tests {
     use super::*;
     use crate::model::common::AttributePair;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
     #[test]
     fn formats_integer_and_nested_titles() {
@@ -550,7 +554,11 @@ mod tests {
         let mut ir = CadIr::empty();
         let mut losses = Vec::new();
         let mut props = SemanticProductProps::default();
+        let arena = DecodeArena::new();
+        let ctx =
+            DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
         lower_attributes(
+            &ctx,
             &entries,
             &AttributeTarget::Document,
             "test",

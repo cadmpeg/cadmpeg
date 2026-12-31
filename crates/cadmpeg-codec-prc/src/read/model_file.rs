@@ -3,8 +3,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::common::expect_tag;
-use crate::bits::schema::SchemaEntry;
-use crate::bits::schema::SchemaTable;
 use crate::bits::{BitError, BitReader};
 use crate::model::common::prc_type;
 use crate::model::tree::{ModelFileData, ProductOccurrenceRef};
@@ -18,9 +16,8 @@ pub(crate) fn read_model_file(
     reader: &mut BitReader<'_>,
     ctx: &mut ReadCtx<'_, '_>,
     file_structure_count: usize,
-) -> Result<(Vec<SchemaEntry>, ModelFileData), BitError> {
-    let (entries, table) = SchemaTable::read(reader)?;
-    *ctx.schema = table;
+) -> Result<ModelFileData, BitError> {
+    ctx.schema.read(reader, ctx.decode)?;
     expect_tag(reader, prc_type::ASM_MODEL_FILE)?;
     let base = read_content_prc_base(reader, ctx)?;
     let units_from_cad_file = reader.read_bool()?;
@@ -48,15 +45,12 @@ pub(crate) fn read_model_file(
     ctx.eval_schema(reader, prc_type::ASM_MODEL_FILE)?;
     let user_data_bits = reader.read_user_data()?;
 
-    Ok((
-        entries,
-        ModelFileData {
-            base,
-            units_from_cad_file,
-            units_in_mm,
-            root_product_occurrences,
-            file_structure_indices_in_model_file,
-            user_data_bits,
-        },
-    ))
+    Ok(ModelFileData {
+        base,
+        units_from_cad_file,
+        units_in_mm,
+        root_product_occurrences,
+        file_structure_indices_in_model_file,
+        user_data_bits,
+    })
 }

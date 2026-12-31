@@ -79,16 +79,16 @@ pub(crate) fn transform_3d_to_ir(
         let factor = t.non_uniform_scale.ok_or_else(|| {
             CodecError::malformed("CartesianTransformation missing non_uniform_scale")
         })?;
-        x = scale_col(x, factor[0]);
-        y = scale_col(y, factor[1]);
-        z = scale_col(z, factor[2]);
+        x = vec_scale(x, factor[0]);
+        y = vec_scale(y, factor[1]);
+        z = vec_scale(z, factor[2]);
     } else if (beh & TRANS_SCALE) != 0 {
         let factor = t
             .scale
             .ok_or_else(|| CodecError::malformed("CartesianTransformation missing scale"))?;
-        x = scale_col(x, factor);
-        y = scale_col(y, factor);
-        z = scale_col(z, factor);
+        x = vec_scale(x, factor);
+        y = vec_scale(y, factor);
+        z = vec_scale(z, factor);
     }
 
     if (beh & TRANS_HOMOGENEOUS) != 0 {
@@ -196,16 +196,32 @@ pub(crate) fn transform_2d_to_ir(t: &Transform2d) -> Result<Transform2, CodecErr
         .ok_or_else(|| CodecError::malformed("PRC Transform2d is not finite"))
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn vec_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+pub(crate) fn vec_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+pub(crate) fn vec_scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+pub(crate) fn vec_len(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
-}
-
-fn scale_col(v: [f64; 3], s: f64) -> [f64; 3] {
-    [v[0] * s, v[1] * s, v[2] * s]
 }
 
 #[cfg(test)]
@@ -267,7 +283,10 @@ mod tests {
         m[10] = 1.0;
         m[15] = 1.0;
         m[3] = 0.5;
-        assert!(general_transform_to_ir(&m, 1.0).is_err());
+        assert!(matches!(
+            general_transform_to_ir(&m, 1.0),
+            Err(CodecError::Malformed(_))
+        ));
     }
 
     #[test]
@@ -279,6 +298,9 @@ mod tests {
         m[3] = 3.0e-19;
         assert!(general_transform_to_ir(&m, 1.0).is_ok());
         m[3] = 1.0e-3;
-        assert!(general_transform_to_ir(&m, 1.0).is_err());
+        assert!(matches!(
+            general_transform_to_ir(&m, 1.0),
+            Err(CodecError::Malformed(_))
+        ));
     }
 }

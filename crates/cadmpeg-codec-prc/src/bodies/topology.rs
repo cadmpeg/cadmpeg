@@ -101,6 +101,7 @@ pub(crate) fn assemble_body(
         curves_out: &mut local_curves,
         proc_curves_out: &mut local_proc_curves,
         pcurves_out: &mut local_pcurves,
+        pcurve_at: HashMap::new(),
         curve_ids: input.curves.iter().map(|_| None).collect(),
         pcurve_ids: input.pcurves.iter().map(|_| None).collect(),
         visiting_curves: HashSet::new(),
@@ -446,30 +447,33 @@ pub(crate) fn assemble_body(
         } else {
             (sv, ev)
         };
-        // An open wire curve states no vertices; its ends become vertices.
+        // A wire curve states no vertices; its ends become vertices. A closed
+        // curve has one vertex for both ends.
         let (mut sv, mut ev) = (sv, ev);
         if sv.is_none() || ev.is_none() {
             let carrier = curve_lowerer
                 .curves_out
                 .iter()
                 .rfind(|c| Some(&c.id) == curve_id.as_ref());
-            let points = match (range, carrier) {
-                (Some(r), Some(curve)) => {
-                    let start = finite_or_refusal(curve_point(ctx, &curve.geometry, r[0]))?;
-                    let end = finite_or_refusal(curve_point(ctx, &curve.geometry, r[1]))?;
-                    start.zip(end).map(|(start, end)| [start, end])
+            let points = match (range, carrier.map(|curve| &curve.geometry)) {
+                (Some(r), Some(geometry)) => {
+                    let start = finite_or_refusal(curve_point(ctx, geometry, r[0]))?;
+                    let end = finite_or_refusal(curve_point(ctx, geometry, r[1]))?;
+                    start.zip(end)
+                }
+                // An untrimmed polyline states its ends without a range.
+                (None, Some(CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline))))
+                    if we.trim.is_none() =>
+                {
+                    polyline
+                        .point_count()
+                        .checked_sub(1)
+                        .and_then(|last| polyline.point_at(0).zip(polyline.point_at(last)))
                 }
                 _ => None,
             };
-            if let Some(points) = points
-                .filter(|[a, b]| a.get().distance(b.get()) > context_tolerance.max(CLOSED_WIRE_GAP))
-            {
-                for (end, (slot, position)) in
-                    [&mut sv, &mut ev].into_iter().zip(points).enumerate()
-                {
-                    if slot.is_some() {
-                        continue;
-                    }
+            if let Some((start, end)) = points {
+                let mut vertex_at = |end: usize, position| -> Result<VertexId, CodecError> {
                     let ordinal =
                         index_sum(input.vertices.len(), index_sum(index_sum(wi, wi)?, end)?)?;
                     let pid = PointId::mint(format!("prc:model:point#{prefix}-{ordinal}"))
@@ -477,7 +481,22 @@ pub(crate) fn assemble_body(
                     let vid = crate::ids::vertex_id(s_idx, fs_idx, c_idx, b_idx, ordinal)?;
                     local_points.push(Point::new(pid.clone(), position, None));
                     local_vertices.push(Vertex::new(vid.clone(), pid));
-                    *slot = Some(vid);
+                    Ok(vid)
+                };
+                if start.get().distance(end.get()) > context_tolerance.max(CLOSED_WIRE_GAP) {
+                    if sv.is_none() {
+                        sv = Some(vertex_at(0, start)?);
+                    }
+                    if ev.is_none() {
+                        ev = Some(vertex_at(1, end)?);
+                    }
+                } else {
+                    let shared = match sv.as_ref().or(ev.as_ref()) {
+                        Some(vertex) => vertex.clone(),
+                        None => vertex_at(0, start)?,
+                    };
+                    sv.get_or_insert_with(|| shared.clone());
+                    ev.get_or_insert(shared);
                 }
             }
         }
@@ -508,17 +527,14 @@ pub(crate) fn assemble_body(
         wire_edge_ids.push(eid);
     }
 
-    for (vi, gap) in vertex_gaps.iter().enumerate() {
-        let Some(Some(vid)) = vertex_ids.get(vi) else {
-            continue;
-        };
-        if *gap <= context_tolerance {
-            continue;
-        }
-        if let Some(vertex) = local_vertices.iter_mut().find(|v| &v.id == vid) {
-            if vertex.tolerance.is_none_or(|t| t.get() < *gap) {
-                vertex.tolerance = PositiveLength::new(*gap);
-            }
+    // The stated vertices stand first in `local_vertices`, in input order.
+    let stated_gaps = vertex_gaps
+        .iter()
+        .zip(&vertex_ids)
+        .filter_map(|(gap, id)| id.is_some().then_some(*gap));
+    for (vertex, gap) in local_vertices.iter_mut().zip(stated_gaps) {
+        if gap > context_tolerance && vertex.tolerance.is_none_or(|t| t.get() < gap) {
+            vertex.tolerance = PositiveLength::new(gap);
         }
     }
 
@@ -618,6 +634,10 @@ pub(crate) fn assemble_body(
     }
 
     let mut pushed_shells: HashSet<ShellId> = local_shells.iter().map(|s| s.id.clone()).collect();
+    let mut pushed_regions: HashSet<_> = local_regions
+        .iter()
+        .map(|region: &Region| region.id.clone())
+        .collect();
     for (&connex_idx, shell_ids) in &connex_to_shells {
         let rid = crate::ids::region_id(s_idx, fs_idx, c_idx, b_idx, connex_idx)?;
         let mut reg_shells = Vec::with_capacity(shell_ids.len());
@@ -627,7 +647,7 @@ pub(crate) fn assemble_body(
             }
             reg_shells.push(sid.clone());
         }
-        if !local_regions.iter().any(|r: &Region| r.id == rid) {
+        if pushed_regions.insert(rid.clone()) {
             local_regions.push(Region::new(rid, body_id.clone(), reg_shells));
         }
     }
@@ -690,15 +710,16 @@ pub(crate) fn assemble_body(
                     if let Some(pid) =
                         curve_lowerer.lower_pcurve(ctx, pc_use.pcurve, map, &tag, 0)?
                     {
-                        let interval = pc_use.interval.or_else(|| {
-                            match curve_lowerer.pcurves_out.iter().rfind(|p| p.id == pid) {
-                                Some(Pcurve {
-                                    geometry: PcurveGeometry::Nurbs { nurbs },
-                                    ..
-                                }) => pcurve_domain(nurbs),
-                                _ => None,
-                            }
-                        });
+                        let interval =
+                            pc_use
+                                .interval
+                                .or_else(|| match curve_lowerer.lowered_pcurve(&pid) {
+                                    Some(Pcurve {
+                                        geometry: PcurveGeometry::Nurbs { nurbs },
+                                        ..
+                                    }) => pcurve_domain(nurbs),
+                                    _ => None,
+                                });
                         let pu = match interval {
                             Some(iv) => PcurveUse::over(pid.clone(), iv, !pc_use.same_sense)
                                 .unwrap_or_else(|_| PcurveUse::new(pid)),

@@ -51,6 +51,20 @@ impl PdfExtraction<'_> {
             .collect()
     }
 
+    /// One message for each file that the document attaches, with its name and
+    /// kind. The content of an attachment is not decoded.
+    pub fn attachment_notes(&self) -> impl Iterator<Item = String> + '_ {
+        self.attachments.iter().map(|file| {
+            let kind = match (&file.mime_type, file.is_cad_companion) {
+                (Some(mime), true) => format!("CAD file, {mime}"),
+                (None, true) => "CAD file".to_owned(),
+                (Some(mime), false) => mime.clone(),
+                (None, false) => "file".to_owned(),
+            };
+            format!("PDF attachment `{}` ({kind}) is not decoded", file.name)
+        })
+    }
+
     /// Message for the review graphics that carry no model semantics, or `None`
     /// when the document has no callout, measurement, or 3D comment.
     pub fn graphic_annotation_note(&self) -> Option<String> {

@@ -483,22 +483,37 @@ pub(crate) fn changed_boundary_operand(
     operand
 }
 
+pub(crate) fn entity_name_tag(
+    entity_kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
+    entity_ref: i64,
+    token: &str,
+    token_integer: u32,
+    references: &[i64],
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind,
+        entity_ref,
+        selector: 1,
+        token: token.into(),
+        token_integer,
+        discriminator: 0,
+        design_references: references.to_vec().into(),
+        ordinal: 0,
+    }
+}
+
 pub(crate) fn face_name_tag(
     face: i64,
     token: &str,
     references: &[i64],
 ) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
-    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
-        entity_kind:
-            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
-        entity_ref: face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: references.to_vec().into(),
-        ordinal: 0,
-    }
+    entity_name_tag(
+        cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+        face,
+        token,
+        0,
+        references,
+    )
 }
 
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {

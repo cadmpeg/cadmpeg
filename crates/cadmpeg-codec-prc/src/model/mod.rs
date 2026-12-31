@@ -10,7 +10,6 @@ pub(crate) mod globals;
 pub(crate) mod tess;
 pub(crate) mod tree;
 
-use crate::bits::schema::SchemaEntry;
 pub(crate) use common::Uuid128;
 pub(crate) use geom::{FileStructureExtraGeometry, FileStructureGeometry};
 pub(crate) use globals::FileStructureGlobals;
@@ -72,8 +71,9 @@ pub(crate) struct PrcFileStructure {
     /// Byte ranges `(offset, size)` of auxiliary uncompressed files in the
     /// local header (for example embedded pictures).
     pub(crate) uncompressed_files: Vec<(usize, u32)>,
-    /// Schema extension entries from the start of `FileStructureGlobals`.
-    pub(crate) schema: Vec<SchemaEntry>,
+    /// Number of schema extension entries at the start of
+    /// `FileStructureGlobals`.
+    pub(crate) schema_entries: usize,
     /// Decoded `FileStructureGlobals` (`303`), when present and readable.
     pub(crate) globals: Option<FileStructureGlobals>,
     /// Decoded `FileStructureTree` (`304`), when present and readable.
@@ -101,8 +101,8 @@ pub(crate) struct PrcStreamModel {
     pub(crate) uncompressed_files: Vec<(usize, u32)>,
     /// Ordered file structures.
     pub(crate) file_structures: Vec<PrcFileStructure>,
-    /// Schema extension entries from the start of `ModelFileData`.
-    pub(crate) model_file_schema: Vec<SchemaEntry>,
+    /// Number of schema extension entries at the start of `ModelFileData`.
+    pub(crate) model_file_schema_entries: usize,
     /// Decoded `ModelFileData` (`301`), when present and readable.
     pub(crate) model_file: Option<ModelFileData>,
     /// Per-section read status and trailing-bit verification reports.

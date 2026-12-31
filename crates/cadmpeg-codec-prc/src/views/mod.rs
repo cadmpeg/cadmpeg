@@ -20,6 +20,7 @@ use crate::model::common::SurfacePlane;
 use crate::model::globals::{Camera, SceneDisplayParameters};
 use crate::model::tree::View;
 use crate::model::PrcStreamModel;
+use crate::space::{dot, vec_len};
 use crate::space::{scale_point_mm, transform_3d_to_ir};
 
 /// Minimum length for camera sight line and orthogonalized up direction.
@@ -36,7 +37,8 @@ const VIEW_MATCH_POS_TOL: f64 = 1.0e-2;
 const VIEW_MATCH_COS_TOL: f64 = 1.0e-3;
 
 /// Container-neutral snapshot of one PDF `/Type /3DView` dictionary so `views`
-/// remains decoupled from PDF container parser internals.
+/// remains decoupled from PDF container parser internals. Its lengths are in
+/// the unit of the model it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExternalPdfView {
     pub(crate) object_id: (u32, u32),
@@ -47,7 +49,7 @@ pub(crate) struct ExternalPdfView {
     pub(crate) node_override_count: usize,
 }
 
-/// The views of one stream, and the PDF views that stand with them.
+/// The views of one stream, and the PDF views that show it.
 pub(crate) struct ViewSource<'a> {
     pub(crate) stream: usize,
     pub(crate) model: &'a PrcStreamModel,
@@ -160,14 +162,22 @@ pub(crate) fn lower_views(
     }
 
     for pv in pdf_views {
-        if pv.camera.is_none() && pv.section.is_none() {
+        let camera = pv
+            .camera
+            .as_ref()
+            .and_then(|camera| camera_to_mm(camera, mm_per_unit));
+        let section = pv
+            .section
+            .as_ref()
+            .and_then(|section| section_to_mm(section, mm_per_unit));
+        if camera.is_none() && section.is_none() {
             losses.push(PrcLossCode::PdfViewIncomplete.note(format!(
                 "PDF /Type /3DView obj {} {} lacks complete camera or cross-section data for neutral SavedView",
                 pv.object_id.0, pv.object_id.1
             )));
             continue;
         }
-        let matches_prc = match pv.camera.as_ref() {
+        let matches_prc = match camera.as_ref() {
             Some(cam) => {
                 let norm_pdf_name = pv.name.as_deref().map(strip_pdf_view_suffix);
                 claimed.prc_cameras.iter().any(|(pname, pc)| {
@@ -199,10 +209,10 @@ pub(crate) fn lower_views(
         );
         let mut saved = SavedView::new(view_id, home);
         saved.name.clone_from(&pv.name);
-        saved.camera = pv.camera.as_ref().and_then(|cam| {
+        saved.camera = camera.as_ref().and_then(|cam| {
             orthogonalize_camera(cam, losses, pv.name.as_deref().unwrap_or("PDF view"))
         });
-        saved.section.clone_from(&pv.section);
+        saved.section = section;
         if pv.node_override_count > 0 {
             losses.push(PrcLossCode::ViewMetadataOmitted.note(format!(
                 "PDF /Type /3DView obj {} {} carries {} node override(s) not expressible in neutral SavedView",
@@ -214,6 +224,36 @@ pub(crate) fn lower_views(
     }
 
     Ok(())
+}
+
+fn point_to_mm(point: FinitePoint3, mm_per_unit: f64) -> Option<FinitePoint3> {
+    let p = point.get();
+    FinitePoint3::new(scale_point_mm([p.x, p.y, p.z], mm_per_unit).ok()?)
+}
+
+fn camera_to_mm(camera: &ViewCamera, mm_per_unit: f64) -> Option<ViewCamera> {
+    let projection = match camera.projection {
+        ViewProjection::Orthographic { height } => ViewProjection::Orthographic {
+            height: PositiveLength::new(height.get() * mm_per_unit)?,
+        },
+        ViewProjection::Perspective { field_of_view } => {
+            ViewProjection::Perspective { field_of_view }
+        }
+    };
+    Some(ViewCamera {
+        eye: point_to_mm(camera.eye, mm_per_unit)?,
+        target: point_to_mm(camera.target, mm_per_unit)?,
+        up: camera.up,
+        projection,
+    })
+}
+
+fn section_to_mm(section: &ViewSection, mm_per_unit: f64) -> Option<ViewSection> {
+    let mut scaled = section.clone();
+    for plane in &mut scaled.planes {
+        plane.origin = point_to_mm(plane.origin, mm_per_unit)?;
+    }
+    Some(scaled)
 }
 
 fn lower_one_prc_view(
@@ -288,11 +328,22 @@ fn extract_scene_params(
         .camera
         .as_ref()
         .and_then(|cam| convert_camera(cam, mm_per_unit, losses, view_name));
-    let mut planes = Vec::new();
-    for cp in &sdp.clipping_planes {
-        if let Some(sp) = convert_section_plane(cp, mm_per_unit) {
-            planes.push(sp);
-        }
+    if sdp.camera.is_some() && camera.is_none() {
+        losses.push(PrcLossCode::ViewMetadataOmitted.note(format!(
+            "PRC view {:?} camera has no finite sight line, up vector, or projection",
+            view_name.unwrap_or("")
+        )));
+    }
+    let planes: Vec<_> = sdp
+        .clipping_planes
+        .iter()
+        .filter_map(|plane| convert_section_plane(plane, mm_per_unit))
+        .collect();
+    if let Some(dropped @ 1..) = sdp.clipping_planes.len().checked_sub(planes.len()) {
+        losses.push(PrcLossCode::ViewMetadataOmitted.note(format!(
+            "PRC view {:?} omits {dropped} clipping plane(s) that place no finite plane",
+            view_name.unwrap_or("")
+        )));
     }
     let section = (!planes.is_empty()).then(|| {
         let mut s = ViewSection::new(false);
@@ -496,14 +547,6 @@ fn cameras_match(a: &ViewCamera, b: &ViewCamera) -> bool {
     eye_ok && target_ok && up_ok && proj_ok
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn vec_len(v: [f64; 3]) -> f64 {
-    dot(v, v).sqrt()
-}
-
 fn non_empty_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -632,6 +675,41 @@ mod tests {
         let sec = ir.model.saved_views[0].section.as_ref().expect("sec");
         assert!((sec.planes[0].origin.get().x - 5.0).abs() < 1e-12);
         assert!((Vector3::from(sec.planes[0].normal).x - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_camera_without_a_sight_line_is_reported() {
+        let cam = Camera {
+            base: ContentPrcRefBase::default(),
+            is_orthographic: true,
+            position: [1.0, 1.0, 1.0],
+            look: [1.0, 1.0, 1.0],
+            up: [0.0, 0.0, 1.0],
+            x: 1.0,
+            y: 1.0,
+            ratio: 1.0,
+            clip_near: 0.0,
+            clip_far: 1.0,
+            zoom: 0.0,
+        };
+        let sdp = SceneDisplayParameters {
+            base: ContentPrcRefBase::default(),
+            is_active: true,
+            lights: Vec::new(),
+            camera: Some(cam),
+            rotation_center: None,
+            clipping_planes: Vec::new(),
+            biased_background_style_index: 0,
+            biased_default_style_index: 0,
+            default_styles_per_type: Vec::new(),
+            is_absolute: Some(true),
+        };
+        let mut losses = Vec::new();
+        let (camera, section, _) = extract_scene_params(&sdp, 1.0, &mut losses, None);
+        assert!(camera.is_none() && section.is_none());
+        assert!(losses
+            .iter()
+            .any(|note| PrcLossCode::ViewMetadataOmitted.matches(note)));
     }
 
     #[test]

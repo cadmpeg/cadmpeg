@@ -316,6 +316,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         {
             losses.push(U3dLossCode::PmiSemanticsUnavailable.note(note));
         }
+        losses.extend(
+            opened
+                .pdf
+                .iter()
+                .flat_map(cadmpeg_pdf::PdfExtraction::attachment_notes)
+                .map(|note| U3dLossCode::PdfAttachmentNotDecoded.note(note)),
+        );
         if has_compressed_faces {
             losses.push(U3dLossCode::CompressedContinuationPending.note(
                 "U3D arithmetic-coded CLOD Base Mesh Continuation face indices are pending decode",

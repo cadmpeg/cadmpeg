@@ -46,16 +46,20 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut totals = Totals::default();
     let mut picture_bytes = 0usize;
     let mut trees: Vec<(Option<(u32, u32)>, ProductTree)> = Vec::new();
-    let mut pdf_views: Vec<ExternalPdfView> = opened
+    // Each PDF view with the object of the stream that it shows.
+    let mut pdf_views: Vec<(Option<(u32, u32)>, ExternalPdfView)> = opened
         .views()
         .iter()
-        .map(|view| ExternalPdfView {
-            object_id: view.object_id,
-            name: view.display_name().map(str::to_owned),
-            is_default: view.is_default,
-            camera: view.to_view_camera(),
-            section: view.to_view_section(),
-            node_override_count: view.nodes.len(),
+        .map(|view| {
+            let external = ExternalPdfView {
+                object_id: view.object_id,
+                name: view.display_name().map(str::to_owned),
+                is_default: view.is_default,
+                camera: view.to_view_camera(),
+                section: view.to_view_section(),
+                node_override_count: view.nodes.len(),
+            };
+            (view.stream_object_id, external)
         })
         .collect();
 
@@ -103,7 +107,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             },
             &mut losses,
         )?;
-        let unshown = product::attach_meshes(&mut ir, &tree, meshes.meshes);
+        let unshown = product::attach_meshes(ctx, &mut ir, &tree, meshes.meshes)?;
         ir.model.tessellations.extend(unshown);
         looks::apply(
             ctx,
@@ -120,8 +124,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             &mut losses,
         )?;
         product::add_layers(ctx, &mut ir, stream_idx, &tree)?;
-        // Views come first: each markup records the views that show it. The
-        // PDF views belong to the document, so the first stream takes them.
+        // Views come first: each markup records the views that show it. A PDF
+        // view takes the unit of the stream it shows. A view that names no
+        // stream shows the first one.
+        let (shown, others): (Vec<_>, Vec<_>) = std::mem::take(&mut pdf_views)
+            .into_iter()
+            .partition(|(shows, _)| {
+                shows.map_or(stream_idx == 0, |id| stream.object_id == Some(id))
+            });
+        pdf_views = others;
         views::lower_views(
             ctx,
             &ViewSource {
@@ -129,7 +140,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 model: &model,
                 mm_per_unit: unit_mm,
                 occurrence_definitions: &tree.occurrence_definitions,
-                pdf_views: &std::mem::take(&mut pdf_views),
+                pdf_views: &shown.into_iter().map(|(_, view)| view).collect::<Vec<_>>(),
             },
             &mut ir,
             &mut losses,
@@ -141,7 +152,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 insert_attribute(&mut attributes, key.clone(), value.clone());
             }
             if let Some(mf) = &model.model_file {
-                record_model_file_attributes(mf, model.model_file_schema.len(), &mut attributes);
+                record_model_file_attributes(mf, model.model_file_schema_entries, &mut attributes);
             }
             insert_attribute(
                 &mut attributes,
@@ -156,6 +167,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     if holds_model {
         product::join_stream_roots(&mut ir, trees.len())?;
+        // Views of a stream that was not read keep the lengths as written.
         if !pdf_views.is_empty() {
             let no_model = PrcStreamModel::default();
             views::lower_views(
@@ -165,12 +177,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     model: &no_model,
                     mm_per_unit: 1.0,
                     occurrence_definitions: &BTreeMap::new(),
-                    pdf_views: &pdf_views,
+                    pdf_views: &pdf_views
+                        .into_iter()
+                        .map(|(_, view)| view)
+                        .collect::<Vec<_>>(),
                 },
                 &mut ir,
                 &mut losses,
             )?;
         }
+        product::complete_root(&mut ir, &mut losses)?;
         show_default_view(&opened, &mut ir, &mut trees, &mut losses);
         if let Some(note) = opened
             .pdf
@@ -179,6 +195,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         {
             losses.push(PrcLossCode::PmiSemanticsUnavailable.note(note));
         }
+        losses.extend(
+            opened
+                .pdf
+                .iter()
+                .flat_map(cadmpeg_pdf::PdfExtraction::attachment_notes)
+                .map(|note| PrcLossCode::PdfAttachmentNotDecoded.note(note)),
+        );
     } else if has_any_model_section || !opened.views().is_empty() {
         body.source_holds(ArenaClass::Model);
     }
@@ -401,11 +424,11 @@ fn record_first_globals(
     let Some(fs) = model.file_structures.first().filter(|_| stream_idx == 0) else {
         return;
     };
-    if !fs.schema.is_empty() {
+    if fs.schema_entries != 0 {
         insert_attribute(
             attributes,
             cadmpeg_core::nonblank_const!("prc.globals_schema_entries"),
-            fs.schema.len().to_string(),
+            fs.schema_entries.to_string(),
         );
     }
     if let Some(g) = &fs.globals {
@@ -557,3 +580,6 @@ fn record_primary_stream_header(
         prc::format_uuid(stream.header.file_structure_uuid),
     );
 }
+
+#[cfg(test)]
+mod tests;

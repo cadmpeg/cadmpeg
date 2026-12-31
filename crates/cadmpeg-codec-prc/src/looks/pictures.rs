@@ -2,11 +2,15 @@
 //! Validation, resource bounds, and embedding for PRC picture entries (`703`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::compression::inflate_zlib_exact_owned;
+use std::io::Write as _;
+
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId, JPEG_MAGIC, PNG_MAGIC};
 use cadmpeg_ir::report::loss::LossNote;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 
 use crate::loss::PrcLossCode;
 use crate::model::globals::Picture;
@@ -381,6 +385,9 @@ pub(super) fn check_and_embed_picture(
                     ExpandSpec::Exact(u64_from_index(expected)),
                 ) {
                     Ok(buf) => buf,
+                    Err(ExactZlibError::Member(err @ CodecError::ResourceLimit(_))) => {
+                        return Err(err)
+                    }
                     Err(_) if raw_block.len() == expected => raw_block.to_vec(),
                     Err(err) => {
                         losses.push(PrcLossCode::PictureUnreadable.note(format!(
@@ -482,7 +489,9 @@ fn encode_raw_bottom_first_as_png(
         scanlines.extend_from_slice(pixels.get(start..end)?);
     }
 
-    let zlib_data = wrap_zlib_stored(&scanlines)?;
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::none());
+    encoder.write_all(&scanlines).ok()?;
+    let zlib_data = encoder.finish().ok()?;
     let mut out = Vec::with_capacity(zlib_data.len().checked_add(64)?);
     out.extend_from_slice(&PNG_MAGIC);
 
@@ -502,47 +511,11 @@ fn push_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) -> Option<()> {
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&tag);
     out.extend_from_slice(data);
-    out.extend_from_slice(&crc32(tag.iter().chain(data)).to_be_bytes());
+    let mut checksum = crc32fast::Hasher::new();
+    checksum.update(&tag);
+    checksum.update(data);
+    out.extend_from_slice(&checksum.finalize().to_be_bytes());
     Some(())
-}
-
-/// A zlib stream of uncompressed DEFLATE blocks.
-fn wrap_zlib_stored(data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = vec![0x78, 0x01];
-    let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();
-    while let Some(block) = blocks.next() {
-        let len = u16::try_from(block.len()).ok()?;
-        out.push(u8::from(blocks.peek().is_none()));
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes());
-        out.extend_from_slice(block);
-    }
-    out.extend_from_slice(&adler32(data)?.to_be_bytes());
-    Some(out)
-}
-
-fn adler32(data: &[u8]) -> Option<u32> {
-    const MODULUS: u32 = 65_521;
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in data {
-        a = a.checked_add(u32::from(byte))? % MODULUS;
-        b = b.checked_add(a)? % MODULUS;
-    }
-    Some(b << 16 | a)
-}
-
-/// The CRC-32 that PNG chunks carry.
-fn crc32<'a>(bytes: impl Iterator<Item = &'a u8>) -> u32 {
-    !bytes.fold(u32::MAX, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-            let shifted = crc >> 1;
-            if crc & 1 == 1 {
-                shifted ^ 0xEDB8_8320
-            } else {
-                shifted
-            }
-        })
-    })
 }
 
 fn read_u16_be(data: &[u8], pos: usize) -> Result<u16, String> {

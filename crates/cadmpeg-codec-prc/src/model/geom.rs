@@ -516,18 +516,16 @@ pub(crate) struct PlainGeomTables {
     pub(crate) curves: Vec<Curve>,
 }
 
-/// Compressed body stub populated by the compressed B-rep decoder.
+/// A compressed body as the compressed B-rep reader leaves it.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct CompressedBrepBody {
     pub(crate) tolerance: f64,
-    pub(crate) bounding_box: Option<BoundingBox>,
-    pub(crate) raw_bit_start: usize,
-    pub(crate) raw_bit_end: Option<usize>,
-    pub(crate) decoded_shells: Vec<TopoItem>,
     /// Decoded `PRC_TYPE_TOPO_BrepDataCompress` payload.
     pub(crate) brep: Option<Box<crate::model::geomz::CompressedBrep>>,
     /// Decoded `PRC_TYPE_TOPO_SingleWireBodyCompress` payload.
     pub(crate) wire: Option<Box<crate::model::geomz::CompressedWire>>,
+    /// Bit position after the body.
+    pub(crate) raw_bit_end: Option<usize>,
 }
 
 /// Exact topology body (`153`–`157`).
@@ -549,6 +547,23 @@ pub(crate) enum TopoBody {
     },
     SingleWireCompressed(CompressedBrepBody),
     BrepDataCompressed(CompressedBrepBody),
+}
+
+impl TopoBody {
+    /// Whether the file states the order of the body's faces, which the faces
+    /// of a mesh and the face indices of a reference count in. A compressed
+    /// shell whose `is_iso` flags do not match its stored faces leaves it open.
+    pub(crate) fn states_face_order(&self) -> bool {
+        let Self::BrepDataCompressed(body) = self else {
+            return true;
+        };
+        body.brep.as_ref().is_none_or(|brep| {
+            brep.connexes
+                .iter()
+                .flat_map(|connex| &connex.shells)
+                .all(|shell| shell.shell_order.is_some())
+        })
+    }
 }
 
 /// `PRC_TYPE_TOPO_Context` (`141`).

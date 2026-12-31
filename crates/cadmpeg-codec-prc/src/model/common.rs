@@ -2,6 +2,10 @@
 //! Shared ISO 14739-1 PRC type identifiers and common entity contents.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+/// Maximum nesting of tree, representation-item, and annotation records.
+// resource-cap: MAX_ENTITY_DEPTH = 1
+pub(crate) const MAX_ENTITY_DEPTH: usize = 256;
+
 /// 128-bit PRC identifier stored as four 32-bit words.
 pub(crate) type Uuid128 = [u32; 4];
 

@@ -14,7 +14,7 @@ use crate::decrypt::{DecryptError, Decryptor};
 use crate::filters::{
     apply_filters, extract_filter_pipeline, filter_pipeline_label, FilterError, FilterSpec,
 };
-use crate::lex::{decode_pdf_text_string, relative_child, Lexer};
+use crate::lex::{decode_pdf_text_string, relative_child, Lexer, SCANNED_BYTES_PER_UNIT};
 use crate::object::{dict_has_name, PdfDict, PdfObj, PdfObjId, PdfStreamRef};
 use crate::xref::{XrefEntry, XrefTable};
 
@@ -66,8 +66,9 @@ pub struct PdfPageInfo {
     pub label: String,
     /// Optional page title (`/Title` on the page dictionary when present).
     pub title: Option<String>,
-    /// Raw `/Annots` entries (references or inline dictionaries).
-    pub(crate) annots: Vec<PdfObj>,
+    /// The `/Annots` value as the page states it. Pages may share one array,
+    /// so it is resolved where it is read.
+    pub(crate) annots: Option<PdfObj>,
 }
 
 /// Decoded stream payload paired with storage details.
@@ -119,6 +120,32 @@ impl From<PdfError> for CodecError {
     }
 }
 
+/// A parsed object and the work one more copy of it costs.
+struct CachedObj {
+    object: PdfObj,
+    copy_cost: usize,
+}
+
+/// The nodes and string bytes a copy of `object` duplicates.
+fn copy_size(object: &PdfObj) -> usize {
+    // No sum here passes the memory the object itself takes.
+    let size: usize = match object {
+        PdfObj::Str(bytes) | PdfObj::Name(bytes) => bytes.len() / 64,
+        PdfObj::Array(items) => items.iter().map(copy_size).sum(),
+        PdfObj::Dict(dict) => dict_copy_size(dict),
+        PdfObj::Stream(stream) => dict_copy_size(&stream.dict),
+        _ => 0,
+    };
+    [size, 1].into_iter().sum()
+}
+
+fn dict_copy_size(dict: &PdfDict) -> usize {
+    dict.values().map(copy_size).sum()
+}
+
+/// Copied nodes one unit of the work budget pays for.
+const COPIED_NODES_PER_UNIT: usize = 8;
+
 struct CachedObjStm {
     objects: BTreeMap<u32, PdfObj>,
 }
@@ -133,10 +160,12 @@ pub(crate) struct PdfDoc<'a, 'ctx> {
     pub(crate) budget: WorkBudget,
     /// Table rebuilt by scanning, built only when an entry of `xref` misses.
     repair: OnceCell<XrefTable>,
-    obj_cache: RefCell<BTreeMap<u32, Option<PdfObj>>>,
+    obj_cache: RefCell<BTreeMap<u32, Option<CachedObj>>>,
     objstm_cache: RefCell<BTreeMap<u32, CachedObjStm>>,
     active_objstms: RefCell<BTreeSet<u32>>,
     active_loads: RefCell<BTreeSet<u32>>,
+    /// Object streams that could not be decoded, and why.
+    unreadable_objstms: RefCell<BTreeMap<u32, PdfError>>,
 }
 
 /// Parses a `%PDF-M.m` header within the leading 1,024-byte window.
@@ -185,6 +214,7 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             objstm_cache: RefCell::new(BTreeMap::new()),
             active_objstms: RefCell::new(BTreeSet::new()),
             active_loads: RefCell::new(BTreeSet::new()),
+            unreadable_objstms: RefCell::new(BTreeMap::new()),
         };
         doc.init_decryptor()?;
         if doc.xref.rebuilt_by_scan {
@@ -250,7 +280,12 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
     /// Fetches indirect object `obj_num` (lazily parsing and decrypting its strings).
     pub(crate) fn get_object(&self, obj_num: u32) -> Option<PdfObj> {
         if let Some(cached) = self.obj_cache.borrow().get(&obj_num) {
-            return cached.clone();
+            let cached = cached.as_ref()?;
+            // Exhaustion is reported once the document is read.
+            return self
+                .budget
+                .charge_by(cached.copy_cost)
+                .then(|| cached.object.clone());
         }
         if !self.active_loads.borrow_mut().insert(obj_num) {
             return None;
@@ -258,8 +293,16 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         let parsed = self.load_object_decrypted(obj_num);
         self.active_loads.borrow_mut().remove(&obj_num);
         let mut cache = self.obj_cache.borrow_mut();
-        if cache.len() < MAX_CACHED_OBJECTS {
-            cache.insert(obj_num, parsed.clone());
+        // A miss while an object stream is read may only be the refusal to
+        // read a second one inside it.
+        if cache.len() < MAX_CACHED_OBJECTS
+            && (parsed.is_some() || self.active_objstms.borrow().is_empty())
+        {
+            let cached = parsed.as_ref().map(|object| CachedObj {
+                object: object.clone(),
+                copy_cost: copy_size(object) / COPIED_NODES_PER_UNIT,
+            });
+            cache.insert(obj_num, cached);
         }
         parsed
     }
@@ -431,7 +474,13 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         }
     }
 
+    /// An object stream, its `/Length`, `/N`, `/First` and filter parameters
+    /// stand directly in the file, so none is read from inside another one.
+    /// Without that rule a chain of streams would recurse without end.
     fn load_from_objstm(&self, objstm_num: u32, target_obj_num: u32) -> Option<PdfObj> {
+        if !self.active_objstms.borrow().is_empty() {
+            return None;
+        }
         let mut visited = BTreeSet::new();
         let mut current = Some(objstm_num);
         while let Some(stm_id) = current {
@@ -472,7 +521,9 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
     }
 
     fn parse_objstm(&self, stm_num: u32) -> Option<(CachedObjStm, Option<u32>)> {
-        if !self.active_objstms.borrow_mut().insert(stm_num) {
+        if self.unreadable_objstms.borrow().contains_key(&stm_num)
+            || !self.active_objstms.borrow_mut().insert(stm_num)
+        {
             return None;
         }
         let result = self.parse_objstm_inner(stm_num);
@@ -499,7 +550,13 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             .get(b"Extends".as_slice())
             .and_then(PdfObj::as_ref)
             .map(|r| r.0);
-        let decoded = self.decode_stream(&stream_ref).ok()?;
+        let decoded = match self.decode_stream(&stream_ref) {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                self.unreadable_objstms.borrow_mut().insert(stm_num, error);
+                return None;
+            }
+        };
         let data = decoded.view.window();
         if first > data.len() {
             return None;
@@ -542,6 +599,11 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         Some((CachedObjStm { objects }, extends))
     }
 
+    /// Takes the object streams that could not be decoded.
+    pub(crate) fn take_unreadable_objstms(&self) -> BTreeMap<u32, PdfError> {
+        self.unreadable_objstms.take()
+    }
+
     /// Resolves `/Length`, `/Filter`, and `/DecodeParms` for a stream reference.
     pub(crate) fn stream_length(&self, stream: &PdfStreamRef) -> StreamLen {
         if stream.truncated {
@@ -575,7 +637,12 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             }
         }
         if let Some(rest) = bytes.get(stream.body_offset..) {
-            if let Some(rel) = memmem::find(rest, b"endstream") {
+            let found = memmem::find(rest, b"endstream");
+            let scanned = found.unwrap_or(rest.len()) / SCANNED_BYTES_PER_UNIT;
+            if !self.budget.charge_by(scanned) {
+                return StreamLen::Truncated("PDF work budget exceeded".to_owned());
+            }
+            if let Some(rel) = found {
                 let mut end = stream.body_offset.checked_add(rel).unwrap_or(bytes.len());
                 if end > stream.body_offset && bytes.get(end.abs_diff(1)) == Some(&b'\n') {
                     end = end.abs_diff(1);
@@ -794,13 +861,13 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         }
         let index = out.len();
         let label = format_page_label(index, label_ranges);
+        // Pages may share one title, and every page keeps its own copy.
         let title = self
             .resolve_dict_entry(dict, b"Title")
-            .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
-        let annots = self
-            .resolve_dict_entry(dict, b"Annots")
-            .and_then(|o| o.as_array().map(<[PdfObj]>::to_vec))
-            .unwrap_or_default();
+            .and_then(|o| o.as_str_bytes().map(<[u8]>::to_vec))
+            .filter(|bytes| self.budget.charge_by(bytes.len()))
+            .map(|bytes| decode_pdf_text_string(&bytes));
+        let annots = dict.get(b"Annots".as_slice()).cloned();
         out.push(PdfPageInfo {
             index,
             object_id: node_ref,
@@ -808,6 +875,15 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             title,
             annots,
         });
+    }
+
+    /// The entries of a page's `/Annots` array, references or inline
+    /// dictionaries, each charged to the work budget.
+    pub(crate) fn page_annots(&self, page: &PdfPageInfo) -> Vec<PdfObj> {
+        match page.annots.as_ref().and_then(|value| self.resolve(value)) {
+            Some(PdfObj::Array(entries)) if self.budget.charge_by(entries.len()) => entries,
+            _ => Vec::new(),
+        }
     }
 
     fn parse_page_labels(&self, catalog: &PdfDict) -> BTreeMap<usize, PageLabelRule> {

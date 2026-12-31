@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+
 use super::{BitError, BitReader};
 
 /// Native ISO 14739-1 version decoded directly by the typed readers.
@@ -12,15 +14,18 @@ pub(crate) const NATIVE_VERSION: u32 = 8137;
 
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
-const BASE_STEP_BUDGET: usize = 1_000_000;
-const STEPS_PER_CONSUMED_BIT: usize = 64;
-
-/// One schema delta entry read at the head of globals or model-file sections.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SchemaEntry {
-    pub(crate) entity_type: u32,
-    pub(crate) tokens: Vec<u32>,
-}
+/// Evaluation steps one stream may take before the allowances below.
+const BASE_STEP_BUDGET: u64 = 1 << 24;
+/// Steps added for each bit the programs consume and for each evaluation.
+const STEPS_PER_UNIT: u64 = 64;
+/// Values a program may hold beyond one for each bit it consumed.
+const BASE_STACK_BUDGET: usize = 1 << 16;
+/// Entries of one schema table. An entry describes one entity type.
+// resource-cap: MAX_SCHEMA_ENTRIES = 1
+const MAX_SCHEMA_ENTRIES: usize = 1 << 16;
+/// Tokens of all programs of one schema table.
+// resource-cap: MAX_SCHEMA_TOKENS = 1
+const MAX_SCHEMA_TOKENS: usize = 1 << 20;
 
 const TOK_DATA_BOOL: u32 = 0;
 const TOK_DATA_DOUBLE: u32 = 1;
@@ -81,14 +86,16 @@ pub(crate) trait SchemaGeometryHook {
     fn curve_is_3d(&self) -> bool;
 }
 
-/// Collection of per-entity schema extension programs carried at the start of
-/// `FileStructureGlobals` or `ModelFileData`.
-#[derive(Debug, Clone, Default)]
+/// The per-entity schema extension programs in force, carried at the start of
+/// `FileStructureGlobals` or `ModelFileData`, and the evaluation work spent on
+/// every table of one stream.
+#[derive(Debug, Clone)]
 pub(crate) struct SchemaTable {
     programs: BTreeMap<u32, Vec<u32>>,
+    entries: usize,
     native_version: u32,
-    /// Number of unknown tokens encountered in skipped branches.
-    pub(crate) unknown_skipped_tokens: usize,
+    steps: u64,
+    step_budget: u64,
 }
 
 impl SchemaTable {
@@ -96,23 +103,51 @@ impl SchemaTable {
     pub(crate) fn empty() -> Self {
         Self {
             programs: BTreeMap::new(),
+            entries: 0,
             native_version: NATIVE_VERSION,
-            unknown_skipped_tokens: 0,
+            steps: 0,
+            step_budget: BASE_STEP_BUDGET,
         }
     }
 
+    /// The number of entries the table in force was read with.
+    pub(crate) fn len(&self) -> usize {
+        self.entries
+    }
+
+    /// Drops the programs in force. The work already spent stays counted.
+    pub(crate) fn clear(&mut self) {
+        self.programs.clear();
+        self.entries = 0;
+    }
+
     /// Reads the schema entry table from the beginning of a globals or
-    /// model-file section.
-    pub(crate) fn read(reader: &mut BitReader<'_>) -> Result<(Vec<SchemaEntry>, Self), BitError> {
+    /// model-file section and puts it in force in place of the previous one.
+    pub(crate) fn read(
+        &mut self,
+        reader: &mut BitReader<'_>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), BitError> {
+        self.clear();
         let count = reader.read_length(1)?;
-        let mut entries = Vec::new();
-        entries
-            .try_reserve_exact(count)
-            .map_err(|_| BitError::invalid(reader.bit_pos(), "schema entry allocation failed"))?;
-        let mut programs = BTreeMap::new();
+        if count > MAX_SCHEMA_ENTRIES {
+            return Err(BitError::invalid(
+                reader.bit_pos(),
+                format!("schema table has {count} entries"),
+            ));
+        }
+        ctx.charge_entities(u64_from_index(count), "PRC schema entry")?;
+        let mut token_total = 0usize;
         for _ in 0..count {
             let entity_type = reader.read_u32()?;
             let token_count = reader.read_length(1)?;
+            token_total = token_total
+                .checked_add(token_count)
+                .filter(|total| *total <= MAX_SCHEMA_TOKENS)
+                .ok_or_else(|| {
+                    BitError::invalid(reader.bit_pos(), "schema table has too many tokens")
+                })?;
+            ctx.charge_entities(u64_from_index(token_count), "PRC schema token")?;
             let mut tokens = Vec::new();
             tokens.try_reserve_exact(token_count).map_err(|_| {
                 BitError::invalid(reader.bit_pos(), "schema token allocation failed")
@@ -120,20 +155,10 @@ impl SchemaTable {
             for _ in 0..token_count {
                 tokens.push(reader.read_u32()?);
             }
-            programs.insert(entity_type, tokens.clone());
-            entries.push(SchemaEntry {
-                entity_type,
-                tokens,
-            });
+            self.programs.insert(entity_type, tokens);
         }
-        Ok((
-            entries,
-            Self {
-                programs,
-                native_version: NATIVE_VERSION,
-                unknown_skipped_tokens: 0,
-            },
-        ))
+        self.entries = count;
+        Ok(())
     }
 
     /// Evaluates the schema extension for `entity_type`, returning the number
@@ -148,24 +173,30 @@ impl SchemaTable {
             return Ok(0);
         }
         let start_bit = reader.bit_pos();
+        self.step_budget = self
+            .step_budget
+            .checked_add(STEPS_PER_UNIT)
+            .ok_or_else(|| BitError::invalid(start_bit, "schema step budget overflows"))?;
         let mut state = EvalState {
             vars: BTreeMap::new(),
             stack: Vec::new(),
             loops: Vec::new(),
             start_bit,
-            steps: 0,
-            unknown_skipped: 0,
+            steps: self.steps,
+            step_budget: self.step_budget,
         };
         let result = self.eval_type(reader, entity_type, &mut state, &mut geom, 0);
-        self.unknown_skipped_tokens = self
-            .unknown_skipped_tokens
-            .checked_add(state.unknown_skipped)
-            .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema skip counter overflow"))?;
+        self.steps = state.steps;
         result?;
-        reader
+        let consumed = reader
             .bit_pos()
             .checked_sub(start_bit)
-            .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema cursor moved backward"))
+            .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema cursor moved backward"))?;
+        self.step_budget = u64_from_index(consumed)
+            .checked_mul(STEPS_PER_UNIT)
+            .and_then(|earned| self.step_budget.checked_add(earned))
+            .ok_or_else(|| BitError::invalid(start_bit, "schema step budget overflows"))?;
+        Ok(consumed)
     }
 
     fn eval_type(
@@ -218,20 +249,27 @@ impl SchemaTable {
         }
         frame.state.steps =
             frame.state.steps.checked_add(1).ok_or_else(|| {
-                BitError::invalid(reader.bit_pos(), "schema step counter overflow")
+                BitError::invalid(reader.bit_pos(), "schema step count overflows")
             })?;
         let consumed = reader
             .bit_pos()
             .checked_sub(frame.state.start_bit)
             .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema cursor moved backward"))?;
-        let budget = consumed
-            .checked_mul(STEPS_PER_CONSUMED_BIT)
-            .and_then(|extra| BASE_STEP_BUDGET.checked_add(extra))
-            .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema step budget overflow"))?;
-        if frame.state.steps > budget {
+        let earned = u64_from_index(consumed)
+            .checked_mul(STEPS_PER_UNIT)
+            .ok_or_else(|| BitError::invalid(reader.bit_pos(), "schema step budget overflows"))?;
+        let over = frame.state.steps.checked_sub(frame.state.step_budget);
+        if over.is_some_and(|over| over > earned) {
             return Err(BitError::invalid(
                 reader.bit_pos(),
                 "schema step budget exceeded",
+            ));
+        }
+        let over = frame.state.stack.len().checked_sub(BASE_STACK_BUDGET);
+        if over.is_some_and(|over| over > consumed) {
+            return Err(BitError::invalid(
+                reader.bit_pos(),
+                "schema value stack exceeded",
             ));
         }
         let tok = next_token(frame.tokens, frame.pos, reader.bit_pos())?;
@@ -478,10 +516,6 @@ impl SchemaTable {
                         format!("unknown schema token {other}"),
                     ));
                 }
-                frame.state.unknown_skipped =
-                    frame.state.unknown_skipped.checked_add(1).ok_or_else(|| {
-                        BitError::invalid(reader.bit_pos(), "schema skip counter overflow")
-                    })?;
             }
         }
         Ok(())
@@ -567,8 +601,8 @@ struct EvalState {
     stack: Vec<f64>,
     loops: Vec<u32>,
     start_bit: usize,
-    steps: usize,
-    unknown_skipped: usize,
+    steps: u64,
+    step_budget: u64,
 }
 
 fn next_token(tokens: &[u32], pos: &mut usize, bit_pos: usize) -> Result<u32, BitError> {
@@ -590,8 +624,62 @@ fn pop_stack(state: &mut EvalState, bit_pos: usize) -> Result<f64, BitError> {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeDemand, DecodePolicy};
+
     use super::*;
     use crate::test_writer::BitWriter;
+
+    /// A stream holding one program for `entity_type`, repeated `entries` times.
+    fn table_bytes(entity_type: u32, tokens: &[u32], entries: u32) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.write_u32(entries);
+        for _ in 0..entries {
+            w.write_u32(entity_type);
+            w.write_u32(u32::try_from(tokens.len()).unwrap());
+            for &t in tokens {
+                w.write_u32(t);
+            }
+        }
+        w.finish()
+    }
+
+    /// Evaluates a program until it is refused, returning how often it ran.
+    fn evaluations_until_refused(tokens: &[u32], limit: u32) -> u32 {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+        let bytes = table_bytes(201, tokens, 1);
+        let mut reader = BitReader::new(&bytes);
+        let mut table = SchemaTable::empty();
+        table.read(&mut reader, &decode).expect("schema reads");
+        (0..limit)
+            .find(|_| table.evaluate(&mut reader, 201, None).is_err())
+            .unwrap_or(limit)
+    }
+
+    #[test]
+    fn a_loop_that_reads_no_bit_spends_one_budget_for_all_evaluations() {
+        let tokens = [TOK_FOR, TOK_VALUE_CONSTANT, 999_000, TOK_VALUE_DECLARE, 1];
+        let ran = evaluations_until_refused(&tokens, 1000);
+        assert!((1..100).contains(&ran), "{ran}");
+    }
+
+    #[test]
+    fn a_loop_that_piles_up_values_is_refused() {
+        let tokens = [TOK_FOR, TOK_VALUE_CONSTANT, 999_000, TOK_VALUE_CONSTANT, 1];
+        assert_eq!(evaluations_until_refused(&tokens, 1), 0);
+    }
+
+    #[test]
+    fn a_table_with_more_entries_than_entity_types_is_refused() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+        let bytes = table_bytes(9999, &[], u32::try_from(MAX_SCHEMA_ENTRIES).unwrap() + 1);
+        let mut table = SchemaTable::empty();
+        let refused = table.read(&mut BitReader::new(&bytes), &decode);
+        assert!(matches!(refused, Err(BitError::Invalid { .. })));
+    }
 
     #[test]
     fn evaluates_version_gated_and_simple_for_extensions() {
@@ -625,8 +713,12 @@ mod tests {
         let bytes = w.finish();
 
         let mut r = BitReader::new(&bytes);
-        let (entries, mut eval) = SchemaTable::read(&mut r).expect("schema reads");
-        assert_eq!(entries.len(), 1);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+        let mut eval = SchemaTable::empty();
+        eval.read(&mut r, &decode).expect("schema reads");
+        assert_eq!(eval.len(), 1);
         assert_eq!(r.bit_pos(), payload_start);
         let consumed = eval.evaluate(&mut r, 310, None).expect("eval");
         assert!(consumed > 0);

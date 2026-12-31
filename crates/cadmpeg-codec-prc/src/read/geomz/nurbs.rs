@@ -3,6 +3,7 @@
 //! extraction for ISO 14739-1 compressed B-rep faces.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::space::{cross as vec_cross, vec_add, vec_len, vec_scale, vec_sub};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 
@@ -28,34 +29,6 @@ fn multiplicity_bits(degree: u32) -> u32 {
     u32::BITS
         .checked_sub(val.leading_zeros())
         .unwrap_or(u32::BITS)
-}
-
-fn vec_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn vec_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn vec_scale(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn vec_len(a: [f64; 3]) -> f64 {
-    vec_dot(a, a).sqrt()
 }
 
 fn read_multiplicities(
@@ -616,7 +589,8 @@ pub(crate) fn read_compressed_nurbs(
         (None, false)
     };
 
-    Ok(CompressedNurbsSurface {
+    let mut surface = CompressedNurbsSurface {
+        corners: [[None; 2]; 2],
         degree_u,
         degree_v,
         mult_u,
@@ -632,7 +606,9 @@ pub(crate) fn read_compressed_nurbs(
         knot_form_v,
         weights,
         zero_weight_bits,
-    })
+    };
+    surface.corners = patch_corner_points(&surface);
+    Ok(surface)
 }
 
 /// Evaluates the valid parameter domain `[u_min, u_max]` of `knots`.
@@ -827,7 +803,30 @@ pub(crate) fn eval_surface(
     Some((point, du, dv))
 }
 
-/// Evaluates one corner of a compressed NURBS patch given sides `0=Umin, 1=Vmin, 2=Umax, 3=Vmax`.
+/// The patch points at the ends of the knot domain: `[u][v]`, low then high.
+fn patch_corner_points(surf: &CompressedNurbsSurface) -> [[Option<[f64; 3]>; 2]; 2] {
+    let mut corners = [[None; 2]; 2];
+    let (Ok(pu), Ok(pv)) = (
+        usize::try_from(surf.degree_u),
+        usize::try_from(surf.degree_v),
+    ) else {
+        return corners;
+    };
+    let (Some(us), Some(vs)) = (
+        knot_domain(&surf.knots_u, pu, surf.count_u),
+        knot_domain(&surf.knots_v, pv, surf.count_v),
+    ) else {
+        return corners;
+    };
+    for (column, u) in corners.iter_mut().zip(us) {
+        for (corner, v) in column.iter_mut().zip(vs) {
+            *corner = eval_surface(surf, u, v).map(|(p, _, _)| p);
+        }
+    }
+    corners
+}
+
+/// One corner of a compressed NURBS patch given sides `0=Umin, 1=Vmin, 2=Umax, 3=Vmax`.
 #[must_use]
 pub(crate) fn eval_iso_corner(
     surf: &CompressedNurbsSurface,
@@ -837,13 +836,9 @@ pub(crate) fn eval_iso_corner(
     if (side_a & 1) == (side_b & 1) {
         return None;
     }
-    let pu = usize::try_from(surf.degree_u).ok()?;
-    let pv = usize::try_from(surf.degree_v).ok()?;
-    let [u0, u1] = knot_domain(&surf.knots_u, pu, surf.count_u)?;
-    let [v0, v1] = knot_domain(&surf.knots_v, pv, surf.count_v)?;
-    let u = if side_a == 2 || side_b == 2 { u1 } else { u0 };
-    let v = if side_a == 3 || side_b == 3 { v1 } else { v0 };
-    eval_surface(surf, u, v).map(|(p, _, _)| p)
+    let u = usize::from(side_a == 2 || side_b == 2);
+    let v = usize::from(side_a == 3 || side_b == 3);
+    *surf.corners.get(u)?.get(v)?
 }
 
 /// Degree, knots, poles and weights.

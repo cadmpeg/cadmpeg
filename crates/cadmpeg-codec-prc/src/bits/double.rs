@@ -4460,4 +4460,76 @@ mod tests {
         }
         assert!(r.is_only_zero_padding());
     }
+
+    /// One byte of a mantissa as the stream states it.
+    enum Part {
+        Literal(u8),
+        /// Three bits after a zero: where the byte repeats from.
+        Back(u32),
+        /// The byte that follows offset 6, with no bit before it.
+        Tail(u8),
+    }
+
+    /// A double in the range of 2.0 with the given high mantissa nibble and
+    /// the given bytes, highest first.
+    fn read_mantissa(nibble: u32, parts: &[Part]) -> [u8; 8] {
+        // A value the table does not list whole, so a mantissa follows.
+        let (is_exponent, bit_len, code, _) =
+            encode_lookup(2.618_033_988_7).expect("an exponent code");
+        assert!(is_exponent);
+        let mut w = crate::test_writer::BitWriter::new();
+        w.write_bits(code, bit_len);
+        w.write_bool(false);
+        w.write_bool(true);
+        w.write_bits(nibble, 4);
+        for part in parts {
+            match *part {
+                Part::Literal(byte) => {
+                    w.write_bool(true);
+                    w.write_u8(byte);
+                }
+                Part::Back(offset) => {
+                    w.write_bool(false);
+                    w.write_bits(offset, 3);
+                }
+                Part::Tail(byte) => w.write_u8(byte),
+            }
+        }
+        let bytes = w.finish();
+        let mut r = BitReader::new(&bytes);
+        let value = read_double(&mut r).expect("decode");
+        assert!(r.is_only_zero_padding());
+        value.to_le_bytes()
+    }
+
+    #[test]
+    fn mantissa_bytes_repeat_from_the_bytes_above_them() {
+        use Part::{Back, Literal, Tail};
+
+        // Offset 0: every remaining byte takes the value of the byte above.
+        assert_eq!(
+            read_mantissa(5, &[Back(0)]),
+            [0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x40]
+        );
+        // Offsets 1 to 5: one byte, that many places above.
+        assert_eq!(
+            read_mantissa(
+                7,
+                &[
+                    Literal(0xAB),
+                    Literal(0xCD),
+                    Back(2),
+                    Back(2),
+                    Literal(0x01),
+                    Back(5),
+                ]
+            ),
+            [0xAB, 0x01, 0xCD, 0xAB, 0xCD, 0xAB, 0x07, 0x40]
+        );
+        // Offset 6: the byte above down to the second byte, then one literal.
+        assert_eq!(
+            read_mantissa(3, &[Literal(0x11), Back(6), Tail(0x99)]),
+            [0x99, 0x11, 0x11, 0x11, 0x11, 0x11, 0x03, 0x40]
+        );
+    }
 }

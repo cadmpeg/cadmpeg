@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lowering of normalized PRC 3D curves and 2D pcurves into CADIR carriers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -31,14 +31,15 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
+use crate::space::cross;
+
 use super::input::{
     Affine2, Affine3, BodyLoss, CurveInput, CurveInputKind, CurveParam, PcurveInput,
     PcurveInputKind,
 };
 use super::math::{
-    apply_affine2, apply_affine3_point, compose_affine2, cross3, index_sum, map_curve_interval,
-    normalize3, scale_affine3_translation, scale_point3, to_ir_transform, to_ir_transform2,
-    IDENTITY_AFFINE2,
+    apply_affine2, apply_affine3_point, compose_affine2, index_sum, map_curve_interval, normalize3,
+    scale_affine3_translation, scale_point3, to_ir_transform, to_ir_transform2, IDENTITY_AFFINE2,
 };
 
 // resource-cap: MAX_CARRIER_DEPTH = 1
@@ -103,6 +104,8 @@ pub(crate) struct CurveLowerer<'a> {
     pub(crate) curves_out: &'a mut Vec<Curve>,
     pub(crate) proc_curves_out: &'a mut Vec<ProceduralCurve>,
     pub(crate) pcurves_out: &'a mut Vec<Pcurve>,
+    /// Where each pcurve of `pcurves_out` stands.
+    pub(crate) pcurve_at: HashMap<PcurveId, usize>,
     pub(crate) curve_ids: Vec<Option<CurveId>>,
     pub(crate) pcurve_ids: Vec<Option<PcurveId>>,
     pub(crate) visiting_curves: HashSet<usize>,
@@ -112,6 +115,13 @@ pub(crate) struct CurveLowerer<'a> {
 }
 
 impl CurveLowerer<'_> {
+    /// The pcurve lowered as `id`.
+    pub(crate) fn lowered_pcurve(&self, id: &PcurveId) -> Option<&Pcurve> {
+        self.pcurve_at
+            .get(id)
+            .and_then(|&at| self.pcurves_out.get(at))
+    }
+
     pub(crate) fn mint_curve_id(&self, idx: usize) -> Result<CurveId, CodecError> {
         crate::ids::curve_id(
             self.stream_index,
@@ -642,7 +652,7 @@ impl CurveLowerer<'_> {
                     ];
                     let major = [st[0] - center[0], st[1] - center[1], st[2] - center[2]];
                     let sign = if *right_handed { 1.0 } else { -1.0 };
-                    let minor_raw = cross3(axis, major);
+                    let minor_raw = cross(axis, major);
                     let minor = [
                         minor_raw[0] * sign,
                         minor_raw[1] * sign,
@@ -762,7 +772,7 @@ impl CurveLowerer<'_> {
                     .filter(|t| t.is_finite() && *t > 0.0)
                     .and_then(|t| FitTolerance::try_new(t).ok());
                 let pc_geom = pc_id
-                    .and_then(|pid| self.pcurves_out.iter().find(|p| p.id == pid))
+                    .and_then(|pid| self.lowered_pcurve(&pid))
                     .map(|p| p.geometry.clone());
                 let interval = map_curve_interval(input.param, None).unwrap_or([0.0, 1.0]);
                 let def = surf_id
@@ -1139,6 +1149,7 @@ impl CurveLowerer<'_> {
             return Ok(None);
         };
         let id = self.mint_pcurve_id(idx, tag)?;
+        self.pcurve_at.insert(id.clone(), self.pcurves_out.len());
         self.pcurves_out.push(Pcurve {
             id: id.clone(),
             geometry: geom,

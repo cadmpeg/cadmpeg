@@ -3,18 +3,23 @@
 //! bit.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, TessellationId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
 use crate::model::common::prc_type;
-use crate::product::{add_layers, attach_meshes, node_path, Channels, ItemBinding, ProductTree};
+use crate::product::{
+    add_layers, attach_meshes, complete_root, node_path, Channels, ItemBinding, ProductTree,
+};
 use crate::test_writer::{BitWriter, PrcFixtureBuilder};
 use crate::PrcCodec;
 
@@ -39,6 +44,16 @@ enum Item {
     },
     Direction {
         name: &'static str,
+        uid: u32,
+    },
+    Brep {
+        name: &'static str,
+        uid: u32,
+        context: u32,
+        body: u32,
+    },
+    /// An exact model that states neither a body nor a mesh.
+    Empty {
         uid: u32,
     },
 }
@@ -66,6 +81,10 @@ struct Product {
     /// Layers of one active inclusive display filter.
     layers: Option<Vec<u32>>,
     attributes: Vec<(&'static str, f64)>,
+    /// Title of one attribute that holds a 64-bit timestamp.
+    long_time: Option<&'static str>,
+    /// Whether the display filter also names an entity.
+    filtered_entity: bool,
 }
 
 fn write_item(w: &mut BitWriter, cur: &mut String, item: &Item) {
@@ -109,6 +128,29 @@ fn write_item(w: &mut BitWriter, cur: &mut String, item: &Item) {
             w.write_bool(false);
             w.write_vec3([0.0, 0.0, 1.0]);
         }
+        Item::Brep {
+            name,
+            uid,
+            context,
+            body,
+        } => {
+            w.write_u32(prc_type::RI_BREP_MODEL);
+            w.write_base_with_graphics(name, *uid, 0, 0, SHOW, cur);
+            w.write_u32(0);
+            w.write_u32(0);
+            w.write_bool(true);
+            w.write_u32(*context);
+            w.write_u32(*body);
+            w.write_bool(false);
+        }
+        Item::Empty { uid } => {
+            w.write_u32(prc_type::RI_BREP_MODEL);
+            w.write_base_with_graphics("", *uid, 0, 0, SHOW, cur);
+            w.write_u32(0);
+            w.write_u32(0);
+            w.write_bool(false);
+            w.write_bool(false);
+        }
     }
     w.write_user_data(&[]);
 }
@@ -121,7 +163,8 @@ fn write_translation(w: &mut BitWriter, translation: [f64; 3]) {
 
 fn write_product(w: &mut BitWriter, cur: &mut String, product: &Product) {
     w.write_u32(prc_type::ASM_PRODUCT_OCCURRENCE);
-    w.write_u32(u32::try_from(product.attributes.len()).expect("count"));
+    let attributes = product.attributes.len() + usize::from(product.long_time.is_some());
+    w.write_u32(u32::try_from(attributes).expect("count"));
     for (title, value) in &product.attributes {
         w.write_u32(prc_type::MISC_ATTRIBUTE);
         w.write_bool(false);
@@ -131,6 +174,17 @@ fn write_product(w: &mut BitWriter, cur: &mut String, product: &Product) {
         w.write_string("");
         w.write_u32(2);
         w.write_double(*value);
+    }
+    if let Some(title) = product.long_time {
+        w.write_u32(prc_type::MISC_ATTRIBUTE);
+        w.write_bool(false);
+        w.write_string(title);
+        w.write_u32(1);
+        w.write_bool(false);
+        w.write_string("");
+        w.write_u32(5);
+        w.write_i32(1);
+        w.write_u32(2);
     }
     w.write_name(product.name, cur);
     w.write_u32(0);
@@ -161,16 +215,8 @@ fn write_product(w: &mut BitWriter, cur: &mut String, product: &Product) {
         write_translation(w, translation);
     }
     w.write_u32(u32::try_from(product.references.len()).expect("count"));
-    for (bits, system, target_type, uid) in &product.references {
-        w.write_u32(prc_type::MISC_ENTITY_REFERENCE);
-        w.write_base_with_graphics("", 0, 0, 0, *bits, cur);
-        w.write_u32(*system);
-        w.write_bool(true);
-        w.write_u32(prc_type::MISC_REFERENCE_ON_PRC_BASE);
-        w.write_u32(*target_type);
-        w.write_bool(true);
-        w.write_u32(*uid);
-        w.write_user_data(&[]);
+    for reference in &product.references {
+        write_reference(w, cur, *reference);
     }
     for _ in 0..5 {
         w.write_u32(0);
@@ -187,10 +233,26 @@ fn write_product(w: &mut BitWriter, cur: &mut String, product: &Product) {
             w.write_u32(*layer);
         }
         w.write_bool(false);
-        w.write_u32(0);
+        w.write_u32(u32::from(product.filtered_entity));
+        if product.filtered_entity {
+            write_reference(w, cur, (SHOW, 0, prc_type::RI_POINT_SET, 1));
+        }
         w.write_user_data(&[]);
     }
     w.write_u32(0);
+    w.write_user_data(&[]);
+}
+
+fn write_reference(w: &mut BitWriter, cur: &mut String, reference: (u16, u32, u32, u32)) {
+    let (bits, system, target_type, uid) = reference;
+    w.write_u32(prc_type::MISC_ENTITY_REFERENCE);
+    w.write_base_with_graphics("", 0, 0, 0, bits, cur);
+    w.write_u32(system);
+    w.write_bool(true);
+    w.write_u32(prc_type::MISC_REFERENCE_ON_PRC_BASE);
+    w.write_u32(target_type);
+    w.write_bool(true);
+    w.write_u32(uid);
     w.write_user_data(&[]);
 }
 
@@ -718,7 +780,10 @@ fn a_mesh_shown_twice_is_repeated_under_each_identity() {
     let meshes = [(id("source"), mesh("source")), (id("other"), mesh("other"))];
     let mut ir = CadIr::empty();
 
-    let unused = attach_meshes(&mut ir, &tree, meshes.into_iter().collect());
+    let arena = DecodeArena::new();
+    let ctx =
+        DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
+    let unused = attach_meshes(&ctx, &mut ir, &tree, meshes.into_iter().collect()).expect("attach");
 
     assert_eq!(unused, [mesh("other")]);
     let attached: Vec<_> = ir
@@ -758,4 +823,145 @@ fn the_streams_of_a_pdf_stand_below_one_document_root() {
     assert_eq!(occurrences(&result, "Root").len(), 2);
     let report = cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate");
     assert!(report.is_ok(), "{:?}", report.findings);
+}
+
+#[test]
+fn an_exact_reference_to_a_body_the_geometry_does_not_hold_is_reported() {
+    let parts = [part(vec![Item::Brep {
+        name: "B",
+        uid: 1,
+        context: 1,
+        body: 1,
+    }])];
+    let root = Product {
+        name: "Root",
+        part: 1,
+        ..Product::default()
+    };
+    let result = decode(&stream(&parts, &[root], &[]));
+    assert!(has_loss(&result, PrcLossCode::TreeReferenceUnresolved));
+}
+
+#[test]
+fn a_loss_that_repeats_for_each_placement_is_one_note_with_a_count() {
+    let lost = |name, uid| Product {
+        part: 9,
+        ..placed(name, uid)
+    };
+    let bytes = assembly(lost("A", 10), lost("B", 20), Product::default(), &[]);
+    let result = decode(&bytes);
+
+    let notes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|note| PrcLossCode::TreeReferenceUnresolved.matches(note))
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].count, Some(2));
+}
+
+#[test]
+fn placements_that_reread_one_prototype_spend_the_budget() {
+    let shared = Product {
+        attributes: vec![("T", 1.0); 1_000],
+        ..Product::default()
+    };
+    let mut products = vec![shared];
+    for _ in 0..40 {
+        products.push(Product {
+            prototype: 1,
+            ..Product::default()
+        });
+    }
+    products.push(Product {
+        children: (1..=40).collect(),
+        ..Product::default()
+    });
+    let bytes = stream(&[], &products, &[]);
+    // What each placement reads, and the records it copies.
+    let mut few_entities = DecodePolicy::desktop();
+    few_entities.limits.max_entities = 20_000;
+    let mut few_bytes = DecodePolicy::desktop();
+    few_bytes.limits.max_retained_bytes = 200_000;
+    for policy in [few_entities, few_bytes] {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+        assert!(matches!(
+            crate::decode::decode(&ctx, root),
+            Err(CodecError::ResourceLimit(_))
+        ));
+    }
+}
+
+#[test]
+fn a_placement_that_overflows_is_reported_and_not_applied() {
+    let scale = Transform::affine([
+        [1.0e200, 0.0, 0.0, 0.0],
+        [0.0, 1.0e200, 0.0, 0.0],
+        [0.0, 0.0, 1.0e200, 0.0],
+    ])
+    .expect("finite");
+    let far = Transform::affine([
+        [1.0, 0.0, 0.0, 1.0e200],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("finite");
+    let mut losses = Vec::new();
+    assert!(crate::product::place::compose(Some(scale), Some(far), &"son", &mut losses).is_none());
+    assert!(PrcLossCode::TreeTransformUnsupported.matches(&losses[0]));
+}
+
+#[test]
+fn a_body_that_no_readable_part_lists_stands_below_a_root() {
+    let mut losses = Vec::new();
+    let mut ir = CadIr::empty();
+    complete_root(&mut ir, &mut losses).expect("root");
+    assert!(ir.model.product_definitions.is_empty() && losses.is_empty());
+
+    let body = BodyId::mint("prc:test:body#0").expect("id");
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Sheet));
+    complete_root(&mut ir, &mut losses).expect("root");
+
+    let definitions = &ir.model.product_definitions;
+    assert_eq!(definitions.len(), 1);
+    assert!(definitions[0].is_root());
+    assert_eq!(definitions[0].bodies, [body]);
+    assert!(PrcLossCode::TreeReferenceUnresolved.matches(&losses[0]));
+}
+
+#[test]
+fn what_a_reference_a_filter_or_a_value_cannot_apply_is_named() {
+    let parts = [part(vec![points("P", 1, SHOW, 0), Item::Empty { uid: 2 }])];
+    let bytes = assembly(
+        Product {
+            long_time: Some("Stamp"),
+            ..placed("A", 10)
+        },
+        placed("B", 20),
+        Product {
+            references: vec![
+                (REMOVED | SHOW, 0, prc_type::ASM_PRODUCT_OCCURRENCE, 20),
+                (0, 0, prc_type::MKP_VIEW, 99),
+            ],
+            layers: Some(vec![0]),
+            filtered_entity: true,
+            ..Product::default()
+        },
+        &parts,
+    );
+    let result = decode(&bytes);
+
+    for code in [
+        PrcLossCode::TreeItemRemoved,
+        PrcLossCode::TreeOverrideUnsupported,
+        PrcLossCode::TreeFilterNotApplied,
+        PrcLossCode::TreeAttributeUnsupported,
+        PrcLossCode::TreeEntityMalformed,
+    ] {
+        assert!(has_loss(&result, code), "{code:?}");
+    }
 }

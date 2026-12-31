@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::model::common::{Parameterization, Transform2d, Transform3d, UvParameterization};
@@ -14,21 +16,27 @@ use crate::model::geom::{
 use crate::space::{transform_2d_to_ir, transform_3d_to_ir};
 
 use super::input::{
-    Affine2, Affine3, Blend03StationInput, BodyInput, BodyLoss, CoedgeInput, CurveInput,
-    CurveInputKind, CurveParam, EdgeInput, FaceInput, LoopInput, PcurveInput, PcurveInputKind,
-    PcurveUseInput, SurfaceInput, SurfaceInputKind, UvParam, VertexInput, WireEdgeInput,
+    Affine2, Affine3, BallRadius, BallSupport, Blend03StationInput, BodyInput, BodyLoss,
+    CoedgeInput, CurveInput, CurveInputKind, CurveParam, EdgeInput, FaceInput, LoopInput,
+    PcurveInput, PcurveInputKind, PcurveUseInput, SurfaceInput, SurfaceInputKind, UvParam,
+    VertexInput, WireEdgeInput, RADIUS_TOLERANCE,
 };
 use super::math::{affine3_from_col_major, dist3, identity_affine3};
 
 /// Normalizes one plain body at 0-based `body_idx` inside `ctx`.
-/// Returns `Ok(None)` when the slot holds a compressed body rather than a plain body.
+/// Returns `Ok(None)` when the slot holds a compressed body rather than a plain
+/// body. Every reference a connex, shell, face or loop lists is charged to
+/// `decode`, because the same member can be listed any number of times.
 pub(crate) fn plain_body_to_input(
+    decode: &DecodeContext<'_>,
     ctx: &TopoContext,
     body_idx: usize,
     losses: &mut Vec<BodyLoss>,
-) -> Option<BodyInput> {
-    let body = ctx.bodies.get(body_idx)?;
-    let mut b = PlainBuilder::new(&ctx.plain_tables, losses);
+) -> Result<Option<BodyInput>, CodecError> {
+    let Some(body) = ctx.bodies.get(body_idx) else {
+        return Ok(None);
+    };
+    let mut b = PlainBuilder::new(decode, &ctx.plain_tables, losses);
     match body {
         TopoBody::BrepData {
             base, connex_refs, ..
@@ -40,7 +48,11 @@ pub(crate) fn plain_body_to_input(
             };
             let mut next_shell: usize = 0;
             for (connex_idx, connex_opt) in connex_refs.iter().enumerate() {
+                b.charge_member()?;
                 let Some(connex_ref) = *connex_opt else {
+                    b.losses.push(BodyLoss::TopologyMalformed(format!(
+                        "connex {connex_idx} of the body is a null reference"
+                    )));
                     continue;
                 };
                 let Some(TopoItem::Connex { shells, .. }) = b.topo(connex_ref) else {
@@ -49,9 +61,12 @@ pub(crate) fn plain_body_to_input(
                     )));
                     continue;
                 };
-                let shells = shells.clone();
                 for shell_opt in shells {
-                    let Some(shell_ref) = shell_opt else {
+                    b.charge_member()?;
+                    let Some(shell_ref) = *shell_opt else {
+                        b.losses.push(BodyLoss::TopologyMalformed(format!(
+                            "connex ref #{connex_ref} lists a null shell"
+                        )));
                         continue;
                     };
                     let Some(TopoItem::Shell {
@@ -64,19 +79,24 @@ pub(crate) fn plain_body_to_input(
                         continue;
                     };
                     let shell_idx = next_shell;
-                    next_shell = next_shell.checked_add(1)?;
+                    next_shell = next_shell
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("PRC shell count overflow"))?;
                     input.shell_closed.push(Some(*is_closed));
                     input.shell_connex.push(connex_idx);
-                    let faces = faces.clone();
-                    for (face_opt, face_orient) in faces {
-                        let Some(face_ref) = face_opt else {
-                            continue;
-                        };
-                        let face = match b.topo(face_ref).cloned() {
-                            Some(item) => b.build_face(shell_idx, item, face_orient),
-                            None => {
+                    for &(face_opt, face_orient) in faces {
+                        b.charge_member()?;
+                        let face = match face_opt.map(|face_ref| (face_ref, b.topo(face_ref))) {
+                            Some((_, Some(item))) => b.build_face(shell_idx, item, face_orient)?,
+                            Some((face_ref, None)) => {
                                 b.losses.push(BodyLoss::FaceIncomplete(format!(
                                     "face ref #{face_ref} missing"
+                                )));
+                                None
+                            }
+                            None => {
+                                b.losses.push(BodyLoss::FaceIncomplete(format!(
+                                    "shell ref #{shell_ref} lists a null face"
                                 )));
                                 None
                             }
@@ -95,7 +115,7 @@ pub(crate) fn plain_body_to_input(
             input.curves = b.curves;
             input.pcurves = b.pcurves;
             input.surfaces = b.surfaces;
-            Some(input)
+            Ok(Some(input))
         }
         TopoBody::SingleWire {
             base,
@@ -158,9 +178,9 @@ pub(crate) fn plain_body_to_input(
             input.curves = b.curves;
             input.pcurves = b.pcurves;
             input.surfaces = b.surfaces;
-            Some(input)
+            Ok(Some(input))
         }
-        TopoBody::SingleWireCompressed(_) | TopoBody::BrepDataCompressed(_) => None,
+        TopoBody::SingleWireCompressed(_) | TopoBody::BrepDataCompressed(_) => Ok(None),
     }
 }
 
@@ -168,6 +188,7 @@ pub(crate) fn plain_body_to_input(
 const MAX_REF_DEPTH: usize = 64;
 
 struct PlainBuilder<'a> {
+    decode: &'a DecodeContext<'a>,
     tables: &'a PlainGeomTables,
     losses: &'a mut Vec<BodyLoss>,
     vertex_map: HashMap<u32, usize>,
@@ -186,8 +207,13 @@ struct PlainBuilder<'a> {
 }
 
 impl<'a> PlainBuilder<'a> {
-    fn new(tables: &'a PlainGeomTables, losses: &'a mut Vec<BodyLoss>) -> Self {
+    fn new(
+        decode: &'a DecodeContext<'a>,
+        tables: &'a PlainGeomTables,
+        losses: &'a mut Vec<BodyLoss>,
+    ) -> Self {
         Self {
+            decode,
             tables,
             losses,
             vertex_map: HashMap::new(),
@@ -204,6 +230,11 @@ impl<'a> PlainBuilder<'a> {
             pcurves: Vec::new(),
             surfaces: Vec::new(),
         }
+    }
+
+    /// Charges one listed member of the topology.
+    fn charge_member(&self) -> Result<(), CodecError> {
+        self.decode.charge_entities(1, "PRC topology member")
     }
 
     fn topo(&self, ref_id: u32) -> Option<&'a TopoItem> {
@@ -230,9 +261,9 @@ impl<'a> PlainBuilder<'a> {
     fn build_face(
         &mut self,
         shell_index: usize,
-        item: TopoItem,
+        item: &'a TopoItem,
         face_orient: u8,
-    ) -> Option<FaceInput> {
+    ) -> Result<Option<FaceInput>, CodecError> {
         let TopoItem::Face {
             base,
             surface,
@@ -245,7 +276,7 @@ impl<'a> PlainBuilder<'a> {
             self.losses.push(BodyLoss::FaceIncomplete(
                 "shell member is not a TOPO_Face".to_owned(),
             ));
-            return None;
+            return Ok(None);
         };
         if face_orient > 1 {
             self.losses.push(BodyLoss::FaceIncomplete(format!(
@@ -255,15 +286,18 @@ impl<'a> PlainBuilder<'a> {
         let surf_idx = surface.and_then(|r| self.intern_surface(r, 0));
         let mut out_loops = Vec::with_capacity(loops.len());
         let mut mapped_outer: Option<usize> = None;
-        for (li, loop_opt) in loops.into_iter().enumerate() {
-            let Some(loop_ref) = loop_opt else {
+        for (li, loop_opt) in loops.iter().enumerate() {
+            self.charge_member()?;
+            let Some(loop_ref) = *loop_opt else {
+                self.losses
+                    .push(BodyLoss::LoopMalformed("face lists a null loop".to_owned()));
                 continue;
             };
             let Some(TopoItem::Loop {
                 orientation_with_surface,
                 coedges,
                 ..
-            }) = self.topo(loop_ref).cloned()
+            }) = self.topo(loop_ref)
             else {
                 self.losses.push(BodyLoss::LoopMalformed(format!(
                     "loop ref #{loop_ref} missing or unexpected kind"
@@ -276,8 +310,12 @@ impl<'a> PlainBuilder<'a> {
                 _ => None,
             };
             let mut out_coedges = Vec::with_capacity(coedges.len());
-            for (ce_opt, _neighbor) in coedges {
+            for &(ce_opt, _neighbor) in coedges {
+                self.charge_member()?;
                 let Some(ce_ref) = ce_opt else {
+                    self.losses.push(BodyLoss::LoopMalformed(format!(
+                        "loop ref #{loop_ref} lists a null coedge"
+                    )));
                     continue;
                 };
                 let Some(TopoItem::CoEdge {
@@ -286,14 +324,17 @@ impl<'a> PlainBuilder<'a> {
                     orientation_with_loop,
                     orientation_uv_with_loop,
                     ..
-                }) = self.topo(ce_ref).cloned()
+                }) = self.topo(ce_ref)
                 else {
                     self.losses.push(BodyLoss::LoopMalformed(format!(
                         "coedge ref #{ce_ref} missing or unexpected kind"
                     )));
                     continue;
                 };
-                let Some(edge_ref) = edge else {
+                let Some(edge_ref) = *edge else {
+                    self.losses.push(BodyLoss::LoopMalformed(format!(
+                        "coedge ref #{ce_ref} has no edge"
+                    )));
                     continue;
                 };
                 let Some(edge_index) = self.intern_edge(edge_ref) else {
@@ -303,12 +344,13 @@ impl<'a> PlainBuilder<'a> {
                     let pc_idx = self.intern_pcurve(pc_ref, 0)?;
                     Some(PcurveUseInput {
                         pcurve: pc_idx,
-                        same_sense: orientation_uv_with_loop != 0,
+                        same_sense: *orientation_uv_with_loop != 0,
                         isoparametric: None,
                         interval: None,
                     })
                 });
-                if orientation_with_loop > 1 || (curve_uv.is_some() && orientation_uv_with_loop > 1)
+                if *orientation_with_loop > 1
+                    || (curve_uv.is_some() && *orientation_uv_with_loop > 1)
                 {
                     self.losses.push(BodyLoss::LoopMalformed(format!(
                         "coedge ref #{ce_ref} states no orientation; taken as forward"
@@ -316,7 +358,7 @@ impl<'a> PlainBuilder<'a> {
                 }
                 out_coedges.push(CoedgeInput {
                     edge_index,
-                    same_sense: orientation_with_loop != 0,
+                    same_sense: *orientation_with_loop != 0,
                     pcurve,
                 });
             }
@@ -340,15 +382,15 @@ impl<'a> PlainBuilder<'a> {
                 coedges: out_coedges,
             });
         }
-        Some(FaceInput {
+        Ok(Some(FaceInput {
             shell_index,
             surface: surf_idx,
             same_sense: face_orient != 0,
-            tolerance: positive_opt(tolerance),
-            name: base_name(&base),
+            tolerance: positive_opt(*tolerance),
+            name: base_name(base),
             outer_loop: mapped_outer,
             loops: out_loops,
-        })
+        }))
     }
 
     fn intern_vertex(&mut self, ref_id: u32) -> Option<usize> {
@@ -1264,31 +1306,86 @@ impl<'a> PlainBuilder<'a> {
                     kind,
                 }
             }
-            Surface::Blend01 { transform, uv, .. } => SurfaceInput {
-                transform: opt_tx3d_to_affine3(transform.as_ref(), self.losses),
-                uv_param: Some(to_uv_param(*uv)),
-                kind: SurfaceInputKind::Blend {
-                    source_kind: "SURF_Blend01",
-                    detail: "blend01 procedural surface has no direct CADIR counterpart".to_owned(),
-                },
-            },
+            Surface::Blend01 {
+                transform,
+                uv,
+                center_curve,
+                origin_curve,
+                ..
+            } => {
+                let spine = center_curve.and_then(|r| self.intern_curve(r, next));
+                let origin = origin_curve.and_then(|r| self.intern_curve(r, next));
+                let kind = match (spine, origin) {
+                    (Some(spine), Some(origin)) => SurfaceInputKind::RollingBall {
+                        spine,
+                        radius: BallRadius::Through(origin),
+                        supports: [None, None],
+                    },
+                    _ => SurfaceInputKind::Unsupported {
+                        source_kind: "SURF_Blend01",
+                        detail: format!("surface #{ref_id} misses its center or origin curve"),
+                    },
+                };
+                SurfaceInput {
+                    transform: opt_tx3d_to_affine3(transform.as_ref(), self.losses),
+                    uv_param: Some(to_uv_param(*uv)),
+                    kind,
+                }
+            }
             Surface::Blend02 {
                 transform,
                 uv,
+                bound_surface_0,
+                bound_surface_1,
+                center_curve,
+                bound_surface_0_sense,
+                bound_surface_1_sense,
                 radius_0,
                 radius_1,
-                param_type,
                 ..
-            } => SurfaceInput {
-                transform: opt_tx3d_to_affine3(transform.as_ref(), self.losses),
-                uv_param: Some(to_uv_param(*uv)),
-                kind: SurfaceInputKind::Blend {
-                    source_kind: "SURF_Blend02",
-                    detail: format!(
-                        "blend02 surface (r0={radius_0}, r1={radius_1}, param_type={param_type}) has no direct CADIR counterpart"
-                    ),
-                },
-            },
+            } => {
+                // The centre lies `radius` along the normal of a support whose
+                // sense flag is set, and against it otherwise.
+                let offset = |radius: f64, sense: bool| if sense { radius } else { -radius };
+                let first = offset(*radius_0, *bound_surface_0_sense);
+                let second = offset(*radius_1, *bound_surface_1_sense);
+                let one_radius = first.abs() > 0.0
+                    && (first.abs() - second.abs()).abs() <= RADIUS_TOLERANCE * first.abs();
+                let spine = center_curve.and_then(|r| self.intern_curve(r, next));
+                let kind = match spine {
+                    Some(spine) if one_radius => {
+                        let mut support = |surface: Option<u32>, offset: f64| {
+                            surface
+                                .and_then(|r| self.intern_surface(r, next))
+                                .map(|surface| BallSupport {
+                                    surface,
+                                    reversed: offset.is_sign_negative(),
+                                })
+                        };
+                        SurfaceInputKind::RollingBall {
+                            spine,
+                            radius: BallRadius::Stated(first),
+                            supports: [
+                                support(*bound_surface_0, first),
+                                support(*bound_surface_1, second),
+                            ],
+                        }
+                    }
+                    _ => SurfaceInputKind::Unsupported {
+                        source_kind: "SURF_Blend02",
+                        detail: if one_radius {
+                            format!("surface #{ref_id} misses its center curve")
+                        } else {
+                            format!("surface #{ref_id} states radii {radius_0} and {radius_1}")
+                        },
+                    },
+                };
+                SurfaceInput {
+                    transform: opt_tx3d_to_affine3(transform.as_ref(), self.losses),
+                    uv_param: Some(to_uv_param(*uv)),
+                    kind,
+                }
+            }
             Surface::Blend03 {
                 transform,
                 uv,

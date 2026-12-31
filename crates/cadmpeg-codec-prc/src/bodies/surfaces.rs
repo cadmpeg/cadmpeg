@@ -5,18 +5,21 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::blends::{
-    RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
+    BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallJetDerivative, RollingBallJetSite,
+    RollingBallJetStation, RollingBallJetStations,
 };
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::placement::placed_surface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
-    ExtrusionSurfaceConstruction, ParallelOffsetSurfaceConstruction, RevolutionSurfaceConstruction,
-    SumSurfaceConstruction,
+    BlendSurfacePayload, ExtrusionSurfaceConstruction, ParallelOffsetSurfaceConstruction,
+    RevolutionSurfaceConstruction, SumSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
     PlacedSurface, ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -25,11 +28,16 @@ use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 
+use crate::space::cross;
+
 use super::curves::CurveLowerer;
-use super::input::{Affine3, BodyLoss, SurfaceInput, SurfaceInputKind, UvParam};
+use super::input::{
+    Affine3, BallRadius, BodyLoss, CurveInput, CurveInputKind, SurfaceInput, SurfaceInputKind,
+    UvParam, RADIUS_TOLERANCE,
+};
 use super::math::index_sum;
 use super::math::{
-    apply_affine2, apply_affine3_point, apply_affine3_vector, cone_origin_shift, cross3,
+    apply_affine2, apply_affine3_point, apply_affine3_vector, cone_origin_shift, dist3,
     implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
     scale_affine3_translation, scale_point3, to_ir_transform,
 };
@@ -41,6 +49,75 @@ const MAX_SURFACE_DEPTH: usize = 64;
 const IDENTITY_TOLERANCE: f64 = 1.0e-12;
 /// Excess over a full turn that rounding leaves in a swept angle.
 const TURN_TOLERANCE: f64 = 1.0e-9;
+
+/// The distance from the spine to the origin curve of a `SURF_Blend01`, where
+/// it is the same at every knot of the spine. The two splines share their knots;
+/// between knots each only approximates its curve.
+fn ball_radius(
+    ctx: &DecodeContext<'_>,
+    curves: &[CurveInput],
+    spine: usize,
+    origin: usize,
+) -> Result<Option<f64>, CodecError> {
+    let spline = |index: usize| {
+        let curve = curves.get(index).filter(|c| c.transform.is_none())?;
+        let CurveInputKind::Nurbs {
+            degree,
+            knots,
+            poles,
+            weights,
+            closed,
+        } = &curve.kind
+        else {
+            return None;
+        };
+        let poles = poles
+            .iter()
+            .map(|p| Point3::new(p[0], p[1], p[2]))
+            .collect();
+        let nurbs =
+            NurbsCurve::from_lanes(*degree, knots.clone(), poles, weights.clone(), *closed).ok()?;
+        Some((
+            nurbs,
+            degree,
+            knots,
+            curve.param.map(|p| [p.coeff_a, p.coeff_b]),
+        ))
+    };
+    let (Some((spine, degree, knots, map)), Some((origin, degree_o, knots_o, map_o))) =
+        (spline(spine), spline(origin))
+    else {
+        return Ok(None);
+    };
+    if degree != degree_o || knots != knots_o || map != map_o {
+        return Ok(None);
+    }
+    let Some(domain) = usize::try_from(*degree).ok().and_then(|order| {
+        let end = knots.len().checked_sub(order)?;
+        knots.get(order..end)
+    }) else {
+        return Ok(None);
+    };
+    let mut radius: Option<f64> = None;
+    let mut last = None;
+    for &knot in domain {
+        if last.replace(knot) == Some(knot) {
+            continue;
+        }
+        let a = finite_or_refusal(nurbs_curve_point_at(ctx, &spine, knot))?;
+        let b = finite_or_refusal(nurbs_curve_point_at(ctx, &origin, knot))?;
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ok(None);
+        };
+        let (a, b) = (a.get(), b.get());
+        let distance = dist3([a.x, a.y, a.z], [b.x, b.y, b.z]);
+        let first = *radius.get_or_insert(distance);
+        if (distance - first).abs() > RADIUS_TOLERANCE * first {
+            return Ok(None);
+        }
+    }
+    Ok(radius.filter(|r| *r > 0.0))
+}
 
 /// Arena sink for lowered surfaces and procedural surfaces.
 pub(crate) struct SurfaceLowerer<'a> {
@@ -461,7 +538,7 @@ impl SurfaceLowerer<'_> {
                 y_axis,
             } => {
                 let curve_id = curves.lower_curve(ctx, *base_curve, index_sum(depth, 1)?)?;
-                let axis_dir = normalize3(cross3(*x_axis, *y_axis));
+                let axis_dir = normalize3(cross(*x_axis, *y_axis));
                 let orig = scale_point3(*origin, s);
                 let u_iv = Self::turn_interval(input.uv_param);
                 if let (Some(cid), Some(ax), Some(op)) = (
@@ -640,6 +717,60 @@ impl SurfaceLowerer<'_> {
                         cache: None,
                     },
                 )?
+            }
+            SurfaceInputKind::RollingBall {
+                spine,
+                radius,
+                supports,
+            } => {
+                let radius = match radius {
+                    BallRadius::Stated(radius) => Some(*radius),
+                    BallRadius::Through(origin) => {
+                        ball_radius(ctx, curves.curves_in, *spine, *origin)?
+                    }
+                }
+                .and_then(|radius| BlendRadiusLaw::constant(radius * s).ok());
+                let spine_id = curves.lower_curve(ctx, *spine, 0)?;
+                let mut lowered = [None, None];
+                for (slot, support) in lowered.iter_mut().zip(supports) {
+                    if let Some(support) = support {
+                        *slot = self
+                            .lower_surface(ctx, support.surface, curves, index_sum(depth, 1)?)?
+                            .map(|surface| BlendSupport {
+                                surface,
+                                reversed: support.reversed,
+                            });
+                    }
+                }
+                let payload = radius.zip(spine_id).and_then(|(radius, spine)| {
+                    BlendSurfacePayload::try_new(
+                        lowered,
+                        Some(spine),
+                        radius,
+                        BlendCrossSection::Circular,
+                        None,
+                    )
+                    .ok()
+                });
+                match payload {
+                    Some(payload) => self.push_placed_procedural(
+                        idx,
+                        ProceduralSurfaceDefinition::Blend(payload),
+                        input.transform,
+                    )?,
+                    None => {
+                        self.losses.push(BodyLoss::SurfaceUnsupported(format!(
+                            "blend surface #{idx} has no readable spine or no constant radius"
+                        )));
+                        self.push_procedural(
+                            idx,
+                            ProceduralSurfaceDefinition::Unknown {
+                                record: None,
+                                cache: None,
+                            },
+                        )?
+                    }
+                }
             }
             SurfaceInputKind::Blend03 {
                 degree, stations, ..

@@ -18,7 +18,7 @@ mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -87,6 +87,8 @@ struct PendingTolerance {
     owner: Owner,
     item: usize,
     presentation: PmiId,
+    /// Where `presentation` stands among the annotations of the document.
+    presentation_at: usize,
     name: Option<String>,
     targets: Vec<InstanceTarget<PmiTarget>>,
     markups: Vec<Key>,
@@ -136,7 +138,7 @@ pub(crate) fn lower_notes(
         model,
         mm_per_unit,
         tree,
-        index: Index::new(model),
+        index: Index::new(model, ir),
         fonts: model
             .file_structures
             .iter()
@@ -147,7 +149,7 @@ pub(crate) fn lower_notes(
         dimensions: BTreeMap::new(),
         view_settings: BTreeMap::new(),
     };
-    lowering.collect_views(ir);
+    lowering.collect_views(ir)?;
 
     let mut markups: Vec<(Key, Owner, usize)> = lowering
         .index
@@ -181,7 +183,7 @@ pub(crate) fn lower_notes(
 
 impl Lowering<'_, '_> {
     /// Records, for each markup, the saved views that show or hide it.
-    fn collect_views(&mut self, ir: &CadIr) {
+    fn collect_views(&mut self, ir: &CadIr) -> Result<(), CodecError> {
         let views: BTreeSet<&SavedViewId> = ir.model.saved_views.iter().map(|v| &v.id).collect();
         for (fs, structure) in self.model.file_structures.iter().enumerate() {
             let Some(tree) = structure.tree.as_ref() else {
@@ -204,11 +206,12 @@ impl Lowering<'_, '_> {
                     };
                     let mut shown = BTreeSet::new();
                     let mut hidden = BTreeSet::new();
+                    let mut walked = BTreeSet::new();
                     for reference in view.annotations.iter().chain(&view.linked_items) {
                         let key = self.index.key(fs, reference);
                         let Some(item) = self.index.linked_item(key) else {
                             let before = shown.len();
-                            self.index.annotated_markups(key, 0, &mut shown);
+                            self.index.annotated_markups(key, &mut walked, &mut shown);
                             if shown.len() == before {
                                 add(&mut self.tally.view_items, 1);
                             }
@@ -233,6 +236,11 @@ impl Lowering<'_, '_> {
                     if !views.contains(&id) {
                         continue;
                     }
+                    // A view repeats the markups of a set it names.
+                    for listed in [shown.len(), hidden.len()] {
+                        self.ctx
+                            .charge_entities(u64_from_index(listed), "PRC view markup")?;
+                    }
                     for markup in shown.difference(&hidden) {
                         self.view_settings
                             .entry(*markup)
@@ -250,6 +258,7 @@ impl Lowering<'_, '_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// Adds the drawing that tessellation `biased` of file structure `fs`
@@ -295,11 +304,16 @@ impl Lowering<'_, '_> {
             unsupported,
             behavior,
         } = drawing;
-        for points in polylines {
-            let points: Vec<FinitePoint3> = points
-                .into_iter()
-                .filter_map(|point| self.point(point))
+        for stored in polylines {
+            let points: Vec<FinitePoint3> = stored
+                .iter()
+                .filter_map(|&point| self.point(point))
                 .collect();
+            // A stroke that loses a point, or holds no segment, is a
+            // primitive that is not transferred.
+            if points.len() < stored.len() || points.len() < 2 {
+                add(&mut emitted.unsupported, 1);
+            }
             if points.len() < 2 {
                 continue;
             }
@@ -310,6 +324,7 @@ impl Lowering<'_, '_> {
                 PolylineSamples::Unparameterized { points: members },
                 None,
             ) else {
+                add(&mut emitted.unsupported, 1);
                 continue;
             };
             let id = CurveId::mint(format!(
@@ -325,7 +340,17 @@ impl Lowering<'_, '_> {
             ));
             emitted.curves.push(id);
         }
-        emitted.triangles.extend(triangles);
+        for triangle in triangles {
+            if triangle
+                .corners
+                .iter()
+                .all(|&corner| self.point(corner).is_some())
+            {
+                emitted.triangles.push(triangle);
+            } else {
+                add(&mut emitted.unsupported, 1);
+            }
+        }
         emitted.texts.extend(texts);
         add(&mut emitted.screen_space, screen_space);
         add(&mut emitted.unsupported, unsupported);
@@ -408,7 +433,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The product definition whose coordinates the records of `owner` use.
-    fn definition(&self, owner: Owner, ir: &CadIr) -> Option<String> {
+    fn definition(&self, owner: Owner) -> Option<String> {
         let id = if owner.kind == "part" {
             ids::product_def_part_id(self.stream, owner.file_structure, owner.index).ok()?
         } else {
@@ -417,10 +442,8 @@ impl Lowering<'_, '_> {
                 .get(&(owner.file_structure, owner.index))?
                 .clone()
         };
-        ir.model
-            .product_definitions
-            .iter()
-            .any(|candidate| candidate.id == id)
+        self.index
+            .has_definition(&id)
             .then(|| id.as_str().to_owned())
     }
 
@@ -432,7 +455,10 @@ impl Lowering<'_, '_> {
         definition: PmiDefinition,
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
-        self.ctx.charge_entities(1, "PRC PMI annotation")?;
+        for count in [targets.len(), 1] {
+            self.ctx
+                .charge_entities(u64_from_index(count), "PRC PMI annotation")?;
+        }
         let mut annotation = PmiAnnotation::new(id, targets, definition);
         annotation.name = name;
         ir.model.pmi.push(annotation);
@@ -462,14 +488,8 @@ impl Lowering<'_, '_> {
 
         let mut links = Links::default();
         for reference in &markup.linked_items {
-            self.index.resolve(
-                (self.stream, fs),
-                self.model,
-                ir,
-                self.tree,
-                reference,
-                &mut links,
-            );
+            self.index
+                .resolve((self.stream, fs), self.tree, reference, &mut links);
         }
         let mut emitted = Emitted::default();
         self.draw(
@@ -492,14 +512,8 @@ impl Lowering<'_, '_> {
                 .into_iter()
                 .flatten()
             {
-                self.index.resolve(
-                    (self.stream, leader_fs),
-                    self.model,
-                    ir,
-                    self.tree,
-                    end,
-                    &mut links,
-                );
+                self.index
+                    .resolve((self.stream, leader_fs), self.tree, end, &mut links);
             }
             self.draw(
                 leader_fs,
@@ -576,6 +590,7 @@ impl Lowering<'_, '_> {
                     owner,
                     item,
                     presentation: presentation_id.clone(),
+                    presentation_at: 0,
                     name: name.clone(),
                     targets: targets.clone(),
                     markups: links.markups.clone(),
@@ -622,7 +637,7 @@ impl Lowering<'_, '_> {
             cadmpeg_ir::codec_name!("prc:drawing_only"),
             NativeOption::Bool(Dimension::Literal(!states_data)),
         );
-        if let Some(definition) = self.definition(owner, ir) {
+        if let Some(definition) = self.definition(owner) {
             settings.insert(
                 cadmpeg_ir::codec_name!("prc:definition"),
                 NativeOption::text(definition),
@@ -686,6 +701,12 @@ impl Lowering<'_, '_> {
         }
 
         self.ctx.charge_entities(1, "PRC markup presentation")?;
+        if let Some(pending) = tolerances
+            .last_mut()
+            .filter(|pending| pending.presentation == presentation_id)
+        {
+            pending.presentation_at = ir.model.pmi.len();
+        }
         let mut annotation = PmiAnnotation::new(
             presentation_id,
             targets,
@@ -711,6 +732,7 @@ impl Lowering<'_, '_> {
             owner,
             item,
             presentation,
+            presentation_at,
             name,
             mut targets,
             markups,
@@ -800,7 +822,11 @@ impl Lowering<'_, '_> {
             definition: PmiDefinition::Presentation(shown),
             source_settings,
             ..
-        }) = ir.model.pmi.iter_mut().find(|a| a.id == presentation)
+        }) = ir
+            .model
+            .pmi
+            .get_mut(presentation_at)
+            .filter(|a| a.id == presentation)
         {
             if emitted.is_empty() {
                 source_settings.insert(
@@ -835,14 +861,8 @@ impl Lowering<'_, '_> {
             .into_iter()
             .flatten()
         {
-            self.index.resolve(
-                (self.stream, fs),
-                self.model,
-                ir,
-                self.tree,
-                end,
-                &mut links,
-            );
+            self.index
+                .resolve((self.stream, fs), self.tree, end, &mut links);
         }
         add(&mut self.tally.unresolved_links, links.unresolved);
         let mut emitted = Emitted::default();
@@ -854,6 +874,10 @@ impl Lowering<'_, '_> {
             ir,
             losses,
         )?;
+        add(
+            &mut self.tally.unsupported,
+            usize::from(emitted.unsupported > 0),
+        );
         let id = self.id(owner, "leader", item)?;
         self.mesh(&label, &id, &emitted.triangles, ir)?;
         let mut presentation = Presentation::new(None, None, Vec::new());

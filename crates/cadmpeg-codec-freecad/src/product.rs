@@ -149,10 +149,7 @@ pub(crate) fn stored_frame(
     owned: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<FiniteFrame>, CodecError> {
-    let property = owned
-        .iter()
-        .copied()
-        .find(|property| property.name == name && property.unreadable().is_none());
+    let property = crate::native::property(owned, name).filter(|p| p.unreadable().is_none());
     Ok(readable_property(losses, property, placement_matrix)?.flatten())
 }
 
@@ -2356,12 +2353,7 @@ fn require_root(
         )));
     }
     if property.values().first().map(|value| value.tag.as_str()) != Some(root)
-        || property
-            .values()
-            .iter()
-            .filter(|value| value.tag == root)
-            .count()
-            != 1
+        || crate::facts::unrepeated(property, root).is_none()
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",

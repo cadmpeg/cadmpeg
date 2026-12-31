@@ -875,6 +875,33 @@ pub(super) fn resolve_arc_bridges(
 #[cfg(test)]
 mod tests;
 
+/// The curves that each stored boundary loop of `profile` names, and the
+/// curves that `sketch` gained after the selection was stored.
+pub(super) fn stored_loops(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+) -> Option<super::cap_regions::StoredLoops> {
+    let members = Members::of(stream, profile, sketch, curves, entities)?;
+    let named = members
+        .selection
+        .regions
+        .iter()
+        .map(|ring| {
+            ring.members
+                .iter()
+                .filter_map(|member| members.entity(member).cloned())
+                .collect()
+        })
+        .collect();
+    Some(super::cap_regions::StoredLoops {
+        named,
+        later: later_curves(&members),
+    })
+}
+
 fn later_curves(members: &Members<'_>) -> HashSet<SketchEntityId> {
     let named = members
         .all()

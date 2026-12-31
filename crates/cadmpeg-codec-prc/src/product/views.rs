@@ -33,6 +33,20 @@ pub(crate) fn apply_view_nodes<'a>(
     let mut unmatched: Vec<&str> = Vec::new();
     let mut shared: Vec<&str> = Vec::new();
     let mut uses: BTreeMap<ProductDefinitionId, usize> = BTreeMap::new();
+    let bodies: BTreeMap<_, _> = ir
+        .geometry
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(at, body)| (body.id.clone(), at))
+        .collect();
+    let clouds: BTreeMap<_, _> = ir
+        .model
+        .point_clouds
+        .iter()
+        .enumerate()
+        .map(|(at, cloud)| (cloud.id.clone(), at))
+        .collect();
     for occurrence in &ir.model.occurrences {
         uses.entry(occurrence.prototype.clone())
             .and_modify(|count| *count = count.checked_add(1).unwrap_or(*count))
@@ -54,13 +68,19 @@ pub(crate) fn apply_view_nodes<'a>(
                 }
                 item.visible = node.visible;
                 if let Some(id) = &item.body {
-                    if let Some(body) = ir.geometry.bodies.iter_mut().find(|body| body.id == *id) {
+                    if let Some(body) = bodies
+                        .get(id)
+                        .and_then(|&at| ir.geometry.bodies.get_mut(at))
+                    {
                         body.visible = Some(node.visible);
                     }
                 }
             }
             Some(NodeTarget::PointCloud(id)) => {
-                if let Some(cloud) = ir.model.point_clouds.iter_mut().find(|c| c.id == *id) {
+                if let Some(cloud) = clouds
+                    .get(id)
+                    .and_then(|&at| ir.model.point_clouds.get_mut(at))
+                {
                     cloud.visible = Some(node.visible);
                 }
             }

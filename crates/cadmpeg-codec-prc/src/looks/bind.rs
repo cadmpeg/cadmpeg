@@ -31,8 +31,8 @@ struct FaceStyle {
     behaviour: u32,
 }
 
-/// The styles of each face of a mesh, in face order.
-fn face_styles(entry: &TessItem) -> Vec<FaceStyle> {
+/// The styles of the faces of a mesh, each with its face number.
+fn face_styles(entry: &TessItem) -> Vec<(usize, FaceStyle)> {
     match entry {
         TessItem::Solid(tess) => tess
             .faces
@@ -41,31 +41,31 @@ fn face_styles(entry: &TessItem) -> Vec<FaceStyle> {
                 styles: face.line_attributes.clone(),
                 behaviour: face.behavior.unwrap_or(0),
             })
+            .enumerate()
             .collect(),
         TessItem::SolidCompressed(tess) => compressed_face_styles(tess),
         TessItem::Wire(_) | TessItem::Markup(_) => Vec::new(),
     }
 }
 
-/// A compressed mesh lists one style per face, or one per triangle for a face
-/// that says so, face after face.
-fn compressed_face_styles(tess: &Tess3dCompressed) -> Vec<FaceStyle> {
-    let mut triangles = Vec::<usize>::new();
+/// A compressed mesh lists its styles in the order in which its triangles first
+/// use the faces: one per face, or one per triangle for a face that says so. Its
+/// multi-style flags and behaviour words follow the face numbers. A mesh that
+/// states no faces has one entry for all of them.
+fn compressed_face_styles(tess: &Tess3dCompressed) -> Vec<(usize, FaceStyle)> {
+    // Each used face with its triangle count, in the order of first use. A face
+    // number may exceed the triangle count, since a face may have no triangle.
+    let mut used = Vec::<(usize, usize)>::new();
+    let mut seen = HashMap::<usize, usize>::new();
     for &face in &tess.triangle_faces {
         let Ok(face) = usize::try_from(face) else {
             continue;
         };
-        // A face index past the triangle count names no face of this mesh.
-        if face >= tess.triangle_faces.len() {
-            continue;
+        let at = *seen.entry(face).or_insert(used.len());
+        if at == used.len() {
+            used.push((face, 0));
         }
-        let Some(len) = face.checked_add(1) else {
-            continue;
-        };
-        if triangles.len() < len {
-            triangles.resize(len, 0);
-        }
-        if let Some(count) = triangles.get_mut(face) {
+        if let Some((_, count)) = used.get_mut(at) {
             if let Some(next) = count.checked_add(1) {
                 *count = next;
             }
@@ -73,23 +73,37 @@ fn compressed_face_styles(tess: &Tess3dCompressed) -> Vec<FaceStyle> {
     }
     let multi = tess.multi_line_attr_on_face.as_deref().unwrap_or(&[]);
     let mut attributes = tess.line_attributes.iter().map(|&a| u32::from(a));
-    triangles
-        .iter()
-        .enumerate()
-        .map(|(face, &count)| {
+    let behaviour = |face: usize| {
+        tess.behaviors
+            .as_ref()
+            .and_then(|b| b.get(face))
+            .map_or(0, |&b| u32::from(b))
+    };
+    if !tess.has_faces {
+        let first = attributes.next();
+        // One differing entry is enough to report the styles per primitive.
+        let other = attributes.find(|&style| Some(style) != first);
+        let whole = FaceStyle {
+            styles: first.into_iter().chain(other).collect(),
+            behaviour: behaviour(0),
+        };
+        return used
+            .into_iter()
+            .map(|(face, _)| (face, whole.clone()))
+            .collect();
+    }
+    used.into_iter()
+        .map(|(face, triangles)| {
             let count = if multi.get(face) == Some(&true) {
-                count
+                triangles
             } else {
                 1
             };
-            FaceStyle {
+            let style = FaceStyle {
                 styles: attributes.by_ref().take(count).collect(),
-                behaviour: tess
-                    .behaviors
-                    .as_ref()
-                    .and_then(|b| b.get(face))
-                    .map_or(0, |&b| u32::from(b)),
-            }
+                behaviour: behaviour(face),
+            };
+            (face, style)
         })
         .collect()
 }
@@ -255,9 +269,9 @@ impl Looks {
         let faces = face_styles(entry);
         let mixed = faces
             .iter()
-            .filter(|face| face.styles.windows(2).any(|pair| pair[0] != pair[1]))
+            .filter(|(_, face)| face.styles.windows(2).any(|pair| pair[0] != pair[1]))
             .count();
-        for (index, face) in faces.iter().enumerate() {
+        for (index, face) in &faces {
             let Some(&first) = face.styles.first() else {
                 continue;
             };

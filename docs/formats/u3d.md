@@ -35,7 +35,7 @@ When comparing a selected 3D PDF view against an external product assembly (such
 - Objects are located with cross-reference tables, cross-reference streams, hybrid `/XRefStm` files, `/Prev` update chains, and `/Type /ObjStm` object streams. If the cross-reference data is missing or damaged, the objects are found by a scan of the file, and the decode reports the loss `pdf.xref-rebuilt`.
 - The stream filters are `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode`, `RunLengthDecode`, and `Crypt`, with TIFF and PNG predictors. A U3D stream with a different filter is not read.
 - A document encrypted by the standard security handler is read if the empty user password opens it (RC4 or AES). A document that requires a password is not read.
-- Embedded files that are not 3D models are listed by `inspect` and are not decoded.
+- Embedded files that are not 3D models are not decoded. `inspect` lists them, and the decode reports the loss `pdf.attachment-not-decoded` with the name and kind of each one.
 - The stream payload ends at the file size that its U3D header declares.
 
 ## 2. U3D binary framing

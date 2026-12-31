@@ -11,13 +11,15 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{ShellId, SurfaceId};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::tessellation::Meshed;
+use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
 use super::*;
 use crate::model::common::{
-    prc_type, ContentPrcBase, ContentPrcRefBase, GraphicsContent, MarkupLinkedItem,
-    PrcBaseWithGraphics, ReferenceData, ReferenceOnPrcBase,
+    prc_type, AdditionalTargetData, ContentPrcBase, ContentPrcRefBase, GraphicsContent,
+    MarkupLinkedItem, PrcBaseWithGraphics, ReferenceData, ReferenceOnPrcBase, ReferenceOnTopology,
 };
 use crate::model::tess::{ContentBaseTessData, FileStructureTessellation, TessMarkup};
 use crate::model::tree::{FileStructureTree, Leader, Markup, MarkupData, PartDefinition};
@@ -28,6 +30,7 @@ const MATRIX: u32 = 0x0800_0000;
 const EXTRA: u32 = 0x0400_0000;
 const TRIANGLES: u32 = 2;
 const TEXT: u32 = 14;
+const FACE_VIEW: u32 = 6;
 
 fn extra(entity: u32, inner: u32) -> u32 {
     EXTRA | (entity << 21) | inner
@@ -99,6 +102,14 @@ fn markup(unique_id: u32, kind: u32, subtype: u32, tessellation: u32) -> Markup 
 }
 
 fn lower(data: MarkupData, drawings: Vec<TessMarkup>) -> (CadIr, Vec<LossNote>) {
+    lower_into(CadIr::empty(), data, drawings)
+}
+
+fn lower_into(
+    mut ir: CadIr,
+    data: MarkupData,
+    drawings: Vec<TessMarkup>,
+) -> (CadIr, Vec<LossNote>) {
     let tree = FileStructureTree {
         parts: vec![PartDefinition {
             markups: data,
@@ -120,7 +131,6 @@ fn lower(data: MarkupData, drawings: Vec<TessMarkup>) -> (CadIr, Vec<LossNote>) 
     let arena = DecodeArena::new();
     let ctx =
         DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
-    let mut ir = CadIr::empty();
     let mut losses = Vec::new();
     let tree = ProductTree {
         unit_mm: 1.0,
@@ -138,6 +148,62 @@ fn presentation<'a>(ir: &'a CadIr, text: &str) -> &'a PmiAnnotation {
             matches!(&a.definition, PmiDefinition::Presentation(p) if p.text.as_deref() == Some(text))
         })
         .expect("presentation")
+}
+
+#[test]
+fn a_face_link_counts_context_and_body_from_one_and_the_face_from_zero() {
+    let face = |context, body, index| {
+        let id = crate::ids::face_id(0, 0, context, body, index).expect("face id");
+        Face::new(
+            id,
+            ShellId::mint("prc:model:shell#s").expect("shell id"),
+            SurfaceId::mint("prc:model:surface#s").expect("surface id"),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        )
+    };
+    let mut ir = CadIr::empty();
+    // The named face, and the one that the indices read from zero would name.
+    ir.geometry.faces = vec![face(0, 1, 1), face(1, 2, 1)];
+    let named = ir.geometry.faces[0].id.clone();
+    let link = |unique_id, context, body| MarkupLinkedItem {
+        base: base("L", unique_id),
+        biased_index_local_coordinate_system: 0,
+        reference: Some(ReferenceData::Topology(ReferenceOnTopology {
+            target_type: prc_type::TOPO_FACE,
+            target: Some(AdditionalTargetData {
+                file_structure_uuid: None,
+                topo_context_index: context,
+                body_index: body,
+                indices: vec![1],
+            }),
+        })),
+        extended_reference: None,
+        show_markup: true,
+        delete_markup: false,
+        user_data_bits: 0,
+    };
+    let mut note = markup(1, 1, 0, 1);
+    note.linked_items = vec![
+        reference(prc_type::MISC_MARKUP_LINKED_ITEM, 40),
+        reference(prc_type::MISC_MARKUP_LINKED_ITEM, 41),
+    ];
+    let data = MarkupData {
+        linked_items: vec![link(40, 1, 2), link(41, 0, 0)],
+        markups: vec![note],
+        ..MarkupData::default()
+    };
+    let (ir, losses) = lower_into(ir, data, vec![drawing(&["N"])]);
+    let targets = &ir.model.pmi[0].targets;
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].entity, PmiTarget::Face { face: named });
+    assert!(losses
+        .iter()
+        .any(|note| PrcLossCode::MarkupFaceOrderAssumed.matches(note)));
+    assert!(matches!(targets[1].entity, PmiTarget::Unresolved { .. }));
+    assert!(losses
+        .iter()
+        .any(|note| PrcLossCode::MarkupLinkUnresolved.matches(note)));
 }
 
 #[test]
@@ -242,4 +308,44 @@ fn text_of_no_fixed_form_stays_text() {
     assert!(losses
         .iter()
         .any(|note| PrcLossCode::PmiSemanticsUnavailable.matches(note)));
+}
+
+#[test]
+fn a_stroke_of_one_point_is_counted_as_not_transferred() {
+    let stroke = TessMarkup {
+        base: ContentBaseTessData {
+            is_calculated: false,
+            coordinates: vec![0.0, 0.0, 0.0],
+        },
+        codes: vec![0, 3],
+        text_strings: Vec::new(),
+        label: String::new(),
+        behavior: 0,
+    };
+    let data = MarkupData {
+        markups: vec![markup(1, 2, 11, 1)],
+        ..MarkupData::default()
+    };
+    let (_, losses) = lower(data, vec![stroke]);
+    assert!(losses
+        .iter()
+        .any(|note| PrcLossCode::MarkupPrimitiveUnsupported.matches(note)));
+}
+
+#[test]
+fn a_drawing_in_a_screen_block_or_one_that_is_missing_is_reported() {
+    let mut screen = drawing(&[]);
+    screen.codes = vec![extra(FACE_VIEW, 2), 0, 0, 6, extra(FACE_VIEW, 0), 0];
+    screen.base.coordinates = vec![0.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    let data = MarkupData {
+        markups: vec![markup(1, 1, 0, 1), markup(2, 1, 0, 9)],
+        ..MarkupData::default()
+    };
+    let (_, losses) = lower(data, vec![screen]);
+    for code in [
+        PrcLossCode::MarkupScreenSpaceOnly,
+        PrcLossCode::MarkupTessIncomplete,
+    ] {
+        assert!(losses.iter().any(|note| code.matches(note)), "{code:?}");
+    }
 }

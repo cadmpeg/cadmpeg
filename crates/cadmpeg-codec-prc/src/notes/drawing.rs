@@ -207,6 +207,8 @@ impl Drawing {
         }
         if placed.len() > 1 {
             self.polylines.push(placed);
+        } else {
+            bump(&mut self.unsupported);
         }
     }
 

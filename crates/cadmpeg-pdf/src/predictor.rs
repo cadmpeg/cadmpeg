@@ -91,7 +91,8 @@ fn apply_tiff_predictor<'a>(
     bpc: usize,
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
-    let mut row = Vec::with_capacity(row_bytes);
+    // A row is never longer than the data, whatever the dictionary states.
+    let mut row = Vec::with_capacity(row_bytes.min(data.len()));
     for chunk in data.chunks(row_bytes) {
         row.clear();
         row.extend_from_slice(chunk);

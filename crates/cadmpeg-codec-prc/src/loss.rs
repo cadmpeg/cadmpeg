@@ -12,6 +12,7 @@ pub(crate) enum PrcLossCode {
     PdfStreamFilterUnsupported,
     PdfUnsupportedPayload,
     PdfViewIncomplete,
+    PdfAttachmentNotDecoded,
     PdfScanCapped,
     SectionUnreadable,
     TessellationInvalid,
@@ -78,6 +79,10 @@ impl PrcLossCode {
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
             Self::PdfScanCapped => ("pdf.scan-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::PdfAttachmentNotDecoded => (
+                "pdf.attachment-not-decoded",
+                LossTaxonomy::AssetNotTransferred,
+            ),
             Self::SectionUnreadable => ("section.unreadable", LossTaxonomy::DecodeDiagnostic),
             Self::TessellationInvalid => {
                 ("tessellation.invalid", LossTaxonomy::GeometryNotTransferred)
@@ -285,6 +290,11 @@ mod tests {
                 PrcLossCode::PdfViewIncomplete,
                 "pdf.view-incomplete",
                 LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            (
+                PrcLossCode::PdfAttachmentNotDecoded,
+                "pdf.attachment-not-decoded",
+                LossTaxonomy::AssetNotTransferred,
             ),
             (
                 PrcLossCode::PdfScanCapped,

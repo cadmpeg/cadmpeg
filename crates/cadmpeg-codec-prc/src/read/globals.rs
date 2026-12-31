@@ -3,8 +3,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::common::expect_tag;
-use crate::bits::schema::SchemaEntry;
-use crate::bits::schema::SchemaTable;
 use crate::bits::{BitError, BitReader};
 use crate::model::common::prc_type;
 use crate::model::globals::{
@@ -24,9 +22,8 @@ use super::common::{
 pub(crate) fn read_globals(
     reader: &mut BitReader<'_>,
     ctx: &mut ReadCtx<'_, '_>,
-) -> Result<(Vec<SchemaEntry>, FileStructureGlobals), BitError> {
-    let (entries, table) = SchemaTable::read(reader)?;
-    *ctx.schema = table;
+) -> Result<FileStructureGlobals, BitError> {
+    ctx.schema.read(reader, ctx.decode)?;
     expect_tag(reader, prc_type::ASM_FILE_STRUCTURE_GLOBALS)?;
     let base = read_content_prc_base(reader, ctx)?;
 
@@ -115,26 +112,23 @@ pub(crate) fn read_globals(
     ctx.eval_schema(reader, prc_type::ASM_FILE_STRUCTURE_GLOBALS)?;
     let user_data_bits = reader.read_user_data()?;
 
-    Ok((
-        entries,
-        FileStructureGlobals {
-            base,
-            referenced_file_structures,
-            tessellation_chord_height_ratio,
-            tessellation_angle_degree,
-            default_font_family_name,
-            font_keys,
-            colors,
-            pictures,
-            textures,
-            materials,
-            line_patterns,
-            styles,
-            fill_patterns,
-            reference_coordinate_systems,
-            user_data_bits,
-        },
-    ))
+    Ok(FileStructureGlobals {
+        base,
+        referenced_file_structures,
+        tessellation_chord_height_ratio,
+        tessellation_angle_degree,
+        default_font_family_name,
+        font_keys,
+        colors,
+        pictures,
+        textures,
+        materials,
+        line_patterns,
+        styles,
+        fill_patterns,
+        reference_coordinate_systems,
+        user_data_bits,
+    })
 }
 
 fn read_picture(

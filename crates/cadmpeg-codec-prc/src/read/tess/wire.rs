@@ -148,9 +148,9 @@ pub(crate) fn decode_wire_polylines(wire: &Tess3dWire) -> Result<Vec<WirePolylin
             return [255, 255, 255, 255];
         };
         col_cur = col_cur.checked_add(1).unwrap_or(col_cur);
-        let channel = |at: usize| slice.get(at).copied().unwrap_or(255);
-        let alpha = if colors.is_rgba { channel(3) } else { 255 };
-        [channel(0), channel(1), channel(2), alpha]
+        let byte = |at: usize| slice.get(at).copied().unwrap_or(255);
+        let alpha = if colors.is_rgba { byte(3) } else { 255 };
+        [byte(0), byte(1), byte(2), alpha]
     };
 
     let mut polylines = Vec::new();

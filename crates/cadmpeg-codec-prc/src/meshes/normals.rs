@@ -8,6 +8,8 @@
 
 use std::f64::consts::PI;
 
+use crate::read::tess::filled_vec;
+
 /// Maximum smoothing groups kept per vertex during crease-angle splitting.
 // resource-cap: MAX_SMOOTH_GROUPS = 1
 const MAX_SMOOTH_GROUPS: usize = 16;
@@ -224,12 +226,6 @@ pub(crate) fn compute_crease_normals(
         normals,
         corner_normals,
     }
-}
-
-fn filled_vec<T: Clone>(count: usize, value: T) -> Vec<T> {
-    let mut out = Vec::with_capacity(count);
-    out.resize(count, value);
-    out
 }
 
 fn point_or_zero(points: &[[f64; 3]], idx: u32) -> [f64; 3] {

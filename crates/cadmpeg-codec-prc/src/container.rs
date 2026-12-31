@@ -466,4 +466,28 @@ mod tests {
             .any(|note| PrcLossCode::PdfStreamFilterUnsupported.matches(note)));
         ctx.finish_session().unwrap();
     }
+
+    #[test]
+    fn names_what_a_damaged_pdf_left_unfollowed() {
+        let prc = build_minimal_prc(8137, 8137, "Bracket");
+        let mut pdf = build_3d_pdf_annotation(&prc[..51], false);
+        pdf.extend_from_slice(
+            b"4 0 obj\n<< /Type /Annot /Subtype /3D /3DD 3 0 R /3DV 77 0 R >>\nendobj\n%%EOF\n",
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&pdf, &arena, &DecodePolicy::default()).unwrap();
+        let opened = open(&ctx, root).unwrap();
+        for code in [
+            PrcLossCode::PdfXrefRebuilt,
+            PrcLossCode::PdfStreamUnreadable,
+            PrcLossCode::PdfLinkUnresolved,
+        ] {
+            assert!(
+                opened.losses.iter().any(|note| code.matches(note)),
+                "{code:?}"
+            );
+        }
+        ctx.finish_session().unwrap();
+    }
 }

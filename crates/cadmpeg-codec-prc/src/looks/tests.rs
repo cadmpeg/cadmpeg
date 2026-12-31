@@ -6,8 +6,11 @@
     reason = "Fixtures fill nested records with defaults."
 )]
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Point3;
@@ -16,6 +19,7 @@ use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTrian
 use cadmpeg_ir::CadIr;
 
 use super::bind::{Looks, MeshEntry, StreamSource};
+use super::resolve::AppearancePool;
 use crate::ids;
 use crate::loss::PrcLossCode;
 use crate::model::common::{prc_type, ContentPrcBase, GraphicsContent, Transform2d};
@@ -165,6 +169,60 @@ fn color_indices_count_components_and_equal_styles_share_one_appearance() {
     assert_eq!((color.r(), color.g()), (0.0, 1.0));
     assert!((color.a() - 0.2).abs() < 1e-6);
     assert!(d.losses.is_empty(), "{:?}", d.losses);
+}
+
+#[test]
+fn a_partial_style_transparency_is_the_opacity_and_a_zero_diffuse_alpha_states_none() {
+    let ctx = context();
+    // (diffuse alpha of the material, transparency byte of the style, opacity)
+    let cases = [
+        (0.0, Some(255), 1.0),
+        (0.0, None, 1.0),
+        (0.4, Some(102), 0.4),
+        (0.25, Some(127), 127.0 / 255.0),
+        (0.4, Some(255), 0.4),
+        (0.4, None, 0.4),
+        (1.0, Some(0), 0.0),
+    ];
+    let mut globals = colors_and_styles();
+    globals.materials = cases
+        .iter()
+        .map(|&(diffuse_alpha, _, _)| {
+            MaterialEntry::Generic(MaterialGeneric {
+                base: Default::default(),
+                biased_ambient_index: 1,
+                biased_diffuse_index: 1,
+                biased_emissive_index: 0,
+                biased_specular_index: 0,
+                shininess: 0.0,
+                ambient_alpha: 1.0,
+                diffuse_alpha,
+                emissive_alpha: 0.0,
+                specular_alpha: 0.0,
+            })
+        })
+        .collect();
+    globals.styles = (1..)
+        .zip(cases)
+        .map(|(material, (_, transparency, _))| style(material, true, transparency))
+        .collect();
+    let mut d = resolve(&ctx, &[], globals, Vec::new());
+    let ids: Vec<_> = (1..)
+        .take(cases.len())
+        .map(|index| {
+            let target = occurrence(&format!("o{index}"));
+            d.looks
+                .bind(&ctx, &mut d.ir, target, &styled(index), &mut d.losses)
+                .unwrap()
+                .unwrap()
+        })
+        .collect();
+    d.looks.finish(&mut d.ir);
+    for (index, (id, (_, _, opacity))) in ids.into_iter().zip(cases).enumerate() {
+        let appearance = d.ir.model.appearances.iter().find(|a| a.id == id).unwrap();
+        let alpha = appearance.base_color.unwrap().a();
+        assert!((alpha - opacity).abs() < 1e-6, "case {index}: {alpha}");
+    }
 }
 
 #[test]
@@ -413,6 +471,7 @@ fn a_compressed_mesh_lists_one_style_per_marked_triangle() {
     );
     // The first face takes two entries, so the third styles the second face.
     let compressed = TessItem::SolidCompressed(Box::new(Tess3dCompressed {
+        has_faces: true,
         triangle_faces: vec![0, 0, 1],
         multi_line_attr_on_face: Some(vec![true, false]),
         line_attributes: vec![1, 1, 2],
@@ -437,6 +496,101 @@ fn a_compressed_mesh_lists_one_style_per_marked_triangle() {
     )));
     assert_eq!(d.ir.model.appearance_bindings.len(), 2);
     assert!(d.losses.is_empty(), "{:?}", d.losses);
+}
+
+/// Binds `tess`, with the triangles that its face list states, below an item of
+/// style 1 and returns the bound face groups.
+fn compressed_groups(tess: Tess3dCompressed) -> Vec<String> {
+    let ctx = context();
+    let mut d = resolve(&ctx, &[], colors_and_styles(), Vec::new());
+    let id = ids::tessellation_id(0, 0, 0).unwrap();
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mesh = TessellationMesh::List {
+        vertices: vec![
+            origin,
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ],
+        triangles: vec![[0, 1, 2]; tess.triangle_faces.len()],
+    };
+    let mut faces = BTreeMap::<u32, Vec<u32>>::new();
+    for (triangle, &face) in (0..).zip(&tess.triangle_faces) {
+        faces.entry(face).or_default().push(triangle);
+    }
+    let groups = faces
+        .into_iter()
+        .map(|(face, triangles)| {
+            TessellationTriangleGroup::new(Some(format!("face:{face}")), triangles)
+        })
+        .collect();
+    d.ir.model.tessellations.push(
+        Tessellation::new(id.clone(), mesh, Vec::new())
+            .unwrap()
+            .with_triangle_groups(groups)
+            .unwrap(),
+    );
+    let entry = TessItem::SolidCompressed(Box::new(tess));
+    d.looks
+        .bind_mesh(
+            &ctx,
+            &mut d.ir,
+            &MeshEntry {
+                file_structure: 0,
+                tessellation: &id,
+                entry: &entry,
+            },
+            &styled(1),
+            &mut d.losses,
+        )
+        .unwrap();
+    assert!(d.losses.is_empty(), "{:?}", d.losses);
+    let mut bound: Vec<_> =
+        d.ir.model
+            .appearance_bindings
+            .iter()
+            .filter_map(|b| match &b.target.entity {
+                AppearanceTarget::TriangleGroup { group, .. } => Some(group.clone()),
+                _ => None,
+            })
+            .collect();
+    bound.sort();
+    bound
+}
+
+#[test]
+fn a_compressed_mesh_lists_styles_in_the_order_its_triangles_use_the_faces() {
+    // The entries are for faces 3, 0 and 1. Face 2 has no triangle and takes
+    // none. Style 1 is the style of the item and binds no group.
+    let bound = compressed_groups(Tess3dCompressed {
+        has_faces: true,
+        triangle_faces: vec![3, 3, 0, 1],
+        line_attributes: vec![2, 1, 2],
+        ..Default::default()
+    });
+    assert_eq!(bound, ["face:1", "face:3"]);
+}
+
+#[test]
+fn a_face_number_above_the_triangle_count_takes_its_entry() {
+    // Face 9 is the second face that a triangle uses; face 1 takes the entry
+    // after it. Style 1 is the style of the item and binds no group.
+    let bound = compressed_groups(Tess3dCompressed {
+        has_faces: true,
+        triangle_faces: vec![0, 9, 1],
+        line_attributes: vec![1, 2, 2],
+        ..Default::default()
+    });
+    assert_eq!(bound, ["face:1", "face:9"]);
+}
+
+#[test]
+fn a_compressed_mesh_without_faces_gives_its_one_style_to_all_of_it() {
+    let bound = compressed_groups(Tess3dCompressed {
+        triangle_faces: vec![1, 0],
+        line_attributes: vec![2],
+        ..Default::default()
+    });
+    assert_eq!(bound, ["face:0", "face:1"]);
 }
 
 #[test]
@@ -632,4 +786,59 @@ fn face_styles_index_the_table_of_the_mesh_structure() {
             .count();
     assert_eq!(greens, 1);
     assert_eq!(d.ir.model.appearance_bindings.len(), 2);
+}
+
+#[test]
+fn a_picture_that_passes_the_expansion_limit_refuses_the_decode() {
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_decompressed_bytes_per_expand = 16;
+    let arena = DecodeArena::new();
+    // A zlib block, so that the picture is inflated.
+    let block = [0x78, 0x9c, 0x63, 0x60, 0x18, 0x05, 0x00, 0x00, 0x00, 0x00];
+    let (ctx, _) = DecodeContext::from_root_bytes(&block, &arena, &policy).expect("context");
+    let mut globals = colors_and_styles();
+    globals.pictures = vec![raw_picture(8, 8, 1)];
+    let model = PrcStreamModel {
+        file_structures: vec![PrcFileStructure {
+            globals: Some(globals),
+            uncompressed_files: vec![(0, 10)],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let resolved = Looks::resolve(
+        &ctx,
+        &StreamSource {
+            stream: 0,
+            view: View::over_retained(&block),
+            spans: &[],
+            model: &model,
+        },
+        &mut 0,
+        &mut CadIr::empty(),
+        &mut Vec::new(),
+    );
+    assert!(matches!(resolved, Err(CodecError::ResourceLimit(_))));
+}
+
+#[test]
+fn a_stream_with_more_appearances_than_the_pool_holds_reports_it_once() {
+    let ctx = context();
+    let mut pool = AppearancePool::new(0);
+    let mut losses = Vec::new();
+    let mut last = None;
+    for index in 0..=65_537 {
+        let candidate = Appearance {
+            name: Some(index.to_string()),
+            ..Appearance::new(ids::appearance_style_id(0, 0, 0).expect("id"))
+        };
+        last = pool
+            .intern(&ctx, candidate, 0, &mut losses)
+            .expect("within the decode budget");
+    }
+    assert_eq!(last, None);
+    assert!(matches!(
+        &losses[..],
+        [note] if PrcLossCode::AppearanceLimitExceeded.matches(note)
+    ));
 }

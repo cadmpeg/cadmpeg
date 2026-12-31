@@ -240,18 +240,18 @@ pub(super) fn scalar_value_offset(
     {
         return Some(compact_value_offset);
     }
-    let value_only_offset = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
-    let shifted_value_offset = value_only_offset.checked_add(4)?;
-    let shifted_trailer_offset = shifted_value_offset.checked_add(8)?;
-    if payload.get(header_offset..value_only_offset) == Some(VALUE_ONLY_SCALAR_HEADER)
-        && payload.get(value_only_offset..shifted_value_offset) == Some(&[0; 4])
-        && View::f64_le_at(payload, shifted_value_offset).is_some_and(f64::is_finite)
-        && shifted_value_only_scalar_trailer(payload, shifted_trailer_offset)
-    {
-        return Some(shifted_value_offset);
+    if let Some(value_only_offset) = value_only_header_end_at(payload, header_offset) {
+        let shifted_value_offset = value_only_offset.checked_add(4)?;
+        let shifted_trailer_offset = shifted_value_offset.checked_add(8)?;
+        if payload.get(value_only_offset..shifted_value_offset) == Some(&[0; 4])
+            && View::f64_le_at(payload, shifted_value_offset).is_some_and(f64::is_finite)
+            && shifted_value_only_scalar_trailer(payload, shifted_trailer_offset)
+        {
+            return Some(shifted_value_offset);
+        }
+        return Some(value_only_value_offset(payload, value_only_offset, padded));
     }
-    (payload.get(header_offset..value_only_offset) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, value_only_offset, padded))
+    None
 }
 
 /// Whether the lane `payload` whose object names are `names` writes the
@@ -282,10 +282,13 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
     witness
 }
 
-fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
-    let header_offset = name_end(payload, name_offset)?;
+pub(super) fn value_only_header_end_at(payload: &[u8], header_offset: usize) -> Option<usize> {
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER)).then_some(header_end)
+}
+
+fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
+    value_only_header_end_at(payload, name_end(payload, name_offset)?)
 }
 
 /// The value offset behind the zero-padded 22-byte header whose 14-byte

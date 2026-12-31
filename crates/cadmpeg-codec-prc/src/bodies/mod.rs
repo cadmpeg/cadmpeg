@@ -25,27 +25,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::PrcLossCode;
 use crate::model::geom::{TopoBody, TopoContext};
 
-#[cfg(test)]
-use input::BodyInput;
-pub(crate) use input::{BodyBuildContext, BodyLoss};
-
-/// Lowers one normalized [`BodyInput`] into `topology`, returning its minted
-/// [`BodyId`] when at least one face, wire edge, or free vertex was admitted.
-#[cfg(test)]
-pub(crate) fn lower_body(
-    ctx: &DecodeContext<'_>,
-    build: &BodyBuildContext,
-    input: BodyInput,
-    topology: &mut Topology,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<BodyId>, CodecError> {
-    let mut body_losses = Vec::new();
-    let res = topology::assemble_body(ctx, build, input, topology, &mut body_losses);
-    for item in body_losses {
-        losses.push(loss_to_note(item));
-    }
-    res
-}
+use input::BodyBuildContext;
+use input::BodyLoss;
 
 /// Where one body stands in the file.
 #[derive(Debug, Clone, Copy)]
@@ -86,7 +67,7 @@ pub(crate) fn lower_context_body(
     let mut body_losses = Vec::new();
     let input = match topo_ctx.bodies.get(body_index) {
         Some(TopoBody::BrepData { .. } | TopoBody::SingleWire { .. }) => {
-            plain::plain_body_to_input(topo_ctx, body_index, &mut body_losses)
+            plain::plain_body_to_input(ctx, topo_ctx, body_index, &mut body_losses)?
         }
         Some(TopoBody::BrepDataCompressed(_) | TopoBody::SingleWireCompressed(_)) => {
             compress::compressed_body_to_input(topo_ctx, body_index, &mut body_losses)

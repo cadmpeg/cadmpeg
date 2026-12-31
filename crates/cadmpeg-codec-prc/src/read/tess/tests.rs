@@ -15,7 +15,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use crate::bits::schema::SchemaTable;
-use crate::bits::BitReader;
+use crate::bits::{BitError, BitReader};
 use crate::loss::PrcLossCode;
 use crate::model::common::prc_type;
 use crate::model::tess::{
@@ -193,7 +193,10 @@ fn huffman_rejects_sole_leaf_beside_other_leaves() {
     lw.push(0, 1); // code = 0
     lw.push(1, 32);
     let (block, _) = lw.finish_words();
-    assert!(decode_huffman_u16(&block, block.len() * 8, 8, None).is_err());
+    assert!(matches!(
+        decode_huffman_u16(&block, block.len() * 8, 8, None),
+        Err(BitError::Invalid { .. })
+    ));
 }
 
 #[test]
@@ -227,7 +230,10 @@ fn plain_face_flags_cover_triangles_strips_fans_and_reject_polyface() {
     assert_eq!(p_strip[0].index_count, 16);
 
     // Reserved polyface bit 0x0001 must fail
-    assert!(parse_face_primitives(0x0001, &[1], 0, true, 0).is_err());
+    assert!(matches!(
+        parse_face_primitives(0x0001, &[1], 0, true, 0),
+        Err(BitError::Unsupported { .. })
+    ));
 }
 
 #[test]
@@ -367,6 +373,18 @@ fn compressed_tess_decodes_geometry_fallback_frame_colors_and_truncated_uv() {
         geom.corner_colors[0],
         [[255, 0, 0, 128], [0, 255, 0, 255], [0, 0, 255, 255]]
     );
+
+    // No used bit stated for the last word means that the word is full, so its
+    // bits reach every corner.
+    let mut full_word = tess.clone();
+    if let Some(texture) = full_word.texture.as_mut() {
+        texture.binary.last_integer_used_bit_number = 0;
+        texture.parameters = vec![0.0; 12];
+    }
+    let geom = decode_compressed_tess(&full_word).expect("decode full word");
+    let mut corners = geom.corner_uvs.concat();
+    corners.sort_unstable();
+    assert_eq!(corners, [0, 1, 2, 3, 4, 5]);
 
     // The second status bit opens the other new edge.
     let mut tess_gate = tess.clone();
@@ -550,7 +568,10 @@ fn oversized_count_is_refused_and_bad_entry_reports_rest_unread() {
     let mut schema = SchemaTable::empty();
     let mut rctx = ReadCtx::new(8137, &mut schema, &ctx);
     let mut r = BitReader::new(&bytes);
-    assert!(read_file_structure_tessellation(&mut r, &mut rctx).is_err());
+    assert!(matches!(
+        read_file_structure_tessellation(&mut r, &mut rctx),
+        Err(BitError::Truncated { .. })
+    ));
 
     // An unknown type on the first of two entries leaves both unread.
     let mut unknown = BitWriter::new();

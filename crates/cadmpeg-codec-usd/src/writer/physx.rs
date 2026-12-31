@@ -77,7 +77,7 @@ fn real_text(
         .into_iter()
         .find(|candidate| candidate.dimension() == dimension)?;
     let radians = if dim.degrees {
-        std::f64::consts::PI / 180.0
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
     } else {
         1.0
     };

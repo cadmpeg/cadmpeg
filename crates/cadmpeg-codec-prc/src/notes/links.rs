@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::pmi::PmiTarget;
 
 use crate::ids;
 use crate::model::common::{
     prc_type, MarkupLinkedItem, ReferenceData, ReferenceOnPrcBase, ReferenceOnTopology, Uuid128,
 };
-use crate::model::geom::TopoBody;
 use crate::model::tree::{AnnotationEntity, Leader, Markup, MarkupData};
 use crate::model::PrcStreamModel;
 use crate::product::ProductTree;
@@ -58,6 +58,12 @@ pub(crate) struct Index<'a> {
     pub(crate) sets_of: BTreeMap<Key, BTreeSet<String>>,
     parts: BTreeMap<Key, usize>,
     occurrences: BTreeMap<Key, usize>,
+    /// The product definitions and faces of the document.
+    definitions: BTreeSet<ProductDefinitionId>,
+    faces: BTreeSet<FaceId>,
+    /// `(file structure, context, body)` of the bodies whose face order the
+    /// file does not state, so a face index names none of their faces.
+    unordered_bodies: BTreeSet<(usize, usize, usize)>,
 }
 
 /// What one reference points at.
@@ -71,11 +77,13 @@ pub(crate) struct Links {
     /// Faces found by taking the face index as the position of the face in its
     /// body.
     pub(crate) faces_by_order: usize,
+    /// The written form of every target, so that none is listed twice.
+    listed: BTreeSet<String>,
 }
 
 impl Links {
     fn target(&mut self, target: PmiTarget) {
-        if !self.targets.contains(&target) {
+        if self.listed.insert(format!("{target:?}")) {
             self.targets.push(target);
         }
     }
@@ -87,7 +95,7 @@ impl Links {
         let target = PmiTarget::Unresolved {
             native: NativeName::text(cadmpeg_ir::codec_id!("prc"), text),
         };
-        if !self.targets.contains(&target) {
+        if self.listed.insert(format!("{target:?}")) {
             self.targets.push(target);
             super::add(&mut self.unresolved, 1);
         }
@@ -95,10 +103,35 @@ impl Links {
 }
 
 impl<'a> Index<'a> {
-    pub(crate) fn new(model: &'a PrcStreamModel) -> Self {
-        let mut index = Self::default();
+    pub(crate) fn new(model: &'a PrcStreamModel, ir: &CadIr) -> Self {
+        let mut index = Self {
+            definitions: ir
+                .model
+                .product_definitions
+                .iter()
+                .map(|definition| definition.id.clone())
+                .collect(),
+            faces: ir
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.id.clone())
+                .collect(),
+            ..Self::default()
+        };
         for (fs, structure) in model.file_structures.iter().enumerate() {
             index.file_structures.insert(structure.uuid, fs);
+            let contexts = structure
+                .geometry
+                .iter()
+                .flat_map(|geometry| geometry.contexts.iter());
+            for (context, topology) in contexts.enumerate() {
+                for (body, topo_body) in topology.bodies.iter().enumerate() {
+                    if !topo_body.states_face_order() {
+                        index.unordered_bodies.insert((fs, context, body));
+                    }
+                }
+            }
             let Some(tree) = structure.tree.as_ref() else {
                 continue;
             };
@@ -201,6 +234,11 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// Whether the document holds the product definition `id`.
+    pub(crate) fn has_definition(&self, id: &ProductDefinitionId) -> bool {
+        self.definitions.contains(id)
+    }
+
     /// The identity a reference made inside file structure `from` names.
     pub(crate) fn key(&self, from: usize, reference: &ReferenceOnPrcBase) -> Key {
         Key {
@@ -212,31 +250,40 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// The markups an annotation entity names, through nested sets.
-    pub(crate) fn annotated_markups(&self, key: Key, depth: usize, out: &mut BTreeSet<Key>) {
-        let Some(entity) = self.annotations.get(&key) else {
+    /// The markups an annotation entity names, through nested sets. An
+    /// entity already in `walked` adds nothing.
+    pub(crate) fn annotated_markups(
+        &self,
+        key: Key,
+        walked: &mut BTreeSet<Key>,
+        out: &mut BTreeSet<Key>,
+    ) {
+        if !walked.insert(key) {
             return;
-        };
+        }
+        if let Some(entity) = self.annotations.get(&key) {
+            self.markups_below(key.file_structure, entity, 0, out);
+        }
+    }
+
+    fn markups_below(
+        &self,
+        fs: usize,
+        entity: &AnnotationEntity,
+        depth: usize,
+        out: &mut BTreeSet<Key>,
+    ) {
         match entity {
             AnnotationEntity::Item { markup_ref, .. } => {
-                out.insert(self.key(key.file_structure, markup_ref));
+                out.insert(self.key(fs, markup_ref));
             }
             AnnotationEntity::Set { entities, .. } => {
-                if depth >= MAX_ANNOTATION_DEPTH {
-                    return;
-                }
-                for child in entities {
-                    let base = match child {
-                        AnnotationEntity::Item { base, .. }
-                        | AnnotationEntity::Set { base, .. }
-                        | AnnotationEntity::Reference { base, .. } => base,
-                    };
-                    let child = Key {
-                        file_structure: key.file_structure,
-                        unique_id: base.ref_base.unique_id,
-                    };
-                    if let Some(deeper) = depth.checked_add(1) {
-                        self.annotated_markups(child, deeper, out);
+                if let Some(deeper) = depth
+                    .checked_add(1)
+                    .filter(|_| depth < MAX_ANNOTATION_DEPTH)
+                {
+                    for child in entities {
+                        self.markups_below(fs, child, deeper, out);
                     }
                 }
             }
@@ -253,14 +300,12 @@ impl<'a> Index<'a> {
     pub(crate) fn resolve(
         &self,
         (stream, from): (usize, usize),
-        model: &PrcStreamModel,
-        ir: &CadIr,
         tree: &ProductTree,
         reference: &ReferenceOnPrcBase,
         links: &mut Links,
     ) {
         if reference.target_type != prc_type::MISC_MARKUP_LINKED_ITEM {
-            self.resolve_base(stream, ir, tree, from, reference, links);
+            self.resolve_base(stream, tree, from, reference, links);
             return;
         }
         let key = self.key(from, reference);
@@ -272,10 +317,10 @@ impl<'a> Index<'a> {
         // is the target only when the item states no other.
         match item.reference.as_ref().or(item.extended_reference.as_ref()) {
             Some(ReferenceData::PrcBase(base)) => {
-                self.resolve_base(stream, ir, tree, key.file_structure, base, links);
+                self.resolve_base(stream, tree, key.file_structure, base, links);
             }
             Some(ReferenceData::Topology(topology)) => {
-                self.resolve_topology(stream, model, ir, key.file_structure, topology, links);
+                self.resolve_topology(stream, key.file_structure, topology, links);
             }
             None => {}
         }
@@ -284,7 +329,6 @@ impl<'a> Index<'a> {
     fn resolve_base(
         &self,
         stream: usize,
-        ir: &CadIr,
         tree: &ProductTree,
         from: usize,
         reference: &ReferenceOnPrcBase,
@@ -317,12 +361,7 @@ impl<'a> Index<'a> {
             }
             _ => None,
         };
-        let definition = definition.filter(|id| {
-            ir.model
-                .product_definitions
-                .iter()
-                .any(|candidate| candidate.id == *id)
-        });
+        let definition = definition.filter(|id| self.has_definition(id));
         match definition {
             Some(product) => links.target(PmiTarget::Product { product }),
             None => links.unresolved(native_base(key, reference.target_type)),
@@ -332,8 +371,6 @@ impl<'a> Index<'a> {
     fn resolve_topology(
         &self,
         stream: usize,
-        model: &PrcStreamModel,
-        ir: &CadIr,
         from: usize,
         topology: &ReferenceOnTopology,
         links: &mut Links,
@@ -345,26 +382,20 @@ impl<'a> Index<'a> {
             .file_structure_uuid
             .and_then(|uuid| self.file_structures.get(&uuid).copied())
             .unwrap_or(from);
-        let (Ok(context), Ok(body)) = (
-            usize::try_from(data.topo_context_index),
-            usize::try_from(data.body_index),
-        ) else {
-            return;
-        };
-        // A compressed body does not keep its faces in the order that the
-        // references count in, so only a plain body resolves.
-        let plain = model
-            .file_structures
-            .get(fs)
-            .and_then(|structure| structure.geometry.as_ref())
-            .and_then(|geometry| geometry.contexts.get(context))
-            .and_then(|topo| topo.bodies.get(body))
-            .is_some_and(|body| matches!(body, TopoBody::BrepData { .. }));
-        let face = match data.indices[..] {
-            [face] if plain && topology.target_type == prc_type::TOPO_FACE => usize::try_from(face)
-                .ok()
-                .and_then(|face| ids::face_id(stream, fs, context, body, face).ok())
-                .filter(|id| ir.geometry.faces.iter().any(|face| face.id == *id)),
+        // The context and body indices count from one. The face index counts
+        // from zero, in the connex, shell and face order of the body.
+        let context = position(data.topo_context_index);
+        let body = position(data.body_index);
+        let face = match (context, body, &data.indices[..]) {
+            (Some(context), Some(body), &[face])
+                if topology.target_type == prc_type::TOPO_FACE
+                    && !self.unordered_bodies.contains(&(fs, context, body)) =>
+            {
+                usize::try_from(face)
+                    .ok()
+                    .and_then(|face| ids::face_id(stream, fs, context, body, face).ok())
+                    .filter(|id| self.faces.contains(id))
+            }
             _ => None,
         };
         if let Some(face) = face {
@@ -374,11 +405,18 @@ impl<'a> Index<'a> {
         }
         let indices: Vec<String> = data.indices.iter().map(u32::to_string).collect();
         links.unresolved(format!(
-            "{}:f{fs}:c{context}:b{body}:{}",
+            "{}:f{fs}:c{}:b{}:{}",
             prc_type::name(topology.target_type),
+            data.topo_context_index,
+            data.body_index,
             indices.join(".")
         ));
     }
+}
+
+/// The position that an index counting from one names; zero names nothing.
+fn position(index: u32) -> Option<usize> {
+    usize::try_from(index.checked_sub(1)?).ok()
 }
 
 fn owner(file_structure: usize, kind: &'static str, index: usize) -> Owner {

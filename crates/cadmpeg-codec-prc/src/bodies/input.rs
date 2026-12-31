@@ -354,6 +354,25 @@ pub(crate) struct SurfaceInput {
     pub(crate) kind: SurfaceInputKind,
 }
 
+/// Largest relative difference between two radii of one rolling ball.
+pub(crate) const RADIUS_TOLERANCE: f64 = 1.0e-9;
+
+/// The radius of a rolling ball, in context units.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BallRadius {
+    Stated(f64),
+    /// The distance from the spine to this curve at the same parameter.
+    Through(usize),
+}
+
+/// A surface the rolling ball touches.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BallSupport {
+    pub(crate) surface: usize,
+    /// The ball is on the side against the surface normal.
+    pub(crate) reversed: bool,
+}
+
 /// Geometry payload of a surface carrier.
 #[derive(Debug, Clone)]
 pub(crate) enum SurfaceInputKind {
@@ -424,6 +443,13 @@ pub(crate) enum SurfaceInputKind {
     Pipe {
         center_curve: usize,
         radius: f64,
+    },
+    /// Surface swept by a ball of one radius whose centre runs along `spine`
+    /// (`SURF_Blend01`, `SURF_Blend02`).
+    RollingBall {
+        spine: usize,
+        radius: BallRadius,
+        supports: [Option<BallSupport>; 2],
     },
     Cylindrical {
         base: usize,

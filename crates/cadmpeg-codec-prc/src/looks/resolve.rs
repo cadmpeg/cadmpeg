@@ -502,7 +502,7 @@ impl AppearancePool {
 
     /// Inserts `candidate` if no semantically equal appearance exists yet, and
     /// returns the canonical [`AppearanceId`].
-    fn intern(
+    pub(super) fn intern(
         &mut self,
         ctx: &DecodeContext<'_>,
         mut candidate: Appearance,
@@ -611,6 +611,9 @@ impl AppearancePool {
                     insert_prop("diffuse.b", b);
                     if mat.alphas_given {
                         insert_prop("diffuse.a", mat.diffuse_alpha);
+                    }
+                    // A diffuse alpha of zero states no opacity.
+                    if mat.diffuse_alpha > 0.0 {
                         base_alpha = mat.diffuse_alpha;
                     }
                 }
@@ -658,7 +661,13 @@ impl AppearancePool {
 
         if let Some((_, ts)) = trans_entry {
             if let Some(a) = ts.opacity {
-                let effective = (base_color.map_or(base_alpha, Color::a) * a).clamp(0.0, 1.0);
+                // A style that is not opaque states the opacity itself: a
+                // material under it repeats that value in its own alpha.
+                let effective = if a < 1.0 {
+                    a
+                } else {
+                    base_color.map_or(base_alpha, Color::a)
+                };
                 base_color = match base_color {
                     Some(c) => Color::new(c.r(), c.g(), c.b(), effective),
                     None => {

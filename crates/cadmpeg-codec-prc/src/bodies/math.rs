@@ -4,7 +4,9 @@
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::transform::{Transform, Transform2};
 
-use super::input::{Affine2, Affine3, CurveParam, SurfaceInput, SurfaceInputKind, UvParam};
+use super::input::{
+    Affine2, Affine3, BallRadius, CurveParam, SurfaceInput, SurfaceInputKind, UvParam,
+};
 use cadmpeg_core::CodecError;
 
 /// Distance from the sentinel at which a domain bound still reads as open.
@@ -209,6 +211,12 @@ pub(crate) fn carrier_uv_map(surface: &SurfaceInput, scale: f64) -> Affine2 {
         SurfaceInputKind::Blend03 { v_span, .. } if v_span.is_finite() && *v_span > 0.0 => {
             [[1.0, 0.0, 0.0], [0.0, v_span.recip(), 0.0]]
         }
+        // A `SURF_Blend02` runs `u` along its spine and `v` across; the
+        // neutral blend runs the other way round.
+        SurfaceInputKind::RollingBall {
+            radius: BallRadius::Stated(_),
+            ..
+        } => [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
         _ => IDENTITY_AFFINE2,
     };
     compose_affine2(carrier, implicit_uv_map(surface.uv_param))
@@ -218,16 +226,6 @@ pub(crate) fn carrier_uv_map(surface: &SurfaceInput, scale: f64) -> Affine2 {
 #[must_use]
 pub(crate) fn scale_point3(p: [f64; 3], scale: f64) -> [f64; 3] {
     [p[0] * scale, p[1] * scale, p[2] * scale]
-}
-
-/// Cross product of two 3D vectors.
-#[must_use]
-pub(crate) fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 /// Euclidean distance between two 3D points.

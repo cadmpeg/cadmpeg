@@ -38,6 +38,8 @@ pub(crate) struct CompressedNurbsSurface {
     pub(crate) weights: Option<Vec<f64>>,
     /// True when the rational flag was set but `number_bit_weight == 0`.
     pub(crate) zero_weight_bits: bool,
+    /// Patch points at the ends of the knot domain: `[u][v]`, low then high.
+    pub(crate) corners: [[Option<[f64; 3]>; 2]; 2],
 }
 
 /// Parameterization variants of a compressed circle or arc.

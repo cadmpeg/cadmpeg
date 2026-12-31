@@ -9,7 +9,7 @@
 //! views, and markups into the neutral IR.
 //!
 //! <!-- generated: capability prc -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
 //! <!-- /generated: capability prc -->
 mod bits;
 mod bodies;

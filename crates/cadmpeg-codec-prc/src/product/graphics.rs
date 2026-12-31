@@ -194,6 +194,11 @@ pub(crate) struct LayerRule {
 }
 
 impl LayerRule {
+    /// How many layers the rule names.
+    pub(crate) fn len(&self) -> usize {
+        self.layers.len()
+    }
+
     /// The rule of `filter`, or `None` when it keeps every layer.
     pub(crate) fn of(filter: &Filter) -> Option<Self> {
         let rule = &filter.layers;

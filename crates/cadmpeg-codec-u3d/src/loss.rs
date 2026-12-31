@@ -14,6 +14,7 @@ pub(crate) enum U3dLossCode {
     PdfUnsupportedPayload,
     PdfLinkUnresolved,
     PdfViewIncomplete,
+    PdfAttachmentNotDecoded,
     PdfScanCapped,
     PdfXrefRebuilt,
     BlockUnreadable,
@@ -56,6 +57,10 @@ impl U3dLossCode {
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
             Self::PdfScanCapped => ("pdf.scan-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::PdfAttachmentNotDecoded => (
+                "pdf.attachment-not-decoded",
+                LossTaxonomy::AssetNotTransferred,
+            ),
             Self::PdfXrefRebuilt => ("pdf.xref-rebuilt", LossTaxonomy::DecodeDiagnostic),
             Self::BlockUnreadable => ("block.unreadable", LossTaxonomy::DecodeDiagnostic),
             Self::BlockScanCapped => ("block.scan-capped", LossTaxonomy::DecodeDiagnostic),

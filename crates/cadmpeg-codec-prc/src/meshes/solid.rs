@@ -80,11 +80,18 @@ pub(super) struct Built {
     /// Face boundary segments the source marks as drawn.
     edges: Vec<[u32; 2]>,
     face_count: usize,
+    /// Whether the source states `face_count`. Without the statement, faces
+    /// after the last face with a triangle are not counted.
+    face_count_is_stated: bool,
 }
 
 impl Built {
     pub(super) fn face_count(&self) -> usize {
         self.face_count
+    }
+
+    pub(super) fn face_count_is_stated(&self) -> bool {
+        self.face_count_is_stated
     }
 
     /// The IR mesh, with positions that no triangle or edge uses left out.
@@ -344,6 +351,7 @@ pub(super) fn plain(
         points,
         normals,
         face_count: tess.faces.len(),
+        face_count_is_stated: true,
         uvs: ctx.alloc_filled(channels, Vec::new(), "PRC texture channels")?,
         ..Built::default()
     };
@@ -651,5 +659,6 @@ pub(super) fn compressed(
         colors: geometry.corner_colors,
         edges: Vec::new(),
         face_count,
+        face_count_is_stated: false,
     }))
 }

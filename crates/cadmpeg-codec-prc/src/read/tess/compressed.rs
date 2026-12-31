@@ -13,6 +13,7 @@ use crate::bits::{BitError, BitReader};
 use crate::model::common::prc_type;
 use crate::model::tess::{BinaryTextureData, CompressedTextureParameter, Tess3dCompressed};
 use crate::read::common::ReadCtx;
+use crate::space::{cross, dot};
 
 use super::arrays::{
     read_compressed_index_array, read_compressed_int_array, read_uncompressed_bool_array,
@@ -508,7 +509,12 @@ pub(crate) fn decode_compressed_tess(
         let total = if word_bits == 0 {
             0
         } else {
-            let last_usize = usize::try_from(tex.binary.last_integer_used_bit_number)
+            // A stored 0 says that the last word is full.
+            let last_bit = match tex.binary.last_integer_used_bit_number {
+                0 => 32,
+                stated => stated,
+            };
+            let last_usize = usize::try_from(last_bit)
                 .map_err(|_| BitError::invalid(0, "texture last bit overflows usize"))?;
             word_bits
                 .checked_sub(32)
@@ -701,13 +707,13 @@ pub(crate) fn decode_compressed_tess(
                 let c = normal_state.decode_corner(third, pf, ps, pt)?;
                 (a, b, c)
             };
-            let derived = v_cross(v_sub(pt, v_mul(v_add(pf, ps), 0.5)), v_sub(ps, pf));
+            let derived = cross(v_sub(pt, v_mul(v_add(pf, ps), 0.5)), v_sub(ps, pf));
             let ref_n = normal_state
                 .normals
                 .get(usize::try_from(n0).unwrap_or(normal_state.normals.len()))
                 .copied()
                 .ok_or_else(|| BitError::invalid(0, "decoded normal index missing"))?;
-            let rev = v_dot(derived, ref_n) < 0.0;
+            let rev = dot(derived, ref_n) < 0.0;
             corner_normals.push(if rev { [n0, n1, n2] } else { [n0, n2, n1] });
             rev
         } else {
@@ -870,7 +876,7 @@ pub(crate) fn decode_compressed_tess(
     })
 }
 
-fn filled_vec<T: Clone>(count: usize, value: T) -> Vec<T> {
+pub(crate) fn filled_vec<T: Clone>(count: usize, value: T) -> Vec<T> {
     let mut out = Vec::with_capacity(count);
     out.resize(count, value);
     out
@@ -1100,17 +1106,17 @@ impl NormalDecodeState<'_> {
                 let t2 = (ang2 - FRAC_PI_2).abs();
                 let t3 = (ang3 - FRAC_PI_2).abs();
                 if t1 < t2 && t1 < t3 {
-                    (u1, v_cross(u1, u2))
+                    (u1, cross(u1, u2))
                 } else if t2 < t3 {
-                    (u3, v_cross(v_neg(u3), u1))
+                    (u3, cross(v_neg(u3), u1))
                 } else {
-                    (v_neg(u2), v_cross(u2, u3))
+                    (v_neg(u2), cross(u2, u3))
                 }
             }
             (u1_opt, u2_opt, u3_opt) => {
                 let x = u3_opt.unwrap_or([1.0, 0.0, 0.0]);
                 let z = match (u1_opt, u2_opt) {
-                    (Some(u1), Some(u2)) => v_cross(u1, u2),
+                    (Some(u1), Some(u2)) => cross(u1, u2),
                     _ => [0.0, 0.0, 0.0],
                 };
                 (x, z)
@@ -1123,7 +1129,7 @@ impl NormalDecodeState<'_> {
         if rev {
             zu = v_neg(zu);
         }
-        let yu = match prc_unitize(v_cross(zu, x)) {
+        let yu = match prc_unitize(cross(zu, x)) {
             Some(v) => v,
             None => {
                 if let Some((y, z)) = prc_make_ortho_rep(x) {
@@ -1169,16 +1175,16 @@ fn reconstruct_apex(
     let x = prc_unitize(v_sub(lo, hi))
         .ok_or_else(|| BitError::invalid(0, "degenerate gate edge in compressed mesh"))?;
     let to_far = v_sub(far, o);
-    let z_opt = prc_unitize(v_cross(x, to_far));
-    let y_opt = z_opt.and_then(|z| prc_unitize(v_cross(z, x)));
+    let z_opt = prc_unitize(cross(x, to_far));
+    let y_opt = z_opt.and_then(|z| prc_unitize(cross(z, x)));
     let (y, z) = match (y_opt, z_opt) {
         (Some(y), Some(z)) => (y, z),
         _ => {
             let (_, z_ortho) = prc_make_ortho_rep(x)
                 .ok_or_else(|| BitError::invalid(0, "orthonormal fallback basis failed"))?;
-            let y_ortho = prc_unitize(v_cross(z_ortho, x))
+            let y_ortho = prc_unitize(cross(z_ortho, x))
                 .ok_or_else(|| BitError::invalid(0, "fallback y axis failed"))?;
-            if v_dot(to_far, y_ortho) < 0.0 {
+            if dot(to_far, y_ortho) < 0.0 {
                 (v_neg(y_ortho), v_neg(z_ortho))
             } else {
                 (y_ortho, z_ortho)
@@ -1227,24 +1233,10 @@ fn v_neg(a: [f64; 3]) -> [f64; 3] {
     [-a[0], -a[1], -a[2]]
 }
 
-#[inline]
-fn v_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-#[inline]
-fn v_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 /// Reproduces the PRC compressed-mesh length calculation: float32-rounded
 /// squared sum followed by Newton iteration.
 fn prc_length(v: [f64; 3]) -> f64 {
-    let sq = v_dot(v, v);
+    let sq = dot(v, v);
     // Cast to binary32 to match the reference quantizer rounding contract.
     let fsum = {
         let bits = f64_to_f32_round(sq);
@@ -1354,17 +1346,17 @@ fn prc_angle(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
     }
     let ua = [a[0] / la, a[1] / la, a[2] / la];
     let ub = [b[0] / lb, b[1] / lb, b[2] / lb];
-    let dot = v_dot(ua, ub).clamp(-1.0 + ANGLE_DOT_CLAMP_EPS, 1.0 - ANGLE_DOT_CLAMP_EPS);
-    Some(dot.acos())
+    let cosine = dot(ua, ub).clamp(-1.0 + ANGLE_DOT_CLAMP_EPS, 1.0 - ANGLE_DOT_CLAMP_EPS);
+    Some(cosine.acos())
 }
 
 fn prc_make_ortho_rep(x: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
     let xu = prc_unitize(x)?;
-    let z = match prc_unitize(v_cross(xu, [0.0, 1.0, 0.0])) {
+    let z = match prc_unitize(cross(xu, [0.0, 1.0, 0.0])) {
         Some(v) => v,
-        None => prc_unitize(v_cross(xu, [1.0, 0.0, 0.0]))?,
+        None => prc_unitize(cross(xu, [1.0, 0.0, 0.0]))?,
     };
-    let y = prc_unitize(v_cross(z, xu))?;
+    let y = prc_unitize(cross(z, xu))?;
     Some((y, z))
 }
 

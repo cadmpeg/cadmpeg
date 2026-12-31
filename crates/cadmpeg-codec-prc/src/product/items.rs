@@ -7,6 +7,9 @@
 //! coordinates.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::btree_map::Entry;
+
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -19,17 +22,13 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::ids;
 use crate::loss::PrcLossCode;
-use crate::model::common::{prc_type, RepresentationItemContent};
+use crate::model::common::{prc_type, RepresentationItemContent, MAX_ENTITY_DEPTH};
 use crate::model::tree::RepresentationItem;
 use crate::product::attributes;
 use crate::product::graphics::{Graphics, LayerRule, GFX_SHOW};
 use crate::product::walk::{EntityKey, Override, Walk};
 use crate::product::{node_path, place, ItemBinding, NodeTarget};
 use crate::space;
-
-/// Deepest nesting of sets and wrapped items that is followed.
-// resource-cap: MAX_ITEM_DEPTH = 2
-const MAX_ITEM_DEPTH: usize = 256;
 
 /// Differences from identity that are rounding, not a placement.
 const IDENTITY_LINEAR_TOL: f64 = 1.0e-9;
@@ -84,13 +83,18 @@ impl Walk<'_, '_> {
         if self.rules.is_empty() {
             graphics.layer = (0, 0);
         }
+        // Every use of a part gathers the state above it again.
+        for rule in &self.rules {
+            self.ctx_charge(rule.len())?;
+            self.ctx_charge(1)?;
+        }
+        let of_structure = self.overrides.range((fs, 0, 0)..=(fs, u32::MAX, u32::MAX));
+        self.ctx_charge(of_structure.clone().count())?;
         let context = Context {
             graphics,
             rules: self.rules.clone(),
-            overrides: self
-                .overrides
-                .iter()
-                .filter(|(key, _)| key.0 == fs && key.1 != prc_type::ASM_PRODUCT_OCCURRENCE)
+            overrides: of_structure
+                .filter(|(key, _)| key.1 != prc_type::ASM_PRODUCT_OCCURRENCE)
                 .map(|(key, over)| (*key, *over))
                 .collect(),
         };
@@ -121,13 +125,20 @@ impl Walk<'_, '_> {
         };
         if let Some(known) = self.parts.get(&(fs, part)) {
             for (entity_type, unique_id, name, target) in &known.nodes {
+                // The units grow with the name, which every use writes again.
+                for units in [name.len() / 64, 1] {
+                    self.ctx
+                        .charge_entities(u64_from_index(units), "PRC scene node")?;
+                }
                 let item = node_path::encode_reference(uuid, *entity_type, *unique_id);
                 let node = node_path::item_node_name(name, &item, reference);
-                if let Some(identifier) = node_path::identifier_of(&node) {
-                    self.tree
-                        .nodes
-                        .entry(identifier.to_owned())
-                        .or_insert_with(|| (node.clone(), target.clone()));
+                let Some(identifier) = node_path::identifier_of(&node) else {
+                    continue;
+                };
+                if let Entry::Vacant(slot) = self.tree.nodes.entry(identifier.to_owned()) {
+                    self.ctx
+                        .retain_bytes(u64_from_index(node.len()), "PRC scene node name")?;
+                    slot.insert((node, target.clone()));
                 }
             }
         }
@@ -164,6 +175,7 @@ impl Walk<'_, '_> {
         let target = AttributeTarget::ProductDefinition(id.clone());
         let mut found = attributes::SemanticProductProps::default();
         attributes::lower_attributes(
+            self.ctx,
             &base.base.attributes,
             &target,
             &prefix,
@@ -210,7 +222,7 @@ impl Walk<'_, '_> {
         entity_type: u32,
         content: &RepresentationItemContent,
         above: Placed,
-    ) -> (Placed, bool) {
+    ) -> Result<(Placed, bool), CodecError> {
         let gfx = content.base.graphics;
         let mut graphics = above.graphics;
         graphics.apply(fs, gfx);
@@ -229,13 +241,18 @@ impl Walk<'_, '_> {
         let own =
             place::coordinate_system(self.stream, system_fs, index, self.unit_mm, self.losses);
         let layer = graphics.layer.1;
+        self.ctx_charge(self.rules.len())?;
         let visible = graphics.shown(gfx.behavior_bit_field & GFX_SHOW != 0)
             && self.rules.iter().all(|rule| rule.allows(layer));
+        let owner = format_args!(
+            "PRC item {} of file structure {fs}",
+            content.base.ref_base.unique_id
+        );
         let placed = Placed {
             graphics,
-            system: place::compose(above.system, own),
+            system: place::compose(above.system, own, &owner, self.losses),
         };
-        (placed, visible)
+        Ok((placed, visible))
     }
 
     fn item(
@@ -245,7 +262,7 @@ impl Walk<'_, '_> {
         path: &mut Vec<usize>,
         above: Placed,
     ) -> Result<(), CodecError> {
-        if path.len() > MAX_ITEM_DEPTH {
+        if path.len() > MAX_ENTITY_DEPTH {
             self.losses
                 .push(PrcLossCode::TreeReferenceCycle.note(format!(
                     "PRC file structure {}: representation items of part {} are nested too deeply",
@@ -271,7 +288,7 @@ impl Walk<'_, '_> {
                 (prc_type::RI_COORDINATE_SYSTEM, &system.item_content)
             }
         };
-        let (placed, visible) = self.place(scope.fs, entity_type, content, above);
+        let (placed, visible) = self.place(scope.fs, entity_type, content, above)?;
         let base = &content.base.ref_base;
         let name = (!base.base.name.is_empty()).then(|| base.base.name.clone());
         let key = format!(
@@ -328,7 +345,7 @@ impl Walk<'_, '_> {
                 let values = vec![
                     name.map(AttributeValue::String),
                     Some(AttributeValue::Boolean(visible)),
-                    place::compose(placed.system, own).and_then(flat),
+                    place::compose(placed.system, own, &owner, self.losses).and_then(flat),
                 ];
                 return self.construction(scope, &key, "coordinate_system", values);
             }
@@ -392,6 +409,14 @@ impl Walk<'_, '_> {
                     Some((context, body)) => {
                         let id = ids::body_id(self.stream_idx, scope.fs, context, body)?;
                         let found = self.lowered.bodies.contains(&id);
+                        if !self.holds_body(scope.fs, context, body) {
+                            self.losses
+                                .push(PrcLossCode::TreeReferenceUnresolved.note(format!(
+                                    "PRC file structure {}: an item of part {} refers to body \
+                                     {body} of context {context}, which its geometry does not hold",
+                                    scope.fs, scope.part
+                                )));
+                        }
                         exact_key = found.then_some((scope.fs, context, body));
                         found.then_some(id)
                     }
@@ -529,6 +554,17 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
+    /// Whether the geometry that was read holds body `body` of context
+    /// `context`.
+    fn holds_body(&self, fs: usize, context: usize, body: usize) -> bool {
+        self.stream
+            .file_structures
+            .get(fs)
+            .and_then(|fs| fs.geometry.as_ref())
+            .and_then(|geometry| geometry.contexts.get(context))
+            .is_some_and(|context| body < context.bodies.len())
+    }
+
     /// The lowered mesh at the biased index `index` and the identity of this
     /// use of it.
     fn mesh(
@@ -541,6 +577,19 @@ impl Walk<'_, '_> {
         };
         let source = ids::tessellation_id(self.stream_idx, fs, index)?;
         if !self.lowered.tessellations.contains(&source) {
+            let stated = self
+                .stream
+                .file_structures
+                .get(fs)
+                .and_then(|fs| fs.tessellation.as_ref())
+                .is_some_and(|tess| index < tess.items.len() || tess.unread.is_some());
+            if !stated {
+                self.losses
+                    .push(PrcLossCode::TreeReferenceUnresolved.note(format!(
+                        "PRC file structure {fs}: an item refers to tessellation {index}, which \
+                         its tessellations do not hold"
+                    )));
+            }
             return Ok(None);
         }
         let uses = self.mesh_uses.entry(source.clone()).or_default();
@@ -564,6 +613,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), CodecError> {
         let base = &content.base.ref_base;
         attributes::lower_attributes(
+            self.ctx,
             &base.base.attributes,
             target,
             key,

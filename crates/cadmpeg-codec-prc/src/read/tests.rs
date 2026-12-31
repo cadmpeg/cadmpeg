@@ -182,7 +182,7 @@ fn rejects_excessive_ri_set_nesting_without_stack_overflow() {
     w.write_vec3([0.0, 0.0, 0.0]);
     w.write_vec3([1.0, 1.0, 1.0]);
     w.write_u32(1);
-    let depth = crate::read::common::MAX_ENTITY_DEPTH + 2;
+    let depth = crate::model::common::MAX_ENTITY_DEPTH + 2;
     for _ in 0..depth {
         write_ri_set_open(&mut w, &mut cur, "S", 1);
     }

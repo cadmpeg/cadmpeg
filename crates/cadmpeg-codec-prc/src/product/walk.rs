@@ -6,9 +6,10 @@
 //! states a name or a placement gives it to an occurrence that states none.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -92,7 +93,7 @@ struct Resolved<'a> {
 
 /// State of one stream's traversal.
 pub(crate) struct Walk<'a, 'c> {
-    ctx: &'a DecodeContext<'c>,
+    pub(crate) ctx: &'a DecodeContext<'c>,
     /// Position of each body in the document.
     pub(crate) bodies: BTreeMap<BodyId, usize>,
     pub(crate) ir: &'a mut CadIr,
@@ -116,6 +117,10 @@ pub(crate) struct Walk<'a, 'c> {
     open: BTreeSet<OccRef>,
     definitions: BTreeMap<ProductDefinitionId, usize>,
     properties: BTreeMap<ProductDefinitionId, SemanticProductProps>,
+    /// Where the note of each cause stands in `losses`, and how many of the
+    /// losses have been folded into those.
+    causes: BTreeMap<String, usize>,
+    folded: usize,
 }
 
 pub(super) fn lower<'a>(
@@ -138,7 +143,10 @@ pub(super) fn lower<'a>(
         .enumerate()
         .map(|(position, body)| (body.id.clone(), position))
         .collect();
+    let folded = losses.len();
     let mut walk = Walk {
+        causes: BTreeMap::new(),
+        folded,
         ctx,
         bodies,
         ir,
@@ -195,6 +203,7 @@ impl<'a> Walk<'a, '_> {
         for (section, entries) in sections {
             let prefix = format!("s{}-{section}", self.stream_idx);
             attributes::lower_attributes(
+                self.ctx,
                 entries,
                 &AttributeTarget::Document,
                 &prefix,
@@ -261,7 +270,30 @@ impl<'a> Walk<'a, '_> {
                 *slot = definition;
             }
         }
+        self.fold_losses();
         Ok(())
+    }
+
+    /// Makes one counted note of the notes that repeat a cause. An assembly
+    /// states a cause once however often it places the part that has it.
+    fn fold_losses(&mut self) {
+        for note in self.losses.split_off(self.folded) {
+            match self
+                .causes
+                .entry(format!("{:?}\n{}", note.code, note.message))
+            {
+                Entry::Vacant(slot) => {
+                    slot.insert(self.losses.len());
+                    self.losses.push(note);
+                }
+                Entry::Occupied(slot) => {
+                    if let Some(first) = self.losses.get_mut(*slot.get()) {
+                        first.count = first.count.unwrap_or(1).checked_add(1).or(first.count);
+                    }
+                }
+            }
+        }
+        self.folded = self.losses.len();
     }
 
     /// The root occurrences the model file names, each with its active bit. A
@@ -359,6 +391,10 @@ impl<'a> Walk<'a, '_> {
             ));
         }
         self.ctx.charge_entities(1, "PRC occurrence")?;
+        if let Some(name) = &occurrence.name {
+            self.ctx
+                .retain_bytes(u64_from_index(name.len()), "PRC occurrence name")?;
+        }
         self.ir.model.occurrences.push(occurrence);
         Ok(())
     }
@@ -435,7 +471,7 @@ impl<'a> Walk<'a, '_> {
         let outer_rules = self.rules.len();
         let outer_channels = inherited.channels;
         let outer_layer = inherited.layer;
-        let resolved = self.resolve(target, data, inherited);
+        let resolved = self.resolve(target, data, inherited)?;
         if resolved.graphics.removed {
             self.losses.push(PrcLossCode::TreeItemRemoved.note(format!(
                 "PRC stream {}: occurrence {} of file structure {} is removed; it is kept hidden",
@@ -477,6 +513,7 @@ impl<'a> Walk<'a, '_> {
             ));
         }
 
+        self.ctx_charge(self.rules.len())?;
         let mut occurrence = Occurrence::new(id.clone(), definition.clone(), resolved.location);
         occurrence.name = (!name.is_empty()).then(|| name.to_owned());
         let layer = resolved.graphics.layer.1;
@@ -486,19 +523,21 @@ impl<'a> Walk<'a, '_> {
             occurrence.suppressed = Some(true);
         }
         self.add_occurrence(occurrence)?;
-        self.tree
+        if let Entry::Vacant(slot) = self
+            .tree
             .nodes
             .entry(node_path::occurrence_identifier(name, &reference))
-            .or_insert_with(|| {
-                (
-                    node_path::occurrence_node_name(name, &reference),
-                    NodeTarget::Occurrence(id.clone()),
-                )
-            });
+        {
+            let node = node_path::occurrence_node_name(name, &reference);
+            self.ctx
+                .retain_bytes(u64_from_index(node.len()), "PRC scene node name")?;
+            slot.insert((node, NodeTarget::Occurrence(id.clone())));
+        }
 
         let attribute_target = AttributeTarget::Occurrence(id);
         let mut own = SemanticProductProps::default();
         attributes::lower_attributes(
+            self.ctx,
             &base.base.attributes,
             &attribute_target,
             prefix,
@@ -519,6 +558,7 @@ impl<'a> Walk<'a, '_> {
         }
         self.rules.truncate(outer_rules);
         self.open.remove(&target);
+        self.fold_losses();
         Ok(true)
     }
 
@@ -530,7 +570,7 @@ impl<'a> Walk<'a, '_> {
         target: OccRef,
         data: &'a ProductOccurrence,
         mut graphics: Graphics,
-    ) -> Resolved<'a> {
+    ) -> Result<Resolved<'a>, CodecError> {
         let outer = self.overrides.get(&(
             target.fs,
             prc_type::ASM_PRODUCT_OCCURRENCE,
@@ -553,6 +593,21 @@ impl<'a> Walk<'a, '_> {
         let mut occurrence = data;
         let mut seen = BTreeSet::from([target]);
         for step in 0.. {
+            // Each placement reads the occurrence and its prototypes again.
+            for rule in occurrence
+                .entity_filter
+                .iter()
+                .chain(&occurrence.display_filters)
+            {
+                self.ctx_charge(LayerRule::of(rule).map_or(0, |rule| rule.len()))?;
+                self.ctx_charge(1)?;
+            }
+            for entry in &occurrence.base.ref_base.base.attributes {
+                self.ctx_charge(entry.pairs.len())?;
+                self.ctx_charge(1)?;
+            }
+            self.ctx_charge(occurrence.entity_references.len())?;
+            self.ctx_charge(1)?;
             graphics.withheld |= occurrence.product_behavior & PRODUCT_SUPPRESSED != 0;
             graphics.apply(current.fs, occurrence.base.graphics);
             self.push_overrides(current.fs, &occurrence.entity_references, &mut resolved);
@@ -663,7 +718,7 @@ impl<'a> Walk<'a, '_> {
             graphics.channels.replace(fs, style);
         }
         resolved.graphics = graphics;
-        resolved
+        Ok(resolved)
     }
 
     /// Takes the removals, hidings, and coordinate systems of `references` into
@@ -715,7 +770,7 @@ impl<'a> Walk<'a, '_> {
                 continue;
             };
             let key = (target_fs, target.target_type, target.unique_id);
-            if let std::collections::btree_map::Entry::Vacant(slot) = self.overrides.entry(key) {
+            if let Entry::Vacant(slot) = self.overrides.entry(key) {
                 slot.insert(over);
                 resolved.added_overrides.push(key);
             }
@@ -849,6 +904,7 @@ impl<'a> Walk<'a, '_> {
         let prefix = format!("{}-proto", definition.key_str());
         let mut found = SemanticProductProps::default();
         attributes::lower_attributes(
+            self.ctx,
             entries.iter().copied(),
             &AttributeTarget::ProductDefinition(definition.clone()),
             &prefix,

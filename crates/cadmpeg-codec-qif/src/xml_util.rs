@@ -6,7 +6,6 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use roxmltree::Node;
 
 const UNIT_FACTOR_REL_TOL: f64 = 1.0e-9;
-const MICROMETER_IN_METERS: f64 = 1.0e-6;
 
 // resource-cap: MAX_PRODUCT_NODES = 4
 pub(crate) const MAX_PRODUCT_NODES: usize = 65_536;
@@ -58,15 +57,16 @@ pub(crate) fn resolve_linear_symbol(name: &str) -> Option<UnitSymbol> {
 }
 
 pub(crate) fn infer_linear_symbol_from_meters(meters_per_unit: f64) -> Option<UnitSymbol> {
-    let candidates = [
-        (1.0e-3, UnitSymbol::Mm),
-        (1.0, UnitSymbol::M),
-        (0.0254, UnitSymbol::In),
-        (0.01, UnitSymbol::Cm),
-        (0.3048, UnitSymbol::Ft),
-        (MICROMETER_IN_METERS, UnitSymbol::Um),
+    const CANDIDATES: [UnitSymbol; 6] = [
+        UnitSymbol::Mm,
+        UnitSymbol::M,
+        UnitSymbol::In,
+        UnitSymbol::Cm,
+        UnitSymbol::Ft,
+        UnitSymbol::Um,
     ];
-    for (reference, symbol) in candidates {
+    for symbol in CANDIDATES {
+        let reference = symbol.canonical().0 / 1_000.0;
         if (meters_per_unit - reference).abs() <= reference * UNIT_FACTOR_REL_TOL {
             return Some(symbol);
         }
@@ -84,9 +84,15 @@ pub(crate) fn resolve_linear_mm_per_unit(
             .map(|s| s.trim().to_ascii_lowercase())
             .as_deref()
         {
-            None | Some("m" | "meter" | "meters" | "metre" | "metres") => 1_000.0,
-            Some("mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") => 1.0,
-            Some("cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres") => 10.0,
+            None | Some("m" | "meter" | "meters" | "metre" | "metres") => {
+                UnitSymbol::M.canonical().0
+            }
+            Some("mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") => {
+                UnitSymbol::Mm.canonical().0
+            }
+            Some("cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres") => {
+                UnitSymbol::Cm.canonical().0
+            }
             _ => return None,
         };
         let mm = factor * si_mm;

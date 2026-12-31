@@ -210,6 +210,132 @@ fn collect_face_arcs(
     arcs
 }
 
+/// Height of `p` along the unit `axis` from `origin`, and its distance from the
+/// axis. The distance is a cross product: a difference of squares loses it when
+/// `p` is far from `origin`.
+fn axial(origin: [f64; 3], axis: [f64; 3], p: [f64; 3]) -> (f64, f64) {
+    let d = vec_sub(p, origin);
+    (vec_dot(d, axis), vec_len(vec_cross(d, axis)))
+}
+
+/// The stored cone has its apex at `apex` and goes through the outermost
+/// boundary point. Some faces store a point on the axis that is not the apex of
+/// the face. Where a boundary point is off the stored cone and one cone about
+/// the same axis holds all of them, the face is that cone.
+fn build_ana_cone(
+    axis_point: [f64; 3],
+    apex: [f64; 3],
+    pts: &[[f64; 3]],
+    body_tol: f64,
+) -> Option<AnalyticSurface> {
+    let axis = vec_normalize(vec_sub(axis_point, apex))?;
+    let local: Vec<(f64, f64, [f64; 3])> = pts
+        .iter()
+        .map(|&p| {
+            let (height, radius) = axial(axis_point, axis, p);
+            (height, radius, p)
+        })
+        .collect();
+    let holds = |apex_height: f64, tan_half: f64| {
+        local.iter().all(|&(height, radius, _)| {
+            (radius - (height - apex_height).abs() * tan_half).abs()
+                <= body_tol * tan_half.hypot(1.0)
+        })
+    };
+
+    let &(height, radius, furthest) = local.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let mut apex_height = axial(axis_point, axis, apex).0;
+    let mut tan_half = radius / (height - apex_height).abs();
+    let mut apex = apex;
+    if !holds(apex_height, tan_half) {
+        let low = local.iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let high = local.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        if high.0 - low.0 > body_tol && (high.1 - low.1).abs() > body_tol {
+            let slope = (high.1 - low.1) / (high.0 - low.0);
+            let fitted = low.0 - low.1 / slope;
+            if holds(fitted, slope.abs()) {
+                apex_height = fitted;
+                tan_half = slope.abs();
+                apex = vec_add(axis_point, vec_scale(axis, fitted));
+            }
+        }
+    }
+
+    let side = height - apex_height;
+    if !(radius > 0.0 && side.abs() > CONE_HEIGHT_EPS * radius.max(ZERO_LEN_EPS)) {
+        return None;
+    }
+    let z_hint = if side >= 0.0 {
+        axis
+    } else {
+        vec_scale(axis, -1.0)
+    };
+    let (apex, x, y, z) = orthonormal_frame(apex, z_hint, vec_sub(furthest, apex))?;
+    Some(AnalyticSurface::Cone {
+        apex,
+        x,
+        y,
+        z,
+        tan_half,
+    })
+}
+
+/// The ring torus that has `meridian` in a plane through its axis and
+/// `parallel` in a plane across it, when both arcs lie on it.
+fn ring_torus_of_arcs(
+    meridian: ResolvedArc,
+    parallel: ResolvedArc,
+    body_tol: f64,
+) -> Option<AnalyticSurface> {
+    let axis = parallel.normal();
+    let to_core = vec_sub(meridian.center, parallel.center);
+    let along = vec_dot(to_core, axis);
+    let radial = vec_sub(to_core, vec_scale(axis, along));
+    let major = vec_len(radial);
+    let minor = meridian.radius;
+    if !(major.is_finite() && minor > 0.0 && minor < major && along.abs() <= body_tol) {
+        return None;
+    }
+    let center = vec_add(parallel.center, vec_scale(axis, along));
+    let holds = |arc: ResolvedArc| {
+        [0.0, 0.5, 1.0].into_iter().all(|t| {
+            let (height, radius) = axial(center, axis, arc.eval(arc.sweep * t));
+            ((radius - major).hypot(height) - minor).abs() <= body_tol
+        })
+    };
+    if !(holds(meridian) && holds(parallel)) {
+        return None;
+    }
+    let (center, x, y, z) = orthonormal_frame(center, axis, radial)?;
+    Some(AnalyticSurface::Torus {
+        center,
+        x,
+        y,
+        z,
+        major,
+        minor,
+    })
+}
+
+/// An iso side whose ends and middle are one point.
+fn collapsed_side(
+    surf: &AnalyticSurface,
+    start: [f64; 3],
+    end: [f64; 3],
+    from: (f64, f64),
+    to: (f64, f64),
+    body_tol: f64,
+) -> Option<CurveInput> {
+    let middle = surf.eval(0.5 * (from.0 + to.0), 0.5 * (from.1 + to.1));
+    (vec_dist(start, end) <= body_tol && vec_dist(start, middle) <= body_tol).then_some(
+        CurveInput {
+            transform: None,
+            param: None,
+            kind: CurveInputKind::Degenerate { point: start },
+        },
+    )
+}
+
 fn build_analytic_face_surface(
     face: &CompressedFace,
     curves: &[CompressedCurve],
@@ -237,7 +363,7 @@ fn build_analytic_face_surface(
             if first_loop.curves.len() < 2 {
                 return None;
             }
-            let (line, arc) = line_and_arc(
+            let Some((line, arc)) = line_and_arc(
                 first_loop.curves[0],
                 first_loop.curves[1],
                 curves,
@@ -245,7 +371,24 @@ fn build_analytic_face_surface(
                 resolved_arcs,
                 vertices,
                 body_tol,
-            )?;
+            ) else {
+                // A cylinder has a straight side. Two arcs that span a ring
+                // torus are the sides of that torus.
+                let arc = |side: usize| {
+                    let &cid = first_loop.curves.get(side)?;
+                    curve_as_arc(
+                        cid,
+                        curves,
+                        resolved_ends,
+                        resolved_arcs,
+                        vertices,
+                        body_tol,
+                    )
+                };
+                let ((first, ..), (second, ..)) = (arc(0)?, arc(1)?);
+                return ring_torus_of_arcs(first, second, body_tol)
+                    .or_else(|| ring_torus_of_arcs(second, first, body_tol));
+            };
             let dir = vec_normalize(vec_sub(line.1, line.0))?;
             let normal = arc.normal();
             let cosine = vec_dot(dir, normal);
@@ -476,38 +619,7 @@ fn build_analytic_face_surface(
             })
         }
         CompressedFaceKind::AnaCone { axis_point, apex } => {
-            let axis = vec_normalize(vec_sub(axis_point, apex))?;
-            let mut best_away = -1.0f64;
-            let mut best_height = 0.0f64;
-            let mut furthest = [0.0; 3];
-            for &p in &pts {
-                let d = vec_sub(p, apex);
-                let along = vec_dot(d, axis);
-                let away = (vec_dot(d, d) - along * along).max(0.0).sqrt();
-                if away > best_away {
-                    best_away = away;
-                    best_height = along;
-                    furthest = p;
-                }
-            }
-            if !(best_away > 0.0
-                && best_height.abs() > CONE_HEIGHT_EPS * best_away.max(ZERO_LEN_EPS))
-            {
-                return None;
-            }
-            let z_hint = if best_height >= 0.0 {
-                axis
-            } else {
-                vec_scale(axis, -1.0)
-            };
-            let (apex, x, y, z) = orthonormal_frame(apex, z_hint, vec_sub(furthest, apex))?;
-            Some(AnalyticSurface::Cone {
-                apex,
-                x,
-                y,
-                z,
-                tan_half: best_away / best_height.abs(),
-            })
+            build_ana_cone(axis_point, apex, &pts, body_tol)
         }
         CompressedFaceKind::IsoNurbs { .. }
         | CompressedFaceKind::AnaNurbs { .. }
@@ -680,7 +792,7 @@ fn traversal_senses(faces: &[CompressedFace], curves: &[CompressedCurve]) -> Vec
                 .map(|lp| {
                     let ruled: Vec<bool> =
                         lp.curves.iter().map(|&cid| stored.insert(cid)).collect();
-                    let ends = lp
+                    let ends: Vec<Option<(usize, usize)>> = lp
                         .curves
                         .iter()
                         .map(|&cid| match curves.get(cid)?.ends {
@@ -688,46 +800,77 @@ fn traversal_senses(faces: &[CompressedFace], curves: &[CompressedCurve]) -> Vec
                             _ => None,
                         })
                         .collect();
-                    chained_senses(ends, ruled)
+                    chained_senses(&ends, &ruled)
                 })
                 .collect()
         })
         .collect()
 }
 
-/// `ruled`, unless the loop knows both vertices of every curve, `ruled` does
-/// not chain them, and one other set of directions does.
-fn chained_senses(ends: Option<Vec<(usize, usize)>>, ruled: Vec<bool>) -> Vec<bool> {
-    let Some(ends) = ends else {
-        return ruled;
-    };
-    let chains = |senses: &[bool]| {
-        let uses = ends.iter().zip(senses);
-        uses.clone()
-            .zip(uses.cycle().skip(1))
-            .all(|((&(s0, e0), &f0), (&(s1, e1), &f1))| {
-                (if f0 { e0 } else { s0 }) == (if f1 { s1 } else { e1 })
-            })
-    };
-    if chains(&ruled) {
-        return ruled;
-    }
-    for first in [true, false] {
-        let Some(&(start, end)) = ends.first() else {
-            break;
-        };
-        let mut at = if first { end } else { start };
-        let mut walked = vec![first];
-        for &(s, e) in ends.iter().skip(1) {
-            let forward = s == at;
-            at = if forward { e } else { s };
-            walked.push(forward);
+/// The directions that break the loop in the fewest places and, among those,
+/// differ least from `ruled`. Two curves break it where both have known
+/// vertices and the first does not end where the second starts.
+fn chained_senses(ends: &[Option<(usize, usize)>], ruled: &[bool]) -> Vec<bool> {
+    let breaks = |a: usize, a_fwd: bool, b: usize, b_fwd: bool| {
+        let end = |k: usize| ends.get(k).copied().flatten();
+        match (end(a), end(b)) {
+            (Some((s0, e0)), Some((s1, e1))) => {
+                usize::from((if a_fwd { e0 } else { s0 }) != (if b_fwd { s1 } else { e1 }))
+            }
+            _ => 0,
         }
-        if chains(&walked) {
-            return walked;
+    };
+    let add =
+        |a: (usize, usize), b: (usize, usize)| Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?));
+    let differs = |k: usize, fwd: bool| usize::from(ruled.get(k) != Some(&fwd));
+    let Some(last) = ruled.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut best: Option<((usize, usize), Vec<bool>)> = None;
+    for first in [false, true] {
+        // The cheapest way to each direction of the curve reached so far.
+        let mut cost = [None; 2];
+        cost[usize::from(first)] = Some((0, differs(0, first)));
+        let mut back = vec![[false; 2]; ruled.len()];
+        for (k, from) in back.iter_mut().enumerate().skip(1) {
+            cost = [false, true].map(|fwd| {
+                let previous = k.checked_sub(1)?;
+                let (total, came) = [false, true]
+                    .into_iter()
+                    .filter_map(|p| {
+                        let step = (breaks(previous, p, k, fwd), differs(k, fwd));
+                        Some((add(cost[usize::from(p)]?, step)?, p))
+                    })
+                    .min()?;
+                from[usize::from(fwd)] = came;
+                Some(total)
+            });
+        }
+        for end in [false, true] {
+            let Some(total) = cost[usize::from(end)] else {
+                continue;
+            };
+            let Some(total) = add(total, (breaks(last, end, 0, first), 0)) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_some_and(|(cheapest, _)| *cheapest <= total)
+            {
+                continue;
+            }
+            let mut senses = vec![end; ruled.len()];
+            let mut fwd = end;
+            for k in (0..ruled.len()).rev() {
+                if let Some(slot) = senses.get_mut(k) {
+                    *slot = fwd;
+                }
+                fwd = back.get(k).is_some_and(|from| from[usize::from(fwd)]);
+            }
+            best = Some((total, senses));
         }
     }
-    ruled
+    best.map_or_else(|| ruled.to_vec(), |(_, senses)| senses)
 }
 
 /// The vertices of the curve ends, from the loops alone: each curve of a loop
@@ -1040,6 +1183,41 @@ fn next_corner(k: usize) -> usize {
     }
 }
 
+/// A side of an `IsoNURBS` face goes from one patch corner to the next. Where
+/// the stored ends of its curve lie on the two corners, they give its direction.
+fn patch_senses(brep: &CompressedBrep, senses: &mut [Vec<Vec<bool>>]) {
+    for (face, loops) in brep.faces.iter().zip(senses) {
+        let (Some(patch), Some(lp), Some(sides)) = (
+            patch_corners(face, brep),
+            face.loops.first(),
+            loops.first_mut(),
+        ) else {
+            continue;
+        };
+        for (k, (&cid, forward)) in lp.curves.iter().zip(sides).take(4).enumerate() {
+            let Some(CompressedCurveEnds::Vertices { start, end }) =
+                brep.curves.get(cid).map(|curve| curve.ends)
+            else {
+                continue;
+            };
+            let (Some(&start), Some(&end), Some(from), Some(to)) = (
+                brep.vertices.get(start),
+                brep.vertices.get(end),
+                patch[k % 4].0,
+                patch[next_corner(k)].0,
+            ) else {
+                continue;
+            };
+            let meets = |a, b| vec_dist(a, b) <= brep.tolerance;
+            let along = meets(start, from) && meets(end, to);
+            let against = meets(end, from) && meets(start, to);
+            if along != against {
+                *forward = along;
+            }
+        }
+    }
+}
+
 /// Which loops to walk backwards, per face and loop.
 ///
 /// A loop whose orientation flag differs from the face flag is stored against
@@ -1190,6 +1368,7 @@ pub(super) fn compressed_brep_to_input(
         });
     }
 
+    patch_senses(brep, &mut senses);
     let mut corners = Corners::trace(brep, &mut senses);
     let mut deduced_curves: HashMap<usize, CurveInput> = HashMap::new();
     let mut deduced_arcs: HashMap<usize, ResolvedArc> = HashMap::new();
@@ -1239,7 +1418,9 @@ pub(super) fn compressed_brep_to_input(
                 continue;
             };
             match curve.kind {
-                CompressedCurveKind::IsoBoundary { .. } => {
+                // Every side of the patch is its boundary curve, also a side
+                // that a neighbor face stores as implicit.
+                CompressedCurveKind::IsoBoundary { .. } | CompressedCurveKind::Implicit { .. } => {
                     let side = iso_nurbs_side(*sense, k);
                     let Some((degree, mut knots, mut poles, mut weights)) =
                         extract_boundary_curve(surface, side)
@@ -1282,11 +1463,6 @@ pub(super) fn compressed_brep_to_input(
                         },
                     );
                 }
-                CompressedCurveKind::Implicit { .. } => {
-                    if let Some(line) = make_line_curve(start, end) {
-                        deduced_curves.insert(cid, line);
-                    }
-                }
                 _ => {}
             }
         }
@@ -1316,6 +1492,13 @@ pub(super) fn compressed_brep_to_input(
                     &brep.vertices,
                     brep.tolerance,
                 ) {
+                    if matches!(face.kind, CompressedFaceKind::IsoCylinder)
+                        && matches!(surf, AnalyticSurface::Torus { .. })
+                    {
+                        losses.push(BodyLoss::SurfaceUnsupported(format!(
+                            "compressed face #{fi} is stored as a cylinder with two arc sides; read as the torus they span"
+                        )));
+                    }
                     if let Some(slot) = analytic_surfaces.get_mut(fi) {
                         *slot = Some(surf);
                         progress = true;
@@ -1333,6 +1516,16 @@ pub(super) fn compressed_brep_to_input(
             };
             if lp.curves.len() != 4 {
                 continue;
+            }
+            // The walk starts from the corners between the stored sides, so
+            // their directions follow the vertices traced by now.
+            let ends: Vec<Option<(usize, usize)>> = lp
+                .curves
+                .iter()
+                .map(|&cid| Some((corners.at(cid, false)?, corners.at(cid, true)?)))
+                .collect();
+            if let Some(sides) = senses.get_mut(fi).and_then(|loops| loops.first_mut()) {
+                *sides = chained_senses(&ends, sides);
             }
             let forward = |side: usize| {
                 senses
@@ -1452,7 +1645,10 @@ pub(super) fn compressed_brep_to_input(
                 } else {
                     (d_pt, c_pt, (ud, vd), (uc, vc))
                 };
-                if let Some(ci) = surf.iso_curve(start, end, from.0, from.1, to.0, to.1) {
+                let side = surf
+                    .iso_curve(start, end, from.0, from.1, to.0, to.1)
+                    .or_else(|| collapsed_side(surf, start, end, from, to, brep.tolerance));
+                if let Some(ci) = side {
                     if let CurveInputKind::Circle { radius } = ci.kind {
                         if let Some(t) = ci.transform {
                             let sweep = ci.param.map_or(0.0, |p| p.interval[1] - p.interval[0]);
@@ -1483,7 +1679,10 @@ pub(super) fn compressed_brep_to_input(
                 } else {
                     (a, d_pt, far, near)
                 };
-                if let Some(ci) = surf.iso_curve(start, end, from.0, from.1, to.0, to.1) {
+                let side = surf
+                    .iso_curve(start, end, from.0, from.1, to.0, to.1)
+                    .or_else(|| collapsed_side(surf, start, end, from, to, brep.tolerance));
+                if let Some(ci) = side {
                     if let CurveInputKind::Circle { radius } = ci.kind {
                         if let Some(t) = ci.transform {
                             let sweep = ci.param.map_or(0.0, |p| p.interval[1] - p.interval[0]);
@@ -1631,7 +1830,7 @@ pub(super) fn compressed_brep_to_input(
                 .iter()
                 .zip(loops)
                 .map(|(lp, ruled)| {
-                    let ends = lp
+                    let ends: Vec<Option<(usize, usize)>> = lp
                         .curves
                         .iter()
                         .map(|cid| {
@@ -1639,13 +1838,24 @@ pub(super) fn compressed_brep_to_input(
                             Some((edge.start_vertex?, edge.end_vertex?))
                         })
                         .collect();
-                    chained_senses(ends, ruled)
+                    chained_senses(&ends, &ruled)
                 })
                 .collect()
         })
         .collect();
     let reversed = reversed_loops(brep, &senses);
-    for (fi, face) in brep.faces.iter().enumerate() {
+    // Faces are numbered by their place in the body, as meshes and styles count
+    // them: connex by connex and shell by shell in the shell's face order. A
+    // shell stores its isoparametric faces first, so this is not storage order.
+    let ordered = brep
+        .connexes
+        .iter()
+        .flat_map(|connex| &connex.shells)
+        .flat_map(|shell| shell.shell_order.as_ref().unwrap_or(&shell.face_indices));
+    for &fi in ordered {
+        let Some(face) = brep.faces.get(fi) else {
+            continue;
+        };
         let surface_idx = match &face.kind {
             CompressedFaceKind::IsoNurbs { surface, .. }
             | CompressedFaceKind::AnaNurbs { surface } => {
@@ -1670,10 +1880,12 @@ pub(super) fn compressed_brep_to_input(
                     sidx
                 }),
         };
+        // A face without a surface is not built, and keeps its number.
         if surface_idx.is_none() {
-            losses.push(BodyLoss::FaceIncomplete(format!(
-                "compressed face #{fi} surface could not be reconstructed"
-            )));
+            body.faces.push(FaceInput {
+                shell_index: face.shell_index,
+                ..FaceInput::default()
+            });
             continue;
         }
 
@@ -1954,4 +2166,217 @@ pub(super) fn compressed_wire_to_input(
         push_wire_curve(wire.root_curve, &mut body, losses);
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_ana_cone, chained_senses, collapsed_side, compressed_brep_to_input, patch_senses,
+        ring_torus_of_arcs, AnalyticSurface, ResolvedArc,
+    };
+    use crate::bodies::input::CurveInputKind;
+    use crate::model::geom::BaseTopology;
+    use crate::model::geomz::{
+        CompressedBrep, CompressedConnex, CompressedCurve, CompressedCurveEnds,
+        CompressedCurveKind, CompressedFace, CompressedFaceKind, CompressedLoop,
+        CompressedNurbsSurface, CompressedShell, KnotForm,
+    };
+
+    /// One `IsoNURBS` face, an arch over `u` and straight along `v`, with four
+    /// implicit sides.
+    fn arch_patch() -> CompressedBrep {
+        let control_points: Vec<[f64; 3]> = [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)]
+            .into_iter()
+            .flat_map(|(x, z)| [[x, 0.0, z], [x, 1.0, z]])
+            .collect();
+        let at = |i: usize| Some(control_points[i]);
+        let surface = CompressedNurbsSurface {
+            degree_u: 2,
+            degree_v: 1,
+            mult_u: vec![3, 3],
+            mult_v: vec![2, 2],
+            count_u: 3,
+            count_v: 2,
+            closed_u: false,
+            closed_v: false,
+            corners: [[at(0), at(1)], [at(4), at(5)]],
+            control_points,
+            knots_u: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            knots_v: vec![0.0, 0.0, 1.0, 1.0],
+            knot_form_u: KnotForm::Uniform,
+            knot_form_v: KnotForm::Uniform,
+            weights: None,
+            zero_weight_bits: false,
+        };
+        let base = BaseTopology {
+            base: None,
+            cad_id: None,
+        };
+        CompressedBrep {
+            content_base: base.clone(),
+            bbox_behavior: 0,
+            tolerance: 1e-4,
+            ref_bits: 4,
+            iso_vertex_refs: 0,
+            iso_edge_refs: 0,
+            vertices: Vec::new(),
+            vertex_tolerances: Vec::new(),
+            curves: (0..4u8)
+                .map(|side_index| CompressedCurve {
+                    kind: CompressedCurveKind::Implicit {
+                        face_index: 0,
+                        side_index,
+                    },
+                    ends: CompressedCurveEnds::Omitted,
+                })
+                .collect(),
+            faces: vec![CompressedFace {
+                kind: CompressedFaceKind::IsoNurbs {
+                    sense: [false; 3],
+                    surface: Box::new(surface),
+                    loop_vertices: [None; 4],
+                },
+                shell_index: 0,
+                orientation_surface_with_shell: true,
+                is_trimmed: true,
+                loops: vec![CompressedLoop {
+                    orientation_with_surface: true,
+                    curves: vec![0, 1, 2, 3],
+                }],
+                common_vertex: None,
+            }],
+            face_base_topos: vec![base],
+            connexes: vec![CompressedConnex {
+                shells: vec![CompressedShell {
+                    single_face: true,
+                    face_indices: vec![0],
+                    is_iso_flags: vec![true],
+                    shell_order: Some(vec![0]),
+                }],
+            }],
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn stored_ends_on_the_patch_corners_give_the_direction_of_a_side() {
+        let mut brep = arch_patch();
+        // The ends of side 0 are stored from the second corner to the first.
+        brep.vertices = vec![[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]];
+        brep.curves[0] = CompressedCurve {
+            kind: CompressedCurveKind::Line,
+            ends: CompressedCurveEnds::Vertices { start: 0, end: 1 },
+        };
+        let mut senses = vec![vec![vec![true; 4]]];
+
+        patch_senses(&brep, &mut senses);
+
+        assert_eq!(senses, vec![vec![vec![false, true, true, true]]]);
+    }
+
+    #[test]
+    fn implicit_side_of_an_iso_patch_is_the_patch_boundary() {
+        let input = compressed_brep_to_input(&arch_patch(), &mut Vec::new());
+
+        let mut degrees: Vec<u32> = input
+            .curves
+            .iter()
+            .map(|curve| match curve.kind {
+                CurveInputKind::Nurbs { degree, .. } => degree,
+                _ => 0,
+            })
+            .collect();
+        degrees.sort_unstable();
+        assert_eq!(degrees, vec![1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn known_ends_settle_directions_beside_a_curve_without_ends() {
+        // The second curve runs against its stored direction; the third has none.
+        let ends = [Some((0, 1)), Some((2, 1)), None];
+
+        assert_eq!(chained_senses(&ends, &[true; 3]), vec![true, false, true]);
+    }
+
+    #[test]
+    fn two_arcs_of_a_ring_torus_give_the_torus() {
+        let meridian = ResolvedArc {
+            center: [5.0, 0.0, 0.0],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            radius: 1.0,
+            sweep: 1.0,
+        };
+        let parallel = ResolvedArc {
+            center: [0.0, 0.0, 0.0],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 1.0, 0.0],
+            radius: 6.0,
+            sweep: 1.0,
+        };
+
+        match ring_torus_of_arcs(meridian, parallel, 1e-6) {
+            Some(AnalyticSurface::Torus { major, minor, .. }) => {
+                assert!((major - 5.0).abs() < 1e-12 && (minor - 1.0).abs() < 1e-12);
+            }
+            _ => panic!("torus"),
+        }
+        assert!(ring_torus_of_arcs(parallel, meridian, 1e-6).is_none());
+    }
+
+    #[test]
+    fn iso_side_of_no_length_is_a_point() {
+        let plane = AnalyticSurface::Plane {
+            origin: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            z: [0.0, 0.0, 1.0],
+        };
+        let at = [1.0, 2.0, 0.0];
+        let side = collapsed_side(&plane, at, at, (1.0, 2.0), (1.0, 2.0), 1e-4);
+
+        assert!(matches!(
+            side.map(|c| c.kind),
+            Some(CurveInputKind::Degenerate { point }) if point == at
+        ));
+        assert!(collapsed_side(&plane, at, at, (1.0, 2.0), (3.0, 2.0), 1e-4).is_none());
+    }
+
+    fn cone(axis_point: [f64; 3], apex: [f64; 3], pts: &[[f64; 3]]) -> ([f64; 3], f64) {
+        match build_ana_cone(axis_point, apex, pts, 1e-4) {
+            Some(AnalyticSurface::Cone { apex, tan_half, .. }) => (apex, tan_half),
+            _ => panic!("cone"),
+        }
+    }
+
+    #[test]
+    fn cone_goes_through_its_boundary_when_the_stored_point_is_not_its_apex() {
+        let tan = 3.0_f64.sqrt();
+        let pts = [[3.0, 0.0, 0.0], [0.0, 3.0 + tan * 0.5, 0.5]];
+        // The stored point is the mirror image of the apex in the first circle.
+        let (apex, tan_half) = cone([0.0, 0.0, 0.0], [0.0, 0.0, 3.0 / tan], &pts);
+
+        assert!((tan_half - tan).abs() < 1e-9);
+        assert!((apex[2] + 3.0 / tan).abs() < 1e-9);
+        assert!(apex[0].abs() < 1e-12 && apex[1].abs() < 1e-12);
+    }
+
+    #[test]
+    fn cone_keeps_its_angle_when_the_apex_is_far_away() {
+        let axis = [0.6, 0.8, 0.0];
+        let distance = 1.8e9;
+        let radius = 7.88;
+        let apex = axis.map(|c| -distance * c);
+        let pts = [
+            [0.0, 0.0, radius],
+            [
+                axis[0] * 8.0,
+                axis[1] * 8.0,
+                radius * (1.0 + 8.0 / distance),
+            ],
+        ];
+        let (_, tan_half) = cone([0.0, 0.0, 0.0], apex, &pts);
+
+        assert!((tan_half * distance / radius - 1.0).abs() < 1e-6);
+    }
 }

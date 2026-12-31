@@ -9,11 +9,16 @@
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -25,11 +30,12 @@ use crate::model::geom::{
 };
 
 use super::input::{
-    Blend03StationInput, BodyBuildContext, BodyInput, CoedgeInput, CurveInput, CurveInputKind,
-    CurveParam, EdgeInput, FaceInput, LoopInput, PcurveInput, PcurveInputKind, PcurveUseInput,
-    SurfaceInput, SurfaceInputKind, VertexInput, WireEdgeInput,
+    BallRadius, Blend03StationInput, BodyBuildContext, BodyInput, CoedgeInput, CurveInput,
+    CurveInputKind, CurveParam, EdgeInput, FaceInput, LoopInput, PcurveInput, PcurveInputKind,
+    PcurveUseInput, SurfaceInput, SurfaceInputKind, VertexInput, WireEdgeInput,
 };
-use super::{lower_body, lower_context_body, BodySlot};
+use super::topology::assemble_body;
+use super::{loss_to_note, lower_context_body, BodySlot};
 
 /// The findings on the geometry of `topology` alone: these arenas carry no
 /// product tree.
@@ -258,7 +264,7 @@ fn lowers_a_scaled_box_to_a_valid_solid() {
         context_scale: 1000.0,
         context_tolerance: Some(1.0e-6),
     };
-    let bid = lower_body(&decode, &build, box_body(0.01), &mut topo, &mut losses)
+    let bid = assemble(&decode, &build, box_body(0.01), &mut topo, &mut losses)
         .expect("lower ok")
         .expect("body minted");
     assert_eq!(topo.bodies.len(), 1);
@@ -285,6 +291,20 @@ fn lowers_a_scaled_box_to_a_valid_solid() {
     assert_eq!(geometry_findings(topo), Vec::<String>::new());
 }
 
+/// Assembles one body and states its losses as the report does.
+fn assemble(
+    ctx: &DecodeContext<'_>,
+    build: &BodyBuildContext,
+    input: BodyInput,
+    topology: &mut Topology,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<BodyId>, CodecError> {
+    let mut body_losses = Vec::new();
+    let body = assemble_body(ctx, build, input, topology, &mut body_losses);
+    losses.extend(body_losses.into_iter().map(loss_to_note));
+    body
+}
+
 /// Lowers `input` in metres and returns the arenas and the losses, after
 /// requiring a model that passes validation.
 fn lower_valid(input: BodyInput) -> Topology {
@@ -302,7 +322,7 @@ fn lower_valid(input: BodyInput) -> Topology {
         context_scale: 1000.0,
         context_tolerance: Some(1.0e-9),
     };
-    lower_body(&decode, &build, input, &mut topo, &mut losses)
+    assemble(&decode, &build, input, &mut topo, &mut losses)
         .expect("lower ok")
         .expect("body minted");
     assert!(losses.is_empty(), "losses: {losses:?}");
@@ -362,7 +382,7 @@ fn a_polyline_stored_against_its_edge_swaps_the_edge_vertices() {
     };
     let mut topo = Topology::default();
     let mut losses = Vec::new();
-    lower_body(&decode, &build, input, &mut topo, &mut losses)
+    assemble(&decode, &build, input, &mut topo, &mut losses)
         .expect("lower ok")
         .expect("body minted");
     assert_eq!(geometry_findings(topo), Vec::<String>::new());
@@ -388,7 +408,7 @@ fn an_edge_of_no_built_face_is_left_out() {
     };
     let mut topo = Topology::default();
     let mut losses = Vec::new();
-    lower_body(&decode, &build, input, &mut topo, &mut losses)
+    assemble(&decode, &build, input, &mut topo, &mut losses)
         .expect("lower ok")
         .expect("body minted");
     assert_eq!(topo.faces.len(), 1);
@@ -452,6 +472,48 @@ fn an_open_wire_curve_gets_a_vertex_at_each_end() {
 }
 
 #[test]
+fn an_untrimmed_or_closed_wire_curve_states_its_vertices() {
+    let mut input = box_body(0.01);
+    input.kind_hint = Some(BodyKind::Wire);
+    input.faces.clear();
+    input.edges.clear();
+    input.vertices.clear();
+    input.shell_closed.clear();
+    input.shell_connex.clear();
+    let polyline = |points: Vec<[f64; 3]>| CurveInput {
+        transform: None,
+        param: None,
+        kind: CurveInputKind::Polyline {
+            points,
+            chord_error: None,
+        },
+    };
+    input.curves = vec![
+        polyline(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]),
+        polyline(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+    ];
+    input.wire_edges = (0..2)
+        .map(|curve| WireEdgeInput {
+            curve: Some(curve),
+            trim: None,
+            start_vertex: None,
+            end_vertex: None,
+            tolerance: None,
+        })
+        .collect();
+    let topo = lower_valid(input);
+    let ends: Vec<_> = topo
+        .edges
+        .iter()
+        .map(|edge| edge.ends.as_ref().expect("a wire edge with two vertices"))
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_ne!(ends[0].start, ends[0].end);
+    assert_eq!(ends[1].start, ends[1].end);
+    assert_eq!(topo.vertices.len(), 3);
+}
+
+#[test]
 fn an_intersection_polyline_keeps_the_crossing_parameters() {
     let mut input = box_body(0.01);
     input.kind_hint = Some(BodyKind::Wire);
@@ -496,7 +558,7 @@ fn an_intersection_polyline_keeps_the_crossing_parameters() {
     };
     let mut topo = Topology::default();
     let mut losses = Vec::new();
-    lower_body(&decode, &build, input, &mut topo, &mut losses)
+    assemble(&decode, &build, input, &mut topo, &mut losses)
         .expect("lower ok")
         .expect("body minted");
     let mut ends: Vec<[f64; 2]> = topo
@@ -525,6 +587,9 @@ fn a_loop_against_its_face_runs_backwards() {
         end_vertex: None,
         tolerance: None,
     };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
     for (loop_orientation, face_orientation, reversed) in
         [(1, 1, false), (0, 0, false), (0, 1, true), (1, 0, true)]
     {
@@ -568,7 +633,9 @@ fn a_loop_against_its_face_runs_backwards() {
             plain_tables: tables,
             ..TopoContext::default()
         };
-        let input = super::plain::plain_body_to_input(&ctx, 0, &mut Vec::new()).expect("body");
+        let input = super::plain::plain_body_to_input(&decode, &ctx, 0, &mut Vec::new())
+            .expect("within budget")
+            .expect("body");
         let coedges = &input.faces[0].loops[0].coedges;
         let order: Vec<(usize, bool)> = coedges
             .iter()
@@ -581,6 +648,118 @@ fn a_loop_against_its_face_runs_backwards() {
         };
         assert_eq!(order, expected);
     }
+}
+
+/// A context with one body of one connex and one shell over `faces`, plus the
+/// tables items `members`, numbered from 1.
+fn one_shell(members: Vec<TopoItem>, faces: Vec<(Option<u32>, u8)>) -> TopoContext {
+    let mut tables = PlainGeomTables {
+        topo_items: members,
+        ..PlainGeomTables::default()
+    };
+    tables.topo_items.push(TopoItem::Shell {
+        base: BaseTopology::default(),
+        is_closed: false,
+        faces,
+    });
+    let shell = u32::try_from(tables.topo_items.len()).unwrap();
+    tables.topo_items.push(TopoItem::Connex {
+        base: BaseTopology::default(),
+        shells: vec![Some(shell), None],
+    });
+    TopoContext {
+        bodies: vec![TopoBody::BrepData {
+            base: BaseTopology::default(),
+            serial_id: 154,
+            bbox_behavior: 0,
+            bbox: None,
+            connex_refs: vec![Some(shell + 1), None],
+        }],
+        plain_tables: tables,
+        ..TopoContext::default()
+    }
+}
+
+fn face_of(loops: Vec<Option<u32>>) -> TopoItem {
+    TopoItem::Face {
+        base: BaseTopology::default(),
+        surface: None,
+        trim_domain: None,
+        tolerance: None,
+        outer_loop_index: None,
+        loops,
+    }
+}
+
+#[test]
+fn every_null_reference_of_the_topology_is_reported() {
+    let members = vec![
+        TopoItem::CoEdge {
+            base: BaseTopology::default(),
+            edge: None,
+            curve_uv: None,
+            orientation_with_loop: 1,
+            orientation_uv_with_loop: 2,
+        },
+        TopoItem::Loop {
+            base: BaseTopology::default(),
+            orientation_with_surface: 1,
+            coedges: vec![(None, 0), (Some(1), 0)],
+        },
+        face_of(vec![None, Some(2)]),
+    ];
+    let ctx = one_shell(members, vec![(None, 1), (Some(3), 1)]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let mut losses = Vec::new();
+    let input = super::plain::plain_body_to_input(&decode, &ctx, 0, &mut losses)
+        .expect("within budget")
+        .expect("body");
+    // The null face keeps its place, so the face after it is still the second.
+    assert_eq!(input.faces.len(), 2);
+    assert_eq!(input.faces[1].loops.len(), 1);
+    let kinds: Vec<_> = losses.iter().map(std::mem::discriminant).collect();
+    let count = |kind: fn(String) -> super::input::BodyLoss| {
+        let kind = std::mem::discriminant(&kind(String::new()));
+        kinds.iter().filter(|k| **k == kind).count()
+    };
+    // The connex and the shell.
+    assert_eq!(count(super::input::BodyLoss::TopologyMalformed), 2);
+    // The face.
+    assert_eq!(count(super::input::BodyLoss::FaceIncomplete), 1);
+    // The loop, the coedge, and the coedge without an edge.
+    assert_eq!(count(super::input::BodyLoss::LoopMalformed), 3);
+}
+
+#[test]
+fn a_shell_that_lists_one_face_often_is_stopped_by_the_entity_budget() {
+    let members = vec![
+        TopoItem::CoEdge {
+            base: BaseTopology::default(),
+            edge: None,
+            curve_uv: None,
+            orientation_with_loop: 1,
+            orientation_uv_with_loop: 2,
+        },
+        TopoItem::Loop {
+            base: BaseTopology::default(),
+            orientation_with_surface: 1,
+            coedges: vec![(Some(1), 0); 100],
+        },
+        face_of(vec![Some(2)]),
+    ];
+    let ctx = one_shell(members, vec![(Some(3), 1); 100]);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    // Fewer than the hundred faces times the hundred coedges.
+    policy.limits.max_entities = 1_000;
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let refused = super::plain::plain_body_to_input(&decode, &ctx, 0, &mut Vec::new());
+    assert!(matches!(
+        refused,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
 }
 
 #[test]
@@ -848,7 +1027,7 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
     };
     let mut topo2 = Topology::default();
     let mut losses2 = Vec::new();
-    let _ = lower_body(&decode, &build_bad, bi, &mut topo2, &mut losses2).expect("ok");
+    let _ = assemble(&decode, &build_bad, bi, &mut topo2, &mut losses2).expect("ok");
     assert!(topo2.procedural_surfaces.iter().any(|ps| matches!(
         ps.definition(),
         ProceduralSurfaceDefinition::RollingBallJet(_)
@@ -888,4 +1067,219 @@ fn loss_codes_match_expected_descriptors() {
         let note = code.note("detail");
         assert!(code.matches(&note), "{code:?} did not match own note");
     }
+}
+
+/// A straight degree-one spline through `points` over the knots `1..=3`.
+fn polyline_spline(points: [[f64; 3]; 3]) -> Curve {
+    Curve::Nurbs {
+        content: Default::default(),
+        is_rational: false,
+        degree: 1,
+        control_points: points.map(|[x, y, z]| [x, y, z, 1.0]).to_vec(),
+        knots: vec![1.0, 1.0, 2.0, 3.0, 3.0],
+        knot_type: 0,
+        curve_form: 0,
+    }
+}
+
+/// Lowers one face on the last surface of `tables`, in units of 10 mm.
+fn lower_one_face(mut tables: PlainGeomTables) -> (Topology, Vec<LossNote>) {
+    tables.topo_items = vec![
+        TopoItem::Face {
+            base: BaseTopology::default(),
+            surface: u32::try_from(tables.surfaces.len()).ok(),
+            trim_domain: None,
+            tolerance: None,
+            outer_loop_index: None,
+            loops: Vec::new(),
+        },
+        TopoItem::Shell {
+            base: BaseTopology::default(),
+            is_closed: false,
+            faces: vec![(Some(1), 1)],
+        },
+        TopoItem::Connex {
+            base: BaseTopology::default(),
+            shells: vec![Some(2)],
+        },
+    ];
+    let topo_ctx = TopoContext {
+        bodies: vec![TopoBody::BrepData {
+            base: BaseTopology::default(),
+            serial_id: 154,
+            bbox_behavior: 0,
+            bbox: None,
+            connex_refs: vec![Some(3)],
+        }],
+        plain_tables: tables,
+        ..TopoContext::default()
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let mut topo = Topology::default();
+    let mut losses = Vec::new();
+    let slot = BodySlot {
+        stream: 0,
+        file_structure: 0,
+        context: 0,
+        body: 0,
+    };
+    lower_context_body(&decode, slot, 10.0, &topo_ctx, &mut topo, &mut losses).expect("lowers");
+    (topo, losses)
+}
+
+/// The blend of the one face: its signed radius and its support sides.
+fn face_blend(topo: &Topology) -> Option<(f64, [Option<bool>; 2])> {
+    let SurfaceGeometry::Procedural { construction, .. } = &topo
+        .surfaces
+        .iter()
+        .find(|s| s.id == topo.faces[0].surface)?
+        .geometry
+    else {
+        return None;
+    };
+    let definition = topo
+        .procedural_surfaces
+        .iter()
+        .find(|p| p.id == *construction)?
+        .definition();
+    let ProceduralSurfaceDefinition::Blend(blend) = definition else {
+        return None;
+    };
+    assert!(blend.spine().is_some());
+    let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
+        return None;
+    };
+    let sides = blend.supports().clone().map(|s| s.map(|s| s.reversed));
+    Some((signed_radius.get(), sides))
+}
+
+#[test]
+fn a_blend01_of_one_radius_is_a_rolling_ball_blend() {
+    for (middle, expected) in [(2.0, Some((20.0, [None, None]))), (2.5, None)] {
+        let mut tables = PlainGeomTables::default();
+        tables.curves = vec![
+            polyline_spline([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]]),
+            polyline_spline([[0.0, 0.0, 2.0], [1.0, 0.0, middle], [3.0, 2.0, 0.0]]),
+        ];
+        tables.surfaces = vec![Surface::Blend01 {
+            content: Default::default(),
+            transform: None,
+            uv: UvParameterization::default(),
+            center_curve: Some(1),
+            origin_curve: Some(2),
+            tangent_curve: None,
+        }];
+        let (topo, losses) = lower_one_face(tables);
+        assert_eq!(face_blend(&topo), expected);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|n| PrcLossCode::GeometrySurfaceUnsupported.matches(n)),
+            expected.is_none()
+        );
+    }
+}
+
+#[test]
+fn a_blend02_of_one_radius_states_the_side_of_each_support() {
+    let cylinder = || Surface::Cylinder {
+        content: Default::default(),
+        transform: None,
+        uv: UvParameterization::default(),
+        radius: 5.0,
+    };
+    // Radius and sense of the second support; the first is `(2, set)`.
+    for (radius_1, sense_1, expected) in [
+        (2.0, true, Some((20.0, [Some(false), Some(false)]))),
+        (-2.0, false, Some((20.0, [Some(false), Some(false)]))),
+        (2.0, false, Some((20.0, [Some(false), Some(true)]))),
+        (3.0, true, None),
+    ] {
+        let mut tables = PlainGeomTables::default();
+        tables.curves = vec![polyline_spline([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+        ])];
+        tables.surfaces = vec![
+            cylinder(),
+            cylinder(),
+            Surface::Blend02 {
+                content: Default::default(),
+                transform: None,
+                uv: UvParameterization::default(),
+                bound_surface_0: Some(1),
+                bound_curve_0: None,
+                bound_surface_1: Some(2),
+                bound_curve_1: None,
+                center_curve: Some(1),
+                center_curve_sense: true,
+                bound_surface_0_sense: true,
+                bound_surface_1_sense: sense_1,
+                radius_0: 2.0,
+                radius_1,
+                cliff_surface_0: None,
+                cliff_surface_1: None,
+                param_type: 0,
+            },
+        ];
+        let (topo, _) = lower_one_face(tables);
+        assert_eq!(face_blend(&topo), expected);
+    }
+}
+
+#[test]
+fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
+    let mut input = box_body(0.01);
+    let surface = input.faces[0].surface.expect("face 0 has a surface");
+    input.surfaces[surface] = SurfaceInput {
+        transform: None,
+        uv_param: None,
+        kind: SurfaceInputKind::RollingBall {
+            spine: 0,
+            radius: BallRadius::Stated(1.0),
+            supports: [None, None],
+        },
+    };
+    input.pcurves.push(PcurveInput {
+        transform2d: None,
+        kind: PcurveInputKind::Nurbs {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            poles: vec![[0.25, 0.0], [0.75, 1.0]],
+            weights: None,
+            closed: false,
+        },
+    });
+    input.faces[0].loops[0].coedges[0].pcurve = Some(PcurveUseInput {
+        pcurve: 0,
+        same_sense: true,
+        isoparametric: None,
+        interval: None,
+    });
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let mut topo = Topology::default();
+    let build = BodyBuildContext {
+        stream_index: 0,
+        file_structure_index: 0,
+        context_index: 0,
+        body_index: 0,
+        unit_mm: 1.0,
+        context_scale: 1.0,
+        context_tolerance: None,
+    };
+    assemble(&decode, &build, input, &mut topo, &mut Vec::new()).expect("lowers");
+    let PcurveGeometry::Nurbs { nurbs } = &topo.pcurves[0].geometry else {
+        panic!("a spline parameter curve");
+    };
+    let ends: Vec<[f64; 2]> = nurbs
+        .control_points()
+        .into_iter()
+        .map(|p| [p.u, p.v])
+        .collect();
+    assert_eq!(ends, [[0.0, 0.25], [1.0, 0.75]]);
 }

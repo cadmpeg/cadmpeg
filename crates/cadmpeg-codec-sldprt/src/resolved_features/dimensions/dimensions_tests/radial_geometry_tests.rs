@@ -197,3 +197,61 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
     assert!(terminal_repeated_radial_circle_pairs(roster.len() - 1, &roster, 0.0025).is_none());
     assert!(terminal_repeated_radial_circle_pairs(roster.len(), &roster, 0.003).is_none());
 }
+
+#[test]
+fn radial_construction_state_indexes_the_coordinate_bearing_marker_roster() {
+    use super::super::fold_radial_construction_state;
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let mut unplaced = SketchInputEntity::new(
+        "p0".to_owned(),
+        "lane".to_owned(),
+        0,
+        10,
+        SketchInputKind::Point,
+    );
+    unplaced.feature_ref = Some("sk".into());
+    let mut wrong_rim = SketchInputEntity::new(
+        "p1".to_owned(),
+        "lane".to_owned(),
+        1,
+        20,
+        SketchInputKind::Point,
+    );
+    wrong_rim.feature_ref = Some("sk".into());
+    wrong_rim.coordinates_m = FiniteVector::new([0.005, 0.0]);
+    let mut other_point = SketchInputEntity::new(
+        "p2".to_owned(),
+        "lane".to_owned(),
+        2,
+        30,
+        SketchInputKind::Point,
+    );
+    other_point.feature_ref = Some("sk".into());
+    other_point.coordinates_m = FiniteVector::new([0.020, 0.0]);
+
+    let markers = [&unplaced, &wrong_rim, &other_point];
+    // Radial index 0 skips unplaced `p0` and names `wrong_rim` at 5 mm (`sldprt.md:673`).
+    let mut state = None;
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 0, true)],
+    )
+    .expect("fold");
+    assert_eq!(state, Some(true));
+    // Radial index 1 names `other_point` at 20 mm, not 5 mm.
+    let mut state = None;
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 1, true)],
+    )
+    .expect("fold");
+    assert_eq!(state, None);
+}
