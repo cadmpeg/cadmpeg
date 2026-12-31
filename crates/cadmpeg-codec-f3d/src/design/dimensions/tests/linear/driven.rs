@@ -776,15 +776,13 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_frame() {
         std::slice::from_ref(&spatial_sketch),
         &spatial_entities,
     );
+    // One relation for the annotation frame and one for the locus pair.
+    assert_eq!(constraints.len(), 2, "{constraints:#?}");
     assert!(
-        matches!(
-            constraints.as_slice(),
-            [crate::design::sketches::SpatialSketchConstraint {
-                definition:
-                    crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. },
-                ..
-            }]
-        ),
+        constraints.iter().all(|constraint| matches!(
+            constraint.definition,
+            crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. }
+        )),
         "{constraints:#?}"
     );
 }

@@ -248,7 +248,13 @@ fn a_typed_frame_replaces_the_repeated_length_of_a_spatial_sketch() {
             parameter: square.parameter(),
         }
     );
-    assert_eq!(conflicts, TypedFrameConflicts::default());
+    assert_eq!(
+        conflicts,
+        TypedFrameConflicts {
+            found_by_size: [searched.id.as_str().to_owned()].into(),
+            ..TypedFrameConflicts::default()
+        }
+    );
 
     let lines = Definition::ParallelLineDistance {
         first: id(50),

@@ -73,13 +73,13 @@ fn ends_that_a_chain_of_near_ends_joins_close_a_spatial_profile() {
         )
     };
     // The corner of the first and the third line is wider than the tolerance;
-    // the ends of the short line lie between their ends.
+    // the near end of the fourth line, which hangs free, lies between their ends.
     let gap = EPS_PROFILE_CLOSE;
     let entities = [
         line("a", [0.0, 0.0], [2.0, 0.0]),
         line("b", [2.0, 0.0], [0.0, 2.0]),
         line("c", [0.0, 2.0], [1.8 * gap, 0.0]),
-        line("d", [0.6 * gap, 0.0], [1.2 * gap, 0.0]),
+        line("d", [0.9 * gap, 0.0], [1.0, -3.0]),
     ];
     let entities: Vec<_> = entities.iter().collect();
     let profiles = crate::test_support::with_decode_context(|decode_ctx| {
