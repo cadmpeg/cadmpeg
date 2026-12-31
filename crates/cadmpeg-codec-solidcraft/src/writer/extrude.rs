@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch};
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, Sketch};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeOption, ExtrudeOrigin, HoleDraft,
 };
@@ -330,8 +330,8 @@ fn picked_ellipse<'a>(
     (entity.construction != Some(true)
         && entity.centerline != Some(true)
         && matches!(
-            entity.definition,
-            EntityDefinition::Free(PlanarCurve::Ellipse { range: None, .. })
+            entity.definition.solved_curve(),
+            Some(PlanarCurve::Ellipse { range: None, .. })
         ))
     .then_some(curve)
 }
@@ -558,6 +558,7 @@ mod tests {
     use cadmpeg_ir::design::construction::{
         Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation, Subject,
     };
+    use cadmpeg_ir::design::ops::sketch::EntityDefinition;
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_ir::design::selection::{Anchor, BoundaryUse, PrincipalEntity};
     use cadmpeg_ir::math::Point3;
