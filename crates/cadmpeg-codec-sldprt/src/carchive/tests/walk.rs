@@ -455,3 +455,19 @@ fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
     let walk = walk_with_known(&framed, &known(), 17_000);
     assert_eq!(walk.status, Status::End, "{:?}", walk.stop_description());
 }
+
+#[test]
+fn a_jump_counts_a_declared_class_of_one_or_two_letters() {
+    let count = |name: &str| {
+        let mut bytes = Vec::new();
+        crate::test_support::put_class_declaration(&mut bytes, 1, name);
+        bytes.extend_from_slice(&[0; 4]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = jump_reader(&ctx, &bytes);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - START_COUNTER
+    };
+    assert_eq!((count("M"), count("mo"), count("moX")), (2, 2, 2));
+}

@@ -153,7 +153,7 @@ fn display_fixture(
         for (class, source, local) in references {
             display.extend(framed_surface_reference(class, *source, *local));
         }
-        if let Some((_, rgb)) = face_overrides.iter().find(|(face, _)| *face == index) {
+        for (_, rgb) in face_overrides.iter().filter(|(face, _)| *face == index) {
             display.extend(inline_display_appearance("Face override", *rgb));
         }
     }
@@ -667,4 +667,19 @@ fn feature_assignments_skips_inactive_configuration_visual_states() {
     let found = super::feature_assignments(&ctx, &scan, &configs).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].packed_hex, "000000ff");
+}
+
+#[test]
+fn conflicting_statements_of_a_higher_layer_leave_the_face_without_a_colour() {
+    let face = vec![vec![("moFromSktEntSurfIdRep_c", 36, 1)]];
+    let feature_conflict = [(36, 10, [255, 0, 0]), (36, 10, [0, 255, 0])];
+    assert_eq!(
+        display_colors(display_fixture([128; 3], &face, &[], &feature_conflict)),
+        Vec::<[u8; 3]>::new()
+    );
+    let face_conflict = [(0, [0, 0, 255]), (0, [255, 0, 255])];
+    assert_eq!(
+        display_colors(display_fixture([128; 3], &face, &face_conflict, &[])),
+        Vec::<[u8; 3]>::new()
+    );
 }

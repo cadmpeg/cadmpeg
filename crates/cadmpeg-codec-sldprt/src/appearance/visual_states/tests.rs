@@ -710,3 +710,23 @@ fn face_scope_record_without_an_abutting_identity_names_no_face() {
             .contains("no identity object"));
     }
 }
+
+/// The timestamp has bit 15 set, so the bytes eight after the true head pass the head test too.
+#[test]
+fn face_scope_record_tries_the_head_of_the_longest_own_word_run() {
+    use crate::brep::attrib::NativeIdentity;
+    let face = FaceId::mint("sldprt:brep:face#17".to_owned()).unwrap();
+    let bytes = face_record(77, 0x5F3A_9C21, &[5, 7], 0x00ff_ffff);
+    let faces = [NativeIdentity {
+        target: face.clone(),
+        values: vec![40, 77, 0x5F3A_9C21, 0, 5, 7],
+    }];
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0xff, 0xff])));
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
+        face.as_str()
+    );
+}
