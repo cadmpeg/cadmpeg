@@ -52,10 +52,10 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::word::{
     class_tag_at, class_tag_before, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
 };
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");

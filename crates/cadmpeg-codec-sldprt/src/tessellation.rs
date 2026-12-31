@@ -15,11 +15,11 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use crate::declaration::schema_one_declarations;
-use crate::framed_string::text_range;
 use crate::sole::unanimous;
 use crate::stored::millimetres;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::mfc_string::text_range;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{

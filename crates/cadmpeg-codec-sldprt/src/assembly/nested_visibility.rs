@@ -16,13 +16,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 
+use crate::declaration::declaration_at;
 use crate::framed_string::read_framed_string;
 use crate::loss::SldprtLossCode;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use super::AssemblyProjection;
 
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+/// Marker that opens a class declaration, and one that ends a reference.
 const FOUR_SET: [u8; 4] = [0xff; 4];
 /// The most components on one path.
 // resource-cap: MAX_PATH = 2
@@ -133,7 +134,10 @@ impl<'a> Archive<'a> {
                     continue;
                 }
             }
-            let found = if let Some((class, body)) = declaration(bytes, at) {
+            let declared = declaration_at(bytes, at)
+                .filter(|found| CLASS_NAME.contains(&found.name.len()))
+                .and_then(|found| Some((found.name.as_bytes(), found.body()?)));
+            let found = if let Some((class, body)) = declared {
                 last = last.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("SolidWorks configuration manager class count overflows")
                 })?;

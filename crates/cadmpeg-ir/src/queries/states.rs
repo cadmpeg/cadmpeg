@@ -219,7 +219,7 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.record_count()
+            geom.entity_count()
         } else {
             0
         };

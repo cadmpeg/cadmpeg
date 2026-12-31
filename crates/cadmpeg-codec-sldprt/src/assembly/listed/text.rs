@@ -6,9 +6,10 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_at, text_range};
+use crate::framed_string::text_at;
 use crate::layout::mfc_new_class_header as header;
 use crate::word::{tag_at, LONG_TAG_LEN, TAG_LEN};
+use cadmpeg_core::mfc_string::text_range;
 
 /// The longest class name that is looked for before an object.
 const LONGEST_CLASS_NAME: usize = 64;

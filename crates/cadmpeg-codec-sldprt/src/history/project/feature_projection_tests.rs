@@ -1085,7 +1085,7 @@ fn cut_list_item_and_its_quantity_are_tree_nodes() {
 fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
     let mut entry = feature("entry", Some("36"), 0);
     entry.kind = entry_kind.into();
-    entry.name = "entry-name".into();
+    entry.name = entry_kind.into();
     let mut opener = feature("opener", Some("37"), 1);
     opener.kind = opener_kind.into();
     opener.name = "group".into();
@@ -1122,6 +1122,21 @@ fn a_node_outside_a_mate_reference_group_has_no_role() {
     after.kind = "Other".into();
     roster.push(after.clone());
     assert_eq!(feature_tree_node_role(&after, &roster), None);
+}
+
+#[test]
+fn the_node_before_a_mate_reference_group_is_its_entry_where_its_name_states_its_type() {
+    let role = |name: &str| {
+        let mut group = mate_reference_group("Default", "MateReferences");
+        group[0].name = name.into();
+        feature_tree_node_role(&group[0], &group)
+    };
+    for name in ["Default", "Default-<2>"] {
+        assert_eq!(role(name), Some(TreeNodeRole::MateReferences), "{name}");
+    }
+    for name in ["Notes", "Default-2", "Default-<>", "Default-<x>"] {
+        assert_eq!(role(name), None, "{name}");
+    }
 }
 
 #[test]

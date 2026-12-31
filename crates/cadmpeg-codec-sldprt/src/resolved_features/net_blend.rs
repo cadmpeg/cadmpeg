@@ -9,12 +9,12 @@ use std::ops::Range;
 
 use super::scalars::LaneObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 const TAIL_STEP: usize = 4;
 const TAIL_LENGTHS: [usize; 3] = [tail::LEN - TAIL_STEP, tail::LEN, tail::LEN + TAIL_STEP];

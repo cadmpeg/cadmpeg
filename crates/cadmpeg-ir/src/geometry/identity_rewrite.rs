@@ -15,7 +15,17 @@ impl<
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        self.0.visit_identity_references(ctx, visitor)
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        self.0.visit_typed_references(ctx, visitor)
     }
     fn rewrite_identities(
         self,

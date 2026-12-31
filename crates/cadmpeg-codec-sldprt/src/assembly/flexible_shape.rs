@@ -19,7 +19,10 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use memchr::memmem;
 use serde::Serialize;
 
+use crate::declaration::declaration_at;
 use crate::framed_string::read_framed_string;
+use crate::layout::mfc_new_class_header as header;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use crate::stored::NATIVE_TO_IR;
 
@@ -34,8 +37,6 @@ const MESH_DIRECTORY: &str = "Directory";
 /// What stands between the configuration name and the ordinal in the name of a
 /// shape that an assembly keeps.
 const SHAPE_NAME_INFIX: &str = "-_flexible";
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 /// The first character of the display state name that ends a component record.
@@ -460,13 +461,11 @@ fn references(payload: &[u8], strings: &[Text], end: usize) -> Option<Vec<ShapeR
 /// a flexible part's reference, or a reference to a declared class.
 fn reference_tag(before: &[u8]) -> Option<usize> {
     if before.ends_with(REFERENCE_CLASS) {
-        // The marker, the u16 class schema, and the u16 length of the name.
-        const REFERENCE_PREFIX_LEN: usize = REFERENCE_CLASS.len() + 6;
-        let start = before.len().checked_sub(REFERENCE_PREFIX_LEN)?;
-        return before
-            .get(start..)?
-            .starts_with(&NEW_CLASS)
-            .then_some(start);
+        let head = header::LEN.checked_add(REFERENCE_CLASS.len())?;
+        let start = before.len().checked_sub(head)?;
+        return declaration_at(before, start)
+            .filter(|declaration| declaration.name.as_bytes() == REFERENCE_CLASS)
+            .map(|declaration| declaration.offset);
     }
     class_tag_before(before, before.len()).map(|(_, start)| start)
 }

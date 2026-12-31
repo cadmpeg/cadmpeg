@@ -11,7 +11,6 @@ use cadmpeg_ir::transform::Transform;
 use super::classes::{Classes, Kind, Opener};
 use super::text::{has, tag, tag_before, text, Tag};
 use crate::carchive::rules::frame::{fields_at, stored_frame};
-use crate::framed_string::MARKER;
 use crate::layout::listed_component_box as stored_box;
 use crate::layout::listed_component_box_absent as box_absent;
 use crate::layout::listed_component_comment_tail as comment_tail;
@@ -25,6 +24,7 @@ use crate::layout::listed_root_tail as root_tail;
 use crate::layout::listed_root_tail_short as short_root_tail;
 use crate::layout::mfc_new_class_header as header;
 use crate::stored::NATIVE_TO_IR;
+use cadmpeg_core::mfc_string::MARKER;
 
 use super::super::EPS_PLACEMENT_SIMILARITY;
 
@@ -196,7 +196,7 @@ fn entry(
     let Some(opener) = opener(payload, at) else {
         return Ok(None);
     };
-    let Some(name_end) = crate::framed_string::text_range(payload, at).map(|range| range.end)
+    let Some(name_end) = cadmpeg_core::mfc_string::text_range(payload, at).map(|range| range.end)
     else {
         return Ok(None);
     };

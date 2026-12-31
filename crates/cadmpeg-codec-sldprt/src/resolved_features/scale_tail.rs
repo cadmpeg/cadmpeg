@@ -12,7 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::names::object_name;
-use crate::carchive::rules::feature::{BODY_SELECTOR_IDS, SCALE_BODY_GAP};
+use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS};
 use crate::declaration::declaration_at;
 use crate::loss::SldprtLossCode;
 use crate::word::{back_ref_at, class_tag_at};
@@ -477,11 +477,7 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
 
 fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<usize> {
     let count = View::u32_le_at(payload, at)?;
-    if count > BODY_SELECTOR_IDS {
-        return None;
-    }
-    let width = usize::try_from(count).ok()?.checked_mul(4)?;
-    let mut cursor = at.checked_add(4)?.checked_add(width)?;
+    let mut cursor = at.checked_add(body_id_list_len(count)?)?;
     if cursor > end {
         return None;
     }

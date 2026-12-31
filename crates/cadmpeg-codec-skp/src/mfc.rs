@@ -4,9 +4,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::{index_from_u32, utf16le, View};
-
-pub(crate) const MFC_UTF16_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];
+use cadmpeg_core::decode::{utf16le, View};
+use cadmpeg_core::mfc_string;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MfcStringOutcome {
@@ -19,26 +18,14 @@ pub(crate) fn read_mfc_utf16_string(view: &mut View<'_>, max_chars: usize) -> Mf
     let Some(marker) = view.array::<3>() else {
         return MfcStringOutcome::Truncated;
     };
-    if marker != MFC_UTF16_MARKER {
+    if marker != mfc_string::MARKER {
         return MfcStringOutcome::Malformed;
     }
-    let Some(len_u8) = view.u8() else {
+    let Ok(count) = mfc_string::unit_count(view) else {
         return MfcStringOutcome::Truncated;
     };
-    let char_count = if len_u8 < 0xFF {
-        usize::from(len_u8)
-    } else {
-        let Some(len_u16) = view.u16_le() else {
-            return MfcStringOutcome::Truncated;
-        };
-        if len_u16 < 0xFFFF {
-            usize::from(len_u16)
-        } else {
-            let Some(len_u32) = view.u32_le() else {
-                return MfcStringOutcome::Truncated;
-            };
-            index_from_u32(len_u32)
-        }
+    let Ok(char_count) = usize::try_from(count) else {
+        return MfcStringOutcome::Malformed;
     };
     if char_count > max_chars {
         return MfcStringOutcome::Malformed;

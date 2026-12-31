@@ -8,10 +8,10 @@ use std::sync::Arc;
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
 use super::feature::{class_ends_with, isver, objat, ver_or};
 use super::frame::{frame, frame_end};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 /// `xform`: u8 1, u8 0, a flag, 12 or 3 f64, f64 1, u8 0.
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {

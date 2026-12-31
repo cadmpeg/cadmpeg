@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::declaration::declarations;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::cam_box_geometry as box_layout;
 use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 pub(super) struct Declared<'a> {
     pub(super) schema: u16,
