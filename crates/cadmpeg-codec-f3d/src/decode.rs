@@ -6199,7 +6199,7 @@ impl SelectedBreps {
                     ctx,
                     scan,
                     candidate,
-                    self.solved.get(&candidate.name).map(AsRef::as_ref),
+                    self.solved.get(&candidate.name),
                     item_workers,
                 )
             })?;
@@ -6451,7 +6451,7 @@ fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
-    solved: Option<&[u8]>,
+    solved: Option<&container::SolvedBytes>,
     item_workers: usize,
 ) -> Result<(Result<Brep, BrepFailure>, Option<KernelFraming>), CodecError> {
     if brep_entry.lazy {
@@ -6463,7 +6463,14 @@ fn try_decode_brep(
                 1
             };
             let decoded = match asm_framing(kernel.as_ref()) {
-                Ok(header) => decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers)?,
+                Ok(header) => decode_asm_stream(
+                    ctx,
+                    &brep_entry.name,
+                    bytes,
+                    container::SolvedEnd::StreamEnd,
+                    header,
+                    workers,
+                )?,
                 Err(failure) => Err(failure),
             };
             Ok((decoded, kernel))
@@ -6473,29 +6480,39 @@ fn try_decode_brep(
         Ok(header) => header,
         Err(failure) => return Ok((Err(failure), None)),
     };
-    let Some(bytes) = solved else {
+    let Some(solved) = solved else {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
             let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
                 item_workers.max(1)
             } else {
                 1
             };
-            decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers)
-                .map(|decoded| (decoded, None))
+            decode_asm_stream(
+                ctx,
+                &brep_entry.name,
+                bytes,
+                container::SolvedEnd::StreamEnd,
+                header,
+                workers,
+            )
+            .map(|decoded| (decoded, None))
         });
     };
+    let bytes = solved.as_ref();
     let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
         item_workers.max(1)
     } else {
         1
     };
-    decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers).map(|decoded| (decoded, None))
+    decode_asm_stream(ctx, &brep_entry.name, bytes, solved.end(), header, workers)
+        .map(|decoded| (decoded, None))
 }
 
 fn decode_asm_stream(
     ctx: &DecodeContext<'_>,
     name: &str,
     bytes: &[u8],
+    end: container::SolvedEnd,
     header: &BinaryHeader,
     workers: usize,
 ) -> Result<Result<Brep, BrepFailure>, CodecError> {
@@ -6508,7 +6525,10 @@ fn decode_asm_stream(
         .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?));
     let (records, unread_tail) = match framed {
         Ok(solved) => {
-            let unread_tail = solved.unread_tail_loss();
+            let unread_tail = match end {
+                container::SolvedEnd::StreamEnd => solved.unread_tail_loss(),
+                container::SolvedEnd::History => solved.truncated_tail_loss(),
+            };
             (solved.records, unread_tail)
         }
         Err(StreamFailure::Resource(error)) => return Err(error.into()),
@@ -7642,10 +7662,9 @@ mod bulk_provenance_tests {
         assert_eq!(error.to_string(), row_error.to_string());
     }
 
-    #[test]
-    fn decode_asm_stream_records_unread_tail_loss_on_truncated_sab() {
+    fn synthetic_asm_header(flags: u32) -> Vec<u8> {
         let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
-        for value in [21_800_u32, 0, 2, 0] {
+        for value in [21_800_u32, 0, 2, flags] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         for value in ["ASM", "218.0 synthetic", "Synthetic"] {
@@ -7660,6 +7679,12 @@ mod bulk_provenance_tests {
         bytes.extend_from_slice(b"\x0d\x04body\x0c");
         bytes.extend_from_slice(&(-1_i32).to_le_bytes());
         bytes.push(0x11);
+        bytes
+    }
+
+    #[test]
+    fn decode_asm_stream_records_unread_tail_loss_on_truncated_sab() {
+        let mut bytes = synthetic_asm_header(0);
         bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
         let header = cadmpeg_asm::asm_header::parse(&bytes).expect("ASM header");
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -7669,14 +7694,118 @@ mod bulk_provenance_tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let brep = super::decode_asm_stream(&ctx, "synthetic.smbh", &bytes, &header, 1)
-            .expect("decode succeeds")
-            .unwrap_or_else(|failure| panic!("expected partial decode, got {failure}"));
+        let brep = super::decode_asm_stream(
+            &ctx,
+            "synthetic.smbh",
+            &bytes,
+            super::container::SolvedEnd::StreamEnd,
+            &header,
+            1,
+        )
+        .expect("decode succeeds")
+        .unwrap_or_else(|failure| panic!("expected partial decode, got {failure}"));
         let loss = brep
             .framing_losses
             .iter()
             .find(|loss| loss.code == crate::loss::F3dLossCode::KernelRecordsUnread.kind())
             .expect("unread tail loss must be recorded");
         assert!(loss.message.contains("truncated"), "{}", loss.message);
+    }
+
+    #[test]
+    fn decode_asm_stream_history_slice_with_end_record_gives_no_unread_loss() {
+        // flags = 1 (HISTORY_PARTITION_FLAG) marks a history partition (delta_state + End-of-ASM-data).
+        let mut full = synthetic_asm_header(1);
+        let cut = full.len();
+        full.extend_from_slice(b"\x0d\x0bdelta_state\x11");
+        full.extend_from_slice(b"\x0d\x0fEnd-of-ASM-data");
+        let header = cadmpeg_asm::asm_header::parse(&full).expect("ASM header");
+        assert_eq!(header.solved_record_limit(&full), Some(cut));
+
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &full,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let brep = super::decode_asm_stream(
+            &ctx,
+            "synthetic.smbh",
+            &full[..cut],
+            super::container::SolvedEnd::History,
+            &header,
+            1,
+        )
+        .expect("decode succeeds")
+        .unwrap_or_else(|failure| panic!("expected clean decode, got {failure}"));
+        assert!(
+            brep.framing_losses
+                .iter()
+                .all(|loss| loss.code != crate::loss::F3dLossCode::KernelRecordsUnread.kind()),
+            "unexpected framing losses: {:?}",
+            brep.framing_losses
+        );
+    }
+
+    #[test]
+    fn decode_asm_stream_history_slice_cut_mid_record_still_reports_loss() {
+        let mut bytes = synthetic_asm_header(1);
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let header = cadmpeg_asm::asm_header::parse(&bytes).expect("ASM header");
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let brep = super::decode_asm_stream(
+            &ctx,
+            "synthetic.smbh",
+            &bytes,
+            super::container::SolvedEnd::History,
+            &header,
+            1,
+        )
+        .expect("decode succeeds")
+        .unwrap_or_else(|failure| panic!("expected partial decode, got {failure}"));
+        assert!(
+            brep.framing_losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::F3dLossCode::KernelRecordsUnread.kind()),
+            "expected unread loss on mid-record cut, got {:?}",
+            brep.framing_losses
+        );
+    }
+
+    #[test]
+    fn decode_asm_stream_without_history_and_without_end_record_reports_loss() {
+        let bytes = synthetic_asm_header(0);
+        let header = cadmpeg_asm::asm_header::parse(&bytes).expect("ASM header");
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let brep = super::decode_asm_stream(
+            &ctx,
+            "synthetic.smb",
+            &bytes,
+            super::container::SolvedEnd::StreamEnd,
+            &header,
+            1,
+        )
+        .expect("decode succeeds")
+        .unwrap_or_else(|failure| panic!("expected partial decode, got {failure}"));
+        assert!(
+            brep.framing_losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::F3dLossCode::KernelRecordsUnread.kind()),
+            "expected unread loss when end record is missing, got {:?}",
+            brep.framing_losses
+        );
     }
 }

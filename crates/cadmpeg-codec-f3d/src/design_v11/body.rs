@@ -172,7 +172,7 @@ impl<'a> Source<'a> {
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
         self.assumed.push(
             code.note(format!("feature {}: {text}.", self.feature))
-                .about(self.feature),
+                .with_entity(self.feature.as_str()),
         );
     }
 
@@ -913,7 +913,7 @@ fn project_feature<'s>(
                     .map(u32::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
-            )));
+            )).with_entity(feature.id.as_str()));
         }
         if !selected.native.is_empty() {
             native = true;
@@ -963,7 +963,7 @@ fn project_feature<'s>(
                             feature.id,
                             tessellation.operands.len()
                         ))
-                        .about(&feature.id),
+                        .with_entity(feature.id.as_str()),
                 );
             }
             Some(FeatureUpdate::Tessellation(scope))
@@ -986,7 +986,7 @@ fn project_feature<'s>(
                             feature.id,
                             scope.reference_members().len()
                         ))
-                        .about(&feature.id),
+                        .with_entity(feature.id.as_str()),
                 );
             }
             None
@@ -1670,7 +1670,7 @@ fn split_tool(
                 "feature {}: tool group {}: {reason}.",
                 source.feature, group.record_index
             ))
-            .about(source.feature);
+            .with_entity(source.feature.as_str());
         source.assumed.push(note);
     }
     tool

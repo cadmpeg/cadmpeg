@@ -215,6 +215,35 @@ fn a_weld_on_an_edge_without_a_name_is_reported() {
 }
 
 #[test]
+fn a_weld_keeps_readable_picks_when_one_pick_is_bad() {
+    let mut document = welded();
+    document["welds"][0]["settings"]["picks"]["line"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"edge": [60.0, 20.0, 4.0], "body": "Body1", "index": 6, "name": 42}));
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let selection = result.ir().design.welds[0].operands[0]
+        .selection
+        .as_ref()
+        .unwrap();
+    let Picks::Named(members) = &selection.picks else {
+        panic!("expected named picks, got {:?}", selection.picks);
+    };
+    let picks = members.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert!(matches!(picks[0].target, PickTarget::Entity(_)));
+    assert!(matches!(picks[1].target, PickTarget::Native { .. }));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("1 unread pick(s)")));
+}
+
+#[test]
 fn a_weld_setting_that_a_document_refuses_is_reported_and_the_weld_stands() {
     let mut ir = design_ir(&welded());
     let butt = &mut ir.design.welds[1];

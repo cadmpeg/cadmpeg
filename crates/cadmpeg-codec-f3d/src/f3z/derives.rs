@@ -271,10 +271,7 @@ fn is_derive_timeline_item(feature: &Feature, record_index: u32) -> bool {
         )
 }
 
-fn link_timeline_item(feature: &mut Feature, record_index: u32, source: &SetSelection) -> bool {
-    if !is_derive_timeline_item(feature, record_index) {
-        return false;
-    }
+fn link_timeline_item(feature: &mut Feature, source: &SetSelection) -> bool {
     let FeatureOperation::Native {
         native_options,
         source_settings,
@@ -480,7 +477,7 @@ pub(super) fn apply(
             if linked.is_empty() {
                 let item = item.and_then(|at| ir.design.features.get_mut(at));
                 if let (Some(selection), Some(item)) = (selection.as_ref(), item) {
-                    if link_timeline_item(item, derive.record_index, selection) {
+                    if link_timeline_item(item, selection) {
                         linked.push(format!(
                             "timeline item of derive record {}",
                             derive.record_index
