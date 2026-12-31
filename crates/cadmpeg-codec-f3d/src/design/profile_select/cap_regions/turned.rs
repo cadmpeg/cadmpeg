@@ -780,7 +780,8 @@ fn selected(
             pairs.extend(sided.map(|(region, left)| (*region, outside, *left == material)));
         }
     }
-    let flips = disjoint_set::flips(&vec![None; regions + 1], pairs);
+    let unseeded = (0..=outside).map(|_| None).collect::<Vec<_>>();
+    let flips = disjoint_set::flips(&unseeded, pairs);
     if !flips.conflicts.is_empty() {
         return Ok(None);
     }
