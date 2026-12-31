@@ -299,7 +299,7 @@ fn corners(polygon: &[Uv]) -> Vec<Point2> {
     let same = |a: Point2, b: Point2| (a.u - b.u).portable_hypot(a.v - b.v) <= near;
     let mut corners: Vec<Point2> = polygon.iter().map(|&point| point.into()).collect();
     corners.dedup_by(|a, b| same(*a, *b));
-    if corners.len() > 1 && same(corners[0], corners[corners.len() - 1]) {
+    if matches!(corners[..], [first, .., last] if same(first, last)) {
         corners.pop();
     }
     corners
