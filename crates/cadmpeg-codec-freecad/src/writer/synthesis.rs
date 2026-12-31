@@ -530,7 +530,7 @@ fn synthesize(
     } else {
         None
     };
-    for written in &design {
+    if let Some(written) = &design {
         let shown = written.bodies.iter().chain(&written.tips);
         providers.extend(shown.map(|name| component_provider(name, None)));
     }

@@ -33,7 +33,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_test_support::design::{
     construction, cube, entity_id, extrude, feature_id, frame, picked, point, polygon,
