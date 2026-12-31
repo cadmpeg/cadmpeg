@@ -281,7 +281,13 @@ impl<'ir> Couplings<'ir> {
         let mut held: Vec<[Part<'ir>; 2]> = Vec::new();
         let mut named: BTreeSet<Part<'ir>> = BTreeSet::new();
         let mut joints = Vec::new();
-        for feature in self.ir.design.features.iter().filter(|it| applies(it)) {
+        for feature in self
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|it| sides.applies(it))
+        {
             let mut attached = |path: Option<&OccurrencePath>| {
                 let reached = part(sides.attached(sides.owner(feature), path));
                 if path.is_some_and(|path| !path.0.is_empty()) {
