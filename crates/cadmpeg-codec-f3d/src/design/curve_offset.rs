@@ -14,7 +14,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
-use std::hash::Hash;
 
 use super::dimensions::measure::separation;
 use cadmpeg_ir::scalar::scalar_close_at;
