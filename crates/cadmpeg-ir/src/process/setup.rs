@@ -215,6 +215,20 @@ pub enum Step {
     Function(FunctionStep),
 }
 
+impl Step {
+    /// Visits every step in `roots` and nested folders in pre-order.
+    pub fn visit_all<'a>(roots: &'a [Self], visit: impl FnMut(&'a Self)) {
+        visit_nested(
+            roots,
+            |step| match step {
+                Self::Folder { steps, .. } => Some(steps.as_slice()),
+                Self::Operation(_) | Self::Function(_) => None,
+            },
+            visit,
+        );
+    }
+}
+
 /// A step that machines nothing: a stop, an optional stop, an operator
 /// message, a work offset change, or raw NC code.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -348,6 +362,34 @@ pub enum ProgramStep {
         /// The group's steps, in order.
         steps: Vec<ProgramStep>,
     },
+}
+
+impl ProgramStep {
+    /// Visits every step in `roots` and nested groups in pre-order.
+    pub fn visit_all<'a>(roots: &'a [Self], visit: impl FnMut(&'a Self)) {
+        visit_nested(
+            roots,
+            |step| match step {
+                Self::Group { steps, .. } => Some(steps.as_slice()),
+                Self::Setup(_) | Self::Operation(_) | Self::Function(_) => None,
+            },
+            visit,
+        );
+    }
+}
+
+fn visit_nested<'a, T>(
+    roots: &'a [T],
+    children: impl Fn(&'a T) -> Option<&'a [T]>,
+    mut visit: impl FnMut(&'a T),
+) {
+    let mut pending: Vec<&'a T> = roots.iter().rev().collect();
+    while let Some(item) = pending.pop() {
+        if let Some(nested) = children(item) {
+            pending.extend(nested.iter().rev());
+        }
+        visit(item);
+    }
 }
 
 /// The output file of a program. A field that the source states only through

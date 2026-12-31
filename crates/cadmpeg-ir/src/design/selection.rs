@@ -902,6 +902,26 @@ pub enum PrincipalEntity {
     Frame,
 }
 
+impl PickTarget {
+    /// Whether this target names a curve or edge, or a sketch entity.
+    ///
+    /// When `any_kind` is `true`, a multi-kind entity name matches if any of
+    /// its kinds is [`NameKind::Curve`] or [`NameKind::Edge`]; otherwise only a
+    /// sole `Curve` or `Edge` kind matches.
+    #[must_use]
+    pub fn picks_curve(&self, any_kind: bool) -> bool {
+        match self {
+            Self::Entity(name) if any_kind => {
+                let kinds = name.kinds();
+                kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
+            }
+            Self::Entity(name) => matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve)),
+            Self::SketchEntity(_) | Self::SpatialSketchEntity(_) => true,
+            _ => false,
+        }
+    }
+}
+
 impl PrincipalEntity {
     /// The principal planes.
     pub const PLANES: [Self; 3] = [Self::XyPlane, Self::XzPlane, Self::YzPlane];

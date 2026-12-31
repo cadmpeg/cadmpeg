@@ -540,6 +540,42 @@ fn a_feature_rename_rewrites_the_references_to_its_parameters() {
 }
 
 #[test]
+fn a_feature_rename_rewrites_a_reference_that_differs_in_case() {
+    let source = part(
+        r#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@sketch1 * 2</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .name = Some("Profile".to_owned());
+    let (_, written) = carried(&ir, &source);
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let equations = &native.feature_histories[0].features[1];
+    assert_eq!(equations.parameters["Result"], "D1@Profile * 2");
+}
+
+#[test]
+fn a_feature_rename_rewrites_a_reference_to_a_name_that_two_features_hold() {
+    let source = part(
+        r#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Sketch1" Type="Sketch" id="11"><Dimension Name="D2">3mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
+        .unwrap()
+        .name = Some("Profile".to_owned());
+    let (_, written) = carried(&ir, &source);
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let equations = &native.feature_histories[0].features[2];
+    assert_eq!(equations.parameters["Result"], "D1@Profile * 2");
+}
+
+#[test]
 fn a_driver_edit_changes_the_driven_value() {
     let by_token = r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
     let by_class = r#"<Keywords><Feature Name="Ecuaciones" Type="Ecuaciones" id="102"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
@@ -852,6 +888,36 @@ fn a_dimension_that_every_configuration_shares_is_written_in_each_stream() {
     assert_eq!(scalar_values(&written), [[0.03], [0.03]]);
     assert_eq!(unwritable(&report), Vec::<&str>::new());
     assert_eq!(dropped(&report), Vec::<&str>::new());
+}
+
+#[test]
+fn a_value_that_the_parent_of_a_configuration_states_is_written_for_the_child() {
+    let lanes: [(&[&str], f64); 4] = [
+        (&["Sketch1", "D1"], 0.025),
+        (&["Sketch1", "D1"], 0.040),
+        (&["Sketch1", "D1"], 0.030),
+        (&["Sketch1", "D1"], 0.035),
+    ];
+    let source = with_dimension_lanes("25mm", &lanes);
+    let mut ir = source.ir().clone();
+    let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
+    // The fourth configuration inherits through the third, which states nothing.
+    for child in [2, 3] {
+        let parent = ir.design.configurations[child - 1].id.clone();
+        let child = &mut ir.design.configurations[child];
+        child.parent = Some(parent);
+        child.overrides.parameters.remove(&id).unwrap();
+    }
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert!(
+        matches!(report.write_path(), WritePath::Patched { .. }),
+        "{:?}",
+        report.write_path()
+    );
+    assert_eq!(
+        scalar_values(decode(bytes).ir()),
+        [[0.025], [0.040], [0.040], [0.040]]
+    );
 }
 
 #[test]
