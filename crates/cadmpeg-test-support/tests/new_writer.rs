@@ -22,7 +22,9 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::placed::placed_instances;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceMeta};
-use cadmpeg_test_support::product_state::{definition, documents, ordered, shown};
+use cadmpeg_test_support::product_state::{
+    definition, documents, occurrence, occurrence_path, ordered, shown,
+};
 
 type Placed = Vec<(BodyId, Transform)>;
 
@@ -126,6 +128,48 @@ fn a_writer_that_reads_the_records() {
 #[test]
 fn a_writer_that_reads_the_shared_walk() {
     assert_eq!(wrong(shared), SHARED);
+}
+
+/// The instance that a replaced sub-assembly held, by its path from the root.
+const REPLACED: [&str; 3] = ["rig-1", "arm-1", "arm.tall"];
+
+#[test]
+fn a_path_into_a_replaced_sub_assembly_reaches_nothing() {
+    let stated = documents()
+        .into_iter()
+        .find(|stated| stated.name == "a swapped sub-assembly")
+        .expect("the document");
+    let products = stated.ir.current_products();
+    let old = REPLACED.map(occurrence);
+    assert_eq!(products.at(&old.each_ref()), None);
+    let new = ["rig-1", "arm-1", "alt.short"].map(occurrence);
+    assert_eq!(
+        products.at(&new.each_ref()).map(|held| held.prototype),
+        Some(&definition("short"))
+    );
+}
+
+/// The document of the encode states neither the instance nor an override of it.
+#[test]
+fn the_document_of_a_writer_holds_nothing_of_a_replaced_sub_assembly() {
+    let stated = documents()
+        .into_iter()
+        .find(|stated| stated.name == "a swapped sub-assembly")
+        .expect("the document");
+    let writer = NewWriter::<false> {
+        read: |ir| {
+            let held = &ir.model.occurrences;
+            assert!(held.iter().all(|held| held.overrides.is_empty()));
+            assert!(held.iter().all(|held| held.id != occurrence(REPLACED[2])));
+            let path = occurrence_path(&REPLACED);
+            assert_eq!(ir.resolved_occurrences(&path, None), Ok(None));
+            Vec::new()
+        },
+        written: Mutex::default(),
+    };
+    writer
+        .plan(EncodeInput::new(&stated.ir, None))
+        .expect("plans");
 }
 
 /// Each part of `ir` as a file of its own.
