@@ -298,7 +298,7 @@ impl HistoryTree {
 /// The operation name of a step node that does not decode in full: the JSON
 /// `functionName`, or the second `MessagePack` string.
 fn damaged_step_op(bytes: &[u8]) -> Option<String> {
-    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+    if let Ok(value) = cadmpeg_core::serde_erase::json::from_slice::<Value>(bytes) {
         return value.get("functionName")?.as_str().map(str::to_owned);
     }
     let value = msgpack::decode(bytes).ok()?;

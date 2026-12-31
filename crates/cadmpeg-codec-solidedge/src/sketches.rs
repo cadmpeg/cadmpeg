@@ -32,7 +32,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
-use crate::extents::positive_mm;
 use crate::feature_list::{
     construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
@@ -45,6 +44,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 
 pub(crate) mod arc_record;

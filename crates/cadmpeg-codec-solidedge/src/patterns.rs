@@ -44,7 +44,6 @@ use crate::collection::flagged_objects;
 use crate::extents::model_point;
 use crate::extents::named_of_class;
 use crate::extents::positive_depth;
-use crate::extents::positive_mm;
 use crate::extents::slot;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
@@ -65,6 +64,7 @@ use crate::selection::input_selection;
 use crate::sketches::arc_record::ArcLayout;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 use crate::slots::{double_object, named, real_at, MARK_REF};
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).

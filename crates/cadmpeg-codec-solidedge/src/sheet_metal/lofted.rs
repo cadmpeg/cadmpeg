@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 
 use super::contour::side::thickness_side;
 use super::{code_of, option_key};
-use crate::extents::{output, positive_length, positive_mm, FeatureSlots};
+use crate::extents::{output, positive_length, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::lofted_flange_slots as slots;
 use crate::loss::SolidEdgeLossCode;
@@ -31,6 +31,7 @@ use crate::sketches::{
     loft_section_words, profile_side_curves, LOFTED_FLANGE_FUNCTION, LOFT_SECTION_STRIDE,
 };
 use crate::slots::{is, ScalarSlot::Double};
+use crate::units::positive_mm;
 
 /// The fewest sections a lofted flange has.
 const MIN_SECTIONS: usize = 2;

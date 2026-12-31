@@ -58,7 +58,7 @@ use crate::slots::{
     has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
     ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
-use crate::units::MM_PER_M;
+use crate::units::{positive_mm, MM_PER_M};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
@@ -300,12 +300,6 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
         std::iter::once(PickTarget::Sketch(sketch.clone())),
         "the profile selection is invalid",
     )
-}
-
-/// A positive length stored in metres, in millimetres.
-pub(crate) fn positive_mm(metres: f64, what: &str) -> Result<PositiveLength, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
 }
 
 /// [`positive_mm`] as a literal dimension.
