@@ -12,7 +12,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::DecodeContext;
@@ -1505,10 +1505,8 @@ fn attach_feature_operations(
         by_binding: bodies_by_segment_binding,
     } = segment_binding_body_indexes(ir, body_bindings)?;
     let mut body_outputs_by_write = BTreeMap::new();
-    let mut conflicting_body_output_writes = BTreeSet::new();
     merge_operation_body_outputs(
         &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
         operation_body_identity_outputs(
             operation_body_identity_segment_uses,
             &bodies_by_segment_binding,
@@ -1565,21 +1563,18 @@ fn attach_feature_operations(
             }
         }
     }
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        body_id_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, body_id_candidates);
     let partition_candidates = operation_body_group_partition_outputs_by_write(
         operation_body_writes,
         body_write_group_partition_uses,
         &ir.geometry.bodies,
     )?;
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        partition_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, partition_candidates);
+    // A write that two witnesses give two bodies has no output.
+    let body_outputs_by_write: BTreeMap<_, _> = body_outputs_by_write
+        .into_iter()
+        .filter_map(|(write, body)| Some((write, body?)))
+        .collect();
     let explicit_hole_outputs = primary_hole_outputs(
         simple_hole_templates,
         &body_references,
@@ -3852,25 +3847,11 @@ fn feature_body_outputs(
 }
 
 fn merge_operation_body_outputs<'a>(
-    outputs: &mut BTreeMap<&'a str, BodyId>,
-    conflicts: &mut BTreeSet<&'a str>,
+    outputs: &mut BTreeMap<&'a str, Option<BodyId>>,
     candidates: impl IntoIterator<Item = (&'a str, BodyId)>,
 ) {
     for (write, body) in candidates {
-        if conflicts.contains(write) {
-            continue;
-        }
-        match outputs.entry(write) {
-            Entry::Vacant(entry) => {
-                entry.insert(body);
-            }
-            Entry::Occupied(entry) if *entry.get() == body => {}
-            Entry::Occupied(entry) => {
-                entry.remove();
-
-                conflicts.insert(write);
-            }
-        }
+        insert_consistent(outputs, write, body);
     }
 }
 

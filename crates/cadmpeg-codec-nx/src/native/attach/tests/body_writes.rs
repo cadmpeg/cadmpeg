@@ -47,35 +47,29 @@ fn disagreeing_identity_uses_do_not_assign_an_output() {
         ("binding-b", vec![body("body-b")]),
     ]);
     let mut outputs = BTreeMap::new();
-    let mut conflicts = BTreeSet::new();
     merge_operation_body_outputs(
         &mut outputs,
-        &mut conflicts,
         operation_body_identity_outputs(&uses, &bodies),
     );
-    assert!(outputs.is_empty());
-    assert_eq!(conflicts, BTreeSet::from(["write"]));
+    assert_eq!(outputs, BTreeMap::from([("write", None)]));
 }
 
 #[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
-        let mut outputs = BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]);
-        let mut conflicts = BTreeSet::new();
+        let mut outputs =
+            BTreeMap::from([("write", Some(mint::<BodyId>("test:model:entity#body-a")))]);
 
         merge_operation_body_outputs(
             &mut outputs,
-            &mut conflicts,
             BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-b"))]),
         );
         merge_operation_body_outputs(
             &mut outputs,
-            &mut conflicts,
             BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]),
         );
 
-        assert!(!outputs.contains_key("write"));
-        assert!(conflicts.contains("write"));
+        assert_eq!(outputs.get("write"), Some(&None));
     });
 }
 

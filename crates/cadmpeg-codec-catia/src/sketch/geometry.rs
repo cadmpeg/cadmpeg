@@ -492,7 +492,7 @@ fn turn(bound0: FiniteReal, bound1: FiniteReal, sense: FiniteReal) -> Option<Tur
     let trace = trace(sense)?;
     let (bound0, bound1) = (bound0.get(), bound1.get());
     let span = (bound1 - bound0).abs();
-    if span == 0.0 || (span - FULL_TURN).abs() <= FULL_TURN_EPS {
+    if span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_EPS) {
         return Some(Turn::Full);
     }
     (span <= FULL_TURN).then_some(Turn::Range(match trace {

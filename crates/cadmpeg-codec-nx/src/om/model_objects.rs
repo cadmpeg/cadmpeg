@@ -1363,7 +1363,7 @@ fn project_ellipse(
         return None;
     }
     let major = UnitVector2::new([mu / mnorm, mv / mnorm])?;
-    let range = if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    let range = if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         None
     } else if normal_dot > 0.0 {
         Some([
@@ -1421,7 +1421,7 @@ fn project_arc(
         return None;
     }
     let center = project_point(arc.center_world, origin, [u, v, w], plane_tol)?;
-    if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         return Some(PlanarCurve::Circle { center, radius });
     }
     let project_angle = |theta: f64| {

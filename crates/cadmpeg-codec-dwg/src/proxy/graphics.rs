@@ -16,6 +16,7 @@ use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
@@ -1166,8 +1167,7 @@ fn emit_grid_mesh(
             ) else {
                 return;
             };
-            triangles.push([i0, i1, i2]);
-            triangles.push([i0, i2, i3]);
+            triangles.extend(fan_indices([i0, i1, i2, i3]));
         }
     }
     push_tessellation(emit, vertices, triangles, color, ir);
@@ -1363,13 +1363,8 @@ fn triangulate_face_with_holes(
     work: &cadmpeg_core::decode::WorkBudget,
     out: &mut Vec<[u32; 3]>,
 ) {
-    if holes.is_empty() && outer.len() == 3 {
-        out.push([outer[0], outer[1], outer[2]]);
-        return;
-    }
-    if holes.is_empty() && outer.len() == 4 {
-        out.push([outer[0], outer[1], outer[2]]);
-        out.push([outer[0], outer[2], outer[3]]);
+    if holes.is_empty() && matches!(outer.len(), 3 | 4) {
+        out.extend(fan_indices(outer.iter().copied()));
         return;
     }
     let Some(total_ring_verts) = holes.iter().try_fold(outer.len(), |acc, h| {

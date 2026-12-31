@@ -355,20 +355,21 @@ pub(crate) fn lower_arb8(
         if is_planar || ring.len() == 3 {
             faces.push(PlanarFaceInput { ring, normal });
         } else if ring.len() == 4 {
-            let t0 = vec![ring[0], ring[1], ring[2]];
-            let t1 = vec![ring[0], ring[2], ring[3]];
-            if let (Some(n0), Some(n1)) = (
-                face_normal_newell(&verts, &t0),
-                face_normal_newell(&verts, &t1),
-            ) {
-                faces.push(PlanarFaceInput {
-                    ring: t0,
-                    normal: n0,
-                });
-                faces.push(PlanarFaceInput {
-                    ring: t1,
-                    normal: n1,
-                });
+            let mut halves = fan_indices(ring.iter().copied()).map(Vec::from);
+            if let (Some(t0), Some(t1)) = (halves.next(), halves.next()) {
+                if let (Some(n0), Some(n1)) = (
+                    face_normal_newell(&verts, &t0),
+                    face_normal_newell(&verts, &t1),
+                ) {
+                    faces.push(PlanarFaceInput {
+                        ring: t0,
+                        normal: n0,
+                    });
+                    faces.push(PlanarFaceInput {
+                        ring: t1,
+                        normal: n1,
+                    });
+                }
             }
         }
     }

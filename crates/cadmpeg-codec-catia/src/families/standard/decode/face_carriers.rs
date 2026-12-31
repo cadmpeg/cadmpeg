@@ -4,6 +4,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -223,14 +225,13 @@ pub(super) fn agreed<T: Copy + PartialEq>(
     votes: impl IntoIterator<Item = (usize, T)>,
 ) -> HashMap<usize, T> {
     let mut agreed = HashMap::new();
-    let mut conflicts = HashSet::new();
     for (surface, vote) in votes {
-        if *agreed.entry(surface).or_insert(vote) != vote {
-            conflicts.insert(surface);
-        }
+        insert_consistent(&mut agreed, surface, vote);
     }
-    agreed.retain(|surface, _| !conflicts.contains(surface));
     agreed
+        .into_iter()
+        .filter_map(|(surface, vote)| Some((surface, vote?)))
+        .collect()
 }
 
 #[cfg(test)]

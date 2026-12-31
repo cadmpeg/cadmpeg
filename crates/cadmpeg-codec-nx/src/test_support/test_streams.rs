@@ -968,7 +968,7 @@ pub(crate) fn two_support_ext11_charted_intersection_curve_stream(ambiguous: boo
     }
 
     let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
-    let mut entries = vec![0u8; 2 * 11 * 8];
+    let mut entries = vec![0u8; 2 * shared_intersection::ChartPointLayout::Ext11.row_width()];
     for (index, x) in [0.0, 0.01].into_iter().enumerate() {
         let at = index * shared_intersection::ChartPointLayout::Ext11.row_width();
         put_vec3(&mut entries, at, [x, 0.0, 0.0]);

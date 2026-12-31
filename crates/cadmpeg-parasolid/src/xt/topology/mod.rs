@@ -13,6 +13,8 @@
 
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::collections::insert_consistent;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -2413,16 +2415,11 @@ impl Graph {
                 let Some(fin) = current.map(u32::from).filter(|&id| id > 1) else {
                     break;
                 };
-                match owners.entry(fin) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(Some(vertex.xmt()));
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        if entry.get().is_none() || *entry.get() == Some(vertex.xmt()) {
-                            break;
-                        }
-                        entry.insert(None);
-                    }
+                let known = owners.get(&fin).copied();
+                insert_consistent(&mut owners, fin, vertex.xmt());
+                // The ring of this fin is walked: by this vertex, or by two.
+                if known.is_some_and(|owner| owner.is_none_or(|owner| owner == vertex.xmt())) {
+                    break;
                 }
                 current = self
                     .fin_fields_of(fin)

@@ -197,8 +197,10 @@ fn two_sided_revolve_construction(
     // The form without a Project Axis flag stores a full turn as `2π` and zero.
     let full_turn = prologue.project_axis.is_none()
         && opposite.evaluated_value().get() == 0.0
-        && (travel.get() - std::f64::consts::TAU).abs()
-            <= crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
+        && cadmpeg_ir::scalar::is_full_turn(
+            travel.get(),
+            crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE,
+        );
     if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
