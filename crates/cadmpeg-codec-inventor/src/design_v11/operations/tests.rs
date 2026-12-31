@@ -1068,6 +1068,57 @@ fn zero_control_sweep_states_zero_twist_and_zero_taper() {
     );
 }
 
+#[test]
+fn recorded_loft_keeps_unread_slot_for_unreadable_section() {
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
+    let boundary = maps::BoundaryPiece {
+        entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
+            .expect("interval"),
+        reversed: false,
+    };
+    let bad_section = maps::ProfileRead::Regions {
+        sketch,
+        regions: vec![maps::RegionRead::Trimmed {
+            outer: vec![boundary],
+            holes: Vec::new(),
+        }],
+    };
+    let partial_loft = operation::Operation::Loft {
+        sections: vec![
+            maps::ProfileRead::Native(PROFILE_NAME.into()),
+            bad_section.clone(),
+        ],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    };
+    let (operation, reason, partial) = recorded::stated_with_nodes(
+        &partial_loft,
+        selections::SketchData::default(),
+        Nodes::EMPTY,
+    );
+    assert!(partial);
+    assert!(reason.is_some());
+    let FeatureOperation::Loft(loft) = operation else {
+        panic!("expected partial loft, got {operation:?}");
+    };
+    assert_eq!(loft.sections.len(), 2);
+    let cadmpeg_ir::design::ops::swept::SectionForm::Profile(second) = &loft.sections[1].form
+    else {
+        panic!("expected profile section");
+    };
+    assert_eq!(second.picks, Picks::Unread);
+
+    let all_bad = operation::Operation::Loft {
+        sections: vec![bad_section],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    };
+    let (all_bad_op, _, _) =
+        recorded::stated_with_nodes(&all_bad, selections::SketchData::default(), Nodes::EMPTY);
+    assert!(!matches!(all_bad_op, FeatureOperation::Loft(_)));
+}
+
 mod extrude_bodies;
 mod mirror;
 mod pattern_pitches;

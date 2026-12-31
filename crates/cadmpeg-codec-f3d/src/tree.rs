@@ -69,17 +69,24 @@ pub(crate) fn state_root_definition(
             .find(|definition| definition.id == root_id)
             .ok_or_else(|| CodecError::malformed("F3D root definition was not stated"))?;
         if let (Some(identity), Storage::File { document, .. }) = (document, &mut root.storage) {
-            if let (Some(kept), Some(other)) = (&document.document_id, &identity.document_id) {
-                if kept != other {
-                    losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
-                        "file root lineage {:?} (manifest terminal) disagrees with design ordinal 0 lineage {:?}; the manifest terminal supplies the root lineage",
-                        kept.as_str(),
-                        other.as_str()
-                    )));
-                }
+            if let Err((kept, other)) =
+                crate::xref::merge_identity_value(&mut document.document_id, identity.document_id)
+            {
+                losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
+                    "file root lineage {:?} (manifest terminal) disagrees with design ordinal 0 lineage {:?}; the manifest terminal supplies the root lineage",
+                    kept.as_str(),
+                    other.as_str()
+                )));
             }
-            document.document_id = document.document_id.take().or(identity.document_id);
-            document.version = document.version.take().or(identity.version);
+            if let Err((kept, other)) =
+                crate::xref::merge_identity_value(&mut document.version, identity.version)
+            {
+                losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
+                    "file root version {:?} (manifest terminal) disagrees with design ordinal 0 version {:?}; the manifest terminal supplies the root version",
+                    kept.as_str(),
+                    other.as_str()
+                )));
+            }
         }
     }
     Ok(losses)
@@ -128,15 +135,28 @@ pub(crate) fn place_top_level(model: &mut Model, occurrence: OccurrenceId) {
     }
 }
 
+pub(crate) fn place_in_if_new(
+    definition: &mut ProductDefinition,
+    occurrence: OccurrenceId,
+    is_new: impl FnOnce(&ProductDefinition, &OccurrenceId) -> bool,
+) -> bool {
+    if is_new(definition, &occurrence) {
+        definition.occurrences.push(occurrence);
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn place_in(model: &mut Model, owner: &ProductDefinitionId, occurrence: OccurrenceId) {
     if let Some(definition) = model
         .product_definitions
         .iter_mut()
         .find(|definition| &definition.id == owner)
     {
-        if !definition.occurrences.contains(&occurrence) {
-            definition.occurrences.push(occurrence);
-        }
+        place_in_if_new(definition, occurrence, |definition, occurrence| {
+            !definition.occurrences.contains(occurrence)
+        });
     }
 }
 
@@ -847,7 +867,6 @@ pub(crate) fn own_once(
             .iter()
             .map(|(lost, kept)| (lost.clone(), kept.clone())),
     );
-    let mut scope_placements = BTreeMap::new();
     let mut ambiguous_scope_placements = Vec::new();
     for scope in scopes {
         let Some(placed) = &mut scope.placed_occurrences else {
@@ -878,7 +897,6 @@ pub(crate) fn own_once(
             if seed.is_some() {
                 placed.mirror_seed = seed;
             }
-            scope_placements.insert(scope.id.clone(), placed.clone());
         }
     }
     let renamed = |id: &str| identity_map.get(id).map_or(id, String::as_str).to_owned();
@@ -1069,7 +1087,16 @@ pub(crate) fn own_once(
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
-    if !scope_placements.is_empty() && ir.native.own(token).is_some() {
+    if identity_map.keys().any(|id| !folded.contains_key(id)) && ir.native.own(token).is_some() {
+        let rename = |id: &str| {
+            (!folded.contains_key(id))
+                .then(|| identity_map.get(id).cloned())
+                .flatten()
+        };
+        let ambiguous: BTreeSet<&str> = ambiguous_scope_placements
+            .iter()
+            .map(String::as_str)
+            .collect();
         let namespace = ir.native.own_mut(token);
         if let Some((_, arena)) = namespace
             .arenas_mut()
@@ -1077,18 +1104,25 @@ pub(crate) fn own_once(
             .find(|(name, _)| name.as_str() == "design_parameter_scopes")
         {
             for record in arena {
-                let Some(placed) = scope_placements.get(record.id()) else {
-                    continue;
-                };
-                let mut fields = record.copy_fields(ctx)?;
-                fields.insert(
-                    "placed_occurrences".to_owned(),
-                    cadmpeg_core::serde_erase::json::to_value(placed)
-                        .map_err(CodecError::malformed)?,
-                );
-                let id = cadmpeg_ir::ids::Identity::new(record.id().to_owned())
-                    .map_err(CodecError::malformed)?;
-                *record = cadmpeg_ir::native::NativeRecord::new(id, fields)?;
+                let orig_placed = ambiguous
+                    .contains(record.id())
+                    .then(|| record.field("placed_occurrences"))
+                    .flatten();
+                let updated = crate::native_ids::rescope_record_with_id(
+                    ctx,
+                    record,
+                    "design_parameter_scopes",
+                    record.identity().clone(),
+                    &rename,
+                )?;
+                if let Some(orig) = orig_placed {
+                    let mut fields = updated.copy_fields(ctx)?;
+                    fields.insert("placed_occurrences".to_owned(), orig);
+                    *record =
+                        cadmpeg_ir::native::NativeRecord::new(updated.identity().clone(), fields)?;
+                } else {
+                    *record = updated;
+                }
             }
         }
     }
