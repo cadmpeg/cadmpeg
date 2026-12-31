@@ -634,6 +634,24 @@ mod tests {
     use crate::examples::unit_cube;
 
     #[test]
+    fn a_change_to_the_first_record_of_a_repeated_identity_is_a_difference() {
+        let mut left = unit_cube().expect("valid unit cube fixture");
+        let repeated = left.geometry.points[0].clone();
+        left.geometry.points.push(repeated);
+        let mut right = left.clone();
+        let moved = right.geometry.points[0].position().get();
+        right.geometry.points[0].set_position(
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(
+                moved.x + 1.0,
+                moved.y,
+                moved.z,
+            ))
+            .expect("a finite position is a point"),
+        );
+        assert!(!diff(&left, &right).is_empty());
+    }
+
+    #[test]
     fn an_omitted_product_differs_from_an_empty_product() {
         let full = crate::CadIr::empty();
         let mut partial = full.clone();

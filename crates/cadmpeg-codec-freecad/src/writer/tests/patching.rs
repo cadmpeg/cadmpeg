@@ -1155,3 +1155,53 @@ fn patch_document_refuses_overlapping_property_spans() {
         "{error}"
     );
 }
+
+#[test]
+fn reading_back_written_xml_charges_nothing_to_the_caller_session() {
+    let decoded = decoded_product();
+    let source_dialect = decoded
+        .ir()
+        .source
+        .as_ref()
+        .and_then(cadmpeg_ir::SourceMeta::dialect)
+        .expect("decoded FCStd source is classified")
+        .dialect();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy {
+        limits: cadmpeg_core::decode::ResourceLimits::desktop(),
+    };
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let resolution = retained_baseline(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
+        decoded.ir(),
+        source_dialect,
+    )
+    .expect("the retained Document.xml reads")
+    .expect("the decoded schema-4 baseline is preserved");
+    let mut xml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip::ZipArchive::new(Cursor::new(CORE_DESIGN_PRODUCT))
+            .expect("the source archive")
+            .by_name("Document.xml")
+            .expect("the document member"),
+        &mut xml,
+    )
+    .expect("UTF-8 XML");
+    let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
+    limits.max_input_bytes = 1;
+    let narrow_arena = cadmpeg_core::decode::DecodeArena::new();
+    let narrow_policy = cadmpeg_core::decode::DecodePolicy { limits };
+    let narrow = cadmpeg_core::decode::DecodeContext::new(
+        &narrow_arena,
+        &narrow_policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    assert!(crate::writer::read_back(&narrow, &xml, &resolution, false)
+        .expect("the written document reads")
+        .is_some());
+}

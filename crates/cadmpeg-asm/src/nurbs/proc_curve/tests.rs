@@ -451,3 +451,11 @@ fn a_cacheless_revision_extrusion_support_resolves_with_canonical_chart() {
         SupportSlot::DeclaredOnly
     ));
 }
+
+#[test]
+fn an_embedded_curved_support_consumes_its_stated_bounds() {
+    let tokens = tokens("sphere P0,0,0 1. V1,0,0 V0,0,1 F T 0. T 1. F F");
+    let mut cur = Cur::at(&tokens, 0);
+    assert!(embedded_support(&mut cur).is_some());
+    assert_eq!(cur.pos(), tokens.len());
+}

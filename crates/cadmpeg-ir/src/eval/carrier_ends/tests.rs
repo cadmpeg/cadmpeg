@@ -427,3 +427,27 @@ fn solved_surface_parameter_domains_preserves_session_depth_refusals() {
 
 mod inverse_admission;
 mod parameter_scaling;
+
+#[test]
+fn the_mapped_pcurve_search_finds_the_foot_inside_the_tolerance() {
+    on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
+        let pcurve = PcurveGeometry::Line(
+            crate::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let found = mapped_pcurve_parameter_near_point(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            context,
+            &pcurve,
+            Point3::new(0.5, 0.0, 0.0),
+            crate::scalar::FiniteReal::new(0.55).expect("finite seed"),
+            0.1,
+        )
+        .expect("compute the mapped pcurve parameter near point")
+        .expect("a parameter within the tolerance");
+        assert!((found.get() - 0.5).abs() < 1e-9, "{}", found.get());
+    });
+}

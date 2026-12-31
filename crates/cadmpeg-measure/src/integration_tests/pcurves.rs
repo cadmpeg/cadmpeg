@@ -750,3 +750,68 @@ fn a_closed_reversed_half_circle_pcurve_chain_is_flagged_backward() {
         .collect();
     assert_eq!(caveats.len(), 1, "expected one pcurve-order caveat");
 }
+
+/// The side from (0, 0) to (1, 0) lies between parameters 2 and 3 of a longer
+/// spline whose ends and middle are local nearest places of their own.
+#[test]
+fn a_stale_use_range_is_recovered_from_a_spline_that_wanders() {
+    let mut builder = Builder::new();
+    let [a, b, c, d] = corners(&mut builder);
+    let sides = vec![
+        builder.bare_edge(&a, &b),
+        builder.bare_edge(&b, &c),
+        builder.bare_edge(&c, &d),
+        builder.bare_edge(&d, &a),
+    ];
+    let face = square_face(&mut builder, sides);
+    builder.open_polyline_pcurve(
+        &face,
+        [0, 0],
+        &[
+            [0.0, 2.0],
+            [0.0, 3.0],
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 3.0],
+            [5.0, 5.0],
+            [5.0, 4.0],
+            [5.0, 5.0],
+            [5.0, 6.0],
+            [6.0, 6.0],
+            [6.0, 5.0],
+            [1.0, 3.0],
+            [1.0, 2.0],
+        ],
+        Some([20.0, 21.0]),
+    );
+    for (position, (origin, direction)) in SIDES.into_iter().enumerate().skip(1) {
+        builder.line_pcurve(&face, [0, position], origin, direction, [0.0, 1.0]);
+    }
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), 1.0, 1.0);
+    assert_measured(face.measures().boundary_length(), 4.0, 4.0);
+}
+
+#[test]
+fn a_side_across_the_closing_point_of_a_closed_spline_pcurve_resolves() {
+    let mut builder = Builder::new();
+    let [a, b, c, d] = corners(&mut builder);
+    let sides = vec![
+        builder.bare_edge(&a, &b),
+        builder.bare_edge(&b, &c),
+        builder.bare_edge(&c, &d),
+        builder.bare_edge(&d, &a),
+    ];
+    let face = square_face(&mut builder, sides);
+    let outline = [[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+    for position in 0..4 {
+        builder.closed_polyline_pcurve(&face, [0, position], &outline, None);
+    }
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), 1.0, 1.0);
+    assert_measured(face.measures().boundary_length(), 4.0, 4.0);
+}

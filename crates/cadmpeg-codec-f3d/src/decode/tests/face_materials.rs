@@ -551,3 +551,21 @@ fn apply_body_presentation_names_does_not_alias_across_streams() {
         assert_eq!(ir.geometry.bodies[1].name.as_deref(), Some("PlateTwo"));
     });
 }
+
+#[test]
+fn an_assignment_that_no_face_carries_is_reported() {
+    let mut ir = model();
+    let losses = super::super::resolve_face_appearance_bindings(
+        &mut ir,
+        &[assignment("eeeeeeee-1111-2222-3333-ffffffffffff", VISUAL)],
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("an unmatched assignment is admitted");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
+    );
+}

@@ -516,3 +516,29 @@ fn a_line_pcurve_outside_the_knot_rectangle_takes_no_nearest_parameter() {
         .expect("the evaluation completes");
     assert_eq!(parameter, None);
 }
+
+#[test]
+fn an_unranged_spline_pcurve_reaches_vertices_inside_its_domain() {
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let [start, end] = first_coedge_ends(&ir);
+    let step = Point2::new(end.u - start.u, end.v - start.v);
+    let spline = pcurve(PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 3.0, 3.0],
+            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    Point2::new(start.u - step.u, start.v - step.v),
+                    Point2::new(end.u + step.u, end.v + step.v),
+                ],
+            },
+            false,
+        )
+        .expect("a spline pcurve"),
+    });
+    let interval = uses(&ir)
+        .use_interval(&ir.geometry.coedges[0], &spline)
+        .expect("the evaluation completes")
+        .expect("the vertices bound the spline");
+    assert!(close(interval, [1.0, 2.0]), "{interval:?}");
+}

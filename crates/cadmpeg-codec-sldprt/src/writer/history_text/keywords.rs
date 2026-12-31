@@ -608,6 +608,41 @@ mod tests {
     }
 
     #[test]
+    fn each_read_back_has_the_whole_expanded_bytes_ceiling() {
+        let write = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+            checked_member(
+                "swXmlContents/KeyWords",
+                Ok(wide(1 << 8)),
+                Source::Member(SOURCE),
+                &mut Vec::new(),
+                ctx,
+            )
+            .map(drop)
+        };
+        let limited = |ceiling| {
+            let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
+            limits.max_decompressed_bytes_total = ceiling;
+            session(limits)
+        };
+        let mut least = 1;
+        while write(&limited(least)).is_err() {
+            least = least.saturating_mul(2);
+        }
+        let mut refused = least / 2;
+        while least.saturating_sub(refused) > 1 {
+            let middle = u64::midpoint(refused, least);
+            if write(&limited(middle)).is_ok() {
+                least = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        let ctx = limited(least);
+        write(&ctx).expect("the first write");
+        write(&ctx).expect("the second write");
+    }
+
+    #[test]
     fn a_read_back_past_the_expanded_bytes_ceiling_refuses_the_write() {
         let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
         limits.max_decompressed_bytes_total = 1 << 10;

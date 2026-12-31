@@ -568,3 +568,49 @@ fn shared_surface_carrier_is_staged_once() {
 
     assert_eq!(built.draft.geometry().surfaces.len(), 1);
 }
+
+#[test]
+fn a_pcurve_seed_within_the_coincidence_tolerance_is_still_refined() {
+    let surface_id = SurfaceId::mint("test:model:surface#plane").expect("valid identity");
+    let surface_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::surface_frame::PlaneSurface::new(
+            cadmpeg_ir::features::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::frame::Frame::from_normalized(
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+    ));
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface_id.clone(), surface_geometry));
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let index = ModelIndex::build(&ir);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
+    let seed = 0.5 + 0.5 * cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
+    let (_, parameter) = pcurve_surface_closest(
+        &ctx,
+        &index,
+        &surface_id,
+        &pcurve,
+        Point3::new(0.5, 0.0, 0.0),
+        &[seed],
+    )
+    .expect("compute the pcurve surface closest")
+    .expect("an evaluated witness");
+    assert!(
+        (parameter - 0.5).abs() < 0.1 * cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+        "{parameter}"
+    );
+}

@@ -598,3 +598,11 @@ fn a_boundary_foot_is_found_in_a_narrow_pocket_of_a_meridian() {
         assert!((uv.v - 0.125).abs() < 1.0e-5, "{uv:?}");
     }
 }
+
+#[test]
+fn a_periodic_seed_lies_inside_a_domain_that_does_not_start_at_zero() {
+    assert_eq!(
+        super::super::periodic_seed_coordinate([1.0, 3.0], 0.25),
+        Some(1.5)
+    );
+}

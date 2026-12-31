@@ -947,3 +947,47 @@ fn a_line_across_a_periodic_nurbs_seam_recovers_a_sampled_fit() {
         EdgeCarrier::Free
     );
 }
+
+#[test]
+fn an_unranged_spline_pcurve_recovers_the_edge_curve() {
+    let mut ir = unit_cube().unwrap();
+    let old_curve = ir.geometry.edges[0].curve().unwrap().clone();
+    ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+    ir.geometry.curves.retain(|curve| curve.id != old_curve);
+    let coedge = coedges_for_first_edge(&ir)[0];
+    attach_pcurve(&mut ir, coedge, false, 0.5);
+    ir.geometry.coedges[coedge].pcurves[0].parameter_range = None;
+    let recovered = recover(&ir);
+    assert!(recovered.document.geometry.edges[0].curve().is_some());
+}
+
+#[test]
+fn a_tolerant_edge_with_an_unknown_curve_is_recovered_from_its_pcurve() {
+    let mut ir = unit_cube().unwrap();
+    let curve = ir.geometry.edges[0].curve().unwrap().clone();
+    for carrier in &mut ir.geometry.curves {
+        if carrier.id == curve {
+            carrier.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
+            );
+        }
+    }
+    ir.geometry.edges[0].tolerance = Some(cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).unwrap());
+    let coedge = coedges_for_first_edge(&ir)[0];
+    attach_pcurve(&mut ir, coedge, false, 0.0);
+    let recovered = recover(&ir);
+    let edge = &recovered.document.geometry.edges[0];
+    let recovered_curve = recovered
+        .document
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .expect("a recovered carrier");
+    assert!(!matches!(
+        recovered_curve.geometry,
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { .. }
+        )
+    ));
+}

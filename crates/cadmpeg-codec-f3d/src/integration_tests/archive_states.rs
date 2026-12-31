@@ -496,3 +496,35 @@ fn f3d_that_places(parts: &[&str]) -> Vec<u8> {
     let xrefs = parts.iter().map(|part| (*part, role)).collect::<Vec<_>>();
     crate::test_support::assembly_fixture::f3d_without_brep("assembly-design", "root.f3d", &xrefs)
 }
+
+#[test]
+fn an_archive_member_states_the_symmetric_measures_that_it_states_alone() {
+    let document = include_bytes!("../../../../corpus/f3d/thin_extrude_symmetric.f3d");
+    let measures = |result: &DecodeResult| {
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) => {
+                    match &extrude.span {
+                        Some(cadmpeg_ir::design::ops::shared::Span::Symmetric {
+                            measure, ..
+                        }) => Some(*measure),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let alone = measures(&decode(document));
+    assert!(alone.iter().any(Option::is_some));
+    let root = f3d_that_places(&["part.f3d"]);
+    let placed = decode(&f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &root), ("part.f3d", document)],
+    ));
+    assert_eq!(measures(&placed), alone);
+}

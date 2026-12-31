@@ -1554,6 +1554,18 @@ mod tests {
     }
 
     #[test]
+    fn input_xml_reads_a_reference_that_an_external_subset_may_declare() {
+        let text = "<!DOCTYPE r SYSTEM 'r.dtd'><r>&undeclared;</r>";
+        with_session(
+            |_| {},
+            |ctx| {
+                assert!(ctx.parse_xml(text, "XML").is_ok());
+                assert!(ctx.parse_input_xml(text, "XML").is_ok());
+            },
+        );
+    }
+
+    #[test]
     fn input_xml_charges_its_text_to_the_session_input() {
         let text = "<r/>";
         let length = u64_from_index(text.len());
